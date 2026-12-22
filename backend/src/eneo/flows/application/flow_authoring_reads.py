@@ -1,4 +1,4 @@
-"""What each step of a draft reads and who reads it, for the flow chat.
+"""What steps read and who reads them, for the flow chat.
 
 The chat's read of a flow lists, per step, the earlier results the step
 reads and the later steps that read its result, in the reference forms the
@@ -19,6 +19,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from eneo.flows.application.flow_run_input_requirements import published_run_inputs
 from eneo.flows.application.flow_suggestion_service import suggestion_flow
 from eneo.flows.domain.canonical_json_hash import json_values_differ
 from eneo.flows.domain.flow import Flow
@@ -28,6 +29,7 @@ from eneo.flows.domain.flow_suggestion_model import (
     describe_site,
 )
 from eneo.flows.flow_metadata import FlowFormSchemaParseMode, parse_flow_form_schema
+from eneo.flows.flow_run_contract_service import run_form_json_keys
 from eneo.flows.flow_validators_template import (
     orphaned_template_bindings,
     unbound_template_fields,
@@ -45,12 +47,40 @@ from eneo.flows.http_transport.authored_config import (
     is_secret_sentinel,
 )
 from eneo.flows.infrastructure.flow_repo import StoredAssistantPrompt
-from eneo.flows.step_lineage import StepRead
+from eneo.flows.step_lineage import FormFieldRead, StepRead
 from eneo.main.exceptions import BadRequestException
 
 if TYPE_CHECKING:
     from eneo.ai_models.completion_models.completion_model import ModelKwargs
     from eneo.completion_models.domain import CompletionModel
+    from eneo.flows.published_definition import PublishedFlowDefinition
+
+
+def _json_reads(reads: Sequence[FormFieldRead]) -> list[str]:
+    # An alias may resolve through multiple keys. Show each expression once.
+    return list(
+        dict.fromkeys(read.json_expression for read in reads if read.json_expression)
+    )
+
+
+def published_json_summary(
+    definition: PublishedFlowDefinition, version: int
+) -> dict[str, Any]:
+    """Only the versioned reads. A saved draft can have different steps and paths."""
+    inputs = published_run_inputs(
+        definition.runtime_steps(), form_schema=definition.metadata().form_schema
+    )
+    checkable = inputs.checks_json_references(definition)
+    return {
+        "published_version": version,
+        "check_references": checkable,
+        "check_keys": run_form_json_keys(inputs.required_keys) if checkable else [],
+        "steps": [
+            {"step_order": order, "json_reads": paths}
+            for order, reads in inputs.reads.items()
+            if (paths := _json_reads(reads))
+        ],
+    }
 
 
 def read_reference(read: StepRead) -> str:
@@ -109,13 +139,8 @@ def step_reads_summary(
             "readers": readers,
             "form_fields": form_fields,
         }
-        # A JSON alias can resolve through more than one payload key. Show
-        # the expression once, without the surrounding template or any data.
-        paths = dict.fromkeys(
-            read.json_expression for read in input_reads if read.json_expression
-        )
-        if paths:
-            item["json_reads"] = list(paths)
+        if paths := _json_reads(input_reads):
+            item["json_reads"] = paths
         if step.step_order in draft.unreadable:
             item["unreadable"] = True
         summary[step.step_order] = item

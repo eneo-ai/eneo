@@ -7,7 +7,7 @@ import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "use-intl";
 import {
   Fragment,
@@ -25,14 +25,16 @@ import { blockingError, ListError, RefreshError } from "@/components/composites/
 import { LoadingState } from "@/components/composites/loading-state";
 import { EneoApiError, errorReferenceLines } from "@/lib/api/errors";
 import { PHONE_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
+import { useOnline } from "@/lib/hooks/use-online";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
 import { cn } from "@/lib/utils";
 import { formFieldsOf, restrictedBeforeApproval } from "../flow-form-fields";
+import { NOT_PUBLISHED } from "../flow-refusals";
 import type { FlowPublic } from "../flows-api";
 import { structuredAnchor, StructuredRunField } from "./structured-run-fields";
-import { exceedsInlineLimit } from "./structured-input";
+import { exceedsInlineLimit, MAX_JSON_SOURCE_BYTES, type JsonInputKey } from "./structured-input";
 import { JsonInputGuidance } from "./json-input-guidance";
 import { RecordingKeeper } from "./recording/recording-keeper";
 import { RunRecorder, type RecorderHandle } from "./recording/run-recorder";
@@ -40,6 +42,7 @@ import {
   blockingTemplates,
   checkStructuredInput,
   structuredInputFor,
+  type StructuredAnswers,
   type StructuredDraft,
   type StructuredErrors,
   doneKeys,
@@ -77,12 +80,14 @@ import {
 } from "./run-form-fields";
 import { flowErrorText, refusalText } from "./run-messages";
 import {
+  checkRunJson,
   newIdempotencyKey,
   runContractQueryOptions,
   runKeys,
   startRun,
   type RunContract,
   type RunCreateRequest,
+  type RunJsonCheckResult,
   type RunPublic
 } from "./runs-api";
 import {
@@ -246,6 +251,8 @@ type Review = {
   request: RunCreateRequest;
   uploads: UploadsByStep;
   summary: StartSummary;
+  checkUnavailable: boolean;
+  startInterrupted?: boolean;
   /** Null unless the browser could not confirm a local copy of omitted audio. */
   audioLossAccepted: boolean | null;
 };
@@ -259,6 +266,9 @@ function StartRunForm({
   toolNoticeId,
   reviewed,
   onReview,
+  online,
+  checkingJson,
+  onCheckJson,
   onPendingChange,
   onStarted,
   onSaveForLater,
@@ -274,6 +284,9 @@ function StartRunForm({
   reviewed: Review | null;
   /** Shows the summary of what the form sends, or (null) the form again. */
   onReview: (summary: Review | null) => void;
+  online: boolean;
+  checkingJson: boolean;
+  onCheckJson: (version: number, answers: StructuredAnswers) => Promise<RunJsonCheckResult | null>;
   onPendingChange: (pending: boolean) => void;
   onStarted: (run: RunPublic) => void;
   /** Closes the form; its recordings stay on the device to continue later. */
@@ -336,6 +349,8 @@ function StartRunForm({
   }, []);
   const [jsonDraft, setJsonDraft] = useState<StructuredDraft>({});
   const [jsonErrors, setJsonErrors] = useState<StructuredErrors>({});
+  // Keep failed replacements with their original drafts, even across a publication refresh.
+  const [fileErrors, setFileErrors] = useState<Partial<Record<JsonInputKey, string>>>({});
   const [groupedFiles, setGroupedFiles] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
     new Map()
   );
@@ -377,13 +392,17 @@ function StartRunForm({
       setFreeText("");
     }
     const nextDraft: StructuredDraft = {};
+    const nextFileErrors: Partial<Record<JsonInputKey, string>> = {};
     for (const name of ["json", "structured"] as const) {
       const value = jsonDraft[name];
       if (!value) continue;
-      if (structured?.keys.includes(name)) nextDraft[name] = value;
-      else withdrawn.push({ name, value });
+      if (structured?.keys.includes(name)) {
+        nextDraft[name] = value;
+        nextFileErrors[name] = fileErrors[name];
+      } else withdrawn.push({ name, value });
     }
     setJsonDraft(nextDraft);
+    setFileErrors(nextFileErrors);
     setJsonErrors({});
     setServer(NO_SERVER_PROBLEMS);
     if (withdrawn.length) setRetired([...retired, ...withdrawn]);
@@ -474,7 +493,39 @@ function StartRunForm({
     return startRun(flow.id, body, key);
   }
 
+  function focusJson(key: "json" | "structured") {
+    const id = structuredAnchor(formId, key);
+    focusFirstControl(id);
+    // Keep the explanation below the field above the sticky actions.
+    document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function showJsonProblem(error: EneoApiError) {
+    if (!structured) return false;
+    if (error.reason === "flow_run_input_payload_too_large") {
+      showFormProblem(
+        t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) }),
+        t("flow_runs_input_too_large")
+      );
+      return true;
+    }
+    const key = error.context?.field_name;
+    if (
+      error.reason === "flow_input_required_field_missing" &&
+      (key === "json" || key === "structured") &&
+      structured.keys.includes(key)
+    ) {
+      flushSync(() => setJsonErrors({ [key]: "missingValue" }));
+      focusJson(key);
+      return true;
+    }
+    return false;
+  }
+
   const start = useMutation({
+    // A run must never sit in the offline queue and start on reconnect.
+    networkMode: "always",
+    retry: false,
     mutationFn: send,
     onMutate: () => onPendingChange(true),
     onSettled: () => onPendingChange(false),
@@ -495,22 +546,7 @@ function StartRunForm({
         );
         return;
       }
-      if (structured && error.reason === "flow_run_input_payload_too_large") {
-        showFormProblem(
-          t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) })
-        );
-        return;
-      }
-      const key = error.context?.field_name;
-      if (
-        error.reason === "flow_input_required_field_missing" &&
-        (key === "json" || key === "structured") &&
-        structured?.keys.includes(key)
-      ) {
-        flushSync(() => setJsonErrors({ [key]: "missingValue" }));
-        focusFirstControl(structuredAnchor(formId, key));
-        return;
-      }
+      if (showJsonProblem(error)) return;
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
@@ -544,15 +580,16 @@ function StartRunForm({
       }
       // A republished flow may ask for other fields: read the contract again.
       void queryClient.invalidateQueries({ queryKey: runKeys.contract(flow.id) });
+      if (error.reason === NOT_PUBLISHED) return;
       showFormProblem(
         error.reason === "flow_run_stale_version" ? t("flow_runs_version_changed") : message
       );
     }
   });
 
-  function submit(event: React.SubmitEvent<HTMLFormElement>) {
+  async function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!contractCurrent || start.isPending || waitingForText) return;
+    if (checkingJson || !contractCurrent || start.isPending || waitingForText) return;
     if (reviewed) {
       if (reviewed.audioLossAccepted !== false) void startNow(reviewed);
       return;
@@ -573,11 +610,18 @@ function StartRunForm({
     const focusField = () => {
       const firstField = fields.find((field) => foundFields[field.name]);
       if (firstField) return focusFirstControl(fieldAnchorId(formId, firstField.name));
-      if (checked?.first) {
-        const id = structuredAnchor(formId, checked.first);
-        focusFirstControl(id);
-        // Keep the explanation below the field above the sticky actions.
-        document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+      const firstJson = structured?.keys.find((key) => checked?.errors[key] || fileErrors[key]);
+      if (firstJson) {
+        if (fileErrors[firstJson] && jsonDraft[firstJson]) {
+          const notice = document.getElementById(
+            `${structuredAnchor(formId, firstJson)}-unchanged`
+          );
+          notice?.focus();
+          // Keep the recovery action visible above the footer on a phone.
+          notice?.scrollIntoView?.({ block: "center" });
+        } else {
+          focusJson(firstJson);
+        }
         return true;
       }
       if (freeTextNeeded && !freeText.trim()) return focusFirstControl(freeTextAnchor);
@@ -632,8 +676,26 @@ function StartRunForm({
       );
       return;
     }
+    let checkUnavailable = false;
+    if (structured?.check_references && checked?.answers) {
+      const result = await onCheckJson(contract.published_flow_version, checked.answers);
+      if (result === null || !currentSelection(contract, uploads)) return;
+      if (result instanceof EneoApiError) {
+        if (showJsonProblem(result)) return;
+        void queryClient.invalidateQueries({ queryKey: runKeys.contract(flow.id) });
+        showFormProblem(
+          result.reason === "flow_run_stale_version"
+            ? t("flow_runs_version_changed")
+            : refusalText(result, t),
+          t("flow_runs_json_check_failed")
+        );
+        return;
+      }
+      checkUnavailable = result === "unavailable";
+    }
     setUpdated(false);
     onReview({
+      checkUnavailable,
       contract,
       uploads,
       request,
@@ -642,28 +704,43 @@ function StartRunForm({
     });
   }
 
+  function currentSelection(version: RunContract, files: UploadsByStep) {
+    const current = queryClient.getQueryState(runKeys.contract(flow.id));
+    // A failed refresh has its own retry. Keep the review and the answers in place.
+    if (current?.status === "error") return false;
+    if (current?.status === "success" && current.data === version && isCurrent(files)) return true;
+    onReview(null);
+    showFormProblem(t("flow_runs_selection_changed"));
+    return false;
+  }
+
   async function startNow(review: Review) {
+    if (!onlineManager.isOnline()) return;
+    if (review.startInterrupted) onReview({ ...review, startInterrupted: false });
     // The final text of a recording heard whole may spare the run transcribing it again.
     const handles = [...recorders.current.values()];
+    let interrupted = false;
     if (handles.some((recorder) => recorder.finishing())) {
       setWaitingForText(true);
       onPendingChange(true);
       announce(t("flow_transcript_live_waiting"));
-      await Promise.all(handles.map((recorder) => recorder.settled()));
-      setWaitingForText(false);
-      onPendingChange(false);
+      // Reconnecting before the transcript settles must not resume a start.
+      const unsubscribe = onlineManager.subscribe((connected) => {
+        if (!connected) interrupted = true;
+      });
+      try {
+        await Promise.all(handles.map((recorder) => recorder.settled()));
+      } finally {
+        unsubscribe();
+        setWaitingForText(false);
+        onPendingChange(false);
+      }
     }
     // The query may have refreshed while the live transcript was settling.
-    const current = queryClient.getQueryState(runKeys.contract(flow.id));
-    // A failed refresh has its own retry. Keep the review and the answers in place.
-    if (current?.status === "error") return;
-    if (
-      current?.status !== "success" ||
-      current.data !== review.contract ||
-      !isCurrent(review.uploads)
-    ) {
-      onReview(null);
-      showFormProblem(t("flow_runs_selection_changed"));
+    if (!currentSelection(review.contract, review.uploads)) return;
+    if (interrupted) {
+      onReview({ ...review, startInterrupted: true });
+      announce(t("flow_runs_start_interrupted"));
       return;
     }
     const liveTranscripts = Object.fromEntries(
@@ -762,7 +839,9 @@ function StartRunForm({
       {structured && (
         <>
           {structured.keys.length > 1 && (
-            <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_pair")}</p>
+            <p className="text-ax-text-secondary m-0 text-sm">
+              {t(structured.check_references ? "flow_runs_json_pair_check" : "flow_runs_json_pair")}
+            </p>
           )}
           {structured.keys.map((name) => (
             <StructuredRunField
@@ -770,16 +849,30 @@ function StartRunForm({
               formId={formId}
               name={name}
               multiple={structured.keys.length > 1}
+              checkReferences={structured.check_references}
               value={jsonDraft[name] ?? ""}
               problem={jsonErrors[name]}
+              readError={fileErrors[name]}
+              onReadError={(message) => {
+                // Commit the block before the file read releases its synchronous submit guard.
+                flushSync(() => setFileErrors((previous) => ({ ...previous, [name]: message })));
+              }}
               onReading={trackRead}
               onChange={(value, problem) => {
                 setJsonDraft((previous) => ({ ...previous, [name]: value }));
+                if (fileErrors[name])
+                  setFileErrors((previous) => ({ ...previous, [name]: undefined }));
                 if (jsonErrors[name] !== problem)
                   setJsonErrors((previous) => ({ ...previous, [name]: problem }));
               }}
             />
           ))}
+          <p className="text-ax-text-secondary m-0 text-sm">
+            {t("flow_runs_json_limits", {
+              source: formatBytes(MAX_JSON_SOURCE_BYTES, locale),
+              total: formatBytes(structured.max_bytes, locale)
+            })}
+          </p>
           <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
         </>
       )}
@@ -932,6 +1025,37 @@ function StartRunForm({
           headingRef={summaryHeading}
           notices={
             <>
+              {!online ? (
+                <Banner
+                  id={`${formId}-offline`}
+                  status="warning"
+                  title={t("offline_banner_title")}
+                  description={t(
+                    start.isPending
+                      ? "flow_runs_start_awaiting_response"
+                      : "flow_runs_start_offline"
+                  )}
+                  collapsible={false}
+                />
+              ) : reviewed.startInterrupted ? (
+                <Banner
+                  id={`${formId}-interrupted`}
+                  status="warning"
+                  title={t("flow_runs_not_started")}
+                  description={t("flow_runs_start_interrupted")}
+                  collapsible={false}
+                />
+              ) : (
+                reviewed.checkUnavailable && (
+                  <Banner
+                    id={`${formId}-json-warning`}
+                    status="warning"
+                    title={t("flow_runs_json_check_unavailable")}
+                    description={t("flow_runs_json_check_recovery")}
+                    collapsible={false}
+                  />
+                )
+              )}
               {excludedRecordings}
               {reviewed.audioLossAccepted !== null && (
                 <CheckboxInput
@@ -954,6 +1078,7 @@ function StartRunForm({
       <form
         id={formId}
         hidden={reviewed !== null}
+        inert={checkingJson}
         noValidate
         onSubmit={submit}
         className="flex flex-col gap-5 [&_:focus]:scroll-my-4 [&_button:focus]:scroll-my-12"
@@ -1025,7 +1150,12 @@ export function StartRunDialog({
   const whole = usePhoneScreen();
   const formId = useId();
   const toolNoticeId = useId();
+  const announce = useAnnounce();
+  const online = useOnline();
   const [pending, setPending] = useState(false);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const [check, setCheck] = useState<AbortController | null>(null);
+  useEffect(() => () => check?.abort(), [check]);
   const [confirmClose, setConfirmClose] = useState(false);
   // What closing would throw away: a recording, or what was filled in and uploaded.
   const [closeLoses, setCloseLoses] = useState<"recording" | "input">("recording");
@@ -1036,8 +1166,10 @@ export function StartRunDialog({
   if (shownOpen !== open) {
     setShownOpen(open);
     setReviewed(null);
+    setCheck(null);
   }
   const summaryHeading = useRef<HTMLHeadingElement>(null);
+  const reviewOpenedAt = useRef(0);
   const form = useRef<StartRunFormHandle>(null);
   // Read once per opening: a read when the person comes back to the tab (a phone that was locked
   // mid-recording) would only risk the form; a start the republished flow refuses reads it again.
@@ -1050,6 +1182,8 @@ export function StartRunDialog({
   const apiOnly = contract.data?.requires_json_input === true && !structuredInputFor(contract.data);
   // Keep the last successful response during a refresh so an open step keeps focus.
   const contractCurrent = contract.isSuccess;
+  const unpublished =
+    contract.error instanceof EneoApiError && contract.error.reason === NOT_PUBLISHED;
   const refreshErrorId = `${formId}-refresh`;
   const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
 
@@ -1061,6 +1195,17 @@ export function StartRunDialog({
     previousRead.current =
       open && contract.data ? { data: contract.data, failed: contract.isRefetchError } : null;
     if (
+      open &&
+      previous &&
+      !previous.failed &&
+      contract.isRefetchError &&
+      (document.activeElement === reviewButton.current || document.activeElement === document.body)
+    ) {
+      // The fixed footer can leave both the explanation and Retry above the visible area.
+      focusFirstControl(refreshErrorId);
+      document.getElementById(refreshErrorId)?.scrollIntoView?.({ block: "start" });
+    }
+    if (
       previous &&
       (previous.failed || previous.data !== contract.data) &&
       contractCurrent &&
@@ -1071,11 +1216,22 @@ export function StartRunDialog({
       if (reviewed) summaryHeading.current?.focus();
       else form.current?.focusForm();
     }
-  }, [open, contract.data, contract.isRefetchError, contractCurrent, apiOnly, reviewed]);
+  }, [
+    open,
+    contract.data,
+    contract.isRefetchError,
+    contractCurrent,
+    apiOnly,
+    reviewed,
+    refreshErrorId
+  ]);
 
   function review(next: Review | null) {
     flushSync(() => setReviewed(next));
-    if (next && !reviewed) summaryHeading.current?.focus();
+    if (next && !reviewed) {
+      reviewOpenedAt.current = performance.now();
+      summaryHeading.current?.focus();
+    }
   }
 
   function backToForm() {
@@ -1083,8 +1239,35 @@ export function StartRunDialog({
     form.current?.focusForm();
   }
 
+  async function checkJson(version: number, answers: StructuredAnswers) {
+    const controller = new AbortController();
+    setCheck(controller);
+    announce(t("flow_runs_json_check_pending"));
+    const result = await checkRunJson(flow.id, version, answers, controller.signal);
+    // Only the dialog cancels this signal. The API handles its own timeout.
+    if (controller.signal.aborted) return null;
+    if (result instanceof EneoApiError && result.reason === NOT_PUBLISHED) {
+      // Keep the check pending until the form can offer Retry or show the new version.
+      await contract.refetch();
+      if (!controller.signal.aborted) setCheck(null);
+      return null;
+    }
+    flushSync(() => setCheck(null));
+    return result;
+  }
+
+  function cancelCheck() {
+    check?.abort();
+    flushSync(() => setCheck(null));
+    reviewButton.current?.focus();
+  }
+
   function requestOpenChange(next: boolean) {
     if (!next && pending) return;
+    if (!next && check) {
+      check.abort();
+      setCheck(null);
+    }
     // A recording exists only in this form: closing it throws the recording away.
     if (!next && form.current?.holdsRecording()) {
       setCloseLoses("recording");
@@ -1118,7 +1301,11 @@ export function StartRunDialog({
       content = (
         <>
           <div id={refreshErrorId} className="mb-5 empty:hidden">
-            <RefreshError queries={[contract]} />
+            <RefreshError
+              queries={[contract]}
+              title={unpublished ? t("flow_runs_not_published") : undefined}
+              description={unpublished ? t("flow_runs_unpublished_retry") : undefined}
+            />
           </div>
           <StartRunForm
             flow={flow}
@@ -1129,6 +1316,9 @@ export function StartRunDialog({
             toolNoticeId={toolNoticeId}
             reviewed={reviewed}
             onReview={review}
+            online={online}
+            checkingJson={!!check}
+            onCheckJson={checkJson}
             onPendingChange={setPending}
             onStarted={onStarted}
             onSaveForLater={() => {
@@ -1149,12 +1339,19 @@ export function StartRunDialog({
   ) : (
     <Button
       key="cancel"
-      label={t("cancel")}
-      isDisabled={pending}
-      onClick={() => requestOpenChange(false)}
+      label={t(check ? "flow_runs_json_check_cancel" : "cancel")}
+      onClick={check ? cancelCheck : () => requestOpenChange(false)}
     />
   );
   const toolSteps = reviewed?.contract.tool_step_orders;
+  const reviewDescriptions = [
+    reviewed && !online && `${formId}-offline`,
+    online && reviewed?.startInterrupted && `${formId}-interrupted`,
+    online && !reviewed?.startInterrupted && reviewed?.checkUnavailable && `${formId}-json-warning`,
+    reviewed && toolSteps?.length !== 0 && toolNoticeId
+  ]
+    .filter(Boolean)
+    .join(" ");
   const startLabel =
     toolSteps == null
       ? t("flow_runs_start_tools_unknown")
@@ -1165,20 +1362,26 @@ export function StartRunDialog({
     contract.data && !apiOnly ? (
       <Button
         key="next"
+        ref={reviewButton}
         type="submit"
         form={formId}
         variant="primary"
         label={reviewed ? startLabel : t("flow_runs_summary_next")}
-        aria-describedby={
-          !contractCurrent
-            ? refreshErrorId
-            : reviewed && toolSteps?.length !== 0
-              ? toolNoticeId
-              : undefined
+        onClick={(event) => {
+          // Review becomes Start in place. Touch browsers can report both taps
+          // as single clicks. Keyboard and assistive clicks have no click count.
+          if (!reviewed || event.detail === 0) return;
+          if (event.detail > 1 || performance.now() - reviewOpenedAt.current < 500) {
+            event.preventDefault();
+            summaryHeading.current?.focus();
+          }
+        }}
+        aria-describedby={contractCurrent ? reviewDescriptions || undefined : refreshErrorId}
+        isDisabled={
+          !contractCurrent || (!!reviewed && !online) || reviewed?.audioLossAccepted === false
         }
-        isDisabled={!contractCurrent || reviewed?.audioLossAccepted === false}
-        isLoading={pending}
-        isInterruptible
+        isLoading={pending || !!check}
+        isInterruptible={!check}
       />
     ) : null;
 
@@ -1186,7 +1389,7 @@ export function StartRunDialog({
     <>
       <Dialog
         isOpen={open}
-        onOpenChange={requestOpenChange}
+        onOpenChange={check ? cancelCheck : requestOpenChange}
         purpose={apiOnly ? "info" : "form"}
         variant={whole && !apiOnly ? "fullscreen" : "standard"}
         width={apiOnly ? 480 : 640}
@@ -1197,7 +1400,13 @@ export function StartRunDialog({
             <DialogHeader
               title={t("flow_runs_start_title", { name: flow.name })}
               // Where the person is: nothing starts until the second part.
-              subtitle={contract.data && !apiOnly ? part : undefined}
+              subtitle={
+                check
+                  ? t("flow_runs_json_check_pending")
+                  : contract.data && !apiOnly
+                    ? part
+                    : undefined
+              }
               onOpenChange={requestOpenChange}
             />
           }

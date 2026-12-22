@@ -1,4 +1,5 @@
 import { AlertDialog } from "@/components/astryx/alert-dialog";
+import { Button } from "@astryxdesign/core/Button";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { ScrollableArea } from "@astryxdesign/core/ScrollableArea";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -24,16 +25,22 @@ export function StructuredRunField({
   formId,
   name,
   multiple,
+  checkReferences,
   value,
   problem,
+  readError,
+  onReadError,
   onReading,
   onChange
 }: {
   formId: string;
   name: JsonInputKey;
   multiple: boolean;
+  checkReferences?: boolean;
   value: string;
   problem: StructuredErrors[JsonInputKey];
+  readError?: string;
+  onReadError: (message: string | undefined) => void;
   onReading: (name: JsonInputKey, active: boolean) => void;
   onChange: (value: string, problem?: StructuredErrors[JsonInputKey]) => void;
 }) {
@@ -42,8 +49,8 @@ export function StructuredRunField({
   const announce = useAnnounce();
   const field = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
-  const [readError, setReadError] = useState<string | null>(null);
   const [replacement, setReplacement] = useState<string | null>(null);
   const pending = useRef<File | null>(null);
   useEffect(
@@ -55,6 +62,14 @@ export function StructuredRunField({
   );
   const label = multiple ? t("flow_runs_json_named", { name }) : t("flow_runs_json_label");
   const limit = formatBytes(MAX_JSON_SOURCE_BYTES, locale);
+  const anchor = structuredAnchor(formId, name);
+
+  function readFailed(message: string) {
+    const hadFocus = field.current?.contains(document.activeElement);
+    onReadError(message);
+    if (hadFocus && document.activeElement === document.body) area.current?.focus();
+    announce(value ? `${message} ${t("flow_runs_json_unchanged", { label })}` : message);
+  }
 
   // The file is a convenient way to fill the field. It is never attached to the run.
   async function load(file: File) {
@@ -62,25 +77,24 @@ export function StructuredRunField({
       pending.current = null;
       setReading(false);
       onReading(name, false);
-      setReadError(t("flow_runs_json_error_source", { limit }));
+      readFailed(t("flow_runs_json_error_source", { limit }));
       return;
     }
     const focusAtStart = document.activeElement;
     pending.current = file;
     setReading(true);
     onReading(name, true);
-    setReadError(null);
     try {
       const bytes = await file.arrayBuffer();
       if (pending.current !== file) return;
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       if (!text.trim()) {
-        setReadError(t("flow_runs_json_error_required"));
+        readFailed(t("flow_runs_json_error_required"));
         return;
       }
       const parsed = parseStructuredInput(text);
       if (value) {
-        if (parsed.problem) setReadError(t(`flow_runs_json_error_${parsed.problem}`, { limit }));
+        if (parsed.problem) readFailed(t(`flow_runs_json_error_${parsed.problem}`, { limit }));
         else setReplacement(text);
         return;
       }
@@ -93,7 +107,7 @@ export function StructuredRunField({
       if (!parsed.problem) announce(t("flow_runs_json_loaded", { label }));
       if (handOff) area.current?.focus();
     } catch {
-      if (pending.current === file) setReadError(t("flow_runs_json_file_error"));
+      if (pending.current === file) readFailed(t("flow_runs_json_file_error"));
     } finally {
       if (pending.current === file) {
         pending.current = null;
@@ -104,17 +118,20 @@ export function StructuredRunField({
   }
 
   return (
-    <div ref={field} id={structuredAnchor(formId, name)} className="flex min-w-0 flex-col gap-2">
+    <div ref={field} id={anchor} className="flex min-w-0 flex-col gap-2">
       <TextArea
         ref={area}
         label={label}
-        description={multiple ? undefined : t("flow_runs_json_hint")}
+        description={
+          multiple
+            ? undefined
+            : t(checkReferences ? "flow_runs_json_hint_check" : "flow_runs_json_hint")
+        }
         value={value}
         onChange={(next) => {
           pending.current = null;
           setReading(false);
           onReading(name, false);
-          setReadError(null);
           onChange(next);
         }}
         isRequired
@@ -130,7 +147,10 @@ export function StructuredRunField({
             : undefined
         }
       />
+      {/* Reset the picker's own rejected-file status when the person resolves it. */}
       <FileInput
+        key={readError ? "rejected" : "ready"}
+        ref={picker}
         label={t(value ? "flow_runs_json_change_file_label" : "flow_runs_json_file", { label })}
         isLabelHidden
         value={null}
@@ -141,9 +161,30 @@ export function StructuredRunField({
         onChange={(files) => {
           const file = Array.isArray(files) ? files[0] : files;
           if (file) void load(file);
+          // Astryx returns null for a rejected pick. A cancelled picker has no file.
+          else if (picker.current?.files?.length) readFailed(t("flow_runs_json_file_type"));
         }}
-        status={readError ? { type: "error", message: readError } : undefined}
+        status={readError && !reading ? { type: "error", message: readError } : undefined}
       />
+      {readError && value && !reading && (
+        <>
+          <p
+            id={`${anchor}-unchanged`}
+            tabIndex={-1}
+            className="text-ax-text focus-visible:outline-ring m-0 text-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            {t("flow_runs_json_unchanged", { label })}
+          </p>
+          <Button
+            label={t("flow_runs_json_keep")}
+            aria-describedby={`${anchor}-unchanged`}
+            onClick={() => {
+              onReadError(undefined);
+              area.current?.focus();
+            }}
+          />
+        </>
+      )}
       {reading && (
         <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_reading")}</p>
       )}

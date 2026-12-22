@@ -363,6 +363,9 @@ _A, _B = '{"a": 1}', '{"b": 2}'
         pytest.param("json", {"a": 1}, (), 1, None, id="json-beside-an-image"),
         pytest.param("json", None, ('{"a": NaN}',), 0, None, id="json-text-with-nan"),
         pytest.param("json", {"a": float("nan")}, (), 0, None, id="json-with-nan"),
+        pytest.param("json", {"a": "\ud800"}, (), 0, None, id="json-surrogate"),
+        pytest.param("text", None, ("\ud800",), 0, None, id="text-surrogate"),
+        pytest.param("text", {"a": "\ud800"}, ("ok",), 0, None, id="beside-surrogate"),
         pytest.param("json", {"a": [float("inf")]}, (), 0, None, id="json-infinity"),
         pytest.param("text", {"a": float("nan")}, (), 0, None, id="text-of-nan"),
         pytest.param(
@@ -2015,6 +2018,7 @@ async def test_a_tool_that_says_it_failed_fails_the_step_and_keeps_only_its_text
     [
         pytest.param((), None, id="no-text"),
         pytest.param(("  \n ",), None, id="blank-text"),
+        pytest.param(("bad\ud800case",), "bad case", id="error-surrogate"),
         pytest.param(("bad\x00case\r\n", "\x1bline"), "bad case line", id="controls"),
     ],
 )

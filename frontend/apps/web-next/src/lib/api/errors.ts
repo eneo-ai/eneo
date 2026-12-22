@@ -282,6 +282,7 @@ const ERROR_MESSAGE_KEYS: Record<number, string> = {
 const ERROR_REASON_MESSAGE_KEYS = new Map<string, string>([
   ["tenant_quota_exceeded", "job_failure_tenant_quota_exceeded"],
   ["flow_retention_lock_busy", "flow_retention_lock_busy"],
+  ["flow_not_published", "flow_runs_not_published"],
   ["retention_permission_required", "retention_permission_required"],
   ["user_quota_exceeded", "job_failure_user_quota_exceeded"],
   // The shared limiter's 429 also carries 9008 (the envelope's 429 default),

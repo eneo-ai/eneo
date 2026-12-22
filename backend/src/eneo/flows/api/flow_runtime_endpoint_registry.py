@@ -33,6 +33,7 @@ from eneo.flows.api.flow_runtime_paths import (
     FLOW_RUN_WEBHOOK_REDELIVER_PATH,
     FLOW_RUNS_PATH,
     PUBLISHED_FLOW_RUNTIME_PATH,
+    RUN_CONTRACT_CHECK_JSON_PATH,
     RUN_CONTRACT_PATH,
     UPLOAD_STEP_RUNTIME_FILE_PATH,
     build_flow_endpoint_template,
@@ -98,6 +99,12 @@ FLOW_RUNTIME_ENDPOINT_CONTRACTS: tuple[FlowRuntimeEndpointContract, ...] = (
         operation_id="get_flow_run_contract",
         success_status=status.HTTP_200_OK,
         runtime_path_fields=(_field("run_contract"),),
+    ),
+    FlowRuntimeEndpointContract(
+        route_path=RUN_CONTRACT_CHECK_JSON_PATH,
+        method="post",
+        operation_id="check_flow_run_json",
+        success_status=status.HTTP_204_NO_CONTENT,
     ),
     FlowRuntimeEndpointContract(
         route_path=FLOW_GRAPH_PATH,

@@ -5,7 +5,16 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal, TypeAlias, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationError,
+    model_validator,
+    with_config,
+)
+from typing_extensions import TypedDict
 
 from eneo.database.tables.flow_tables import FlowOutboxDeliveryStatus
 from eneo.flows.api.flow_live_transcription_models import (
@@ -639,6 +648,39 @@ class FlowTemplateReadinessPublic(BaseModel):
 FlowJsonInputKey: TypeAlias = Literal["json", "structured"]
 
 
+@with_config(ConfigDict(extra="forbid"))
+class FlowRunJsonCheckPayload(TypedDict, total=False):
+    json: JsonObject | list[JsonValue]
+    structured: JsonObject | list[JsonValue]
+
+
+class FlowRunJsonCheckRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "example": {
+                "expected_flow_version": 3,
+                "input_payload_json": {"json": {"records": [{"count": 0}]}},
+            }
+        },
+    )
+
+    expected_flow_version: int = Field(strict=True, ge=1)
+    input_payload_json: FlowRunJsonCheckPayload
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _hide_input_locations(
+        cls, value: object, handler: ModelWrapValidatorHandler[FlowRunJsonCheckRequest]
+    ) -> FlowRunJsonCheckRequest:
+        # Validation locations are logged and returned. Even an unexpected
+        # key or a nested JSON property name can contain sensitive data.
+        try:
+            return handler(value)
+        except ValidationError:
+            raise ValueError("Invalid JSON check request.") from None
+
+
 class FlowJsonInputPublic(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -648,6 +690,10 @@ class FlowJsonInputPublic(BaseModel):
     )
     requires_text: bool = Field(
         description="Also supply nonblank text under input_payload_json.text."
+    )
+    check_references: bool = Field(
+        default=False,
+        description="Use check_flow_run_json to check nested JSON references before uploading files. Run creation checks them again.",
     )
     max_bytes: int = Field(
         gt=0,

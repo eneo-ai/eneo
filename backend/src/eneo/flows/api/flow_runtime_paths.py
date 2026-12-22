@@ -15,6 +15,7 @@ FLOW_ROOT_PATH: Final[str] = "/flows"
 
 PUBLISHED_FLOW_RUNTIME_PATH: Final[str] = "/{id}/published/"
 RUN_CONTRACT_PATH: Final[str] = "/{id}/run-contract/"
+RUN_CONTRACT_CHECK_JSON_PATH: Final[str] = "/{id}/run-contract/check-json/"
 UPLOAD_STEP_RUNTIME_FILE_PATH: Final[str] = "/{id}/steps/{step_id}/runtime-files/"
 DELETE_RUNTIME_FILE_PATH: Final[str] = "/{id}/runtime-files/{file_id}/"
 FLOW_LIVE_TRANSCRIPTION_SESSIONS_PATH: Final[str] = (

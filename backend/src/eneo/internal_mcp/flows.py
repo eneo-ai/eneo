@@ -791,7 +791,9 @@ def _runtime_result(value: Any, *, flow_id: UUID, offset: int = 0) -> CallToolRe
     return result
 
 
-FlowSection = Literal["overview", "steps", "settings", "blockers", "all"]
+FlowSection = Literal[
+    "overview", "steps", "settings", "blockers", "all", "published_json"
+]
 
 
 async def _transcription_offer(container, space_id: UUID) -> dict[str, Any] | None:
@@ -966,7 +968,9 @@ async def read_flow(
     offset: int = 0,
     continuation: str | None = None,
 ) -> CallToolResult:
-    """Read the saved draft. "overview" (default): name, run form fields,
+    """Read "published_json" for the current publication's version, check_keys
+    and json_reads by step. All other sections describe the saved draft.
+    "overview" (default): name, run form fields,
     steps, input_source/type, output_mode/type, output_fields, review,
     reads and readers (references and where used), form fields read,
     word_fields (bindings and gaps), word_template: its id, null while
@@ -980,6 +984,24 @@ async def read_flow(
 
     async def render(container, chat, request, flow, saved):
         from eneo.flows.application.flow_authoring_reads import run_form_fields
+
+        if section == "published_json":
+            from eneo.flows.application.flow_authoring_reads import (
+                published_json_summary,
+            )
+            from eneo.flows.published_runtime import load_published_definition
+
+            if flow.published_version is None:
+                raise BadRequestException(
+                    "No published version. Use overview for draft reads."
+                )
+            definition = await load_published_definition(
+                flow_version_repo=container.flow_version_repo(),
+                flow_id=flow.id,
+                version=flow.published_version,
+                tenant_id=container.user().tenant_id,
+            )
+            return published_json_summary(definition, flow.published_version)
 
         if section == "all":
             value: Any = flow.model_dump(mode="json")
@@ -2633,6 +2655,72 @@ async def dismiss_flow_suggestion(
     return await _call(ctx, operation, editing=True)
 
 
+@_tool(_READS, closed=True)
+async def check_run_json(
+    ctx: Context,
+    expected_flow_version: int,
+    json_input: dict[str, Any] | list[Any] | None = None,
+    structured_input: dict[str, Any] | list[Any] | None = None,
+) -> CallToolResult:
+    """Check a fictional example without starting a run. Published flows
+    with nested JSON reads and a form or upload only. Use read_flow
+    section="published_json". Pass one field per check_keys entry:
+    json_input for json, structured_input for structured. Checks required references
+    only, not syntax of pasted text, business rules, files or form answers.
+    An unavailable check does not mean the example is invalid."""
+
+    async def operation(container, chat, request):
+        from eneo.flows.api.flow_run_contract_models import FlowRunJsonCheckRequest
+        from eneo.flows.api.flow_upload_router import check_published_json
+        from eneo.flows.application.flow_run_input_requirements import JSON_KEYS
+        from eneo.flows.flow_api_error_code import FlowApiErrorCode
+        from eneo.flows.flow_api_exceptions import FlowBadRequestException
+
+        values = {"json": json_input, "structured": structured_input}
+        check = FlowRunJsonCheckRequest.model_validate(
+            {
+                "expected_flow_version": expected_flow_version,
+                "input_payload_json": {
+                    k: v for k, v in values.items() if v is not None
+                },
+            }
+        )
+        try:
+            await check_published_json(
+                flow_id=chat.flow_id,
+                request=request,
+                check=check,
+                container=container,
+                for_run_form=True,
+            )
+        except FlowBadRequestException as exc:
+            key = (exc.context or {}).get("field_name")
+            if (
+                exc.code != FlowApiErrorCode.INPUT_REQUIRED_FIELD_MISSING
+                or key not in JSON_KEYS
+            ):
+                raise
+            # A missing reference is an answer to the check, not a tool failure.
+            outcome = (
+                f"Missing required value in {key}. Compare with read_flow "
+                'section="published_json" for this version. '
+                "If correcting the example, call check_run_json once on the correction "
+                "before answering."
+            )
+        else:
+            outcome = "Required JSON references resolved."
+        return CallToolResult(
+            content=[
+                TextContent(
+                    type="text",
+                    text=f"Published version {expected_flow_version}: {outcome}",
+                )
+            ]
+        )
+
+    return await _call(ctx, operation)
+
+
 @_tool(_ACTS)
 async def run_flow(
     ctx: Context,
@@ -3076,8 +3164,10 @@ async def build_flows_mcp_server(
     # The model can request read_flow and run_flow together, before it sees
     # the read result. Give it the authorized version in the initial offer.
     suffixes = {}
+    if binding.published_version is None:
+        excluded.add("check_run_json")
     if binding.published_version is not None:
-        suffixes["run_flow"] = (
+        suffixes["check_run_json"] = suffixes["run_flow"] = (
             f"\nCurrent publication: use expected_flow_version={binding.published_version}. "
             "Ignore versions from earlier messages or runs."
         )

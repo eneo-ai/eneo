@@ -96,6 +96,7 @@ from eneo.flows.runtime.tool_argument_check import (
     check_tool_arguments,
 )
 from eneo.json_types import JsonValue
+from eneo.libs.json_text import contains_null_character
 from eneo.main.exceptions import (
     MCPClientError,
     MCPToolAnswerTooLarge,
@@ -120,10 +121,9 @@ _CALL_PHASE = "the tool call"
 _TOOL_INPUT_TYPE_VALUES = frozenset(item.value for item in TOOL_INPUT_TYPES)
 _JsonContainer: TypeAlias = dict[str, JsonValue] | list[JsonValue]
 _JSON_OBJECT_OR_ARRAY = TypeAdapter[_JsonContainer](_JsonContainer)
-# U+0000 is valid in JSON and in a string, and the columns that hold a step's
-# input and a run's error cannot store it.
-_NUL = "\x00"
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f]+")
+# PostgreSQL JSONB cannot store NUL or unpaired surrogates.
+_UNSTORABLE_TEXT = re.compile(r"[\x00\ud800-\udfff]")
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\ud800-\udfff]+")
 
 
 class AuditToolCallFn(Protocol):
@@ -682,9 +682,8 @@ def _answer_as_step_input(
     content as JSON text. An answer with a block that is not text (an image,
     a resource) is refused whole, because a step cannot carry that block and
     would otherwise read an answer with a part missing. So is an answer with
-    U+0000 in a text block or in the structured content, which the columns
-    that hold a step's input cannot store. The text the step takes may not be
-    larger than ``max_bytes``, the size a step's input may have.
+    U+0000 or an unpaired surrogate in either representation. The selected
+    text must fit within the input limit of ``max_bytes``.
     """
     name = config.tool_name
     text = "\n".join(answer.text_blocks)
@@ -739,8 +738,10 @@ def _answer_as_step_input(
         raise malformed from None
     if (
         taken is None
-        or _NUL in text
-        or (structured is not None and _holds_nul(structured))
+        or _UNSTORABLE_TEXT.search(text)
+        # ensure_ascii=False leaves surrogates intact but escapes NUL.
+        or (structured_text is not None and _UNSTORABLE_TEXT.search(structured_text))
+        or (structured is not None and contains_null_character(structured))
     ):
         raise malformed
     if len(taken[0].encode("utf-8")) > max_bytes:
@@ -757,16 +758,6 @@ def _json_text(value: _JsonContainer) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def _holds_nul(value: JsonValue) -> bool:
-    if isinstance(value, str):
-        return _NUL in value
-    if isinstance(value, list):
-        return any(_holds_nul(item) for item in value)
-    if isinstance(value, dict):
-        return any(_NUL in key or _holds_nul(item) for key, item in value.items())
-    return False
-
-
 def _storable_line(text: str) -> str:
-    """``text`` on one line, each run of control characters as one space."""
+    """``text`` on one line, controls and unpaired surrogates replaced by spaces."""
     return _CONTROL_CHARACTERS.sub(" ", text).strip()

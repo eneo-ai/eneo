@@ -90,9 +90,27 @@ To run the published flow in the new web app, paste the object or list into
 the JSON field or load a UTF-8 JSON file. The file fills the field locally.
 The app reads up to 16 MiB per field. The server sets a separate limit for
 the combined input after removing JSON formatting whitespace.
-Review the contents before starting. The run saves the submitted values.
 Follow the author's instructions about which values to include. A valid
-JSON document can still lack a value a step needs.
+JSON document can still lack a value a step needs. When the field says
+Eneo will check the JSON, **Kontrollera uppgifter** sends the JSON to Eneo
+to check those values. If a value is missing, check the spelling and nesting
+of the field names. Your answers and attachments stay in the form.
+The check saves no JSON and starts no run. If it is unavailable, you can
+still review your inputs. Eneo checks them again when you start the run.
+
+To stop a slow check and keep your answers, select **Avbryt kontroll**.
+If a replacement file fails to load, choose another file, edit the field or
+confirm that you want to keep its previous contents. A run never starts
+automatically when you reconnect.
+
+In the flow chat, ask for a fictional example that you can paste into the
+JSON field. The assistant cannot see the run form. Use invented values in
+the chat because examples remain in the conversation. For a published flow
+that offers the check, you can ask the assistant to check the example and
+help correct missing values. This checks the references used by that
+version, without running any steps. It cannot confirm that a value makes
+sense for the task. For a draft, ask the assistant to compare the example
+with the steps and use **Redigera** to change what a step reads.
 
 Replacing an edited JSON value requires confirmation. Attachments upload
 when you select them. Check the step and use the move buttons to put the

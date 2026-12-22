@@ -66,7 +66,7 @@ from eneo.flows.enums import (
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_api_exceptions import FlowValidationException
 from eneo.flows.flow_input_limits import flow_audio_decode_limits
-from eneo.flows.flow_metadata import form_field_display_position
+from eneo.flows.flow_metadata import FlowFormSchema, form_field_display_position
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_run_input_envelope import build_initial_run_input_envelope
 from eneo.flows.flow_run_payload_validation import inline_payload_size
@@ -633,6 +633,16 @@ def _security_classification(space: Space) -> FlowSecurityClassificationPublic |
     )
 
 
+def run_form_json_keys(required_keys: set[str]) -> list[FlowJsonInputKey]:
+    """For JSON reads, reuse explicit keys across steps. An alias alone uses json."""
+    keys: list[FlowJsonInputKey] = []
+    if "json" in required_keys or "structured" not in required_keys:
+        keys.append("json")
+    if "structured" in required_keys:
+        keys.append("structured")
+    return keys
+
+
 @dataclass(frozen=True, slots=True)
 class _PublishedInputs:
     uses_flow_input: bool
@@ -641,6 +651,7 @@ class _PublishedInputs:
     json_steps: list[FlowJsonInputStepPublic]
     required_keys: set[str]
     unsupported_step: int | None
+    check_references: bool
 
     def json_contract(
         self, runtime: PublishedRuntimeInputs, inline_limit: int
@@ -648,13 +659,7 @@ class _PublishedInputs:
         if not self.json_steps or self.unsupported_step is not None:
             return None
 
-        # The alias accepts either key. Reuse an explicit key across all steps,
-        # defaulting to json only when no step names a key.
-        keys: list[FlowJsonInputKey] = []
-        if "json" in self.required_keys or "structured" not in self.required_keys:
-            keys.append("json")
-        if "structured" in self.required_keys:
-            keys.append("structured")
+        keys = run_form_json_keys(self.required_keys)
         requires_text = "text" in self.required_keys
         # Reserve exactly the bytes admission adds to a nonempty payload.
         minimum: FlowPersistedJsonObject = {key: [] for key in keys}
@@ -670,6 +675,7 @@ class _PublishedInputs:
         return FlowJsonInputPublic(
             keys=keys,
             requires_text=requires_text,
+            check_references=self.check_references,
             max_bytes=inline_payload_size(minimum) + remaining,
         )
 
@@ -678,9 +684,10 @@ def _published_inputs(
     steps: Sequence[RuntimeStep], definition: PublishedFlowDefinition
 ) -> _PublishedInputs:
     """Whole-input reads accept text and do not imply a specific field or JSON requirement."""
-    fields = _published_form_fields(definition)
+    form = definition.metadata().form_schema
+    fields = _published_form_fields(form)
     by_name = {field.name: field for field in fields}
-    inputs = published_run_inputs(steps, field_names=set(by_name))
+    inputs = published_run_inputs(steps, form_schema=form)
     json_steps: list[FlowJsonInputStepPublic] = []
     for step in sorted(steps, key=lambda step: step.step_order):
         reads = inputs.reads[step.step_order]
@@ -711,13 +718,13 @@ def _published_inputs(
         json_steps=json_steps,
         required_keys=inputs.required_keys,
         unsupported_step=inputs.unsupported_step,
+        check_references=inputs.checks_json_references(definition),
     )
 
 
 def _published_form_fields(
-    published_definition: PublishedFlowDefinition,
+    form_schema: FlowFormSchema | None,
 ) -> list[FormFieldPublic]:
-    form_schema = published_definition.metadata().form_schema
     if form_schema is None:
         return []
     shown = sorted(

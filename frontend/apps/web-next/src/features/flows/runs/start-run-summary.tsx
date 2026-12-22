@@ -44,12 +44,12 @@ export function StartRunSummary({
     summary.freeText !== null ||
     summary.files.length > 0;
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-4">
+    <section aria-labelledby={headingId} className="flex flex-col gap-4 pt-1">
       <h3
         id={headingId}
         ref={headingRef}
         tabIndex={-1}
-        className="text-ax-text focus-visible:outline-ring m-0 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="text-ax-text focus-visible:outline-ring m-0 scroll-mt-1 text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
       >
         {t("flow_runs_summary_title")}
       </h3>

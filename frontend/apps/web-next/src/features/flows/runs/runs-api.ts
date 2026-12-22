@@ -296,6 +296,37 @@ export function runEvidenceQueryOptions(
   });
 }
 
+export type RunJsonCheckResult = "checked" | "unavailable" | EneoApiError;
+
+/** Review sends JSON only. Admission still checks the entire request at Start. */
+export async function checkRunJson(
+  flowId: string,
+  version: number,
+  answers: Schema<"FlowRunJsonCheckPayload">,
+  signal: AbortSignal
+): Promise<RunJsonCheckResult> {
+  try {
+    await unwrap(
+      browserApi.POST("/api/v1/flows/{id}/run-contract/check-json/", {
+        params: { path: { id: flowId } },
+        body: { expected_flow_version: version, input_payload_json: answers },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      })
+    );
+    return "checked";
+  } catch (error) {
+    // A temporary failure can defer validation. A refusal must stop review.
+    if (
+      error instanceof EneoApiError &&
+      error.status < 500 &&
+      error.status !== 408 &&
+      error.status !== 429
+    )
+      return error;
+    return "unavailable";
+  }
+}
+
 export function startRun(
   flowId: string,
   body: RunCreateRequest,

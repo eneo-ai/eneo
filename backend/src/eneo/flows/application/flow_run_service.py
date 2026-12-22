@@ -75,6 +75,7 @@ from eneo.flows.flow_input_limits import (
 )
 from eneo.flows.flow_run_contract_service import (
     build_run_output_contract,
+    run_form_json_keys,
     settle_max_speakers,
     speaker_labels_option,
     speaker_service_gap,
@@ -403,6 +404,46 @@ class FlowRunService:
             )
         return normalized
 
+    async def check_json(
+        self,
+        *,
+        flow_id: UUID,
+        expected_flow_version: int,
+        input_payload_json: FlowPersistedJsonObject,
+        for_run_form: bool = False,
+    ) -> None:
+        """Check published JSON reads without preparing or reserving a run."""
+        published = await self._load_published_run_definition(
+            flow_id=flow_id, expected_flow_version=expected_flow_version
+        )
+        ensure_inline_payload_size_allowed(
+            flow_id=flow_id,
+            input_payload_json=build_initial_run_input_envelope(
+                normalized_inline_payload=input_payload_json,
+                flow_version=published.flow_version,
+            ),
+        )
+        definition = published.definition
+        inputs = published_run_inputs(
+            definition.runtime_steps(), form_schema=definition.metadata().form_schema
+        )
+        if not inputs.checks_json_references(definition):
+            raise FlowBadRequestException(
+                "The run contract does not offer a JSON reference check.",
+                code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+            )
+        if for_run_form:
+            # The API accepts both alias sources. A single form field cannot,
+            # and an extra source could take precedence during resolution.
+            keys = run_form_json_keys(inputs.required_keys)
+            if input_payload_json.keys() - set(keys):
+                raise FlowBadRequestException(
+                    f"The run form expects only the {keys[0]} field. "
+                    "Check one object or array for that field.",
+                    code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+                )
+        validate_mixed_run_inputs(inputs, input_payload_json, json_only=True)
+
     async def create_run(
         self,
         *,
@@ -723,10 +764,8 @@ class FlowRunService:
         )
         reject_reserved_input_payload_keys(normalized_inline_payload)
         if definition.validates_mixed_inputs():
-            form = metadata.form_schema
             inputs = published_run_inputs(
-                runtime_steps,
-                field_names={field.name for field in form.fields} if form else set(),
+                runtime_steps, form_schema=metadata.form_schema
             )
             validate_mixed_run_inputs(inputs, normalized_inline_payload)
         # The form names and dates the run when the flow says which fields do;

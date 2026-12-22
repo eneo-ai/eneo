@@ -49,6 +49,8 @@ export type ListErrorProps = {
   isRetrying?: boolean;
   /** Replaces the generic title ("The content could not be loaded"); site-specific copy goes here. */
   title?: string;
+  /** Localized recovery instructions when the page can explain a specific failure. */
+  description?: string;
   /** Omit the server message when the translated title explains the failure. Keep support details. */
   showMessage?: boolean;
   /**
@@ -84,6 +86,7 @@ export function ListError({
   onRetry,
   isRetrying = false,
   title,
+  description,
   showMessage = true,
   compact = false,
   className
@@ -97,7 +100,7 @@ export function ListError({
         ...errorReferenceLines(apiError, t)
       ].filter((line): line is string => line !== null)
     : [];
-  const message = getErrorMessage(error, t);
+  const message = description ?? getErrorMessage(error, t);
   const heading = title ?? (compact ? message : t("query_error_title"));
 
   return (
@@ -248,7 +251,11 @@ function useSettledFailures(queries: readonly FailureSource[]): FailureKind[] {
  * next page is `LoadMore`'s. `QueryStateBoundary` renders it; use it directly
  * where content cannot sit in a boundary.
  */
-export function RefreshError({ queries }: { queries: readonly QueryLike[] }) {
+export function RefreshError({
+  queries,
+  title,
+  description
+}: { queries: readonly QueryLike[] } & Pick<ListErrorProps, "title" | "description">) {
   const t = useTranslations();
   const kinds = useSettledFailures(queries);
   const failed = queries.filter((_, index) => kinds[index] === "refresh");
@@ -256,7 +263,8 @@ export function RefreshError({ queries }: { queries: readonly QueryLike[] }) {
   return (
     <ListError
       error={failed[0]!.error}
-      title={t("query_error_refresh_title")}
+      title={title ?? t("query_error_refresh_title")}
+      description={description}
       isRetrying={failed.some((query) => query.isFetching)}
       onRetry={() => {
         for (const query of failed) void query.refetch();

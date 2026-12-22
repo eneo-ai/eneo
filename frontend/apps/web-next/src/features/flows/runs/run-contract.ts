@@ -211,9 +211,7 @@ export function checkStructuredInput(
     if (result.problem) errors[key] = result.problem;
     else answers[key] = result.value;
   }
-  const first = spec.keys.find((key) => errors[key]);
-  if (first) return { errors, first };
-  return { answers, errors };
+  return Object.keys(errors).length ? { errors } : { answers, errors };
 }
 
 /** Older contracts omit the input flags and still accept free text. */

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from eneo.flows.domain.flow import FlowPersistedJsonObject
 from eneo.flows.domain.flow_step_validation import FlowStepValidationView
@@ -19,6 +20,7 @@ from eneo.flows.flow_variable_definitions import (
     FLOW_INPUT_JSON_ALIAS,
     PRIMARY_FLOW_INPUT_KEYS,
     flow_input_alias_source,
+    variable_path_segments,
 )
 from eneo.flows.http_transport.step_configs import step_calls_completion_model
 from eneo.flows.step_lineage import (
@@ -28,6 +30,10 @@ from eneo.flows.step_lineage import (
 )
 from eneo.flows.variable_resolver import FlowVariableResolver
 from eneo.main.exceptions import TypedIOValidationException
+
+if TYPE_CHECKING:
+    from eneo.flows.flow_metadata import FlowFormSchema
+    from eneo.flows.published_definition import PublishedFlowDefinition
 
 JSON_KEYS = FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
 _INLINE_KEYS = {"text", *JSON_KEYS}
@@ -47,6 +53,27 @@ class RunInputRequirements:
         return (bool(self.field_names) or self.has_upload) and (
             self.json_alias or bool(self.required_keys)
         )
+
+    def checks_json_references(self, definition: PublishedFlowDefinition) -> bool:
+        if (
+            not self.mixed
+            or self.unsupported_step is not None
+            or not definition.validates_mixed_inputs()
+        ):
+            return False
+        return any(
+            _reads_nested_json(read) for reads in self.reads.values() for read in reads
+        )
+
+
+def _reads_nested_json(read: FormFieldRead) -> bool:
+    if not read.json_expression:
+        return False
+    parts = variable_path_segments(read.json_expression)
+    if read.via_alias:
+        return len(parts) > 1  # indata_json
+    # flow.input.<key> or flow_input.<key>
+    return len(parts) > (3 if parts[0] == "flow" else 2)
 
 
 def analyze_run_inputs(
@@ -119,22 +146,31 @@ def analyze_run_inputs(
 
 
 def published_run_inputs(
-    steps: Sequence[RuntimeStep], *, field_names: set[str]
+    steps: Sequence[RuntimeStep], *, form_schema: FlowFormSchema | None
 ) -> RunInputRequirements:
+    field_names: set[str] = (
+        {field.name for field in form_schema.fields} if form_schema else set()
+    )
     return analyze_run_inputs(
         steps, field_names=field_names, step_refs=build_step_ref_mapping(steps)
     )
 
 
 def validate_mixed_run_inputs(
-    requirements: RunInputRequirements, payload: FlowPersistedJsonObject | None
+    requirements: RunInputRequirements,
+    payload: FlowPersistedJsonObject | None,
+    *,
+    json_only: bool = False,
 ) -> None:
     # Old API-only flows may bind scalar values. Enforce the run form's
     # container and text constraints only for newly publishable combinations.
     if not requirements.mixed:
         return
     values = payload or {}
-    for key in sorted(requirements.required_keys):
+    required = requirements.required_keys
+    if json_only:
+        required = required.intersection(JSON_KEYS)
+    for key in sorted(required):
         value = values.get(key)
         if value is None:
             raise FlowBadRequestException(
@@ -170,7 +206,7 @@ def validate_mixed_run_inputs(
             context={"field_name": present or "json"},
         )
     # Do not silently forward extra API arguments to whole-input consumers.
-    allowed = requirements.field_names | requirements.required_keys
+    allowed = set(required) if json_only else requirements.field_names | required
     if requirements.json_alias:
         allowed.update(JSON_KEYS)
     if values.keys() - allowed:

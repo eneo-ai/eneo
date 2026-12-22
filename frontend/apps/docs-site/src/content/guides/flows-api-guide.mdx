@@ -619,6 +619,30 @@ Response shape:
   back into run creation so the server can reject stale submissions cleanly.
 </Callout>
 
+#### Check required JSON values
+
+When `json_input.check_references` is true, you can check whether the
+published steps can read the values they need inside the JSON. Send only
+the published version and the objects or arrays listed in `json_input.keys`.
+For example, for a contract that lists only `json`, send:
+
+```http
+POST /api/v1/flows/{flow_id}/run-contract/check-json/
+Content-Type: application/json
+
+{
+  "expected_flow_version": 3,
+  "input_payload_json": { "json": { "records": [{ "count": 0 }] } }
+}
+```
+
+The check requires permission to run the flow. It returns `204` on success
+without saving the JSON, creating a run or calling any tools or models.
+For `flow_input_required_field_missing`, use `context.field_name` to identify
+the affected input. For `flow_run_stale_version`, fetch the contract again.
+Run creation still validates the complete request, including the combined
+size of the inputs.
+
 ### 2) Upload files
 
 ```http

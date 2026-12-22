@@ -59,6 +59,14 @@ describe("parseStructuredInput", () => {
     expect(parse(" ".repeat(MAX_JSON_SOURCE_BYTES) + "[]")).toEqual({ problem: "source" });
   });
 
+  it("reads a long escaped string within both the source and compact limits", () => {
+    const count = 2 * 1024 * 1024;
+    const raw = '["' + "\\u0061".repeat(count) + '"]';
+    const result = parse(raw);
+    expect(result.problem).toBeUndefined();
+    expect(result.value).toEqual(["a".repeat(count)]);
+  });
+
   it("bounds the local source in UTF-8 bytes, not character count", () => {
     const raw = '["' + "å".repeat(MAX_JSON_SOURCE_BYTES / 2) + '"]';
     expect(parse(raw)).toEqual({ problem: "source" });
