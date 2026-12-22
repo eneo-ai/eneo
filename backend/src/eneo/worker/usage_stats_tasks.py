@@ -11,6 +11,7 @@ from eneo.events import ModelUsageStatsUpdated, get_event_publisher
 from eneo.jobs.job_models import Task
 from eneo.jobs.task_models import UpdateUsageStatsTaskParams
 from eneo.main.container.container import Container
+from eneo.observability.error_log import log_error
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,8 @@ async def update_model_usage_stats_task(
         container: Dependency injection container
     """
     logger.info(
-        f"Starting update_model_usage_stats_task with job_id={job_id}, params={params}"
+        "Starting usage statistics update",
+        extra={"job_id": str(job_id), "tenant_id": str(params.tenant_id)},
     )
 
     task_manager = container.task_manager(job_id=job_id)
@@ -118,17 +120,17 @@ async def update_model_usage_stats_task(
             )
 
         except Exception as e:
-            logger.error(
+            log_error(
+                logger,
+                logging.ERROR,
                 f"Failed to update usage statistics for tenant {tenant_id}",
                 extra={
                     "tenant_id": str(tenant_id),
                     "model_id": str(model_id) if model_id else "all",
                     "job_id": str(job_id),
-                    "error": str(e),
-                    "error_type": type(e).__name__,
                     "operation": "usage_stats_update",
                 },
-                exc_info=True,
+                error=e,
             )
             raise
 
@@ -205,13 +207,14 @@ async def recalculate_tenant_usage_stats(container: Container, tenant_id: UUID):
         return True
 
     except Exception as e:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             f"Error queuing usage stats update for tenant {tenant_id}",
             extra={
                 "tenant_id": str(tenant_id),
-                "error": str(e),
-                "error_type": type(e).__name__,
             },
+            error=e,
         )
         return False
     finally:
@@ -435,15 +438,15 @@ async def recalculate_all_tenants_usage_stats(container: Container):
                         pass  # Best effort - may not have been overridden yet
 
         except Exception as e:
-            logger.error(
+            log_error(
+                logger,
+                logging.ERROR,
                 f"Error processing usage stats for tenant {tenant.id}",
                 extra={
                     "tenant_id": str(tenant.id),
                     "tenant_name": getattr(tenant, "name", "unknown"),
-                    "error": str(e),
-                    "error_type": type(e).__name__,
                 },
-                exc_info=True,
+                error=e,
             )
             # Continue processing other tenants even if one fails
             continue
