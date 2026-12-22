@@ -457,3 +457,30 @@ run("PowerPoint: a layout's footer, date and slide number are on every slide mad
   });
   expect((await shown(some)).types).toEqual(["sldNum"]);
 });
+
+run("PowerPoint: lists keep the template's own bullets, and a paragraph gets none", async () => {
+  const fields = [
+    { slot: 1, bullets: ["Öka", "Minska"] },
+    { slot: 2, text: "En löpande text" },
+  ];
+  const paragraphs = async (template: Awaited<ReturnType<typeof brand>>) => {
+    const { read } = await template.create([{ id: "one", layout: "1.4", fields }]);
+    const xml = await read("ppt/slides/slide1.xml");
+    return [...xml.matchAll(/<a:p>(?:(?!<\/a:p>)[\s\S])*<\/a:p>/g)].map((match) => match[0]);
+  };
+
+  // The master's body has a green dash; the layout's slots say nothing of their own.
+  const dash = await brand({
+    "ppt/slideLayouts/slideLayout4.xml": (xml) => xml.replaceAll(/<a:buNone\/>/g, ""),
+    "ppt/slideMasters/slideMaster1.xml": (xml) =>
+      xml.replace(/(<p:bodyStyle>\s*<a:lvl1pPr[\s\S]*?)<a:buChar char="[^"]*"\/>/, '$1<a:buChar char="–"/>'),
+  });
+  const [increase, decrease, running] = await paragraphs(dash);
+  for (const item of [increase, decrease]) expect(item).not.toMatch(/<a:bu|marL=|indent=/);
+  expect(running).toMatch(/<a:pPr marL="0" indent="0">\s*<a:buNone\/>/);
+
+  // A template without bullets there: a list still has to read as one.
+  const [item, , paragraph] = await paragraphs(await brand({}));
+  expect(item).toContain('<a:buChar char="•"/>');
+  expect(paragraph).not.toMatch(/<a:bu|marL=/);
+});

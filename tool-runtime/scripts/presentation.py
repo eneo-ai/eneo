@@ -23,6 +23,7 @@ from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.opc.package import Part
 from pptx.opc.packuri import PackURI
 from pptx.oxml.ns import qn
+from pptx.oxml.simpletypes import ST_Coordinate32
 from pptx.util import Inches, Pt
 
 PML = "application/vnd.openxmlformats-officedocument.presentationml."
@@ -32,6 +33,7 @@ MAX = 64 * 1024 * 1024
 # Placeholders the template fills in, by the switch that turns them off.
 MANAGED = {PH.FOOTER: "ftr", PH.DATE: "dt", PH.SLIDE_NUMBER: "sldNum"}
 OFF = ("0", "false")
+DRAWING = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
 RELATIONSHIPS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
@@ -359,8 +361,8 @@ def allowed(p):
     return ["text", "bullets"] if t == PH.BODY else ["text"]
 
 
-def size(p):
-    """The text size a layout's placeholder gives its first level, in points.
+def levels(p):
+    """What says how a layout placeholder's first level looks, nearest first.
 
     PowerPoint looks in the placeholder, then in the master's placeholder of
     the same kind and last in the master's text styles; most templates only
@@ -370,17 +372,32 @@ def size(p):
     master = p.part.slide_layout.slide_master
     # A master has one title and one body; everything but a title follows the body.
     kinds = (PH.TITLE, PH.CENTER_TITLE) if title else (PH.BODY, PH.OBJECT)
-    own = "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr/@sz"
+    own = "./p:txBody/a:lstStyle/a:lvl1pPr"
     found = p.element.xpath(own)
     for q in master.placeholders:
-        if not found and q.placeholder_format.type in kinds:
-            found = q.element.xpath(own)
-    if not found:
-        style = "p:titleStyle" if title else "p:bodyStyle"
-        found = master.element.xpath(
-            f"./p:txStyles/{style}/a:lvl1pPr/a:defRPr/@sz"
-        )
-    return int(found[0]) / 100 if found else 32 if title else 20
+        if q.placeholder_format.type in kinds:
+            found += q.element.xpath(own)
+    style = "p:titleStyle" if title else "p:bodyStyle"
+    return found + master.element.xpath(f"./p:txStyles/{style}/a:lvl1pPr")
+
+
+def said(p, path):
+    """The nearest answer to ``path`` among a placeholder's levels, or None."""
+    find = ET.XPath(path, namespaces=DRAWING)
+    return next((value for level in levels(p) for value in find(level)), None)
+
+
+def size(p):
+    """The text size a layout's placeholder gives its first level, in points."""
+    points = said(p, "./a:defRPr/@sz")
+    title = p.placeholder_format.type in (PH.TITLE, PH.CENTER_TITLE)
+    return int(points) / 100 if points else 32 if title else 20
+
+
+def bulleted(p):
+    """Whether the template puts a bullet or number before each paragraph."""
+    mark = said(p, "./a:buNone|./a:buChar|./a:buAutoNum|./a:buBlip")
+    return mark is not None and mark.tag != qn("a:buNone")
 
 
 def describe(p):
@@ -427,12 +444,17 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style):
     if key in ("text", "bullets"):
         items = [value] if key == "text" else value
         pt = size(layout_ph)
+        # Bullets are the template's. The slide overrides it only for a list in
+        # a slot without bullets, and for plain text in a slot that has them.
+        overrides = bulleted(layout_ph) != (key == "bullets")
+        if overrides:
+            margin = 285750 if key == "bullets" else 0
+        else:
+            margin = ST_Coordinate32.convert_from_xml(said(layout_ph, "./@marL") or "0")
         tf = ph.text_frame
         width = max(
             1,
-            w.pt
-            - ((tf.margin_left or 0) + (tf.margin_right or 0)) / 12700
-            - (24 if key == "bullets" else 0),
+            w.pt - ((tf.margin_left or 0) + (tf.margin_right or 0) + margin) / 12700,
         )
         height = h.pt - ((tf.margin_top or 0) + (tf.margin_bottom or 0)) / 12700
         if sum(lines(t, width, pt) for t in items) * pt * 1.14 > height + 1:
@@ -469,11 +491,14 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style):
                     run.font.name = "Calibri"
                     run.font.bold = pt > 25
                     run.font.color.rgb = RGBColor.from_string(color)
-            if key == "bullets":
+            if overrides:
                 props = para._p.get_or_add_pPr()
-                props.set("marL", "285750")
-                props.set("indent", "-228600")
-                ET.SubElement(props, qn("a:buChar"), char="•")
+                props.set("marL", str(margin))
+                props.set("indent", "-228600" if key == "bullets" else "0")
+                if key == "bullets":
+                    ET.SubElement(props, qn("a:buChar"), char="•")
+                else:
+                    ET.SubElement(props, qn("a:buNone"))
         return
     if key == "table":
         cols = len(value[0])
