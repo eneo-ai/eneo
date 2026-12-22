@@ -100,6 +100,19 @@ describe("error page", () => {
     }
   );
 
+  test("lets a person whose account is inactive sign out, since no page will open", async () => {
+    showError({ status: 403, message: "User is inactive", code: 9019 });
+
+    const signOut = page.getByRole("button", { name: "logout" });
+    await expect.element(signOut).toBeVisible();
+    expect(signOut.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    const form = (signOut.element() as HTMLButtonElement).form;
+    expect(form?.method).toBe("post");
+    expect(form?.getAttribute("action")).toBe("/logout?/logout");
+    expect(page.getByRole("link", { name: "home" }).elements()).toHaveLength(0);
+    await expectNoAxeViolations();
+  });
+
   test.each(["light", "dark"])("has readable contrast in the %s theme", async (theme) => {
     document.documentElement.dataset.theme = theme;
     try {
