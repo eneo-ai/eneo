@@ -157,6 +157,68 @@ target branch rather than another manually maintained label.
 Labels are mutable. Historical relabeling needs review and does not recreate the
 classification at merge time; use retained snapshots/events for that requirement.
 
+## UI screenshots
+
+Choose by what a reviewer needs to see, regardless of file count or labels.
+
+- **No visible change** (tests, internal refactor, CI). Write `No UI change`
+  under Accessibility once. Omit Screenshots. For a nonvisual accessibility
+  fix, describe the accessibility checks and put `No UI change` under Screenshots.
+- **Trivial edit** where the diff tells the whole story. Under Screenshots,
+  write one line such as `Skip: Fixed a typo in a tooltip without changing wrapping.`
+  If a safe capture is impossible, use the same format to explain why and
+  how to verify the change instead.
+- **Visible change** to layout, readability, interaction or state, even in one
+  line of CSS. Use the table in the [PR template](pull_request_template.md).
+  Name the scenario and show the same state before and after on both devices.
+  For a new screen, show the previous entry point. Refresh affected images
+  after visual changes. Reviewers can ask for images if the reason is unclear.
+
+Use the merge base with the target branch and the PR head. Keep the same
+synthetic account, content, theme, scroll position and open controls. Use the
+[isolated test setup](../frontend/TESTING.md) or local fixtures. Never capture
+production data, real conversations, credentials or personal details.
+
+The capture command filters direct requests to non-local hosts. Redirects
+and WebSocket connections can still reach other hosts. Use an isolated test
+environment even when the page itself runs on localhost.
+
+With frontend dependencies and Playwright Chromium installed, run from
+`frontend/` against each local revision in turn (either app). For example:
+
+```sh
+bun run screenshots:pr before http://localhost:4173/
+bun run screenshots:pr after http://localhost:4173/
+```
+
+In each browser window, navigate to the scenario, then press Enter in the
+terminal. Append `--ready '[data-testid="preview"]'` with a selector specific
+to a pre-seeded state for unattended capture. The command never uploads or
+commits files.
+
+Inspect the temporary PNGs before attaching them. The repository is public and
+`gh` cannot undo an upload. With write access and GitHub CLI 2.99 or later, put
+the local paths in the table of a file holding the full PR description, for
+example `![Before](/tmp/eneo-pr-a/desktop-before.png)`, then run:
+
+```sh
+gh pr edit <number> --body-file pr-body.md \
+  --attach /tmp/eneo-pr-a/desktop-before.png \
+  --attach /tmp/eneo-pr-b/desktop-after.png \
+  --attach /tmp/eneo-pr-a/mobile-before.png \
+  --attach /tmp/eneo-pr-b/mobile-after.png
+```
+
+`gh` uploads the images and replaces each path with its GitHub URL.
+`gh pr create` accepts the same flags. A failed upload can leave the remaining
+local paths in the description, so check it afterwards. Without write access or
+a recent `gh`, drag the files into the table on GitHub instead.
+
+The **UI screenshots** reminder checks the PR description when a human PR is
+ready for review. It gives advice only. It cannot verify the content of images
+or the reason for an exception. Accessibility checks and User-facing notes
+still apply independently.
+
 ## Versioned roadmap
 
 Epics carry a `Roadmap version` value in the issue body and/or Project field, for example `2.1`, `2.2`, `2.3`, `2.X`, `Future`, or `Unscheduled`.
@@ -495,6 +557,7 @@ node --check .github/scripts/project-intake.mjs
 node --check .github/scripts/ensure-labels.mjs
 node --check .github/scripts/check-pr-labels.mjs
 node --test --test-concurrency=1 .github/scripts/label-policy.test.mjs
+node --test --test-concurrency=1 .github/scripts/check-ui-screenshots.test.mjs
 node --check scripts/export_github_roadmap.mjs
 node .github/scripts/ensure-project-fields.mjs --self-test
 node .github/scripts/project-intake.mjs --self-test

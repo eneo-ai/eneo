@@ -204,7 +204,8 @@ function isSchemaFile(file) {
 }
 
 function isScriptTestFile(file) {
-  return file.startsWith("scripts/") || file.startsWith(".github/scripts/");
+  return file.startsWith("scripts/") || file.startsWith(".github/scripts/")
+    || file === ".github/pull_request_template.md";
 }
 
 function normalizeFiles(rawFiles) {

@@ -16,6 +16,7 @@
     "dev:web-next": "NODE_ENV=development FORCE_COLOR=1 bun run --cwd apps/web-next dev",
     "dev:web-next:vite": "NODE_ENV=development FORCE_COLOR=1 bun run --cwd apps/web-next dev:vite",
     "dev:web-next:clean": "bun run clean:cache:web-next && bun run dev:web-next",
+    "screenshots:pr": "node apps/web/scripts/pr-screenshots.mjs",
     "clean:cache": "bun run clean:cache:web-next",
     "clean:cache:svelte": "rm -rf apps/web/node_modules/.vite apps/web/.svelte-kit packages/ui/.svelte-kit",
     "clean:cache:web-next": "bun run --cwd apps/web-next clean:cache",

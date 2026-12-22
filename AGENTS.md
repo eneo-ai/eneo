@@ -9,6 +9,10 @@ out. Limit changes to critical bug fixes, security updates and compatibility
 requirements. Follow existing Svelte patterns for those changes. Preserve both
 apps when changing shared packages or backend contracts.
 
+When preparing, updating or reviewing a PR with visible UI changes, use
+[eneo-ui-pr-screenshots](.agents/skills/eneo-ui-pr-screenshots/SKILL.md).
+For non-UI work, "No UI change" under Accessibility is enough.
+
 # Documentation and release changes
 
 Before changing documented behaviour or documentation, read

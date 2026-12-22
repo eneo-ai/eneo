@@ -596,6 +596,7 @@ test("contract inputs select their consumers and developer tooling", () => {
     ["frontend/packages/whats-new/releases.schema.json", ["backend", "frontend", "scripts"]],
     ["frontend/packages/eneo-js/src/types/schema.d.ts", ["schema", "frontend", "web_next"]],
     [".github/scripts/project-intake.mjs", ["scripts"]],
+    [".github/pull_request_template.md", ["scripts"]],
     ["e2e/mock_model_server.py", ["frontend_e2e", "web_next_e2e"]],
     [".devcontainer/Dockerfile", ["docker_devcontainer"]],
   ];
