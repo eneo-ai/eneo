@@ -590,3 +590,70 @@ run("PowerPoint: a worker that cannot write its file does not blame the content"
   const r = runtime(undefined, undefined, (directory) => mkdir(join(directory, "output")));
   await expect(r.create(builtin)).rejects.toMatchObject({ code: "RENDER_FAILED" });
 });
+
+run("PowerPoint: an edit that is too long names the slide and the part to shorten", async () => {
+  const r = runtime();
+  const source = (await r.create(builtin)).toString("base64");
+  const save = (slides: unknown[]) =>
+    r.control(
+      Buffer.from(JSON.stringify({ source, changes: { template_version: "eneo-v1", slides } })),
+      true,
+    );
+  const table = [["A", "x".repeat(1001)]];
+  await expect(
+    save([
+      { ...slide, notes: "x".repeat(10001) },
+      { ...title, fields: [{ slot: 0, text: "x".repeat(8001) }] },
+      { ...slide, id: "three", fields: [{ slot: 2, table }, { slot: 1, bullets: Array(51).fill("x") }] },
+    ]),
+  ).rejects.toMatchObject({
+    code: "INVALID_PRESENTATION",
+    details: [
+      { slide: 1, slot: "notes", kind: "text_too_long" },
+      { slide: 2, slot: 0, kind: "text_too_long" },
+      { slide: 3, slot: 2, kind: "table_too_large" },
+      { slide: 3, slot: 1, kind: "text_too_long" },
+    ],
+  });
+  // Anything else the editor would not send is no matter of length.
+  await expect(save([{ ...slide, layout: "other" }])).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+
+  // Every part is within its limit, but together they are more than a deck holds.
+  const full = Array.from({ length: 27 }, (_, i) => ({
+    ...title,
+    id: `s${i}`,
+    notes: "x".repeat(i === 4 ? 9900 : 9500),
+  }));
+  await expect(r.create({ ...builtin, slides: full })).rejects.toMatchObject({
+    details: [{ slide: 5, slot: "notes", kind: "text_too_long" }],
+  });
+
+  // A picture's description is not the reader's to shorten, however long.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const pictures = Array.from({ length: 100 }, (_, i) => ({
+    id: `p${i}`,
+    layout: "1.2",
+    fields: [{ slot: 1, image: "chart", alt: "å".repeat(1000) }],
+    notes: "ö".repeat(i === 2 ? 350 : 300),
+  }));
+  await expect(
+    runtime(undefined, png).create({
+      ...builtin,
+      slides: pictures,
+      images: [
+        {
+          id: "chart",
+          filename: "chart.png",
+          url: ref.url.replace("token=test", "token=image"),
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({
+    details: [{ slide: 3, slot: "notes", kind: "text_too_long" }],
+  });
+});

@@ -86,6 +86,29 @@ const editor = z
   .object({ template_version: create.template_version, slides: create.slides })
   .strict();
 
+type Problem = { slide: number; slot: number | "notes"; kind: "text_too_long" | "table_too_large" };
+
+/**
+ * The parts of an edit that are longer than the editor's limits, named like
+ * the ones that do not fit their slide: the reader sees where to shorten.
+ */
+function tooLong(error: z.ZodError, changes: unknown): Problem[] {
+  const slides = (changes as { slides: { fields: { slot: number }[] }[] }).slides;
+  return error.issues.flatMap(({ code, path }): Problem[] => {
+    const [, list, slide, part, index, kind] = path;
+    if (code !== "too_big" || list !== "slides" || typeof slide !== "number") return [];
+    if (part === "notes") return [{ slide: slide + 1, slot: part, kind: "text_too_long" }];
+    if (part !== "fields" || typeof index !== "number" || !kind) return [];
+    return [
+      {
+        slide: slide + 1,
+        slot: slides[slide]!.fields[index]!.slot,
+        kind: kind === "table" ? "table_too_large" : "text_too_long",
+      },
+    ];
+  });
+}
+
 export function presentations(run: Runner, access: ReferenceAccess, maxBytes: number) {
   async function process(input: Record<string, unknown>, original?: Buffer, images: Buffer[] = []) {
     const directory = await mkdtemp(join(tmpdir(), "eneo-pptx-"));
@@ -190,10 +213,19 @@ export function presentations(run: Runner, access: ReferenceAccess, maxBytes: nu
     tools,
     async control(body: Buffer, edit: boolean) {
       if (!edit) return Response.json((await process({ action: "inspect" }, body)).result);
-      const parsed = z
-        .object({ source: z.string(), changes: editor })
-        .safeParse(JSON.parse(body.toString()));
-      if (!parsed.success) throw new ToolError("INVALID_INPUT", "Invalid presentation edit");
+      const request = JSON.parse(body.toString());
+      const parsed = z.object({ source: z.string(), changes: editor }).safeParse(request);
+      if (!parsed.success) {
+        const problems = tooLong(parsed.error, request.changes);
+        if (problems.length)
+          throw new ToolError(
+            "INVALID_PRESENTATION",
+            "Text too long: " +
+              problems.map(({ slide, slot }) => `slide ${slide}, slot ${slot}`).join("; "),
+            problems.slice(0, 50),
+          );
+        throw new ToolError("INVALID_INPUT", "Invalid presentation edit");
+      }
       const { buffer } = await process(
         { ...parsed.data.changes, action: "render", revision: true },
         Buffer.from(parsed.data.source, "base64"),

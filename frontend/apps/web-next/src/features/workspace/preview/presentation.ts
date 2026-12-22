@@ -19,11 +19,11 @@ export type Deck = {
   }[];
 };
 
-/** A slot of a slide whose content does not fit its placeholder. */
+/** A part of a slide whose content is too long: for its placeholder, or to be saved. */
 export type SlideProblem = {
   /** The slide's number in the presentation, from 1. */
   slide: number;
-  slot: number;
+  slot: number | "notes";
   kind: "text_too_long" | "table_too_large";
 };
 

@@ -6,7 +6,10 @@ const refusal = (details: Record<string, unknown>, status = 400) =>
   new EneoApiError("Refused", { status, reason: "document_version_rejected", details });
 
 it("names the slides whose content does not fit", () => {
-  const problems = [{ slide: 4, slot: 1, kind: "text_too_long" }];
+  const problems = [
+    { slide: 4, slot: 1, kind: "text_too_long" },
+    { slide: 4, slot: "notes", kind: "text_too_long" }
+  ];
   expect(saveFailureKindOf(refusal({ reason: "presentation_content_too_long", problems }))).toEqual(
     { kind: "content_too_long", problems }
   );

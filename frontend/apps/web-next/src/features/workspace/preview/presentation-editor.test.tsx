@@ -297,6 +297,26 @@ const twoSlides = () => {
   return JSON.stringify(model);
 };
 
+it("puts the focus back in speaker notes that are still open", () => {
+  const editor = createRef<FilePreviewContentHandle>();
+  renderInApp(
+    <PresentationEditor
+      ref={editor}
+      source={source}
+      bytes={new ArrayBuffer(0)}
+      images={{}}
+      editable
+    />
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Talaranteckningar/ }));
+  const notes = screen.getByRole("textbox", { name: "Talaranteckningar" });
+  // The reader leaves the field, as for the button in the notice of the refused save.
+  screen.getByRole("button", { name: "Visa som lista" }).focus();
+  expect(document.activeElement).not.toBe(notes);
+  act(() => editor.current!.showSlide!(1, "notes"));
+  expect(document.activeElement).toBe(notes);
+});
+
 it("asks about a part of a slide and keeps saying which slide the question is about", async () => {
   const deck = twoSlides();
   const bytes = new ArrayBuffer(0);

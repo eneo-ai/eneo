@@ -166,6 +166,34 @@ it("names the slide whose text does not fit and opens it", async () => {
   await vi.waitFor(() => expect(document.activeElement).toBe(box));
 });
 
+it("opens the speaker notes when they are what is too long", async () => {
+  const refusal = new EneoApiError("Text too long: slide 2, slot notes", {
+    status: 400,
+    details: {
+      reason: "presentation_content_too_long",
+      problems: [{ slide: 2, slot: "notes", kind: "text_too_long" }]
+    }
+  });
+  const text = JSON.parse(model("Start"));
+  text.slides[1].notes = "Lång anteckning";
+  const store = await openDeck(vi.fn<Save>().mockRejectedValue(refusal), JSON.stringify(text));
+  text.slides[0].fields[0].text = "Ny rubrik";
+  act(() => store.setEdits(deck.id, JSON.stringify(text)));
+  await act(() => store.flush());
+
+  // Moving detail to the notes is no way out here, so it is not suggested.
+  expect(
+    await screen.findByText(
+      "Korta talaranteckningarna. Ändringarna sparas när de är tillräckligt korta."
+    )
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Visa bild 2" }));
+  const notes = await screen.findByRole("textbox", { name: "Talaranteckningar" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(notes));
+  const message = screen.getByText("Talaranteckningarna är för långa. Korta ner dem.");
+  expect(notes.getAttribute("aria-describedby")).toBe(message.id);
+});
+
 it("makes a field what the next question is about, and keeps it so through a save", async () => {
   const save = vi.fn<Save>().mockResolvedValue({ ...deck, id: "deck-2" });
   const store = await openDeck(save);

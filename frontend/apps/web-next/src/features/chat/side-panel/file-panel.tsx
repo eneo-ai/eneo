@@ -231,7 +231,10 @@ export function FilePanel({
           count: slides.length,
           slides: new Intl.ListFormat(locale, { type: "conjunction" }).format(slides.map(String))
         }),
-        description: t("presentation_save_too_long_description"),
+        // The usual way out, moving detail to the notes, is none for the notes.
+        description: failure.problems.every((problem) => problem.slot === "notes")
+          ? t("presentation_save_notes_too_long_description")
+          : t("presentation_save_too_long_description"),
         action: {
           label: t("presentation_show_slide", { number: first.slide }),
           // To the field itself: that is where the text is shortened.

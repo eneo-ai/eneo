@@ -3,7 +3,7 @@ import { TextQuote } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { useNonce } from "@/components/providers/nonce";
-import type { RejectedDeck } from "./presentation";
+import type { RejectedDeck, SlideProblem } from "./presentation";
 import type { SlideReference } from "./slide-reference";
 import { PresentationEditor } from "./presentation-editor";
 import { DocxPreview, type DocxPreviewHandle } from "./docx-preview";
@@ -69,7 +69,7 @@ export type FilePreviewContentHandle = {
    * Opens slide `number` (from 1) of a presentation for editing, with the
    * focus in the field `slot` when one is given.
    */
-  showSlide?: (number: number, slot?: number) => void;
+  showSlide?: (number: number, slot?: SlideProblem["slot"]) => void;
 };
 
 /** A selection and where it is, measured from the preview's top left corner. */

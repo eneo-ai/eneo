@@ -172,7 +172,10 @@ def test_editor_rejects_structural_edits(change):
         validate_edit(pptx(), json.dumps(changed))
 
 
-_DOES_NOT_FIT = [{"slide": 1, "slot": 0, "kind": "text_too_long"}]
+_DOES_NOT_FIT = [
+    {"slide": 1, "slot": 0, "kind": "text_too_long"},
+    {"slide": 2, "slot": "notes", "kind": "text_too_long"},
+]
 
 
 @pytest.mark.parametrize(

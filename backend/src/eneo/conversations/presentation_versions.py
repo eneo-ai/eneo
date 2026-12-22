@@ -69,12 +69,13 @@ class Presentation(_Strict):
 
 
 class _Problem(BaseModel):
-    """One slot whose content does not fit its placeholder, as the runtime names it."""
+    """One slot whose content is too long, as the runtime names it."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
     slide: Annotated[int, Field(ge=1, le=100)]
-    slot: Annotated[int, Field(ge=0, le=65535)]
+    # The number of a placeholder, or the slide's speaker notes.
+    slot: Annotated[int, Field(ge=0, le=65535)] | Literal["notes"]
     kind: Literal["text_too_long", "table_too_large"]
 
 

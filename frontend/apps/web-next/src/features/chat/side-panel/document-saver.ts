@@ -7,7 +7,8 @@ export type SavedDocumentVersion = Schema<"FilePublic">;
 
 /**
  * Why a save did not happen, in the terms the panel has words for:
- * - `content_too_long`: text or a table does not fit its slide;
+ * - `content_too_long`: text or a table does not fit its slide, or the
+ *   speaker notes are too long;
  * - `newer_version`: the presentation has moved on from the version edited;
  * - `unavailable`: nothing is wrong with the document (the network, the
  *   server or the service that builds the file), so saving again may work;
@@ -31,7 +32,8 @@ function problemsOf(value: unknown): SlideProblem[] {
       typeof entry === "object" &&
       entry !== null &&
       Number.isInteger((entry as SlideProblem).slide) &&
-      Number.isInteger((entry as SlideProblem).slot) &&
+      ((entry as SlideProblem).slot === "notes" ||
+        Number.isInteger((entry as SlideProblem).slot)) &&
       PROBLEM_KINDS.includes((entry as SlideProblem).kind)
   );
 }

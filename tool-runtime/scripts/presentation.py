@@ -41,7 +41,8 @@ RELATIONSHIPS = "{http://schemas.openxmlformats.org/officeDocument/2006/relation
 
 class Invalid(ValueError):
     """What the caller can correct. ``kind`` names a failure a reader can fix in
-    one slot; ``problems`` lists those by slide number and slot."""
+    one slot; ``problems`` lists those by slide number and slot, where the
+    slot "notes" is the slide's speaker notes."""
 
     def __init__(self, message, *, kind=None, problems=None):
         super().__init__(message)
@@ -600,6 +601,25 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style, settled):
         field["image"] = digest(data)
 
 
+def longest(slides):
+    """The slide number and slot of the longest text, speaker notes included.
+
+    Only what a reader can shorten counts: not a picture or its description.
+    """
+    parts = [
+        (len(json.dumps(field[kind], ensure_ascii=False).encode()), n, field["slot"])
+        for n, s in enumerate(slides, 1)
+        for field in s["fields"]
+        for kind in ("text", "bullets", "table")
+        if kind in field
+    ] + [
+        (len((s.get("notes") or "").encode()), n, "notes")
+        for n, s in enumerate(slides, 1)
+    ]
+    _, number, slot = max(parts, key=lambda part: part[0])
+    return number, slot
+
+
 def write_notes(prs, slide, text):
     notes = slide.notes_slide
     if notes.notes_text_frame is None:
@@ -793,7 +813,12 @@ def process(folder, job):
     )
     payload = ET.tostring(node, encoding="UTF-8")
     if len(payload) > 250000:
-        raise Invalid("Presentation content too large")
+        number, slot = longest(slides)
+        raise Invalid(
+            f"Presentation content too large: shorten the text, most of all slide "
+            f"{number}, slot {slot}",
+            problems=[dict(slide=number, slot=slot, kind="text_too_long")],
+        )
     part = Part(PackURI("/" + MODEL), "application/xml", prs.part.package, payload)
     prs.part.relate_to(part, RT.CUSTOM_XML)
     target = folder / "output"

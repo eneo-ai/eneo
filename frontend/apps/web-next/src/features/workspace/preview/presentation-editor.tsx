@@ -30,7 +30,7 @@ import { useTranslations } from "use-intl";
 import { Table } from "@/components/astryx/table";
 import { useNonce } from "@/components/providers/nonce";
 import type { FilePreviewContentHandle } from "./file-preview-content";
-import type { Deck, RejectedDeck } from "./presentation";
+import type { Deck, RejectedDeck, SlideProblem } from "./presentation";
 import type { PreviewPassage } from "./preview-kind";
 import {
   parseSlideLocator,
@@ -191,6 +191,7 @@ export function PresentationEditor({
   const stage = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLDivElement>(null);
   // A table asked to be shown: its first cell takes the focus once it is listed.
   const focusTable = useRef<number | null>(null);
   // The part whose place on the slide gets the focus back when it is closed.
@@ -297,37 +298,48 @@ export function PresentationEditor({
         if (!target) return;
         const item = target.fields.find((field) => field.slot === slot);
         // Text opens with the caret in it; a table takes the focus in its first cell.
-        setActive(item && (item.text != null || item.bullets) ? String(slot) : null);
+        const opens = slot === "notes" || (item && (item.text != null || item.bullets));
+        setActive(opens ? String(slot) : null);
         focusTable.current = item?.table ? item.slot : null;
         setPicked(null);
         setSlideId(target.id);
         onSlideChange?.(target.id);
         setEditing(true);
+        // A field takes the focus as it opens. One already open here stays as it is.
+        if (opens && target.id === shownId && active === String(slot)) {
+          page.current
+            ?.querySelector<HTMLElement>(`[data-part="${slot}"] [role="textbox"]`)
+            ?.focus();
+        }
       }
     }),
-    [serialized, source, saved, onSlideChange]
+    [serialized, source, saved, onSlideChange, active, shownId]
   );
 
   // A slot is marked while it still holds what the save refused: the mark
   // goes as soon as the reader changes it.
   const refused = rejected ? (JSON.parse(rejected.content) as Deck).slides[index] : undefined;
-  function problemOf(slot: number) {
+  function problemOf(slot: SlideProblem["slot"]) {
     const problem = rejected?.problems.find((p) => p.slide === index + 1 && p.slot === slot);
     if (!problem) return null;
-    const now = slide.fields.find((f) => f.slot === slot);
-    const then = refused?.fields.find((f) => f.slot === slot);
+    const contentOf = (from?: Deck["slides"][number]) =>
+      slot === "notes" ? from?.notes : from?.fields.find((f) => f.slot === slot);
+    const now = contentOf(slide);
+    const then = contentOf(refused);
     return JSON.stringify(now) === JSON.stringify(then) ? problem : null;
   }
-  const problemId = (slot: number) => `${messageId}-${slot}`;
-  function problemMessage(slot: number) {
+  const problemId = (slot: SlideProblem["slot"]) => `${messageId}-${slot}`;
+  function problemMessage(slot: SlideProblem["slot"]) {
     const problem = problemOf(slot);
     if (!problem) return null;
     return (
       <p id={problemId(slot)} className="text-ax-error px-2 text-sm font-normal">
         {t(
-          problem.kind === "table_too_large"
-            ? "presentation_table_too_large"
-            : "presentation_field_too_long"
+          slot === "notes"
+            ? "presentation_notes_too_long"
+            : problem.kind === "table_too_large"
+              ? "presentation_table_too_large"
+              : "presentation_field_too_long"
         )}
       </p>
     );
@@ -371,7 +383,7 @@ export function PresentationEditor({
         {asked && (
           <p className="text-ax-text-secondary px-2 text-xs">{t("presentation_in_question")}</p>
         )}
-        {typeof slot === "number" && problemMessage(slot)}
+        {problemMessage(slot)}
       </div>
     );
   }
@@ -532,9 +544,15 @@ export function PresentationEditor({
         part(
           "notes",
           t("presentation_notes"),
-          field("notes", t("presentation_notes"), slide.notes ?? "", (v) => {
-            slide.notes = v;
-          })
+          field(
+            "notes",
+            t("presentation_notes"),
+            slide.notes ?? "",
+            (v) => {
+              slide.notes = v;
+            },
+            problemOf("notes") ? problemId("notes") : undefined
+          )
         )
       ) : (
         <p className="p-2 wrap-anywhere whitespace-pre-wrap">{slide.notes}</p>
@@ -624,6 +642,7 @@ export function PresentationEditor({
       )}
       <div
         key={slide.id}
+        ref={page}
         className="short:flex-none short:overflow-visible min-h-0 flex-1 space-y-3 overflow-auto p-1"
       >
         {unavailable && (
