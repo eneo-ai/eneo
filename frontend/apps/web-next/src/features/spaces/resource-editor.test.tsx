@@ -220,10 +220,21 @@ it.each([
   fireEvent.click(saveButton());
   await waitFor(() => expect(beforeUnload()).toBe(false));
   await waitFor(() => expect(announce.mock.calls).toEqual([["Alla ändringar sparade"]]));
+
+  // Taking back the next edit saves nothing.
+  change(name, "Ett till namn");
+  await waitFor(() => expect(beforeUnload()).toBe(true));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Kassera" }));
+  await waitFor(() => expect(beforeUnload()).toBe(false));
+  expect(announce.mock.calls.slice(1)).toEqual([["Ändringarna ignorerades."]]);
 });
 
 it("shows an icon upload as one, and does not call it saved when it fails", async () => {
   show("assistants");
+  change("assistant-name", "Nytt namn");
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(announce).toHaveBeenCalledTimes(1));
   const upload = Promise.withResolvers<{ ok: boolean; status: number }>();
   apiFetch.mockReturnValue(upload.promise);
   const input = document.querySelector<HTMLInputElement>("input[type=file][accept*=image]")!;
@@ -236,5 +247,5 @@ it("shows an icon upload as one, and does not call it saved when it fails", asyn
   await act(async () => upload.resolve({ ok: false, status: 500 }));
 
   await waitFor(() => expect(screen.queryByText("Laddar upp...")).toBeNull());
-  expect(announce).not.toHaveBeenCalled();
+  expect(announce).toHaveBeenCalledTimes(1);
 });
