@@ -178,7 +178,8 @@ describe("auditLogsQueryOptions", () => {
     const filters: AuditFilters = { page: 1, actions: [], search: "in " };
     await auditLogsQueryOptions({ GET } as unknown as EneoClient, filters).queryFn!({} as never);
     expect(GET.mock.calls[0]?.[1].params.query.search).toBeUndefined();
-    expect(auditExportRequest(filters, "csv").search).toBeUndefined();
+    expect(auditExportRequest(filters, "csv")).toBeNull();
+    expect(auditExportRequest({ ...filters, search: " 🔎a " }, "csv")).toBeNull();
   });
   it("keys on the trimmed search, so trailing whitespace reuses the cached logs", () => {
     const api = {} as EneoClient;
