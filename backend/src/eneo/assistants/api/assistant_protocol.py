@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Any, NoReturn, Optional, Protocol, cast
 
 from fastapi import HTTPException
 from sse_starlette import EventSourceResponse, ServerSentEvent
@@ -394,7 +394,7 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
     return ServerSentEvent(data.model_dump_json(), event=event_name)
 
 
-def _failed_turn(chunk: Completion) -> Exception:
+def _raise_failed_turn(chunk: Completion) -> NoReturn:
     """The stream's error event, with its status, for a client that does not stream.
 
     Only a provider outage is reported as one: a client may try that again.
@@ -402,8 +402,8 @@ def _failed_turn(chunk: Completion) -> Exception:
     message = chunk.error or "The assistant execution failed."
     code = chunk.error_reason or "assistant_execution_failed"
     if chunk.error_code in (None, 503):
-        return OpenAIException(message, code=code)
-    return HTTPException(chunk.error_code, {"code": code, "message": message})
+        raise OpenAIException(message, code=code)
+    raise HTTPException(chunk.error_code, {"code": code, "message": message})
 
 
 async def _drain_answer(
@@ -422,7 +422,7 @@ async def _drain_answer(
     async with closing(response.answer, "answer stream") as answer:
         async for chunk in answer:
             if chunk.response_type == ResponseType.ERROR:
-                raise _failed_turn(chunk)
+                _raise_failed_turn(chunk)
             if chunk.response_type == ResponseType.TEXT:
                 answer_parts.append(chunk.text or "")
                 for blob in chunk.reference_chunks or []:
