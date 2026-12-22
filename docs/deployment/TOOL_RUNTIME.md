@@ -257,7 +257,8 @@ schedules locally; there are no persistent quotas and no distributed
 scheduling. `TOOL_RUNTIME_MAX_QUEUE` permits 32 waiting calls and
 `TOOL_RUNTIME_MAX_QUEUE_PER_GROUP` eight per tenant. A full queue returns a
 busy tool result; excess HTTP intake gets HTTP 429. Queue time counts toward
-the call deadline. Cancellation removes waiting jobs, aborts downloads and
+the call deadline. Edits that readers save in the slide panel have a queue of
+their own: four are handled at once and 64 wait. Cancellation removes waiting jobs, aborts downloads and
 kills active child process groups before cleanup.
 
 ## Rotate the token
