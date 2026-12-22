@@ -429,25 +429,24 @@
     askedFilters = filters;
 
     const query = { page: pageNumber, page_size: pageSize, ...filters };
-    const params = new SvelteURLSearchParams();
-    for (const [name, value] of Object.entries(query)) {
-      if (value) params.set(name, String(value));
+    // Without a navigation, which would load the page again. Filters that the
+    // server refuses stay out of the address, or a reload would show the error.
+    function putInAddress() {
+      const params = new SvelteURLSearchParams();
+      for (const [name, value] of Object.entries(query)) {
+        if (value) params.set(name, String(value));
+      }
+      if (activeTab === "config") params.set("tab", "config");
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic query string built from URLSearchParams
+      replaceState(`/admin/audit-logs?${params}`, {});
     }
-
-    if (activeTab === "config") {
-      params.set("tab", "config");
-    }
-
-    // Update URL without triggering navigation (preserves session)
-    const url = params.toString() ? `/admin/audit-logs?${params.toString()}` : "/admin/audit-logs";
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic query string built from URLSearchParams
-    replaceState(url, {});
 
     // Fetch data directly without triggering load function
     try {
       isFiltering = true;
       const response = await eneo.audit.list(query);
       if (request !== latestRequest) return;
+      putInAddress();
       logs = response.logs || [];
       totalCount = response.total_count || 0;
       currentPage = response.page || 1;
@@ -455,7 +454,9 @@
       loadError = null;
       listFilters = filters;
     } catch (error: unknown) {
-      if (request === latestRequest && !hasAccessEnded(error)) toastError(error);
+      if (request !== latestRequest) return;
+      if (hasAccessEnded(error)) putInAddress();
+      else toastError(error);
     } finally {
       if (request === latestRequest) isFiltering = false;
     }
