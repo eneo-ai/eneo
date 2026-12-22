@@ -105,7 +105,7 @@
           "area": "assistants",
           "title": {
             "en": "Create and edit PowerPoint presentations in the beta web app",
-            "sv": "Skapa och redigera PowerPoint-presentationer i webbappens beta"
+            "sv": "Skapa och redigera PowerPoint-filer i webbappens beta"
           },
           "body": {
             "en": "Ask an assistant with Create a file to turn a report into slides using your organisation’s template or Eneo’s own layouts. Preview slides, edit text, lists, tables and speaker notes in the conversation and download it as a PowerPoint file. Your edits are saved automatically.",
