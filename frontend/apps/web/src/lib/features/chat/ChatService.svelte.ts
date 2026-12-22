@@ -113,6 +113,8 @@ export class ChatService {
   missingConversation = $state(false);
   hasMoreConversations = $derived(this.loadedConversations.length < this.totalConversations);
   #nextCursor = $state<string | null>(null);
+  #historyVersion = 0; // a new list makes the answers to earlier requests out of date
+  #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
   #pendingDiagnosticsMessageIds = $state<string[]>([]);
@@ -390,6 +392,8 @@ export class ChatService {
       this.#resetConversationDiagnostics();
       this.#chatPartner = data.chatPartner;
 
+      this.#historyVersion++;
+      this.#historyReload = null;
       this.loadedConversations = data.initialHistory?.items ?? [];
       this.totalConversations = data.initialHistory?.total_count ?? 0;
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
@@ -695,17 +699,17 @@ export class ChatService {
   }
 
   async loadConversations(args?: { limit?: number; reset?: boolean }) {
+    if (args?.reset) this.#historyVersion++;
+    const version = this.#historyVersion;
     try {
-      if (args?.reset) {
-        this.#nextCursor = null;
-      }
       const response = await this.#eneo.conversations.list({
         chatPartner: this.#chatPartner,
         pagination: {
           limit: args?.limit ?? PAGINATION.PAGE_SIZE,
-          cursor: this.#nextCursor ?? undefined
+          cursor: args?.reset ? undefined : (this.#nextCursor ?? undefined)
         }
       });
+      if (version !== this.#historyVersion) return;
 
       if (args?.reset) {
         this.loadedConversations = response.items;
@@ -722,11 +726,15 @@ export class ChatService {
   }
 
   async loadMoreConversations(args?: { limit?: number }) {
+    // The next page follows from the list that a reload under way puts in place.
+    const version = this.#historyVersion;
+    await this.#historyReload;
+    if (version !== this.#historyVersion || !this.#nextCursor) return;
     return this.loadConversations(args);
   }
 
   async reloadHistory() {
-    return this.loadConversations({ reset: true });
+    return (this.#historyReload = this.loadConversations({ reset: true }));
   }
 
   async deleteConversation(conversation: { id: string }) {
@@ -831,6 +839,7 @@ export class ChatService {
       this.#activeDiagnosticsStreamGeneration = streamGen;
       let inrefBuffer = "";
       const isStale = () => this.#streamGen !== streamGen;
+      const partnerId = this.#chatPartner.id;
 
       // The question joins the conversation at once, before any upload or
       // backend work, so sending never feels stalled. Until the backend has
@@ -1214,7 +1223,13 @@ export class ChatService {
           const index = this.currentConversation.messages.indexOf(ref);
           if (index !== -1) this.currentConversation.messages.splice(index, 1);
         }
-        if (isStale()) return;
+        if (isStale()) {
+          // Left while its answer was written, which ends the request. The
+          // conversation is saved, and belongs in the list from then on. A
+          // partner opened instead has already loaded a list of its own.
+          if (requestOpened && this.#chatPartner.id === partnerId) this.reloadHistory();
+          return;
+        }
         flushReceivedContent();
 
         if (!requestOpened) {
@@ -1285,8 +1300,6 @@ export class ChatService {
         }
       }
 
-      // Also for an answer whose conversation was left while it was written:
-      // that conversation is saved, and belongs in the list from then on.
       this.reloadHistory();
 
       // The $effect in constructor now handles automatic token calculation
