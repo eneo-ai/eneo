@@ -84,6 +84,8 @@
 
   // Session state (determined by successful data load)
   let hasSession = $derived(hasSessionState);
+  // An export holds what the list shows, so there has to be one.
+  const canExport = $derived(!isExporting && !isFiltering && loadError === null);
 
   // Tab state
   let activeTab = $state<"logs" | "config">("logs");
@@ -428,14 +430,20 @@
     return showLogs(chosenFilters(), 1);
   }
 
-  // A cross takes one filter off the list. Choices not yet applied stay in the toolbar.
+  // A cross takes the filter it names off the list. Choices not yet applied stay
+  // in the toolbar, and so does a filter on its way that has replaced the named one.
   const filtersInUse = () => (isFiltering ? askedFilters : listFilters);
-  function removeFilter(removed: Partial<typeof listFilters>) {
-    return showLogs({ ...filtersInUse(), ...removed }, 1);
+  function removeFilter(...names: ("from_date" | "to_date" | "actor_id" | "search")[]) {
+    const filters = { ...filtersInUse() };
+    if (names.some((name) => filters[name] !== listFilters[name])) return;
+    for (const name of names) filters[name] = undefined;
+    return showLogs(filters, 1);
   }
   function removeAction(action: ActionType) {
-    const actions = filtersInUse().actions?.filter((a) => a !== action);
-    return removeFilter({ actions: actions?.length ? actions : undefined });
+    const filters = filtersInUse();
+    if (!filters.actions?.includes(action)) return;
+    const actions = filters.actions.filter((a) => a !== action);
+    return showLogs({ ...filters, actions: actions.length ? actions : undefined }, 1);
   }
 
   // The access session lasts an hour. Once it has ended, ask for a new reason.
@@ -619,11 +627,14 @@
     }
   }
 
+  // The pager turns the pages of the list that is shown, so it waits for one on its way.
   function nextPage() {
+    if (isFiltering) return;
     showLogs(listFilters, currentPage + 1);
   }
 
   function prevPage() {
+    if (isFiltering) return;
     showLogs(listFilters, Math.max(1, currentPage - 1));
   }
 
@@ -880,12 +891,12 @@
       {:else}
         <!-- Normal Export Buttons -->
         <div class="flex gap-[1px]">
-          <Button onclick={() => exportLogs("csv")} disabled={isExporting} class="!rounded-r-none">
+          <Button onclick={() => exportLogs("csv")} disabled={!canExport} class="!rounded-r-none">
             <IconDownload class="h-4 w-4" />
             {m.audit_export_with_count({ count: totalCount })}
           </Button>
           <DropdownMenu.Root>
-            <DropdownMenu.Trigger disabled={isExporting}>
+            <DropdownMenu.Trigger disabled={!canExport}>
               {#snippet child({ props })}
                 <Button
                   {...props}
@@ -1559,7 +1570,7 @@
                         dateRange = { start: undefined, end: undefined };
                         activePreset = null;
                       }
-                      removeFilter({ from_date: undefined, to_date: undefined });
+                      removeFilter("from_date", "to_date");
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-blue-100 dark:hover:bg-blue-900"
                   >
@@ -1601,7 +1612,7 @@
                     aria-label={m.audit_remove_filter({ filter: userFilterLabel })}
                     onclick={() => {
                       if (selectedUser?.id === listFilters.actor_id) clearUserFilter();
-                      removeFilter({ actor_id: undefined });
+                      removeFilter("actor_id");
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-green-100 dark:hover:bg-green-900"
                   >
@@ -1624,7 +1635,7 @@
                       if (searchScope === "entity" && searchQuery === listFilters.search) {
                         clearSearch();
                       }
-                      removeFilter({ search: undefined });
+                      removeFilter("search");
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-amber-100 dark:hover:bg-amber-900"
                   >
@@ -1667,16 +1678,18 @@
                   <Button
                     onclick={prevPage}
                     disabled={currentPage <= 1}
+                    aria-disabled={isFiltering}
                     variant="outline"
-                    class="min-w-[100px]"
+                    class="min-w-[100px] aria-disabled:opacity-50"
                   >
                     {m.audit_previous()}
                   </Button>
                   <Button
                     onclick={nextPage}
                     disabled={currentPage >= totalPages}
+                    aria-disabled={isFiltering}
                     variant="outline"
-                    class="min-w-[100px]"
+                    class="min-w-[100px] aria-disabled:opacity-50"
                   >
                     {m.audit_next()}
                   </Button>
@@ -1931,8 +1944,9 @@
                 <Button
                   onclick={prevPage}
                   disabled={currentPage <= 1}
+                  aria-disabled={isFiltering}
                   variant="outline"
-                  class="min-w-[120px] transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
+                  class="min-w-[120px] aria-disabled:opacity-50 transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
                 >
                   {m.audit_previous()}
                 </Button>
@@ -1943,8 +1957,9 @@
                 <Button
                   onclick={nextPage}
                   disabled={currentPage >= totalPages}
+                  aria-disabled={isFiltering}
                   variant="outline"
-                  class="min-w-[120px] transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
+                  class="min-w-[120px] aria-disabled:opacity-50 transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
                 >
                   {m.audit_next()}
                 </Button>
