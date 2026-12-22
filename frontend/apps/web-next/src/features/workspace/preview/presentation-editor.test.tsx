@@ -237,6 +237,36 @@ it("marks the slot a save refused until the reader changes it, and opens its sli
   expect(screen.queryByText(/får inte plats/)).toBeNull();
 });
 
+it("puts the focus in the field a save refused, a table's in its first cell", async () => {
+  const ref = createRef<FilePreviewContentHandle>();
+  const model = JSON.parse(source);
+  model.slides.unshift({ id: "first", layout: "1.1", fields: [{ slot: 0, text: "Start" }] });
+  const deck = JSON.stringify(model);
+  const table = model.slides[1].fields.find((field: { table?: unknown }) => field.table).slot;
+  renderInApp(
+    <PresentationEditor
+      bytes={new ArrayBuffer(0)}
+      source={deck}
+      ref={ref}
+      images={{}}
+      editable
+      rejected={{ content: deck, problems: [{ slide: 2, slot: table, kind: "table_too_large" }] }}
+    />
+  );
+  await screen.findByRole("button", { name: /Start/ });
+
+  act(() => ref.current!.showSlide!(2, 0));
+  const title = await screen.findByRole("textbox", { name: "Fält 1" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(title));
+
+  act(() => ref.current!.showSlide!(2, table));
+  const cell = screen.getByRole("button", { name: /Rad 1, kolumn 1/ });
+  expect(document.activeElement).toBe(cell);
+  expect(document.getElementById(cell.getAttribute("aria-describedby")!)?.textContent).toMatch(
+    /Tabellen/
+  );
+});
+
 const twoSlides = () => {
   const model = JSON.parse(source);
   model.slides.push({ id: "next", layout: "1.1", fields: [{ slot: 0, text: "Nästa steg" }] });

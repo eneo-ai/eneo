@@ -3,11 +3,13 @@
 // says about it, and which version the question names once it goes.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { saveUrl } from "@/features/files/signed-file-url";
 import { loadPreview } from "@/features/workspace/preview/load-preview";
 import type { ChatPartner, EneoUIMessage } from "@/lib/chat/types";
-import { renderInApp } from "@/test/render";
+import { renderInApp, testAppContext } from "@/test/render";
 import { ChatView, type ActivityState } from "./chat-view";
+import { queuePartnerUpdate } from "./partner-updates";
 
 const probe = vi.hoisted(() => ({
   sent: [] as string[],
@@ -15,11 +17,16 @@ const probe = vi.hoisted(() => ({
   width: 1400 as number | null,
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
   /** What saving a version answers with: the new version's id, or a failure. */
-  save: null as null | ((fileId: string, content: string) => Promise<string>)
+  save: null as null | ((fileId: string, content: string) => Promise<string>),
+  /** Lets the upload of the attached file finish. */
+  uploaded: null as null | (() => void),
+  /** Fails the next question before its answer starts. */
+  failSend: false
 }));
 
 const deckId = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b";
 const savedId = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const uploadId = "2b3c4d5e-6f70-4b8c-9d0e-1f2a3b4c5d6e";
 const deck = {
   id: deckId,
   name: "Demo.pptx",
@@ -32,6 +39,10 @@ vi.mock("@/lib/chat/transport", () => ({
   createChatTransport: () => ({
     sendMessages: async ({ messages }: { messages: EneoUIMessage[] }) => {
       const text = messages.at(-1)?.parts.find((part) => part.type === "text");
+      if (probe.failSend) {
+        probe.failSend = false;
+        throw new Error("Tjänsten svarar inte");
+      }
       probe.sent.push(text?.type === "text" ? text.text : "");
       return new ReadableStream({
         start(controller) {
@@ -50,6 +61,10 @@ vi.mock("@/lib/api/browser", () => ({
         path: string,
         init?: { params?: { path?: { file_id?: string } }; body?: { content?: string } }
       ) => {
+        if (path === "/api/v1/files/") {
+          await new Promise<void>((resolve) => (probe.uploaded = resolve));
+          return { data: { id: uploadId }, response: new Response() };
+        }
         if (!path.endsWith("/versions/")) return { data: { name: "t" }, response: new Response() };
         const id = await probe.save!(init!.params!.path!.file_id!, init!.body!.content!);
         return {
@@ -73,6 +88,10 @@ vi.mock("@/lib/hooks/use-element-width", () => ({
 vi.mock("@/features/files/signed-original-url", () => ({
   signedOriginalUrl: (_: unknown, id: string) => Promise.resolve(`/signed/${id}`)
 }));
+vi.mock("@/features/files/signed-file-url", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/files/signed-file-url")>()),
+  saveUrl: vi.fn()
+}));
 vi.mock("@/features/workspace/preview/load-preview", () => ({
   loadPreview: vi.fn(),
   PreviewTooLargeError: class extends Error {}
@@ -93,6 +112,9 @@ beforeEach(() => {
   probe.width = 1400;
   probe.toast.error.mockReset();
   probe.save = null;
+  probe.uploaded = null;
+  probe.failSend = false;
+  vi.mocked(saveUrl).mockReset();
   vi.mocked(loadPreview).mockResolvedValue({
     kind: "pptx",
     bytes: new ArrayBuffer(0),
@@ -110,6 +132,12 @@ beforeEach(() => {
 });
 
 const partner: ChatPartner = { type: "assistant", id: "assistant-1", name: "Assistenten" };
+const report = {
+  ...deck,
+  id: "3c4d5e6f-7081-4c9d-8e0f-2a3b4c5d6e7f",
+  name: "Rapport.docx",
+  mimetype: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+};
 const history: EneoUIMessage[] = [
   { id: "q0", role: "user", parts: [{ type: "text", text: "Gör en presentation" }] },
   {
@@ -119,7 +147,7 @@ const history: EneoUIMessage[] = [
     metadata: {
       feedback: null,
       createdAt: "2026-10-01T10:00:00Z",
-      generatedFiles: [deck]
+      generatedFiles: [deck, report]
     } as never
   }
 ];
@@ -137,9 +165,23 @@ function Harness() {
   );
 }
 
+/** The conversation, where a PDF can be attached. */
+const renderChat = () =>
+  renderInApp(<Harness />, {
+    appContext: testAppContext({
+      limits: {
+        attachments: {
+          formats: [
+            { mimetype: "application/pdf", extensions: [".pdf"], size: 1_000_000, vision: false }
+          ]
+        } as never
+      }
+    })
+  });
+
 /** Opens the presentation beside the conversation and makes its title what the question is about. */
 async function askAboutTitle() {
-  renderInApp(<Harness />);
+  renderChat();
   const answer = screen
     .getAllByRole("article")
     .find((article) => article.textContent?.includes("Här är den."))!;
@@ -240,7 +282,7 @@ it("turns a layout picked on a slide into a question about that slide, for the r
 
   await pick("Två innehållsdelar");
   await waitFor(() =>
-    expect(composer().value).toBe('Byt layout på bilden till "Två innehållsdelar".')
+    expect(composer().value).toBe('Byt layout på bilden till "Två innehållsdelar" (layout 1.3).')
   );
   const card = screen.getByRole("group", { name: "Citat" });
   expect(within(card).getByText("Bild 1 · Start")).toBeTruthy();
@@ -250,12 +292,296 @@ it("turns a layout picked on a slide into a question about that slide, for the r
   // Another pick takes the place of the first, which was left as it was.
   await pick("Rubrik och innehåll");
   await waitFor(() =>
-    expect(composer().value).toBe('Byt layout på bilden till "Rubrik och innehåll".')
+    expect(composer().value).toBe('Byt layout på bilden till "Rubrik och innehåll" (layout 1.2).')
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
   await waitFor(() => expect(probe.sent).toHaveLength(1));
   expect(probe.sent[0]).toBe(
-    `> Start\n> (Demo.pptx, file ${deckId}; slide one)\n\nByt layout på bilden till "Rubrik och innehåll".`
+    `> Start\n> (Demo.pptx, file ${deckId}; slide one)\n\nByt layout på bilden till "Rubrik och innehåll" (layout 1.2).`
   );
+});
+
+// ---------------------------------------------------------------------
+// Downloads outside the panel
+// ---------------------------------------------------------------------
+
+const downloadInAnswer = (name: string) =>
+  fireEvent.click(
+    within(screen.getByRole("log")).getByRole("button", { name: `Ladda ner ${name}` })
+  );
+
+/** A save the test answers. */
+function heldSave() {
+  let answer!: (id: string) => void;
+  let refuse!: (error: Error) => void;
+  const save = vi.fn<NonNullable<typeof probe.save>>(
+    () =>
+      new Promise((resolve, reject) => {
+        answer = resolve;
+        refuse = reject;
+      })
+  );
+  probe.save = save;
+  return {
+    save,
+    answer: (id: string) => act(async () => answer(id)),
+    refuse: () => act(async () => refuse(new Error("Tjänsten svarar inte")))
+  };
+}
+
+it("puts an edit made a moment ago in the download under the answer", async () => {
+  const { save, answer } = heldSave();
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+
+  downloadInAnswer("Demo.pptx");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(saveUrl).not.toHaveBeenCalled();
+  await answer(savedId);
+  await waitFor(() => expect(saveUrl).toHaveBeenCalledWith(`/signed/${savedId}`, "Demo.pptx"));
+  expect(saveUrl).toHaveBeenCalledTimes(1);
+});
+
+it("waits for a save already on its way before the download under the answer", async () => {
+  const { save, answer } = heldSave();
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 });
+
+  downloadInAnswer("Demo.pptx");
+  await answer(savedId);
+  await waitFor(() => expect(saveUrl).toHaveBeenCalledWith(`/signed/${savedId}`, "Demo.pptx"));
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("downloads nothing under the answer when the edit cannot be saved, and says so", async () => {
+  const { refuse, save } = heldSave();
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  downloadInAnswer("Demo.pptx");
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  await refuse();
+
+  await waitFor(() =>
+    expect(probe.toast.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^Filen laddades inte ner/)
+    )
+  );
+  expect(saveUrl).not.toHaveBeenCalled();
+});
+
+it("downloads another file at once while the presentation has unsaved edits", async () => {
+  const { save } = heldSave();
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  downloadInAnswer("Rapport.docx");
+  await waitFor(() => expect(saveUrl).toHaveBeenCalledWith(`/signed/${report.id}`, "Rapport.docx"));
+  expect(save).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------------
+// The version a question names when something else holds it back
+// ---------------------------------------------------------------------
+
+const attach = () =>
+  act(async () => {
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["x"], "underlag.pdf", { type: "application/pdf" })] }
+    });
+  });
+const named = (title: string, id = savedId) =>
+  `> ${title}\n> (Demo.pptx, file ${id}; slide one, slot 0)\n\nKorta ner`;
+const composer = () => screen.getByRole("textbox", { name: /^Fråga / }) as HTMLTextAreaElement;
+/** The edit has saved itself. */
+const savedByItself = () =>
+  waitFor(() => expect(screen.getByText("Sparat")).toBeTruthy(), { timeout: 3000 });
+
+it("names the saved version when the edit saved itself before the upload was done", async () => {
+  probe.save = async () => savedId;
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await attach();
+  ask("Korta ner");
+  await savedByItself();
+  expect(probe.sent).toEqual([]);
+
+  await act(async () => probe.uploaded!());
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+});
+
+it("names the saved version when the upload is done before the edit is saved", async () => {
+  const { save, answer } = heldSave();
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await attach();
+  ask("Korta ner");
+  await act(async () => probe.uploaded!());
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(probe.sent).toEqual([]);
+
+  await answer(savedId);
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+});
+
+it("names the version of an edit made while the question waits for a model switch", async () => {
+  probe.save = async () => savedId;
+  await askAboutTitle();
+  let switched!: () => void;
+  void queuePartnerUpdate(() => new Promise<void>((resolve) => (switched = resolve)));
+  ask("Korta ner");
+  await retitle("Ny rubrik");
+  await act(async () => switched());
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+});
+
+it("stays about the slide it was asked about when another is shown while it waits", async () => {
+  probe.save = async () => savedId;
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await attach();
+  ask("Korta ner");
+  fireEvent.click(screen.getByRole("button", { name: "Nästa bild" }));
+  await savedByItself();
+  await act(async () => probe.uploaded!());
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+});
+
+it.each([
+  ["the panel is closed", () => fireEvent.click(screen.getByRole("button", { name: "Stäng" }))],
+  [
+    "another file is opened",
+    () =>
+      fireEvent.click(
+        within(screen.getByRole("log")).getByRole("button", {
+          name: "Förhandsgranska Rapport.docx"
+        })
+      )
+  ]
+])("names the saved version when %s while the question waits", async (_, leave) => {
+  probe.save = async () => savedId;
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await attach();
+  ask("Korta ner");
+  leave();
+  // Leaving the presentation saves the edit on the way out.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Nästa bild" })).toBeNull());
+  await act(async () => probe.uploaded!());
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+});
+
+it("keeps the question, the file and the slide when the edit cannot be saved", async () => {
+  const { save, refuse } = heldSave();
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await attach();
+  ask("Korta ner");
+  await act(async () => probe.uploaded!());
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  await refuse();
+
+  await waitFor(() =>
+    expect(probe.toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Frågan skickades inte/))
+  );
+  expect(probe.sent).toEqual([]);
+  expect(composer().value).toBe("Korta ner");
+  expect(screen.getByText("underlag.pdf")).toBeTruthy();
+  expect(
+    within(screen.getByRole("group", { name: "Citat" })).getByText("Bild 1 · Ny rubrik · Rubrik")
+  ).toBeTruthy();
+});
+
+it("takes a stopped question back about the version saved meanwhile", async () => {
+  probe.save = async () => savedId;
+  await askAboutTitle();
+  await retitle("Ny rubrik");
+  await attach();
+  ask("Korta ner");
+  await savedByItself();
+  fireEvent.click(screen.getByRole("button", { name: /^Stoppa/ }));
+  await waitFor(() => expect(composer().value).toBe("Korta ner"));
+
+  await act(async () => probe.uploaded!());
+  fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+});
+
+it("tries a failed question again about the version saved since", async () => {
+  probe.save = async () => savedId;
+  probe.failSend = true;
+  await askAboutTitle();
+  ask("Korta ner");
+  const again = await screen.findByRole("button", { name: "Försök igen" });
+  // The question is back in the composer as it was written, with its slide.
+  expect(composer().value).toBe("Korta ner");
+  expect(screen.getByRole("group", { name: "Citat" })).toBeTruthy();
+
+  await retitle("Ny rubrik");
+  await savedByItself();
+  fireEvent.click(again);
+  await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
+  expect(composer().value).toBe("");
+  expect(screen.queryByRole("group", { name: "Citat" })).toBeNull();
+});
+
+// ---------------------------------------------------------------------
+// The moment after a save
+// ---------------------------------------------------------------------
+
+/** What the panel said and offered at every change of the page. */
+function watchField() {
+  const seen = { editable: new Set<boolean>(), states: [] as string[] };
+  const look = () => {
+    seen.editable.add(
+      document.querySelector('[role="textbox"][aria-label="Fält 1"][contenteditable="true"]') !==
+        null
+    );
+    const state = ["Sparar…", "Sparat"].find((text) => screen.queryByText(text)) ?? "";
+    if (seen.states.at(-1) !== state) seen.states.push(state);
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true
+  });
+  onTestFinished(() => observer.disconnect());
+  return seen;
+}
+
+// The conversation lists a saved version a moment after the panel shows it:
+// its messages are drawn at intervals.
+it("keeps the field open and the save going while the conversation catches up with a new version", async () => {
+  const saves = [savedId, uploadId, report.id];
+  const save = vi.fn<NonNullable<typeof probe.save>>(async () => saves.shift()!);
+  probe.save = save;
+  await askAboutTitle();
+  await retitle("B");
+  const watched = watchField();
+  const typed = async (text: string) => {
+    const textbox = screen.getByRole("textbox", { name: "Fält 1" });
+    await act(async () => {
+      textbox.querySelector("p")!.textContent = text;
+    });
+  };
+  const download = () => downloadInAnswer("Demo.pptx");
+
+  download();
+  await waitFor(() => expect(saveUrl).toHaveBeenCalledTimes(1));
+  // At once, before the messages are drawn again.
+  await typed("C");
+  download();
+  await waitFor(() => expect(saveUrl).toHaveBeenCalledTimes(2));
+  await typed("D");
+  ask("Korta ner");
+  await waitFor(() => expect(probe.sent).toHaveLength(1));
+
+  expect(save.mock.calls.map(([from]) => from)).toEqual([deckId, savedId, uploadId]);
+  expect(probe.sent[0]).toContain(`> D\n> (Demo.pptx, file ${report.id}; slide one, slot 0)`);
+  expect(probe.toast.error).not.toHaveBeenCalled();
+  await waitFor(() => expect(watched.states.at(-1)).toBe("Sparat"));
+  expect([...watched.editable]).toEqual([true]);
+  expect(watched.states).not.toContain("");
 });

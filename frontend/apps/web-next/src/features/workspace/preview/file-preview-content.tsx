@@ -65,8 +65,11 @@ export type FilePreviewContentHandle = {
   getContent: () => string | null;
   /** Drops the reader's edits to the document on show. */
   resetEditor: () => void;
-  /** Opens slide `number` (from 1) of a presentation for editing. */
-  showSlide?: (number: number) => void;
+  /**
+   * Opens slide `number` (from 1) of a presentation for editing, with the
+   * focus in the field `slot` when one is given.
+   */
+  showSlide?: (number: number, slot?: number) => void;
 };
 
 /** A selection and where it is, measured from the preview's top left corner. */
@@ -144,7 +147,7 @@ export function FilePreviewContent({
         editor.current?.reset();
         presentation.current?.resetEditor();
       },
-      showSlide: (number) => presentation.current?.showSlide?.(number)
+      showSlide: (number, slot) => presentation.current?.showSlide?.(number, slot)
     }),
     []
   );

@@ -115,14 +115,14 @@ type Props = {
   images: Record<string, string>;
   edits?: string | null;
   editable: boolean;
-  onChange?: (text: string | null) => void;
+  /** The content after each change, also when it is back to what was saved: the owner compares. */
+  onChange?: (text: string) => void;
   onSave?: () => void;
   /** The slides drawn are of an earlier state than the content: edits are being saved. */
   behind?: boolean;
   /**
-   * The content last saved from this editor, when it has saved any. It is
-   * what the reader's content is compared with: the file's own text is that
-   * of an earlier version until the saved one has loaded.
+   * The content saved as the version on show, when it was saved from here:
+   * `source` is that of an earlier version until the saved one has loaded.
    */
   saved?: string | null;
   /** What the last save refused; the slots of it that do not fit are marked until changed. */
@@ -190,6 +190,9 @@ export function PresentationEditor({
   const [picked, setPicked] = useState<number | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // A table asked to be shown: its first cell takes the focus once it is listed.
+  const focusTable = useRef<number | null>(null);
   // The part whose place on the slide gets the focus back when it is closed.
   const closed = useRef<number | null>(null);
   // A slide asked to be shown is gone to once per request; after that the
@@ -230,6 +233,18 @@ export function PresentationEditor({
       stage.current?.querySelector<HTMLElement>(`[data-slot="${slot}"]`)?.focus();
     }
   }, [picked]);
+
+  // Runs after every render: the slide asked for may not be on show in the first.
+  useEffect(() => {
+    const slot = focusTable.current;
+    const cell =
+      slot === null
+        ? null
+        : list.current?.querySelector<HTMLElement>(`[data-part="${slot}"] :is(th, td) button`);
+    if (!cell) return;
+    focusTable.current = null;
+    cell.focus();
+  });
 
   function pick(slot: number) {
     const item = slide.fields.find((candidate) => candidate.slot === slot);
@@ -277,10 +292,13 @@ export function PresentationEditor({
         setSerialized(saved ?? source);
         setEditing(false);
       },
-      showSlide: (number) => {
+      showSlide: (number, slot) => {
         const target = (JSON.parse(serialized) as Deck).slides[number - 1];
         if (!target) return;
-        setActive(null);
+        const item = target.fields.find((field) => field.slot === slot);
+        // Text opens with the caret in it; a table takes the focus in its first cell.
+        setActive(item && (item.text != null || item.bullets) ? String(slot) : null);
+        focusTable.current = item?.table ? item.slot : null;
         setPicked(null);
         setSlideId(target.id);
         onSlideChange?.(target.id);
@@ -332,6 +350,7 @@ export function PresentationEditor({
     return (
       <div
         key={String(slot)}
+        data-part={slot}
         className={cn(
           "space-y-1",
           (asked || sameSlideReference(pointed, reference)) && "border-ax-accent border-s-2 ps-2"
@@ -379,9 +398,7 @@ export function PresentationEditor({
             write(text);
             const result = JSON.stringify(deck);
             setSerialized(result);
-            // The file's text is the server's writing of the same content.
-            const unchanged = saved ?? JSON.stringify(JSON.parse(source));
-            onChange?.(result === unchanged ? null : result);
+            onChange?.(result);
           }}
         />
       );
@@ -456,7 +473,9 @@ export function PresentationEditor({
             cell,
             (v) => {
               row[c] = v;
-            }
+            },
+            // Said once, at the cell the focus is sent to.
+            r === 0 && c === 0 ? described : undefined
           );
           return r === 0 ? (
             <TableHeaderCell key={c} scope="col" className="min-w-32">
@@ -523,7 +542,9 @@ export function PresentationEditor({
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3">
+    // In a short window (400% zoom, a phone on its side) the controls scroll
+    // away with the slide: kept in place they would leave it no room.
+    <div className="short:overflow-y-auto flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3">
       <Selector
         label={t("presentation_slides")}
         width="100%"
@@ -600,7 +621,10 @@ export function PresentationEditor({
             : t("presentation_question_other_slide", { number: contextNumber })}
         </p>
       )}
-      <div key={slide.id} className="min-h-0 flex-1 space-y-3 overflow-auto p-1">
+      <div
+        key={slide.id}
+        className="short:flex-none short:overflow-visible min-h-0 flex-1 space-y-3 overflow-auto p-1"
+      >
         {unavailable && (
           <p role="status" className="text-ax-text-secondary text-sm">
             {t("presentation_no_preview")}
@@ -703,11 +727,9 @@ export function PresentationEditor({
               })}
               {(behind || drawn.stale) && (
                 // On the slide, not above it: nothing moves under the reader
-                // while they type.
-                <p
-                  role="status"
-                  className="bg-ax-surface text-ax-text-secondary absolute inset-x-0 bottom-0 z-50 px-2 py-1 text-xs"
-                >
+                // while they type. Seen, not announced: it comes and goes with
+                // every save, and the panel says when one is done.
+                <p className="bg-ax-surface text-ax-text-secondary absolute inset-x-0 bottom-0 z-50 px-2 py-1 text-xs">
                   {t("presentation_saved_preview")}
                 </p>
               )}
@@ -754,7 +776,7 @@ export function PresentationEditor({
                 {t("presentation_layout")} · {layoutName}
               </p>
             )}
-            <div className="rounded-ax-element border-ax-border space-y-3 border p-3">
+            <div ref={list} className="rounded-ax-element border-ax-border space-y-3 border p-3">
               {slide.fields.map(fieldPart)}
             </div>
           </>

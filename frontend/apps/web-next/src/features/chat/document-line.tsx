@@ -2,12 +2,10 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Download, FileText } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
-import { saveUrl, toastDownloadError } from "@/features/files/signed-file-url";
-import { signedOriginalUrl } from "@/features/files/signed-original-url";
 import { generatedPreviewKind } from "@/features/workspace/preview/preview-kind";
-import { browserApi } from "@/lib/api/browser";
 import { cn } from "@/lib/utils";
 import type { DocumentDraft } from "./side-panel/document-draft";
+import { downloadDocument } from "./side-panel/download-document";
 import { displayFileName } from "./side-panel/panel-contents-list";
 import type { GeneratedDocument } from "./side-panel/document-versions";
 import { useSidePanel } from "./side-panel/use-side-panel";
@@ -39,13 +37,8 @@ export function DocumentLine({ file, kind }: { file: GeneratedDocument; kind: Do
 
   async function download() {
     setDownloading(true);
-    try {
-      saveUrl(await signedOriginalUrl(browserApi, file.id), file.name);
-    } catch (error) {
-      toastDownloadError(error, t);
-    } finally {
-      setDownloading(false);
-    }
+    await downloadDocument(file, panel, t);
+    setDownloading(false);
   }
 
   // The words around the name, split so the name can be set apart.

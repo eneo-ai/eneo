@@ -5,17 +5,15 @@ import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useRef, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { FileTypeTile } from "@/features/chat/attachments";
-import { saveUrl, toastDownloadError } from "@/features/files/signed-file-url";
-import { signedOriginalUrl } from "@/features/files/signed-original-url";
 import {
   generatedPreviewKind,
   previewKindOf,
   type PreviewFile
 } from "@/features/workspace/preview/preview-kind";
-import { browserApi } from "@/lib/api/browser";
 import { fileExtension, formatBytes } from "@/lib/format";
 import { matchesSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { downloadDocument } from "./download-document";
 import type { PanelContents, PanelView } from "./panel-contents";
 import type { SidePanelStore } from "./side-panel-store";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
@@ -125,13 +123,8 @@ export function PanelContentsList({
 
   async function download(file: PreviewFile) {
     setDownloading(file.id);
-    try {
-      saveUrl(await signedOriginalUrl(browserApi, file.id), file.name);
-    } catch (error) {
-      toastDownloadError(error, t);
-    } finally {
-      setDownloading(null);
-    }
+    await downloadDocument(file, panel, t);
+    setDownloading(null);
   }
 
   const description = (latest: PreviewFile, versionCount: number) =>

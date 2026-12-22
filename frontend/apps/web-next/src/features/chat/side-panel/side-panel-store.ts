@@ -68,6 +68,15 @@ const CACHED_PREVIEWS = 4;
 /** How long edits rest before they are saved by themselves, so a run of typing is one save. */
 export const AUTOSAVE_DELAY_MS = 1500;
 
+/** A presentation's content as the editor writes it; the server writes the same content its own way. */
+function sameWriting(content: string): string {
+  try {
+    return JSON.stringify(JSON.parse(content));
+  } catch {
+    return content;
+  }
+}
+
 /** Saves `content` as the next version of the file `from`; the version it became. */
 type DocumentSave = (content: string, from: string) => Promise<PreviewFile>;
 
@@ -100,13 +109,13 @@ export class SidePanelStore {
   #autosave: DocumentSave | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   #flushing: Promise<boolean> | null = null;
-  // A version the reader saved is shown in the view of the version it was
-  // edited from: by file id, the view each such version belongs to.
+  // A version the reader saved is shown in the editor of the version it was
+  // edited from: by file id, the editor each such version belongs to.
   #views = new Map<string, string>();
-  // The view whose document was saved by itself since it opened, and the
-  // content of its last save.
-  #savedView: string | null = null;
-  #savedContent: string | null = null;
+  // The presentations the reader has saved versions of: by the id of every
+  // version in the line, the newest one and the content it was saved with.
+  // It outlives the panel, so a question that waits still finds its version.
+  #lines = new Map<string, { file: PreviewFile; content: string }>();
   #version = 0;
   #listeners = new Set<() => void>();
 
@@ -303,6 +312,11 @@ export class SidePanelStore {
     this.#clearReplacement();
     if (this.#holds(file)) return this.#emit();
     this.#releaseSave();
+    // Another version opened on purpose gets an editor of its own: nothing of
+    // the version on show, its text or the field open in it, goes with it.
+    if (this.file && this.viewKey(this.file) === this.viewKey(file)) {
+      this.#views.set(file.id, `${file.id}:${this.file.id}`);
+    }
     this.file = file;
     this.#emit();
     void this.#load(file);
@@ -548,20 +562,39 @@ export class SidePanelStore {
   // ---------------------------------------------------------------------
 
   /**
-   * The text of the document `fileId` as the reader has it now, or null once
-   * it is the file's text again.
+   * The text of the document `fileId` as the reader has it now. A document
+   * saved on request passes null once it is the file's text again; for one
+   * that saves by itself the text is compared here with what was saved.
    */
   setEdits(fileId: string, text: string | null) {
-    this.#edits = text === null ? null : { fileId, text };
-    this.dirty = text !== null;
-    // Undone back to the saved text: nothing is left to save, and a newer
-    // version that waited can show.
-    if (text === null) {
+    const saved = this.#savedText(fileId);
+    const now = text ?? saved;
+    // While a presentation is being saved, the text last confirmed is no
+    // longer what the server is about to hold: going back to it is a change
+    // like any other, until the answer says what was saved.
+    if (now === null || (now === saved && !this.saving)) {
+      // Undone back to the saved text: nothing is left to save, and a newer
+      // version that waited can show.
+      this.#edits = null;
+      this.dirty = false;
       this.saveFailure = null;
       this.#showReplacement();
+    } else {
+      this.#edits = { fileId, text: now };
+      this.dirty = true;
     }
     this.#scheduleSave();
     this.#emit();
+  }
+
+  /**
+   * What the server is known to hold for the open presentation `fileId`: the
+   * content saved as that very version, else the file's own. Null for a
+   * document that is not saved by itself; its editor says when it is unchanged.
+   */
+  #savedText(fileId: string): string | null {
+    if (this.file?.id !== fileId || this.content?.kind !== "pptx") return null;
+    return this.savedContentOf(this.file) ?? sameWriting(this.content.text);
   }
 
   /** The reader's unsaved text of `file`, for an editor that shows it afresh. */
@@ -599,6 +632,8 @@ export class SidePanelStore {
         this.saved(file, serialized);
         return true;
       },
+      /** Whether the editing session the save began in goes on. */
+      stands: () => this.#saveRequest === request,
       /** Ends the save; `failure` says why it did not happen, for the session it began in. */
       finish: (failure: SaveFailure | null = null) => {
         if (this.#saveRequest !== request) return;
@@ -623,9 +658,12 @@ export class SidePanelStore {
     if (save && this.#saveTimer === null && this.#flushing === null) this.#scheduleSave();
   }
 
-  /** Whether edits of a document that saves by itself are not saved yet. */
+  /**
+   * Whether edits of a document that saves by itself are not saved yet; so
+   * too while its editor is not there to save them, or its save is on its way.
+   */
   get unsaved() {
-    return this.#autosave !== null && this.dirty;
+    return this.dirty && (this.#autosave !== null || this.content?.kind === "pptx");
   }
 
   /**
@@ -636,20 +674,38 @@ export class SidePanelStore {
     if (!this.#autosave || !this.file) return null;
     if (this.saveFailure) return "failed";
     if (this.saving || this.dirty) return "saving";
-    return this.#savedView === this.viewKey(this.file) ? "saved" : null;
+    return this.savedContentOf(this.file) === null ? null : "saved";
   }
 
   /**
-   * The view `file` is shown in. A version the reader saved keeps the view of
-   * the version it was edited from, so the editor stays as it is across a save.
+   * The editor `file` is shown in. A version the reader saved keeps the editor
+   * of the version it was edited from, so it stays as it is across a save.
+   * It says nothing about what `file` holds: that is asked for by the file's id.
    */
   viewKey(file: { id: string }) {
     return this.#views.get(file.id) ?? file.id;
   }
 
-  /** The content last saved from the view `file` is shown in; null when it has saved none. */
+  /**
+   * The content saved as exactly the version `file`, when it is the newest
+   * the reader has saved; null for any other version, which has its own file.
+   */
   savedContentOf(file: { id: string }) {
-    return this.#savedView === this.viewKey(file) ? this.#savedContent : null;
+    const line = this.#lines.get(file.id);
+    return line?.file.id === file.id ? line.content : null;
+  }
+
+  /**
+   * The version of `file` to hand over now, as to a download. For the
+   * presentation being edited that is the version its edits are saved as,
+   * so they are saved first; null when they could not be. Any other file, and
+   * an earlier version the reader has opened, is itself.
+   */
+  async settled(file: PreviewFile): Promise<PreviewFile | null> {
+    if (!this.unsaved || this.file?.id !== file.id) return file;
+    await this.flush();
+    const version = this.#lines.get(file.id)?.file ?? file;
+    return this.unsaved && this.file?.id === version.id ? null : version;
   }
 
   #cancelScheduledSave() {
@@ -684,22 +740,37 @@ export class SidePanelStore {
   // One request at a time, each from the version the one before it made:
   // typing during a save is saved by the next, never overwritten by an answer.
   async #saveAll(): Promise<boolean> {
+    // A document left during its save: the answer applies to nothing, but
+    // edits made since in the next one are still to be saved.
+    let left = false;
     while (this.#autosave && this.#edits && this.file) {
+      this.#cancelScheduledSave();
+      const from = this.file.id;
       const content = this.#edits.text;
       const request = this.beginSave();
       let failure: SaveFailure | null = null;
       try {
-        const version = await this.#autosave(content, this.file.id);
-        // The document was left meanwhile: the answer applies to nothing.
-        if (!request.apply(version, content)) return false;
+        const version = await this.#autosave(content, from);
+        if (!request.apply(version, content)) left = true;
       } catch (error) {
         failure = { ...saveFailureKindOf(error), error, content };
-      } finally {
-        request.finish(failure);
+        if (!request.stands()) left = true;
+        else if (this.editsOf({ id: from }) !== content) {
+          // The reader has changed the text since: what was refused is not
+          // what they have. Gone back to the saved text, nothing is left to
+          // save; anything else is tried in its turn.
+          failure = null;
+          if (this.editsOf({ id: from }) === this.#savedText(from)) {
+            this.#edits = null;
+            this.dirty = false;
+          }
+        }
       }
-      if (failure) return false;
+      request.finish(failure);
+      if (failure && !left) return false;
+      if (!this.dirty) this.#showReplacement();
     }
-    return !this.dirty;
+    return !left && !this.dirty;
   }
 
   /** The reader has read why the save failed. */
@@ -759,9 +830,15 @@ export class SidePanelStore {
    */
   #saved(file: PreviewFile, serialized: string) {
     const from = this.file;
-    if (from) this.#views.set(file.id, this.viewKey(from));
-    this.#savedView = this.viewKey(file);
-    this.#savedContent = serialized;
+    // The version saved is the newest of every version it goes back to.
+    const line = (from && this.#lines.get(from.id)) ?? { file, content: serialized };
+    line.file = file;
+    line.content = serialized;
+    this.#lines.set(file.id, line);
+    if (from) {
+      this.#lines.set(from.id, line);
+      this.#views.set(file.id, this.viewKey(from));
+    }
     this.#clearReplacement();
     this.file = file;
     this.highlight = null;
@@ -945,14 +1022,20 @@ export class SidePanelStore {
 
   /**
    * `quote` as it stands now. A slide of a presentation follows the versions
-   * saved from the view it was pointed out in, so a question sent right
-   * after an edit names the version that holds the edit.
+   * saved from the one it was pointed out in, so a question names the version
+   * that holds the edits, whatever the panel shows by then: another slide,
+   * another file or nothing.
    */
   carried(quote: PreviewQuote | null): PreviewQuote | null {
     const reference = quote?.fileId ? parseSlideLocator(quote.locator) : null;
-    if (!quote?.fileId || !reference || !this.file || quote.fileId === this.file.id) return quote;
-    if (this.viewKey({ id: quote.fileId }) !== this.viewKey(this.file)) return quote;
-    return this.#follow(quote, reference, this.file, this.#deckText()) ?? quote;
+    if (!quote?.fileId || !reference) return quote;
+    const line = this.#lines.get(quote.fileId);
+    const open = this.file?.id === (line?.file.id ?? quote.fileId) ? this.file : null;
+    const file = open ?? line?.file;
+    // Neither open nor saved from here: the quote stands as it was made.
+    if (!file) return quote;
+    const deck = open ? this.#deckText() : (line?.content ?? null);
+    return this.#follow(quote, reference, file, deck) ?? quote;
   }
 
   /** The open presentation's model as the reader has it: their edits, else what was last saved. */
@@ -1111,8 +1194,6 @@ export class SidePanelStore {
     this.highlight = null;
     this.#clearEdits();
     this.#views.clear();
-    this.#savedView = null;
-    this.#savedContent = null;
     returnFocus(this.#opener);
     this.#opener = null;
   }

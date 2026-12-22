@@ -11,20 +11,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ClientTime } from "@/components/composites/client-time";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { FileKindIcon } from "@/features/chat/attachments";
-import { saveUrl, toastDownloadError } from "@/features/files/signed-file-url";
-import { signedOriginalUrl } from "@/features/files/signed-original-url";
 import {
   FilePreviewContent,
   type FilePreviewContentHandle
 } from "@/features/workspace/preview/file-preview-content";
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
-import { browserApi } from "@/lib/api/browser";
 import { errorReferenceLines, getErrorMessage } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { DocumentExport } from "./document-export";
 import { saveFailureKindOf, type DocumentSaver, type SaveFailure } from "./document-saver";
+import { downloadDocument } from "./download-document";
 import { DraftPreview } from "./draft-preview";
 import { ExportMenu } from "./export-menu";
 import { displayFileName } from "./panel-contents-list";
@@ -72,6 +71,12 @@ export function FilePanel({
   const t = useTranslations();
   const locale = useLocale();
   const announce = useAnnounce();
+  // The notice of a failed save goes with what is pressed in it: the focus
+  // then moves on to the document it was about.
+  const rescue = useFocusRescue();
+  const body = useRef<HTMLDivElement>(null);
+  const firstControl = () =>
+    body.current?.querySelector<HTMLElement>("button:not([disabled]), [role=textbox]") ?? null;
   const [downloading, setDownloading] = useState(false);
   // Shared through the panel, so a save in flight keeps its document
   // read-only across a remount of the panel.
@@ -124,9 +129,11 @@ export function FilePanel({
   // A presentation saves its edits by itself, a moment after they are made,
   // and stays editable meanwhile: the save takes the content as it stood, and
   // what is typed during it is saved next.
+  // The version it makes can be in the conversation before the panel has moved
+  // on to it; that is no newer version to stop editing for.
   const autosaved = content?.kind === "pptx";
   const editable =
-    !!saver && !!file && (whole || autosaved) && !draft && !later && (autosaved || !saving);
+    !!saver && !!file && !draft && (autosaved ? !later || saving : whole && !later && !saving);
   const autosaves = editable && autosaved;
   const latestSaver = useRef(saver);
   useLayoutEffect(() => {
@@ -199,6 +206,18 @@ export function FilePanel({
     else panel.dropEdits();
   }
 
+  // A save that lands is said once; the status under the title is only seen,
+  // so "Saving…" never chatters while the reader types. The notice of one that
+  // failed is an alert.
+  const saveState = panel.saveState;
+  const lastSaveState = useRef(saveState);
+  useEffect(() => {
+    if (saveState === "saved" && lastSaveState.current === "saving") {
+      announce(t("all_changes_saved"));
+    }
+    lastSaveState.current = saveState;
+  }, [saveState, announce, t]);
+
   const failure = file ? panel.saveFailure : null;
   const saveNotice = (() => {
     if (!failure) return null;
@@ -206,7 +225,7 @@ export function FilePanel({
       const slides = [...new Set(failure.problems.map((problem) => problem.slide))].sort(
         (a, b) => a - b
       );
-      const first = slides[0]!;
+      const first = failure.problems.find((problem) => problem.slide === slides[0])!;
       return {
         title: t("presentation_save_too_long_title", {
           count: slides.length,
@@ -214,8 +233,9 @@ export function FilePanel({
         }),
         description: t("presentation_save_too_long_description"),
         action: {
-          label: t("presentation_show_slide", { number: first }),
-          run: () => file && contents.get(file.id)?.showSlide?.(first)
+          label: t("presentation_show_slide", { number: first.slide }),
+          // To the field itself: that is where the text is shortened.
+          run: () => file && contents.get(file.id)?.showSlide?.(first.slide, first.slot)
         }
       };
     }
@@ -249,19 +269,8 @@ export function FilePanel({
   async function saveOriginal() {
     if (!file) return;
     setDownloading(true);
-    try {
-      // The download holds the edits made a moment ago: they are saved first,
-      // and it is the version they became that is fetched. Edits that cannot
-      // be saved say so in the panel, and nothing older is handed over as current.
-      if (panel.unsaved && !(await panel.flush())) return;
-      const current = panel.unsaved ? null : panel.file;
-      if (!current) return;
-      saveUrl(await signedOriginalUrl(browserApi, current.id), current.name);
-    } catch (error) {
-      toastDownloadError(error, t);
-    } finally {
-      setDownloading(false);
-    }
+    await downloadDocument(file, panel, t);
+    setDownloading(false);
   }
 
   const views =
@@ -479,12 +488,18 @@ export function FilePanel({
                   label={saveNotice.action.label}
                   variant="secondary"
                   size="sm"
-                  onClick={saveNotice.action.run}
+                  onClick={() => {
+                    rescue(firstControl);
+                    saveNotice.action?.run();
+                  }}
                 />
               )
             }
             isDismissable
-            onDismiss={() => panel.dismissSaveFailure()}
+            onDismiss={() => {
+              rescue(firstControl);
+              panel.dismissSaveFailure();
+            }}
           />
         </div>
       )}
@@ -525,7 +540,14 @@ export function FilePanel({
           )}
         </div>
       )}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={body}
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col",
+          // A notice above it in a short window leaves the slide room to be read.
+          autosaved && "short:min-h-48"
+        )}
+      >
         {draft ? (
           <DraftPreview draft={draft} />
         ) : !file ? null : panel.status === "loading" ? (
@@ -589,10 +611,12 @@ export function FilePanel({
                   !view.pending && editable
                     ? (slide, layout) => {
                         // The slide becomes what the question is about, and the
-                        // request waits in the composer for the reader to send.
+                        // request waits in the composer for the reader to send. It
+                        // names the layout's id too: a template can hold several
+                        // layouts of the same name, under different masters.
                         panel.quoteSlide({ slide, slot: null });
                         panel.suggestMessage(
-                          t("presentation_layout_request", { name: layout.name }),
+                          t("presentation_layout_request", { name: layout.name, id: layout.id }),
                           true
                         );
                       }

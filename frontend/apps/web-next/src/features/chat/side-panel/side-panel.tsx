@@ -143,6 +143,9 @@ export type SidePanelProps = {
   children: ReactNode | ((state: { sheetOver: boolean }) => ReactNode);
 };
 
+/** Where the focus is while a menu or a list is open: in it, or on the button that opened it. */
+const OPEN_LIST = '[role="menu"], [role="listbox"], [aria-haspopup][aria-expanded="true"]';
+
 /**
  * The side region beside a conversation. It holds one occupant at a time: an
  * answer's activity, a document or uploaded file, an interactive tool view
@@ -339,6 +342,9 @@ export function SidePanel({
     if (!shown || !element) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An open menu or list in the panel closes by itself, and only it. This
+      // listener hears the key before the menu does.
+      if ((event.target as Element).closest(OPEN_LIST)) return;
       event.preventDefault();
       onEscape();
     };

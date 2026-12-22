@@ -652,6 +652,47 @@ it("tries again by itself once the reader changes what was refused", async () =>
   }
 });
 
+it("does not send refused text again when a timer from before the refusal runs out", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, save, calls } = await openDeck();
+    store.setEdits(deck.id, "first");
+    const flushed = store.flush();
+    store.setEdits(deck.id, "second");
+    calls[0]!.refuse(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(0);
+    calls[1]!.refuse(new TypeError("Failed to fetch"));
+    await expect(flushed).resolves.toBe(false);
+    expect(store.saveFailure).toMatchObject({ content: "second" });
+
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 4);
+    expect(save).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("saves edits of the next presentation though the last one's save has not answered", async () => {
+  const { store, save, calls } = await openDeck();
+  store.setEdits(deck.id, "one");
+  void store.flush();
+  // Let go while the save is on its way: its answer applies to nothing.
+  store.dropEdits();
+  const other = { ...deck, id: "other" };
+  store.open(other);
+  await vi.waitFor(() => expect(store.status).toBe("ready"));
+  store.setEdits(other.id, "two");
+  const flushed = store.flush();
+
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(calls[1]).toMatchObject({ content: "two", from: other.id });
+  calls[1]!.answer({ ...other, id: "other-2" });
+  await flushed;
+  expect(store.file?.id).toBe("other-2");
+  expect(store.unsaved).toBe(false);
+});
+
 it("shows the slides as behind until the saved version has loaded", async () => {
   const { store, calls } = await openDeck();
   let loaded!: (content: Content) => void;
