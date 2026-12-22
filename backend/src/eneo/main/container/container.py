@@ -1043,7 +1043,6 @@ class Container(containers.DeclarativeContainer):
     completion_model_usage_service = providers.Factory(
         CompletionModelUsageService,
         session=session,
-        completion_model_repo=completion_model_repo2,
     )
     completion_model_migration_service = providers.Factory(
         CompletionModelMigrationService,
