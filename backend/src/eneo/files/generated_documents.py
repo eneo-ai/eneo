@@ -13,6 +13,10 @@ import io
 import re
 import zipfile
 
+# parse_package_xml refuses DTD and entity declarations before parsing.
+# nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
+from xml.etree import ElementTree
+
 from eneo.mcp_servers.domain.entities.mcp_server import (
     CSV_MIME_TYPE,
     DOCX_MIME_TYPE,
@@ -161,27 +165,40 @@ def _read_part(archive: zipfile.ZipFile, name: str) -> bytes:
         return part.read(_MAX_PART_BYTES + 1)
 
 
-def _validate_deck(data: bytes, template: bool) -> None:
-    from xml.etree import ElementTree as ET
+def parse_package_xml(data: bytes) -> ElementTree.Element:
+    """Parse one bounded package part, refusing the declarations entities need.
 
+    The part is read as UTF-8 whatever encoding it declares, so a declaration
+    cannot pass the check in one encoding and reach the parser in another.
+    """
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise GeneratedDocumentRejected("Package XML must use UTF-8") from exc
+    if "<!doctype" in text.lower() or "<!entity" in text.lower():
+        raise GeneratedDocumentRejected("Package XML declares a document type")
+    try:
+        return ElementTree.fromstring(text)
+    except ElementTree.ParseError as exc:
+        raise GeneratedDocumentRejected("Package XML is not well formed") from exc
+
+
+def _validate_deck(data: bytes, template: bool) -> None:
     _validate_ooxml(data, "ppt/presentation.xml")
     suffix = "template" if template else "presentation"
     expected = f"application/vnd.openxmlformats-officedocument.presentationml.{suffix}.main+xml"
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if len(set(archive.namelist())) != len(archive.infolist()):
             raise GeneratedDocumentRejected("Duplicate PowerPoint parts")
-        try:
-            root = ET.fromstring(_read_part(archive, "[Content_Types].xml"))
-            if [
-                x.get("ContentType")
-                for x in root
-                if x.get("PartName") == "/ppt/presentation.xml"
-            ] != [expected]:
-                raise GeneratedDocumentRejected(
-                    "PowerPoint content type does not match file"
-                )
-        except ET.ParseError as exc:
-            raise GeneratedDocumentRejected("Invalid PowerPoint content types") from exc
+        root = parse_package_xml(_read_part(archive, "[Content_Types].xml"))
+        if [
+            x.get("ContentType")
+            for x in root
+            if x.get("PartName") == "/ppt/presentation.xml"
+        ] != [expected]:
+            raise GeneratedDocumentRejected(
+                "PowerPoint content type does not match file"
+            )
 
 
 def validate_presentation(data: bytes, *, template: bool) -> None:

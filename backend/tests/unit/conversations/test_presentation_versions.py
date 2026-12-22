@@ -58,6 +58,39 @@ def test_presentation_content_type_must_match():
         validate_presentation(data, template=True)
 
 
+_ENTITY = '<!DOCTYPE t [<!ENTITY a "aaaa">]>'
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "cp037"])
+def test_a_deck_that_declares_entities_is_refused(encoding):
+    """Neither an uploaded template nor a stored deck expands entities."""
+
+    def declares_entities(part):
+        output = io.BytesIO()
+        with (
+            zipfile.ZipFile(io.BytesIO(pptx())) as deck,
+            zipfile.ZipFile(output, "w") as changed,
+        ):
+            for name in deck.namelist():
+                body = deck.read(name)
+                if name == part:
+                    root = body.decode().split("?>", 1)[-1]
+                    head = f'<?xml version="1.0" encoding="{encoding}"?>'
+                    # An encoding named in the declaration applies after it.
+                    body = (
+                        (head + _ENTITY + root).encode(encoding)
+                        if encoding == "utf-16"
+                        else head.encode() + (_ENTITY + root).encode(encoding)
+                    )
+                changed.writestr(name, body)
+        return output.getvalue()
+
+    with pytest.raises(BadRequestException):
+        validate_presentation(declares_entities("[Content_Types].xml"), template=False)
+    with pytest.raises(GeneratedDocumentRejected):
+        validate_edit(declares_entities("customXml/eneo.xml"), json.dumps(MODEL))
+
+
 def test_editor_retains_template_fields_and_notes():
     data = pptx()
     assert validate_edit(data, json.dumps(MODEL)) is None

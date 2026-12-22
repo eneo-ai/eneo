@@ -11,13 +11,15 @@ import base64
 import io
 import zipfile
 from typing import Annotated, Literal
-from xml.etree import ElementTree
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from eneo.document_templates.runtime_client import runtime_connection
-from eneo.files.generated_documents import GeneratedDocumentRejected
+from eneo.files.generated_documents import (
+    GeneratedDocumentRejected,
+    parse_package_xml,
+)
 from eneo.main.config import get_settings
 
 
@@ -118,14 +120,14 @@ def validate_edit(original: bytes, content: str) -> Presentation | None:
             part = archive.getinfo("customXml/eneo.xml")
             if part.file_size > 250000:
                 raise ValueError
-            root = ElementTree.fromstring(archive.read(part))
+            root = parse_package_xml(archive.read(part))
             if root.tag != "{urn:eneo:presentation:1}presentation" or not root.text:
                 raise ValueError
             before = Presentation.model_validate_json(root.text)
         after = Presentation.model_validate_json(content)
         if before.structure() != after.structure():
             raise ValueError
-    except (ValueError, KeyError, ElementTree.ParseError, zipfile.BadZipFile) as exc:
+    except (ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise GeneratedDocumentRejected(
             "Only text, bullets, table cells and notes can be edited."
         ) from exc
