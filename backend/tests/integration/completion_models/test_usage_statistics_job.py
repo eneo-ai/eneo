@@ -30,8 +30,6 @@ async def test_the_nightly_job_counts_a_tenant_whose_oldest_account_is_the_syste
                 admin_user.tenant_id
             )
         )
-        # The admin's row is written last: an account taken without an order is
-        # the system account too, as after an upgrade that rewrote every row.
         for year, user_id in ((2021, system_user_id), (2022, admin_user.id)):
             await session.execute(
                 sa.update(Users)

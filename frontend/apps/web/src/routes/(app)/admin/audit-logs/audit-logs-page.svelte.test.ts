@@ -59,22 +59,27 @@ const noFilters = {
 };
 const address = location.href;
 
-function openPage(filters: object = noFilters, logs = [log], error: string | null = null) {
-  const { container } = render(AuditLogsPage, {
-    data: {
-      filters,
-      logs,
-      total_count: 250,
-      page: 2,
-      page_size: 100,
-      total_pages: 3,
-      hasSession: true,
-      error,
-      retentionPolicy: { retention_days: 1 }
-    }
-  } as never);
+function openPage(
+  filters: object = noFilters,
+  logs = [log],
+  error: string | null = null,
+  retentionPolicy: { retention_days: number } | null = { retention_days: 1 }
+) {
+  const data = {
+    filters,
+    logs,
+    total_count: 250,
+    page: 2,
+    page_size: 100,
+    total_pages: 3,
+    hasSession: true,
+    error,
+    retentionPolicy
+  };
+  const { container, rerender } = render(AuditLogsPage, { data } as never);
   container.style.cssText =
     "position: relative; z-index: 10; display: flex; height: 100dvh; width: 100%;";
+  return (change: object) => rerender({ data: { ...data, ...change } } as never);
 }
 
 const searchField = () => page.getByRole("textbox", { name: m.audit_search_placeholder_entity() });
@@ -286,6 +291,20 @@ test("an export that runs when access ends goes on after a new reason", async ()
   await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(2);
   expect(audit.exportStatus).toHaveBeenLastCalledWith({ job_id: "job-1" });
   expect(audit.requestExport).toHaveBeenCalledOnce();
+});
+
+test("a retention period that cannot be read is neither guessed nor edited", async () => {
+  const reload = openPage(noFilters, [log], null, null);
+
+  await expect.element(page.getByText(m.audit_retention_unavailable())).toBeVisible();
+  await expect.element(page.getByText(log.description)).toBeVisible();
+  const edit = page.getByRole("button", { name: m.audit_retention_edit() });
+  expect(edit.query()).toBeNull();
+
+  await reload({ retentionPolicy: { retention_days: 2555 } });
+  await edit.click();
+  const period = page.getByRole("spinbutton", { name: m.audit_retention_period_label() });
+  await expect.element(period).toHaveValue(2555);
 });
 
 describe("an export that is refused", () => {
