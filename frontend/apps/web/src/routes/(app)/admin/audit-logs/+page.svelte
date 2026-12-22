@@ -261,7 +261,7 @@
     // Set actions from URL (multi-select support)
     const actions = url.searchParams.get("actions");
     if (actions) {
-      selectedActions = actions.split(",") as ActionType[];
+      selectedActions = data.filters.actions ?? [];
       selectedAction = "all"; // Keep legacy state at default
     } else if (action && action !== "all") {
       // Legacy single-action support (backwards compatible)
@@ -747,9 +747,11 @@
   const dateFilterLabel = $derived(
     `${listFilters.from_date ?? ""} – ${lastDay(listFilters.to_date)}`
   );
-  // Every log in a list for one user names that user.
+  // Every log in a list for one user names that user. The toolbar may already hold another.
   const userFilterLabel = $derived(
-    actorEmail(logs) ?? selectedUser?.email ?? listFilters.actor_id ?? ""
+    actorEmail(logs) ??
+      (selectedUser?.id === listFilters.actor_id ? selectedUser?.email : listFilters.actor_id) ??
+      ""
   );
 
   function actorEmail(entries: typeof logs): string | undefined {
