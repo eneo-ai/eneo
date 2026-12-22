@@ -8,7 +8,8 @@ tenant's rotation rule (eneo.users.password_lifecycle.PasswordLifecyclePolicy).
 
 Existing local passwords are stamped with the upgrade time: their real age is
 unknown, so a rotation limit counts from this deployment rather than forcing
-every account to change at once.
+every account to change at once. The trigger that stamps ``users.updated_at`` is
+off meanwhile: administrators read it as when an inactive account changed state.
 
 Revision ID: 202610161000
 Revises: 202610211200
@@ -45,9 +46,11 @@ def upgrade() -> None:
             server_default=sa.false(),
         ),
     )
+    op.execute("ALTER TABLE users DISABLE TRIGGER update_user_modtime")
     op.execute(
         "UPDATE users SET password_changed_at = now() WHERE password IS NOT NULL"
     )
+    op.execute("ALTER TABLE users ENABLE TRIGGER update_user_modtime")
     op.add_column(
         "tenants",
         sa.Column(

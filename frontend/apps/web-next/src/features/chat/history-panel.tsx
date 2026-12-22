@@ -41,19 +41,25 @@ const PAGE_SIZE = 50;
 type SessionRow = {
   id: string;
   name: string;
-  created_at?: string | null;
-  updated_at?: string | null;
+  /** The time its list is ordered by. Grouped by any other, a heading comes twice. */
+  at?: string | null;
 };
 
 /** A listed conversation; under "Alla" it says whom it is with. */
 type ListedSession = SessionRow & { with?: RecentConversation };
 
-/** Under "Alla", the latest conversations with every assistant, as rows. */
-const listed = (conversation: RecentConversation): ListedSession => ({
+/** One partner's conversations come latest started first. */
+const listedHere = (session: {
+  id: string;
+  name: string;
+  created_at?: string | null;
+}): ListedSession => ({ id: session.id, name: session.name, at: session.created_at });
+
+/** Under "Alla", conversations with every assistant come latest used first. */
+const listedEverywhere = (conversation: RecentConversation): ListedSession => ({
   id: conversation.id,
   name: conversation.name,
-  created_at: conversation.created_at,
-  updated_at: conversation.last_activity_at,
+  at: conversation.last_activity_at,
   with: conversation
 });
 
@@ -74,8 +80,7 @@ export function groupSessions<T extends SessionRow>(
   const today = new Date(now);
   const groups: { bucket: HistoryBucket | null; sessions: T[] }[] = [];
   for (const session of sessions) {
-    const stamp = session.updated_at ?? session.created_at;
-    const date = stamp ? new Date(stamp) : null;
+    const date = session.at ? new Date(session.at) : null;
     const bucket = date && !Number.isNaN(date.getTime()) ? historyBucket(date, today) : "older";
     const last = groups.at(-1);
     if (last && last.bucket === bucket) last.sessions.push(session);
@@ -173,7 +178,9 @@ function HistoryPanel({
   const all = scope === "all";
   const list = all ? everyone : history;
   const pages = history.data?.pages;
-  const sessions: ListedSession[] = all ? (everyone.data ?? []).map(listed) : flattenPages(pages);
+  const sessions = all
+    ? (everyone.data ?? []).map(listedEverywhere)
+    : flattenPages(pages).map(listedHere);
   const shown = filterSessions(sessions, query, t("chat_history_untitled"));
   const groups = groupSessions(shown, now);
 
