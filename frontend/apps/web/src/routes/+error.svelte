@@ -27,6 +27,8 @@
   const expired = $derived(appError.status === 401 && redirectTo === undefined);
   // The service works; neither waiting nor deleting cookies opens such a page.
   const refusedOrMissing = $derived(appError.status === 403 || appError.status === 404);
+  // USER_INACTIVE: every page is refused, also the start page. Only another account helps.
+  const inactiveAccount = $derived(appError.code === 9019);
   let expiredLogoutForm: HTMLFormElement | undefined = $state();
 
   const clipboard = createCopyState(4000);
@@ -85,7 +87,13 @@
         class="min-h-12 px-6">{m.error_try_again()}</Button
       >
 
-      {#if refusedOrMissing}
+      {#if inactiveAccount}
+        <form method="POST" action={localizeHref("/logout?/logout")}>
+          <Button type="submit" variant="link" size="lg" class="min-h-12 text-lg underline"
+            >{m.logout()}</Button
+          >
+        </form>
+      {:else if refusedOrMissing}
         <Button href={localizeHref("/")} variant="link" size="lg" class="min-h-12 text-lg underline"
           >{m.home()}</Button
         >
