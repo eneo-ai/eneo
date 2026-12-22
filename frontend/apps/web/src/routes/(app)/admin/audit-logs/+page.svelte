@@ -83,8 +83,6 @@
 
   // Session state (determined by successful data load)
   let hasSession = $derived(hasSessionState);
-  // An export holds what the list shows, so there has to be one.
-  const canExport = $derived(!isExporting && !isFiltering && loadError === null);
 
   // Tab state
   let activeTab = $state<"logs" | "config">("logs");
@@ -167,6 +165,8 @@
   let userSearchTimer: ReturnType<typeof setTimeout> = undefined!;
   let entitySearchTimer: ReturnType<typeof setTimeout> = undefined!; // Debounce for entity search
   let isExporting = $state(false);
+  // An export holds what the list shows, so there has to be one.
+  const canExport = $derived(!isExporting && !isFiltering && loadError === null);
   let exportProgress = $state(0);
   let exportJobId = $state<string | null>(null);
   let exportStatus = $state<string | null>(null);
