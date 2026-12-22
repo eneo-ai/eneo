@@ -1170,6 +1170,12 @@ test.describe("reflow at 320 px (1.4.10)", () => {
   test("Nyheter", async ({ page }) => {
     await page.goto("/whats-new");
     await expect(page.getByRole("link", { name: /^(Tillbaka till|Back to) Konto$/ })).toBeVisible();
+    await expect(page.locator("#whats-new-release-picker")).toBeVisible();
+    await expectNoSidewaysPageScroll(page);
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty("font-size", "200%", "important")
+    );
+    await expect(page.locator("html")).toHaveCSS("font-size", "32px");
     await expectNoSidewaysPageScroll(page);
   });
 

@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { MAX_JSON_SOURCE_BYTES, parseStructuredInput as parse } from "./structured-input";
+import {
+  MAX_JSON_SOURCE_BYTES,
+  parseStructuredInput as parse,
+  preserveAnswerDigits
+} from "./structured-input";
+
+describe("preserveAnswerDigits", () => {
+  it("only quotes numbers that cannot round-trip, even after an escaped quote", () => {
+    const label = 'Text "10000000000000001" ' + "\\\\".repeat(50000);
+    const raw =
+      '{"10000000000000001":' +
+      JSON.stringify(label) +
+      ',"values":[10000000000000000,10000000000000001,-0.10000000000000001,1e-500,1.20e1,2.5]}';
+    expect(JSON.parse(preserveAnswerDigits(raw))).toEqual({
+      "10000000000000001": label,
+      values: [10000000000000000, "10000000000000001", "-0.10000000000000001", "1e-500", 12, 2.5]
+    });
+  });
+});
 
 describe("parseStructuredInput", () => {
   it("accepts objects and lists with nested JSON values", () => {

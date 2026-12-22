@@ -5485,14 +5485,19 @@ export interface paths {
      *       whether the run may choose `speaker_labels`
      *
      *     Recommended consumer flow:
-     *     1. Render `form_fields` as the run form. If `json_input.check_references` is true,
-     *        check the JSON with `check_flow_run_json` before uploading files.
+     *     1. Collect `form_fields`, nonblank `text` when `requires_text_input` is true, and
+     *        the JSON values the steps read. The browser uses `json_input.keys` for its
+     *        object or array fields. See `FlowRunCreateRequest.input_payload_json` for
+     *        direct API submissions, including scalar values. If
+     *        `json_input.check_references` is true, use `check_flow_run_json` to check the
+     *        JSON separately before uploading files.
      *     2. Upload files before run creation and attach each file id through `step_inputs[step_id].file_ids`.
      *        For browser uploads, compute the initial timeout from the actual file size using
      *        `runtime_upload_policy`, then keep the upload alive while progress events continue.
      *     3. Prebuild optional review screens from `steps_requiring_review`; use
      *        `expires_after_seconds` to show the review deadline once the checkpoint opens.
-     *     4. Start the run with `expected_flow_version=published_flow_version`.
+     *     4. Start the run with `expected_flow_version=published_flow_version` and all
+     *        inline answers together in `input_payload_json`.
      *     5. When a run reaches `awaiting_review`, call the active checkpoint endpoint for the immutable
      *        step snapshot and editable payload.
      *
@@ -5518,8 +5523,9 @@ export interface paths {
     put?: never;
     /**
      * Check published JSON input references
-     * @description When the published contract sets `json_input.check_references`, send only the
-     *     JSON objects or arrays and the published version before uploading files.
+     * @description When the published contract sets `json_input.check_references`, send
+     *     `expected_flow_version` and only the JSON objects or arrays listed in
+     *     `json_input.keys` under `input_payload_json` before uploading files.
      *     A successful check creates no run and stores no input. Run creation validates
      *     the complete request again.
      */
@@ -5569,21 +5575,27 @@ export interface paths {
      *         immediately poll `GET /api/v1/flows/{id}/runs/{run_id}/status/` with the id from the response.
      *
      *         Generic consumer sequence:
-     *         1. Inspect `GET /api/v1/flows/{id}/run-contract/` to understand the published form fields,
-     *            required runtime step inputs, and version pinning requirements.
+     *         1. Read `GET /api/v1/flows/{id}/run-contract/`. Build `input_payload_json` from
+     *            `form_fields`, nonblank `text` when `requires_text_input` is true, and the
+     *            JSON values the steps read. The browser fields in `json_input.keys` do
+     *            not restrict a direct whole-value read to objects or arrays when the
+     *            flow has no form fields or uploads. If
+     *            `json_input.check_references` is true, you can check the JSON separately with
+     *            `POST /api/v1/flows/{id}/run-contract/check-json/` before uploading files.
      *         2. Upload required files via `.../steps/{step_id}/runtime-files/` using step ids
      *            from the run contract before creating the run. A returned file id may be
      *            reused under each compatible `step_inputs[step_id].file_ids` entry for
      *            the same Flow.
      *         3. Submit the returned uploaded files through `step_inputs[step_id].file_ids`,
-     *            together with any structured `input_payload_json` fields in this run request.
+     *            together with the complete `input_payload_json` and the contract's
+     *            `published_flow_version` as `expected_flow_version`.
      *            When the run contract's `transcription.speaker_labels.selectable` is true, the
      *            request may also choose `speaker_labels`; when `transcription.max_speakers` is
      *            present, it may bound the speaker count with `max_speakers`.
      *         4. Poll `GET /api/v1/flows/{id}/runs/{run_id}/status/` until the run is terminal.
      *            Then retrieve this run's audited detail or use `.../steps/` for evidence.
      *
-     *         Request bodies reject unknown JSON fields. The removed top-level `file_ids` field returns
+     *         The request rejects unknown top-level fields. The removed top-level `file_ids` field returns
      *         `400` with code `flow_run_top_level_file_ids_not_supported`; use
      *         `step_inputs[step_id].file_ids` instead. A `speaker_labels` choice the run contract does
      *         not offer returns `422` with code `flow_run_speaker_labels_not_selectable`, and a
@@ -5591,12 +5603,12 @@ export interface paths {
      *         `flow_run_max_speakers_not_available`. A `run_label` that is not one line of 1 to
      *         120 characters after trimming returns `422` with code `flow_run_invalid_label`.
      *
-     *         `Idempotency-Key` is optional but recommended for retried writes. Reusing the same key with
-     *         the same request payload returns the existing run payload. Reusing the same key with a
-     *         different payload returns `400` with code `flow_run_idempotency_conflict`. Replay does not
-     *         enqueue another run; it returns the current retained run row. Replay lasts while the
-     *         matching run row is retained; clients should keep the returned run id as the durable
-     *         polling handle.
+     *         To retry an uncertain start, use the same key in `Idempotency-Key` and the same request
+     *         body, including `expected_flow_version`. The server validates the publication and inputs
+     *         before looking up the key. If those checks pass and the matching run row is retained,
+     *         replay returns that run without enqueuing another. Keep its id for polling.
+     *         A retry can return `flow_run_stale_version` even if the original start succeeded.
+     *         Check for the original run before starting work against a newer version.
      *
      *         Service-key principals may create published-flow runs in v1. Draft ownership still
      *         requires a user principal.
@@ -20529,7 +20541,7 @@ export interface components {
       check_references?: boolean;
       /**
        * Keys
-       * @description Supply a separate JSON object or array under each listed key in input_payload_json.
+       * @description Keys for the browser's JSON fields. Each field takes an object or array. These keys alone do not describe the value types accepted at run creation.
        */
       keys: ("json" | "structured")[];
       /**
@@ -22638,7 +22650,7 @@ export interface components {
       expected_flow_version?: number | null;
       /**
        * Input Payload Json
-       * @description Structured form/runtime values for the flow. Field names should come from `form_fields` in the run contract.
+       * @description Combine the inline inputs from the published run contract in one object. Use each `form_fields` entry's `name` as its key. When `requires_text_input` is true, include nonblank `text`. The browser collects an object or array for each key in `json_input.keys`. For a flow without form fields or uploads, a direct read of the whole value (such as `flow_input.json`) can also take a scalar such as `{"json": 7}`. The `indata_json` alias, nested reads and the separate `check-json` endpoint need objects or arrays. Send the values again after a successful `check-json` request. Attach uploads separately through `step_inputs`.
        */
       input_payload_json?: {
         [key: string]: unknown;
@@ -22660,7 +22672,7 @@ export interface components {
       speaker_labels?: boolean | null;
       /**
        * Step Inputs
-       * @description Per-step runtime inputs keyed by step id. This is the supported way to route uploads to step 3, 5, 8, or any other step that declares runtime input in the run contract.
+       * @description Per-step runtime inputs keyed by the `step_id` from each entry in `steps_requiring_input`. To route uploads, put the returned file ids in `step_inputs[step_id].file_ids` in the order the step should read them.
        */
       step_inputs?: {
         [key: string]: components["schemas"]["StepRunInput"];
@@ -23478,7 +23490,7 @@ export interface components {
       id: string;
       /**
        * Input Payload Json
-       * @description Structured run input as accepted at creation, echoed back for display. It holds the published form-field values; uploaded files are referenced from step results, not from here.
+       * @description Inline input accepted at creation, including normalized form fields, free text and JSON when supplied. Step results reference uploaded files.
        */
       input_payload_json?: {
         [key: string]: unknown;
@@ -25330,8 +25342,12 @@ export interface components {
      *     }
      */
     FlowRunJsonCheckRequest: {
-      /** Expected Flow Version */
+      /**
+       * Expected Flow Version
+       * @description Use the run contract's `published_flow_version` for both this check and run creation.
+       */
       expected_flow_version: number;
+      /** @description Send only the objects or arrays for `json_input.keys` in this `check-json` request. Include form fields, text and `step_inputs` only when creating the run. */
       input_payload_json: components["schemas"]["FlowRunJsonCheckPayload"];
     };
     /**
@@ -25701,7 +25717,7 @@ export interface components {
       id: string;
       /**
        * Input Payload Json
-       * @description Structured run input as accepted at creation, echoed back for display. It holds the published form-field values; uploaded files are referenced from step results, not from here.
+       * @description Inline input accepted at creation, including normalized form fields, free text and JSON when supplied. Step results reference uploaded files.
        */
       input_payload_json?: {
         [key: string]: unknown;
@@ -29361,7 +29377,7 @@ export interface components {
       /** @description The configuration the kind starts with here: of the new step, or the saved step's new configuration (its name and assistant stay). */
       configuration: components["schemas"]["FlowStepKindConfigurationPublic"];
       /**
-       * @description What the step does: `ai` (a model writes text), `structured` (a model writes JSON), `compose` (text put together without a model), `document` (text rendered as a Word document; `pdf` is the other output type it takes), `template` (a Word template filled in), `transcribe` (an uploaded recording transcribed), `speakers` (the speakers of the transcript before it named, confirmed by a person), `review` (a person reviews and may edit what the step before it gave), `fetch_http` (text fetched with an HTTP GET), `tool` (an MCP tool's answer), `send_http` (the result sent with an HTTP POST), `send_run_result` (the finished run's result sent with an HTTP POST once the run has completed; only last, after a step).
+       * @description What the step does: `ai` (a model writes text), `structured` (a model writes JSON), `compose` (text from form answers, nested JSON paths or earlier results without AI), `document` (text rendered as a Word document; `pdf` is the other output type it takes), `template` (a Word template filled in), `transcribe` (an uploaded recording transcribed), `speakers` (the speakers of the transcript before it named, confirmed by a person), `review` (a person reviews and may edit what the step before it gave), `fetch_http` (text fetched with an HTTP GET), `tool` (an MCP tool's answer), `send_http` (the result sent with an HTTP POST), `send_run_result` (the finished run's result sent with an HTTP POST once the run has completed; only last, after a step).
        * @example ai
        */
       kind: components["schemas"]["FlowStepKind"];
@@ -31277,7 +31293,7 @@ export interface components {
        * @description Whether this published field supplies the run name or date. An explicit run_label takes precedence.
        */
       role?: ("run_label" | "run_date") | null;
-      /** @description Form control type clients should render. One of: text, number, date, select, multiselect, list. */
+      /** @description Send `text` as a string, `number` as a finite number, `date` as YYYY-MM-DD and `select` as one option string. Send `multiselect` and `list` as arrays of strings. For `list`, Eneo trims each item and removes blanks and duplicates, keeping the first occurrence. */
       type: components["schemas"]["FlowFormFieldType"];
       /**
        * Used By Steps
@@ -67046,6 +67062,22 @@ export interface operations {
           "application/json": components["schemas"]["GeneralError"];
         };
       };
+      /** @description Supply valid credentials before retrying this request. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "authentication_error",
+           *       "eneo_error_code": 9005,
+           *       "message": "Unauthenticated"
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden: API key scope does not match flow space. */
       403: {
         headers: {
@@ -67114,7 +67146,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Missing JSON value, oversized input, unavailable check, stale version, unpublished flow or `flow_definition_checksum_mismatch`. */
+      /** @description A missing JSON value returns `flow_input_required_field_missing` with `context.field_name`. A stale `expected_flow_version` returns `flow_run_stale_version`. Other causes include oversized input, an unavailable check, an unpublished flow or `flow_definition_checksum_mismatch`. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -67128,6 +67160,22 @@ export interface operations {
            *       },
            *       "eneo_error_code": 9007,
            *       "message": "The JSON input is missing a value required by the flow."
+           *     }
+           */
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Supply valid credentials before retrying this request. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "authentication_error",
+           *       "eneo_error_code": 9005,
+           *       "message": "Unauthenticated"
            *     }
            */
           "application/json": components["schemas"]["GeneralError"];
@@ -67304,7 +67352,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description Optional caller-supplied idempotency key of 1 to 255 characters after trimming; a longer or blank key returns `400` with code `flow_run_invalid_idempotency_key`. That bound is enforced as a typed error rather than as a schema `maxLength`, so a validator generated from this document will not catch it. Reusing the same key with the same request payload returns the existing run payload. Reusing the same key with a different payload returns `400` with code `flow_run_idempotency_conflict`. Replay is available while the matching run row is retained; once retention removes the row the key no longer matches and the same request creates a new run, so keep the returned run id as the durable polling handle. */
+        /** @description Optional caller-supplied idempotency key of 1 to 255 characters after trimming; a longer or blank key returns `400` with code `flow_run_invalid_idempotency_key`. That bound is enforced as a typed error rather than as a schema `maxLength`, so a validator generated from this document will not catch it. The server checks `expected_flow_version` and validates inputs before looking up the key. After those checks, the same key and payload return the existing run while it is retained. A different payload returns `400 flow_run_idempotency_conflict`. After removal the same key can create a new run. */
         "Idempotency-Key"?: string | null;
       };
       path: {
@@ -67328,17 +67376,26 @@ export interface operations {
           "application/json": components["schemas"]["FlowRunPublic"];
         };
       };
-      /** @description Flow cannot be run in its current state or the request payload is invalid. Machine-readable codes include `flow_not_published`, `flow_definition_checksum_mismatch`, `flow_run_top_level_file_ids_not_supported`, `flow_run_idempotency_conflict`, and `flow_run_required_step_input_missing`. Runtime step-input errors include context.step_ids so clients can highlight the missing required upload controls. */
+      /** @description For `flow_run_stale_version`, fetch the run contract again and review the inputs against the new version. Missing or blank required inputs (`flow_input_required_field_missing`, `flow_input_required_field_empty`) identify the key in `context.field_name`. A missing JSON reference names its input key. `flow_run_required_step_input_missing` lists the steps in `context.step_ids`. Check `context.step_id` for individual file errors such as `flow_run_file_not_bound_to_flow`. `flow_run_input_payload_too_large` limits inline answers alone (`context.max_inline_text_bytes`). `flow_run_input_exceeds_limit` checks combined inputs including uploads. Compare `context.measured` with `context.ceiling` in bytes for `context.kind`. Other codes include `flow_run_audio_exceeds_limit`, `flow_not_published`, `flow_definition_checksum_mismatch`, `flow_run_top_level_file_ids_not_supported` and `flow_run_idempotency_conflict`. */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Supply valid credentials before retrying this request. */
+      401: {
         headers: {
           [name: string]: unknown;
         };
         content: {
           /**
            * @example {
-           *       "code": "flow_not_published",
-           *       "eneo_error_code": 9007,
-           *       "message": "Flow must be published before creating runs."
+           *       "code": "authentication_error",
+           *       "eneo_error_code": 9005,
+           *       "message": "Unauthenticated"
            *     }
            */
           "application/json": components["schemas"]["GeneralError"];
@@ -70761,12 +70818,28 @@ export interface operations {
           "application/json": components["schemas"]["FilePublic"];
         };
       };
-      /** @description Runtime step input is unknown, disabled, or invalid for upload, or the published snapshot failed integrity verification with `flow_definition_checksum_mismatch`. */
+      /** @description The flow is unpublished, the step is unknown or disabled, the file is empty, the audio is unreadable, or the published snapshot failed verification with `flow_definition_checksum_mismatch`. For audio duration, decoded size or PDF extraction limits, read `context.limit`, `context.measured` and `context.ceiling`. If `flow_run_upload_pdf_exceeds_limit` has `context.reason` equal to `extraction_capacity`, wait and retry the same PDF. */
       400: {
         headers: {
           [name: string]: unknown;
         };
         content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Supply valid credentials before retrying this request. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "authentication_error",
+           *       "eneo_error_code": 9005,
+           *       "message": "Unauthenticated"
+           *     }
+           */
           "application/json": components["schemas"]["GeneralError"];
         };
       };
@@ -70843,6 +70916,22 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Audio measurement is temporarily busy (`flow_run_audio_measurement_busy`). Wait briefly and retry the upload. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "code": "flow_run_audio_measurement_busy",
+           *       "eneo_error_code": 9038,
+           *       "message": "Resource is not ready yet."
+           *     }
+           */
           "application/json": components["schemas"]["GeneralError"];
         };
       };

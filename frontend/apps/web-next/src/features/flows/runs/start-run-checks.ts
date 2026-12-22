@@ -1,8 +1,10 @@
 import {
   isMultiValue,
   fieldLabel,
+  fieldProblems,
   formEntry,
   labelsSpeakers,
+  runFieldValue,
   runRequest,
   type RunChoices,
   type RunInputContract,
@@ -42,11 +44,13 @@ export function withRunLabel(body: RunCreateRequest, label: string): RunCreateRe
 }
 
 /** A value a previous run sent, as the form field holds it now. */
-function reusedValue(multi: boolean, value: unknown): FieldValue {
+function reusedValue(field: RunFormField, value: unknown): FieldValue {
   const scalar = (item: unknown) =>
     typeof item === "string" || typeof item === "number" || typeof item === "boolean";
-  if (multi) {
-    if (Array.isArray(value)) return value.filter(scalar).map(String);
+  if (isMultiValue(field)) {
+    if (Array.isArray(value)) return value.every(scalar) ? value.map(String) : [];
+    if (field.type === "multiselect" && typeof value === "string" && field.options?.includes(value))
+      return [value];
     return typeof value === "string"
       ? value
           .split(",")
@@ -61,9 +65,8 @@ function reusedValue(multi: boolean, value: unknown): FieldValue {
  * The form as a previous run filled it, from that run's accepted input
  * (`input_payload_json`): every field the form has now gets the value the run
  * sent for it (a list for a multi-value field) or is left empty, and a
- * free-text form gets the run's text (`freeText` is null when the run sent
- * none, so the form keeps what it has). Files are not reused; they are picked
- * again.
+ * free-text form gets the run's text or null when the run sent none.
+ * Files are never copied from a previous run.
  */
 export function reusedInput(
   contract: RunInputContract,
@@ -72,14 +75,69 @@ export function reusedInput(
   const previous = payload ?? {};
   const values = Object.fromEntries(
     orderedFields(contract).map(
-      (field) =>
-        [field.name, reusedValue(isMultiValue(field), formEntry(previous, field.name))] as const
+      (field) => [field.name, reusedValue(field, formEntry(previous, field.name))] as const
     )
   );
   const text = previous.text;
   return {
     values,
     freeText: takesFreeText(contract) && typeof text === "string" ? text : null
+  };
+}
+
+type AnswerChange =
+  | { field: RunFormField; current: FieldValue | undefined; value: FieldValue }
+  | { field: null; current: string | undefined; value: string };
+
+function answerForComparison(field: RunFormField, value: FieldValue | undefined) {
+  const answer = runFieldValue(field, value);
+  if (Array.isArray(answer)) return answer.length ? answer : undefined;
+  return answer.trim() ? answer : undefined;
+}
+
+/**
+ * Replace the set of answers, never silently merge two cases. Only offer clears
+ * alongside a new answer, and never write an option the control cannot show.
+ * Run detail has no historical field definitions, so these labels are today's.
+ */
+export function reuseProposal(
+  contract: RunInputContract,
+  payload: Record<string, unknown> | null | undefined,
+  values: FormValues,
+  freeText: string,
+  speakerCountField?: string | null
+) {
+  const previous = reusedInput(contract, payload);
+  const fields = orderedFields(contract);
+  const problems = fieldProblems(fields, previous.values, speakerCountField);
+  const changes: AnswerChange[] = [];
+  const unmatched = new Set(
+    Object.keys(payload ?? {}).filter((key) => {
+      const raw = payload?.[key];
+      return raw != null && raw !== "" && (!Array.isArray(raw) || raw.length > 0);
+    })
+  );
+  for (const field of fields) {
+    const current = answerForComparison(field, formEntry(values, field.name));
+    const answer = problems[field.name]
+      ? undefined
+      : answerForComparison(field, formEntry(previous.values, field.name));
+    if (answer !== undefined) unmatched.delete(field.name);
+    if (JSON.stringify(answer) !== JSON.stringify(current)) {
+      changes.push({ field, current, value: answer ?? (isMultiValue(field) ? [] : "") });
+    }
+  }
+  if (takesFreeText(contract)) {
+    if (previous.freeText !== null) unmatched.delete("text");
+    const value = previous.freeText?.trim() ? previous.freeText : "";
+    const current = freeText.trim() ? freeText : undefined;
+    if ((current ?? "") !== value) changes.push({ field: null, current, value });
+  }
+  const offered = changes.some(({ value }) => value.length > 0) ? changes : [];
+  return {
+    changes: offered,
+    replaces: offered.some(({ current }) => current !== undefined),
+    skipped: unmatched.size > 0
   };
 }
 
@@ -126,7 +184,23 @@ export function carryFormAnswers(
       fieldLabel(target) === fieldLabel(field) &&
       target.role === field.role
     ) {
-      kept[field.name] = answer;
+      // An option removed by republication can no longer be unchecked.
+      // Keep available choices and show the rest with the other withdrawn answers.
+      if (target.type === "multiselect" && Array.isArray(answer)) {
+        const available = new Set(target.options);
+        const removed = answer.filter((item) => !available.has(item));
+        if (removed.length) withdrawn.push({ name: fieldLabel(field), value: removed.join("\n") });
+        kept[field.name] = answer.filter((item) => available.has(item));
+      } else if (
+        target.type === "select" &&
+        typeof answer === "string" &&
+        answer &&
+        !target.options?.includes(answer)
+      ) {
+        withdrawn.push({ name: fieldLabel(field), value: answer });
+      } else {
+        kept[field.name] = answer;
+      }
     } else {
       const value = Array.isArray(answer) ? answer.join("\n") : answer;
       if (value.trim()) withdrawn.push({ name: fieldLabel(field), value });
@@ -140,8 +214,8 @@ export type StartSummary = {
   structured?: StructuredAnswers;
   /** The run's name, or null when it has none. */
   runLabel: string | null;
-  /** The form fields given a value, in form order, each value as one line of text. */
-  fields: { field: RunFormField; value: string }[];
+  /** Preserve item boundaries, including commas in an individual choice. */
+  fields: { field: RunFormField; value: FieldValue }[];
   /** The free text, or null when the form takes none or it is blank. */
   freeText: string | null;
   speakers?: { enabled: boolean; max?: number | null };
@@ -176,11 +250,10 @@ export function startSummary(
   const payload = request.input_payload_json;
   const fields = orderedFields(contract).flatMap((field) => {
     const answer = payload && formEntry(payload, field.name);
-    const value = Array.isArray(answer) ? answer.join(", ") : String(answer ?? "").trim();
-    return value ? [{ field, value }] : [];
+    const value = Array.isArray(answer) ? answer.map(String) : String(answer ?? "");
+    return value.length ? [{ field, value }] : [];
   });
-  const freeText =
-    takesFreeText(contract) && typeof payload?.text === "string" ? payload.text.trim() : "";
+  const freeText = takesFreeText(contract) && typeof payload?.text === "string" ? payload.text : "";
   const firstStep = new Map<string, number>();
   const inputs = orderedInputs(contract);
   const files = inputs.flatMap((input) => {

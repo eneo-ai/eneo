@@ -47,6 +47,7 @@ class RunInputRequirements:
     field_names: set[str]
     has_upload: bool
     unsupported_step: int | None
+    json_paths: tuple[tuple[str, str], ...]
 
     @property
     def mixed(self) -> bool:
@@ -55,25 +56,23 @@ class RunInputRequirements:
         )
 
     def checks_json_references(self, definition: PublishedFlowDefinition) -> bool:
-        if (
-            not self.mixed
-            or self.unsupported_step is not None
-            or not definition.validates_mixed_inputs()
-        ):
-            return False
-        return any(
-            _reads_nested_json(read) for reads in self.reads.values() for read in reads
+        # v1 checked only combinations with form fields or uploads.
+        return (
+            bool(self.json_paths)
+            and self.unsupported_step is None
+            and definition.mixed_input_version() >= (1 if self.mixed else 2)
         )
 
 
-def _reads_nested_json(read: FormFieldRead) -> bool:
+def _nested_json_path(read: FormFieldRead) -> tuple[str, str] | None:
+    """Return the source and path below it. An alias chooses its key at run time."""
     if not read.json_expression:
-        return False
+        return None
     parts = variable_path_segments(read.json_expression)
-    if read.via_alias:
-        return len(parts) > 1  # indata_json
-    # flow.input.<key> or flow_input.<key>
-    return len(parts) > (3 if parts[0] == "flow" else 2)
+    if not read.via_alias:
+        # Drop the flow.input or flow_input prefix, leaving the payload key.
+        parts = parts[2:] if parts[0] == "flow" else parts[1:]
+    return (parts[0], ".".join(parts[1:])) if len(parts) > 1 else None
 
 
 def analyze_run_inputs(
@@ -86,6 +85,7 @@ def analyze_run_inputs(
     their declared optionality and an alias does not require both JSON keys."""
     reads: dict[int, tuple[FormFieldRead, ...]] = {}
     required: set[str] = set()
+    json_paths: dict[tuple[str, str], None] = {}
     json_alias = False
     has_upload = False
     has_transcript = False
@@ -126,6 +126,8 @@ def analyze_run_inputs(
                 continue
             if has_transcript and read.field == FLOW_INPUT_TRANSCRIPTION_KEY:
                 continue
+            if path := _nested_json_path(read):
+                json_paths[path] = None
             if read.via_alias and read.field in JSON_KEYS:
                 json_alias = True
             elif read.field in _INLINE_KEYS:
@@ -142,6 +144,7 @@ def analyze_run_inputs(
         field_names=field_names,
         has_upload=has_upload,
         unsupported_step=unsupported,
+        json_paths=tuple(json_paths),
     )
 
 
@@ -156,20 +159,57 @@ def published_run_inputs(
     )
 
 
-def validate_mixed_run_inputs(
+def validate_run_inputs(
     requirements: RunInputRequirements,
+    definition: PublishedFlowDefinition,
     payload: FlowPersistedJsonObject | None,
     *,
     json_only: bool = False,
 ) -> None:
-    # Old API-only flows may bind scalar values. Enforce the run form's
-    # container and text constraints only for newly publishable combinations.
-    if not requirements.mixed:
+    check_paths = requirements.checks_json_references(definition)
+    if json_only and not check_paths:
+        raise FlowBadRequestException(
+            "The run contract does not offer a JSON reference check.",
+            code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+        )
+    if not requirements.mixed and not check_paths:
         return
+
     values = payload or {}
-    required = requirements.required_keys
-    if json_only:
-        required = required.intersection(JSON_KEYS)
+    if requirements.mixed:
+        required = requirements.required_keys
+        if json_only:
+            required = required.intersection(JSON_KEYS)
+        needs_alias = requirements.json_alias
+    else:
+        # Without a form or upload, an API client can bind scalars, send
+        # extra keys or omit text. Only a nested read requires a container.
+        required = {source for source, _ in requirements.json_paths}
+        needs_alias = FLOW_INPUT_JSON_ALIAS in required
+        required.discard(FLOW_INPUT_JSON_ALIAS)
+
+    _validate_required_fields(required, values)
+    alias_key = _require_json_alias(values) if needs_alias else None
+    if requirements.mixed:
+        # Do not silently forward extra API arguments to whole-input consumers.
+        allowed = set(required) if json_only else requirements.field_names | required
+        if requirements.json_alias:
+            allowed.update(JSON_KEYS)
+        if values.keys() - allowed:
+            raise FlowBadRequestException(
+                "Supply only the input fields declared by this flow.",
+                code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+            )
+
+    # Mixed snapshots already checked every nested read at start, even if a
+    # different input prevents the run form from offering a separate check.
+    if requirements.json_paths:
+        _validate_json_paths(requirements, values, alias_key)
+
+
+def _validate_required_fields(
+    required: set[str], values: FlowPersistedJsonObject
+) -> None:
     for key in sorted(required):
         value = values.get(key)
         if value is None:
@@ -194,9 +234,10 @@ def validate_mixed_run_inputs(
             context={"field_name": key},
         )
 
+
+def _require_json_alias(values: FlowPersistedJsonObject) -> str:
     alias_source = flow_input_alias_source(FLOW_INPUT_JSON_ALIAS, values)
-    alias_key = alias_source[0] if alias_source else None
-    if requirements.json_alias and alias_key is None:
+    if alias_source is None:
         present = next((key for key in JSON_KEYS if values.get(key) is not None), None)
         raise FlowBadRequestException(
             "Supply a JSON object or array in 'json' or 'structured'.",
@@ -205,31 +246,26 @@ def validate_mixed_run_inputs(
             else FlowApiErrorCode.INPUT_REQUIRED_FIELD_MISSING,
             context={"field_name": present or "json"},
         )
-    # Do not silently forward extra API arguments to whole-input consumers.
-    allowed = set(required) if json_only else requirements.field_names | required
-    if requirements.json_alias:
-        allowed.update(JSON_KEYS)
-    if values.keys() - allowed:
-        raise FlowBadRequestException(
-            "Supply only the input fields declared by this flow.",
-            code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
-        )
+    return alias_source[0]
 
-    # Resolve known paths without exposing editor expressions or suggestions
-    # containing the caller's data in a runner-facing error.
-    paths = {
-        read.json_expression: read.field
-        for reads in requirements.reads.values()
-        for read in reads
-        if read.json_expression and (not read.via_alias or read.field == alias_key)
-    }
-    if not paths:
-        return
+
+def _validate_json_paths(
+    requirements: RunInputRequirements,
+    values: FlowPersistedJsonObject,
+    alias_key: str | None,
+) -> None:
+    # Deduplicate after choosing the alias source. Explicit and aliased
+    # reads may name the same path or two distinct payload keys.
     resolver = FlowVariableResolver()
-    context = resolver.build_context(values, [])
-    for expression, field_name in paths.items():
+    checked: set[tuple[str, str]] = set()
+    for source, path in requirements.json_paths:
+        field_name = alias_key if source == FLOW_INPUT_JSON_ALIAS else source
+        assert field_name is not None
+        if (field_name, path) in checked:
+            continue
+        checked.add((field_name, path))
         try:
-            resolver.resolve_path(context, expression)
+            resolver.resolve_path(values, f"{field_name}.{path}", suggest_keys=False)
         except TypedIOValidationException:
             raise FlowBadRequestException(
                 "The JSON input is missing a value required by the flow.",

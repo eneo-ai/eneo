@@ -86,7 +86,15 @@ ask for a station name once, read measurements from JSON and attach two
 inspection reports to the step that compares them. Check the draft for
 requests that could send the whole input to another service.
 
-To run the published flow in the new web app, paste the object or list into
+When a flow requires JSON, **Fyll i som förra körningen** is unavailable
+even for the other fields. In other flows, the new web app offers this
+option if you have run the flow before and the form accepts individual
+answers or free text. If a preview appears, check the proposed changes
+against your files, recordings and run name. Fill in any missing answers
+if the app skips values. If you edit an answer while the app fetches
+previous answers, it cancels the request and keeps your edits.
+
+To run the published flow, paste the object or list into
 the JSON field or load a UTF-8 JSON file. The file fills the field locally.
 The app reads up to 16 MiB per field. The server sets a separate limit for
 the combined input after removing JSON formatting whitespace.
@@ -95,8 +103,10 @@ JSON document can still lack a value a step needs. When the field says
 Eneo will check the JSON, **Kontrollera uppgifter** sends the JSON to Eneo
 to check those values. If a value is missing, check the spelling and nesting
 of the field names. Your answers and attachments stay in the form.
-The check saves no JSON and starts no run. If it is unavailable, you can
-still review your inputs. Eneo checks them again when you start the run.
+The check saves no JSON and starts no run. If the check is temporarily
+unavailable, you can still review your inputs. Eneo repeats the check at
+run start. If the field does not offer a check, a missing value may only
+be detected during the run.
 
 To stop a slow check and keep your answers, select **Avbryt kontroll**.
 If a replacement file fails to load, choose another file, edit the field or

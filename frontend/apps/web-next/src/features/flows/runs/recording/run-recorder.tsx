@@ -13,6 +13,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -366,10 +367,12 @@ export function RunRecorder({
   // A touch screen has no address bar icon to point at and no microphone to plug in.
   const coarse = useMediaQuery("(pointer: coarse)");
   const [support] = useState(() => recordingSupport(browserEnvironment()));
-  const [options] = useState(() =>
-    selectRecordingOptions((type) =>
-      typeof MediaRecorder === "undefined" ? false : MediaRecorder.isTypeSupported(type)
-    )
+  const nextFormat = useMemo(
+    () =>
+      selectRecordingOptions(input, (type) =>
+        typeof MediaRecorder === "undefined" ? false : MediaRecorder.isTypeSupported(type)
+      ),
+    [input]
   );
   const liveAvailable = liveOption?.available === true;
   const [liveOn, setLiveOn] = useState(true);
@@ -397,7 +400,7 @@ export function RunRecorder({
         }
       })
   );
-  const [recorder] = useState(() => new AudioRecorder(options));
+  const [recorder] = useState(() => new AudioRecorder(nextFormat));
   const liveWanted = liveAvailable && liveOn;
   const translate = useRef(t);
   useEffect(() => {
@@ -695,7 +698,6 @@ export function RunRecorder({
   const resumeButton = useRef<HTMLButtonElement>(null);
   const [discardProblem, setDiscardProblem] = useState(false);
   const [backlogFull, setBacklogFull] = useState(false);
-  const limits = recordingLimits(input, options.audioBitsPerSecond);
 
   /**
    * Starts recording, continuing the recording whose parts are on the form;
@@ -706,6 +708,9 @@ export function RunRecorder({
   function start({ automatic: byItself = false } = {}): Promise<void> | null {
     if (recorder.getSnapshot().phase !== "idle") return null;
     if (!byItself) restart.cancel();
+    const format = byItself ? recorder.format : nextFormat;
+    if (!recordsInto(input, format.mimeType)) return null;
+    const limits = recordingLimits(input, format.audioBitsPerSecond);
     const now = latestEntries.current;
     if (uploadCapacity(input, now).recordingSlots < 1) return null;
     if (awaitingUpload(now, keptWhere) >= MAX_PARTS_AWAITING_UPLOAD) {
@@ -738,6 +743,7 @@ export function RunRecorder({
     return recorder.start({
       sessionId,
       firstIndex,
+      format,
       limits: (): RecorderLimits => ({
         ...limits,
         recordedBeforeMs,
@@ -783,7 +789,10 @@ export function RunRecorder({
     restart.setHandlers({
       attempt: async (): Promise<RestartOutcome> => {
         const started = start({ automatic: true });
-        if (!started) return "refused";
+        if (!started) {
+          announce(t("flow_transcript_rec_ended_title"));
+          return "refused";
+        }
         await started;
         const { phase, problem } = recorder.getSnapshot();
         if (phase === "recording" || phase === "paused") return "started";
@@ -810,7 +819,9 @@ export function RunRecorder({
     else if (shownPhase === "idle" && before !== "starting") startButton.current?.focus();
   }, [shownPhase]);
 
-  if (!recordsInto(input, options.mimeType)) {
+  // A refresh can change what the next recording may use. Keep the current
+  // recording's controls until its last part has been handed to the form.
+  if (snapshot.phase === "idle" && !recordsInto(input, nextFormat.mimeType)) {
     return (
       <Banner
         status="info"
@@ -833,6 +844,8 @@ export function RunRecorder({
   }
 
   const { phase, problem, ended } = snapshot;
+  const options = phase === "idle" ? nextFormat : recorder.format;
+  const limits = recordingLimits(input, options.audioBitsPerSecond);
   const recordingId = session ?? latestSession(entries);
   const formParts = partsOf(recordingId, entries);
   const keptParts = keptPartsOf(recordingId, entries);

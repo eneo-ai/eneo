@@ -91,9 +91,18 @@ Create-run payload shape:
 }
 ```
 
-`input_payload_json` keys should come from `form_fields[].name` in the run
-contract. Uploaded file ids belong under the specific consuming step id. Top
-level `file_ids` is intentionally rejected.
+Build `input_payload_json` from the published run contract. Use `form_fields[].name`
+for form answers and include nonblank `text` when `requires_text_input` is true.
+The browser collects an object or array for each key in `json_input.keys`.
+For direct API calls, see `FlowRunCreateRequest.input_payload_json`. A flow
+without form fields or uploads that reads the whole `flow_input.json` value
+can also take a scalar such as `{"json": 7}`.
+
+The separate JSON check accepts only objects and arrays.
+When `json_input.check_references` is true, you can check the JSON answers alone
+with `POST /api/v1/flows/{id}/run-contract/check-json/` before uploading files.
+Use the same `expected_flow_version` for both requests. Put uploaded file ids in
+`step_inputs[step_id].file_ids`. Top-level `file_ids` is rejected.
 
 ## Step schema
 

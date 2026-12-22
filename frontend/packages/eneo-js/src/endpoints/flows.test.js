@@ -58,6 +58,43 @@ describe("flows templates endpoint", () => {
     expect(fetch.mock.calls[0][1].params).toEqual({ path: { id: "flow-1" } });
   });
 
+  it("checks only JSON inputs for the pinned version and accepts a 204", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    const flows = initFlows(createClient({ baseUrl: "https://api.example.test", fetch }));
+    const answers = { json: { rows: [{ count: 0 }] }, structured: [false, 0] };
+
+    await expect(
+      flows.runContract.checkJson({
+        id: "flow-1",
+        expected_flow_version: 7,
+        input_payload_json: { ...answers, text: "notes", case_id: "CASE-1" }
+      })
+    ).resolves.toBeUndefined();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe(
+      "https://api.example.test/api/v1/flows/flow-1/run-contract/check-json/"
+    );
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      expected_flow_version: 7,
+      input_payload_json: answers
+    });
+  });
+
+  it("propagates a failed JSON check without starting a run", async () => {
+    const error = new Error("Missing required field");
+    const fetch = vi.fn().mockRejectedValue(error);
+    const flows = initFlows({ fetch });
+    await expect(
+      flows.runContract.checkJson({
+        id: "flow-1",
+        expected_flow_version: 7,
+        input_payload_json: { json: { rows: [] } }
+      })
+    ).rejects.toBe(error);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("admits a live transcription session for an audio step", async () => {
     const fetch = vi.fn(async () => ({ ticket: "ticket-1" }));
     const flows = initFlows({ fetch });
@@ -610,6 +647,46 @@ describe("flows templates endpoint", () => {
     });
   });
 
+  it("preserves run options supplied by getters in the POST and upload intent", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ id: "run-1" }), { status: 201 }));
+    const { runs } = initFlows(createClient({ baseUrl: "https://api.example.test", fetch }));
+    const payload = vi.fn(() => ({ text: "Report" }));
+
+    class Options {
+      flow = { id: "flow-1" };
+      flowId = this.flow.id;
+
+      get expected_flow_version() {
+        return 7;
+      }
+
+      get expectedFlowVersion() {
+        return 8;
+      }
+
+      get input_payload_json() {
+        return payload();
+      }
+    }
+
+    await runs.create(new Options());
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      expected_flow_version: 7,
+      input_payload_json: { text: "Report" }
+    });
+    expect(payload).toHaveBeenCalledTimes(1);
+
+    const key = runs.deriveUploadIntentIdempotencyKey;
+    expect(await key(new Options())).toBe(
+      await key({
+        flowId: "flow-1",
+        expectedFlowVersion: 8,
+        input_payload_json: { text: "Report" }
+      })
+    );
+    expect(payload).toHaveBeenCalledTimes(2);
+  });
+
   it("supports the minimal create/poll/read runtime consumer sequence", async () => {
     const fetch = vi.fn(async () => ({ id: "run-1", flow_id: "flow-1" }));
     const flows = initFlows({ fetch });
@@ -805,6 +882,59 @@ describe("flows templates endpoint", () => {
     expect(fetch.mock.calls[1][1].requestBody["application/json"]).toEqual({});
   });
 
+  it("keeps a null speaker limit but omits an unset run label", async () => {
+    const fetch = vi.fn(async () => ({ id: "run-1" }));
+    const flows = initFlows({ fetch });
+    const choices = [
+      {},
+      { run_label: "Case A", max_speakers: 3 },
+      { run_label: null, max_speakers: null }
+    ];
+    for (const choice of choices) {
+      await flows.runs.create({ flow: { id: "flow-1" }, speaker_labels: true, ...choice });
+    }
+    expect(fetch.mock.calls.map(([, options]) => options.requestBody["application/json"])).toEqual([
+      { speaker_labels: true },
+      { speaker_labels: true, run_label: "Case A", max_speakers: 3 },
+      { speaker_labels: true, max_speakers: null }
+    ]);
+  });
+
+  it("includes each run label and speaker bound in the upload-intent key", async () => {
+    const flows = initFlows({ fetch: vi.fn() });
+    const choices = [
+      {},
+      { run_label: "Case A" },
+      { run_label: "Case B" },
+      { max_speakers: 2 },
+      { max_speakers: 3 },
+      { max_speakers: null }
+    ];
+    const keys = await Promise.all(
+      choices.map((choice) =>
+        flows.runs.deriveUploadIntentIdempotencyKey({ flowId: "flow-1", ...choice })
+      )
+    );
+    expect(new Set(keys).size).toBe(choices.length);
+    expect(
+      await flows.runs.deriveUploadIntentIdempotencyKey({ flowId: "flow-1", run_label: null })
+    ).toBe(keys[0]);
+  });
+
+  it("preserves arbitrary nested JSON property names in both the request and retry key", async () => {
+    const fetch = vi.fn(async () => ({ id: "run-1" }));
+    const flows = initFlows({ fetch });
+    const data = JSON.parse('{"__proto__":"column","value":false}');
+    const input_payload_json = { json: [data] };
+    await flows.runs.create({ flow: { id: "flow-1" }, input_payload_json });
+    const body = fetch.mock.calls[0][1].requestBody["application/json"];
+    expect(body.input_payload_json).toStrictEqual(input_payload_json);
+    const key = flows.runs.deriveUploadIntentIdempotencyKey;
+    expect(await key({ flowId: "flow-1", input_payload_json })).not.toBe(
+      await key({ flowId: "flow-1", input_payload_json: { json: [{ value: false }] } })
+    );
+  });
+
   it("derives a different upload-intent key for a different speaker-label choice", async () => {
     const flows = initFlows({ fetch: vi.fn() });
     const intent = {
@@ -871,7 +1001,8 @@ describe("flows templates endpoint", () => {
     });
 
     expect(keyA).toBe(keyB);
-    expect(keyA).toMatch(/^flow-run:[a-f0-9]{64}$/);
+    // Existing requests must still replay with the key generated by earlier SDKs.
+    expect(keyA).toBe("flow-run:61237f3d2b1727e55d86320bdabe4216e5fe085fe9583836e844569b9d81f2ec");
   });
 
   it("derives different upload-intent keys for different step file ordering", async () => {

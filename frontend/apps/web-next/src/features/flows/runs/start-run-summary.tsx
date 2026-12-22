@@ -3,9 +3,9 @@ import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
 import { Text } from "@astryxdesign/core/Text";
 import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useId, type ReactNode, type Ref } from "react";
-import { formatCalendarDate } from "@/lib/calendar-date";
 import { formatBytes } from "@/lib/format";
 import { StructuredPreview } from "./structured-run-fields";
+import { RunAnswer } from "./run-answer";
 import { fieldLabel } from "./run-contract";
 import { inputLabel } from "./run-file-inputs";
 import type { RunContract, RunFormField } from "./runs-api";
@@ -198,11 +198,7 @@ export function RunInputDetails({
       {filesFirst ? files : null}
       {summary.fields.map(({ field, value }) => (
         <MetadataListItem key={field.name} label={fieldLabel(field)}>
-          <span className="break-words">
-            {field.type === "date"
-              ? formatCalendarDate(value, locale, { dateStyle: "long" })
-              : value}
-          </span>
+          <RunAnswer field={field} value={value} />
           {showFieldUsage && <FieldUsage field={field} />}
         </MetadataListItem>
       ))}
@@ -222,7 +218,7 @@ export function RunInputDetails({
       )}
       {summary.freeText ? (
         <MetadataListItem label={t("flow_runs_free_text")}>
-          <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>
+          <RunAnswer field={null} value={summary.freeText} />
         </MetadataListItem>
       ) : null}
       {filesFirst ? null : files}

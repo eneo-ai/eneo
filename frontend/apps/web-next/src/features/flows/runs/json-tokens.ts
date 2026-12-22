@@ -79,3 +79,26 @@ export function inspectJsonTokens(
     }
   }
 }
+
+/** Preserve answers that would round during JSON.parse for the form to
+ * validate. The original digits aren't available in every browser's reviver.
+ * Never rewrite quoted content, including numeric field names. */
+export function preserveAnswerDigits(raw: string) {
+  const tokens = /"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const parts: string[] = [];
+  let start = 0;
+  for (let match = tokens.exec(raw); match; match = tokens.exec(raw)) {
+    const token = match[0];
+    if (token === '"') {
+      tokens.lastIndex = afterString(raw, tokens.lastIndex);
+      continue;
+    }
+    const value = Number(token);
+    if (token === String(value) || preservesDecimal(token, value)) continue;
+    parts.push(raw.slice(start, match.index), '"', token, '"');
+    start = tokens.lastIndex;
+  }
+  if (!start) return raw;
+  parts.push(raw.slice(start));
+  return parts.join("");
+}

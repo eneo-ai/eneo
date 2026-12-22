@@ -304,6 +304,7 @@ async def _call(
     *,
     editing: bool = False,
     changes_draft: bool = False,
+    stale_message: str = _STALE_REVISION_MESSAGE,
 ) -> CallToolResult:
     """Run ``operation`` for the chat's flow in one authoring transaction.
     ``editing`` requires edit mode; ``changes_draft`` (which implies it)
@@ -372,7 +373,7 @@ async def _call(
                 # The editor's refusal tells a person to reload the page; the
                 # model gets the revision to read the draft again at.
                 return _refusal(
-                    _STALE_REVISION_MESSAGE,
+                    stale_message,
                     code=FlowApiErrorCode.STALE_REVISION.value,
                     current_revision=await _current_revision(scope),
                 )
@@ -968,8 +969,8 @@ async def read_flow(
     offset: int = 0,
     continuation: str | None = None,
 ) -> CallToolResult:
-    """Read "published_json" for the current publication's version, check_keys
-    and json_reads by step. All other sections describe the saved draft.
+    """Read "published_json" for the current publication's version, check_references,
+    check_keys and json_reads by step. All other sections describe the saved draft.
     "overview" (default): name, run form fields,
     steps, input_source/type, output_mode/type, output_fields, review,
     reads and readers (references and where used), form fields read,
@@ -2433,7 +2434,16 @@ async def publish_flow(ctx: Context, expected_revision: int) -> CallToolResult:
             revision=flow.draft_revision,
         )
 
-    return await _call(ctx, operation, editing=True)
+    return await _call(
+        ctx,
+        operation,
+        editing=True,
+        stale_message=(
+            "The draft changed. This call did not publish it. Tell the person "
+            "to review the changed draft. Stop and wait for a new explicit request "
+            "before calling publish_flow again."
+        ),
+    )
 
 
 @_tool(_READS)
@@ -2662,11 +2672,11 @@ async def check_run_json(
     json_input: dict[str, Any] | list[Any] | None = None,
     structured_input: dict[str, Any] | list[Any] | None = None,
 ) -> CallToolResult:
-    """Check a fictional example without starting a run. Published flows
-    with nested JSON reads and a form or upload only. Use read_flow
-    section="published_json". Pass one field per check_keys entry:
-    json_input for json, structured_input for structured. Checks required references
-    only, not syntax of pasted text, business rules, files or form answers.
+    """Check a fictional example without starting a run. Use only if read_flow
+    section="published_json" reports check_references=true for this publication.
+    For each check_keys entry pass json_input for json or structured_input for
+    structured. Checks known nested references only. This does not validate
+    pasted syntax, business rules, files or form answers.
     An unavailable check does not mean the example is invalid."""
 
     async def operation(container, chat, request):
@@ -2708,7 +2718,7 @@ async def check_run_json(
                 "before answering."
             )
         else:
-            outcome = "Required JSON references resolved."
+            outcome = "Known nested JSON references resolved. No run started."
         return CallToolResult(
             content=[
                 TextContent(
@@ -3173,8 +3183,9 @@ async def build_flows_mcp_server(
         )
     elif binding.editing:
         suffixes["run_flow"] = (
-            "\nUnpublished. Only run in a separate round after publish_flow succeeds "
-            "this turn. Use its returned published_version for expected_flow_version."
+            "\nUnpublished. No test run or run form exists for a draft. Only run "
+            "in a separate round after publish_flow succeeds this turn. Use its "
+            "returned published_version for expected_flow_version."
         )
     else:
         excluded.add("run_flow")

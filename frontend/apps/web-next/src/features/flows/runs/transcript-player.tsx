@@ -19,6 +19,7 @@ import {
   useSyncExternalStore
 } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
+import { runChoicePresentation } from "./run-choices";
 import { refusalText } from "./run-messages";
 import { inputFilePlayback, transcriptWordsQueryOptions } from "./runs-api";
 import type { ShownSegment, TranscriptTarget } from "./transcript";
@@ -503,6 +504,7 @@ export function useTranscriptPlayback({
       ) : null}
       <div className="flex flex-wrap items-end gap-3">
         <Selector
+          presentation={runChoicePresentation}
           label={t("flow_transcript_audio_rate")}
           value={String(rate)}
           onChange={(value) => {

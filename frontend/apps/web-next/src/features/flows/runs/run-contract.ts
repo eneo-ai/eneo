@@ -1,6 +1,11 @@
 import { calendarDate } from "@/lib/calendar-date";
 import { EneoApiError } from "@/lib/api/errors";
-import { parseStructuredInput, type JsonInputKey, type JsonValueInput } from "./structured-input";
+import {
+  parseStructuredInput,
+  preservesDecimal,
+  type JsonInputKey,
+  type JsonValueInput
+} from "./structured-input";
 import type { LiveTranscriptRef } from "./recording/recording-store";
 import type { RunContract, RunCreateRequest, RunFormField, RuntimeInput } from "./runs-api";
 
@@ -22,7 +27,7 @@ export function formEntry<T>(entries: Record<string, T>, name: string): T | unde
 }
 
 /** What keeps a form field's value from being accepted. */
-export type FieldProblem = "required" | "number" | "speakerCount" | "date" | "option";
+export type FieldProblem = "required" | "number" | "range" | "speakerCount" | "date" | "option";
 
 /** What keeps a step's files from being accepted. */
 export type InputProblem =
@@ -130,6 +135,17 @@ export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntr
 
 const MULTI_VALUE = new Set(["multiselect", "list"]);
 const NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
+
+/** Keep invalid drafts intact. Only translate an unambiguous decimal separator. */
+export function displayRunNumber(text: string, locale: string) {
+  return locale === "sv" && NUMBER.test(text.trim()) ? text.replace(".", ",") : text;
+}
+
+export function readRunNumber(text: string, locale: string) {
+  if (locale !== "sv") return text;
+  const normalized = text.replace(",", ".");
+  return NUMBER.test(normalized.trim()) ? normalized : text;
+}
 
 export function isMultiValue(field: Pick<RunFormField, "type">): boolean {
   return MULTI_VALUE.has(field.type);
@@ -250,8 +266,10 @@ export function fieldProblem(
   }
   const text = singleValue(value);
   if (!text) return field.required ? "required" : null;
-  if (field.type === "number" && !(NUMBER.test(text) && Number.isFinite(Number(text)))) {
-    return "number";
+  if (field.type === "number") {
+    const number = Number(text);
+    if (!NUMBER.test(text) || !Number.isFinite(number)) return "number";
+    if (!preservesDecimal(text, number)) return "range";
   }
   if (field.type === "date" && !calendarDate(text)) return "date";
   if (field.type === "select" && !options.includes(text)) return "option";
@@ -272,20 +290,27 @@ export function fieldProblems(
       problems[field.name] = problem;
     } else if (field.name === speakerCountField && singleValue(value)) {
       const count = Number(value);
-      if (!Number.isInteger(count) || count < 1) problems[field.name] = "speakerCount";
+      if (!Number.isSafeInteger(count) || count < 1) problems[field.name] = "speakerCount";
     }
   }
   return problems;
 }
 
-/** The value as the core reads it; an empty optional value is sent as null ("no answer"). */
-function payloadValue(field: RunFormField, value: FieldValue | undefined): unknown {
-  if (field.type === "list") return [...new Set(multiValues(value))];
-  if (isMultiValue(field)) return multiValues(value);
-  const text = singleValue(value);
+/** Shared by the preview and request. Keep number drafts as text until validation. */
+export function runFieldValue(field: RunFormField, value: FieldValue | undefined): FieldValue {
+  if (isMultiValue(field)) {
+    const items = multiValues(value);
+    return field.type === "list" ? [...new Set(items)] : items;
+  }
   if (field.type === "text") return typeof value === "string" ? value : "";
-  if (!text) return null;
-  return field.type === "number" ? Number(text) : text;
+  return singleValue(value);
+}
+
+function payloadValue(field: RunFormField, value: FieldValue | undefined): unknown {
+  const answer = runFieldValue(field, value);
+  if (Array.isArray(answer) || field.type === "text") return answer;
+  if (!answer) return null;
+  return field.type === "number" ? Number(answer) : answer;
 }
 
 /** Only include keys declared by this publication. JSON stays nested under its own key. */

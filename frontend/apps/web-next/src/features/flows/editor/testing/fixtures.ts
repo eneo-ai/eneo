@@ -151,6 +151,7 @@ export function makeKindPlace(position: number, options: StepKindOption[] = []):
 
 type Answer = { status?: number; body: unknown };
 type Handler = (init: {
+  parseAs?: string;
   params?: {
     path?: Record<string, string>;
     query?: Record<string, string>;
@@ -174,12 +175,15 @@ export function apiStub(routes: Record<string, Handler>) {
         ? handler(init)
         : { status: 404, body: { message: "Not routed", code: "not_found" } };
       const status = answer.status ?? 200;
-      const response = new Response(JSON.stringify(answer.body), {
+      const text = typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body);
+      const response = new Response(text, {
         status,
         headers: { "content-type": "application/json" }
       });
       return Promise.resolve(
-        status < 400 ? { data: answer.body, response } : { error: answer.body, response }
+        status < 400
+          ? { data: init.parseAs === "text" ? text : answer.body, response }
+          : { error: answer.body, response }
       );
     };
   return {

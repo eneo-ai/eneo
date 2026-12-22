@@ -148,6 +148,24 @@ const FLOW_APPROVALS = new Set([
 ]);
 const REVIEW_ACTIONS = new Set(["approve", "reject", "edit", "resume", "approve_and_continue"]);
 
+/** Legacy calls lack the internal flag. They can be displayed but cannot authorize publication. */
+export function isFlowPublication(tool: ToolCallInfo) {
+  return (
+    tool.is_internal !== false && tool.server_name === "flows" && tool.tool_name === "publish_flow"
+  );
+}
+
+export function publicationRevision(tool: ToolCallInfo): number | null {
+  const revision = tool.arguments?.expected_revision;
+  return isFlowPublication(tool) &&
+    tool.is_internal === true &&
+    typeof revision === "number" &&
+    Number.isSafeInteger(revision) &&
+    revision >= 0
+    ? revision
+    : null;
+}
+
 export function isFlowRun(tool: ToolCallInfo) {
   return tool.is_internal === true && tool.server_name === "flows" && tool.tool_name === "run_flow";
 }

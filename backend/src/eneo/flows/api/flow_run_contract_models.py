@@ -665,8 +665,18 @@ class FlowRunJsonCheckRequest(BaseModel):
         },
     )
 
-    expected_flow_version: int = Field(strict=True, ge=1)
-    input_payload_json: FlowRunJsonCheckPayload
+    expected_flow_version: int = Field(
+        strict=True,
+        ge=1,
+        description="Use the run contract's `published_flow_version` for both this check and run creation.",
+    )
+    input_payload_json: FlowRunJsonCheckPayload = Field(
+        description=(
+            "Send only the objects or arrays for `json_input.keys` in this "
+            "`check-json` request. Include form fields, text and `step_inputs` "
+            "only when creating the run."
+        ),
+    )
 
     @model_validator(mode="wrap")
     @classmethod
@@ -686,7 +696,10 @@ class FlowJsonInputPublic(BaseModel):
 
     keys: list[FlowJsonInputKey] = Field(
         min_length=1,
-        description="Supply a separate JSON object or array under each listed key in input_payload_json.",
+        description=(
+            "Keys for the browser's JSON fields. Each field takes an object or array. "
+            "These keys alone do not describe the value types accepted at run creation."
+        ),
     )
     requires_text: bool = Field(
         description="Also supply nonblank text under input_payload_json.text."
@@ -730,8 +743,10 @@ class FormFieldPublic(BaseModel):
     )
     type: FlowFormFieldType = Field(
         description=(
-            "Form control type clients should render. One of: text, number, "
-            "date, select, multiselect, list."
+            "Send `text` as a string, `number` as a finite number, `date` as "
+            "YYYY-MM-DD and `select` as one option string. Send `multiselect` "
+            "and `list` as arrays of strings. For `list`, Eneo trims each item "
+            "and removes blanks and duplicates, keeping the first occurrence."
         ),
     )
     role: FlowFormFieldRole | None = Field(

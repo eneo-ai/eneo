@@ -19,6 +19,7 @@ import {
   type ReactNode,
   useImperativeHandle
 } from "react";
+import { PHONE_SCREEN_QUERY } from "@/lib/hooks/use-media-match";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
@@ -82,6 +83,7 @@ import {
   pendingTools,
   ToolApprovalsContext,
   ToolDecisionBar,
+  type PublicationCheck,
   type ToolApprovals,
   toolLabel,
   useToolApprovalState
@@ -327,6 +329,7 @@ type ChatViewProps = {
   conversation?: { key: string; fallback?: ReactNode; preserveOnSearchChange?: boolean };
   /** Explain a temporary hold on sending. Text, files and card answers stay editable. */
   sendUnavailable?: string;
+  checkPublication?: PublicationCheck;
   /** Recheck the state at send time, even before a new hold has rendered. */
   recheckSend?: (question: string) => string | undefined;
   /** Capture the displayed flow mode before uploads and partner saves can delay a send. */
@@ -419,6 +422,7 @@ function ConversationView({
   footerActions,
   sendUnavailable,
   recheckSend,
+  checkPublication,
   flowDraftEditingAllowed,
   answerContext,
   placeholder,
@@ -579,7 +583,7 @@ function ConversationView({
   const dockInputRef = useRef<ComposerHandle>(null);
   const startInputRef = useRef<ComposerHandle>(null);
   const startDockInputRef = useRef<ComposerHandle>(null);
-  const phone = useMediaQuery(PHONE);
+  const phone = useMediaQuery(checkPublication ? PHONE_SCREEN_QUERY : PHONE);
   // A chat column is narrow even on desktop. Keep the same editor when
   // switching to its phone tab so inline tokens and the caret survive.
   const startDocked = useMediaQuery(DOCK_START) || inColumn === true;
@@ -985,13 +989,18 @@ function ConversationView({
   // focus goes with it if it had none left.
   const barApprovalId = decisionBar?.approval_id ?? null;
   const approvalDetails = references?.approvalDetails;
+  const activeApprovalId = busy ? waitingApproval?.approval_id : undefined;
   const approvalsHere = useMemo<ToolApprovals>(
     () => ({
       ...approvals,
       barApprovalId,
+      publication:
+        activeApprovalId && checkPublication
+          ? { id: activeApprovalId, check: checkPublication }
+          : undefined,
       approvalDetails: approvalDetails && ((tool) => approvalDetails(tool, allFiles))
     }),
-    [approvals, barApprovalId, approvalDetails, allFiles]
+    [approvals, barApprovalId, approvalDetails, allFiles, activeApprovalId, checkPublication]
   );
   const deciding = decisionBar !== null;
   const wasDeciding = useRef(false);

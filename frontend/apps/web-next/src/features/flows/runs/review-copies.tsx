@@ -4,6 +4,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { type RefObject, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
+import { runChoiceProps } from "./run-choices";
 import { useCopy } from "@/lib/hooks/use-copy";
 import { useFocusHandoff } from "../use-focus-handoff";
 
@@ -66,6 +67,7 @@ export function ReviewCopies({
         <div className="flex min-w-0 flex-col items-start gap-3">
           {multiple && (
             <Selector
+              {...runChoiceProps(copies.length, t)}
               label={t("flow_runs_review_copy_select")}
               value={key}
               onChange={setSelected}

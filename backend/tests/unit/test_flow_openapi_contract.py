@@ -758,7 +758,7 @@ REQUIRED_ERROR_RESPONSES: dict[tuple[str, str], set[str]] = {
     (
         "/api/v1/flows/{id}/steps/{step_id}/runtime-files/",
         "post",
-    ): {"400", "403", "404", "413", "415", "422"},
+    ): {"400", "403", "404", "413", "415", "422", "503"},
     (
         "/api/v1/flows/{id}/runtime-files/{file_id}/",
         "delete",
@@ -921,7 +921,7 @@ REQUIRED_TYPED_ERROR_CODES: dict[tuple[str, str], set[str]] = {
     (
         "/api/v1/flows/{id}/steps/{step_id}/runtime-files/",
         "post",
-    ): {"400", "403", "404", "413", "415"},
+    ): {"400", "403", "404", "413", "415", "503"},
     (
         "/api/v1/flows/{id}/runtime-files/{file_id}/",
         "delete",
@@ -1848,6 +1848,72 @@ def test_openapi_run_contract_guides_consumer_forms_uploads_and_review(
     assert "actual file size" in upload_policy["seconds_per_mebibyte"]["description"]
     assert "no-progress timeout" in upload_policy["max_timeout_seconds"]["description"]
     assert "progress" in upload_policy["idle_timeout_seconds"]["description"]
+
+
+def test_openapi_distinguishes_mixed_run_inputs_from_json_check(
+    openapi_spec: dict,
+) -> None:
+    schemas = openapi_spec["components"]["schemas"]
+    create = schemas["FlowRunCreateRequest"]["properties"]
+    check = schemas["FlowRunJsonCheckRequest"]["properties"]
+    contract = _get_operation(openapi_spec, "/api/v1/flows/{id}/run-contract/", "get")
+    start = _get_operation(openapi_spec, "/api/v1/flows/{id}/runs/", "post")
+
+    for description in (
+        contract["description"],
+        start["description"],
+        create["input_payload_json"]["description"],
+    ):
+        for key in (
+            "form_fields",
+            "requires_text_input",
+            "json_input.keys",
+            "step_inputs",
+        ):
+            assert key in description
+    assert "steps_requiring_input" in create["step_inputs"]["description"]
+    assert "step_inputs[step_id].file_ids" in create["step_inputs"]["description"]
+    assert "check-json/" in start["description"]
+    assert "json_input.check_references" in start["description"]
+    assert "published_flow_version" in check["expected_flow_version"]["description"]
+    assert "json_input.keys" in check["input_payload_json"]["description"]
+    assert "only" in check["input_payload_json"]["description"]
+    assert set(check) == {"expected_flow_version", "input_payload_json"}
+
+
+def test_openapi_run_submission_documents_missing_credentials(
+    openapi_spec: dict,
+) -> None:
+    for method, path in (
+        ("get", "/api/v1/flows/{id}/run-contract/"),
+        ("post", "/api/v1/flows/{id}/run-contract/check-json/"),
+        ("post", "/api/v1/flows/{id}/steps/{step_id}/runtime-files/"),
+        ("post", "/api/v1/flows/{id}/runs/"),
+    ):
+        responses = _get_operation(openapi_spec, path, method)["responses"]
+        example = responses["401"]["content"]["application/json"]["example"]
+        assert example["code"] == "authentication_error"
+        assert example["eneo_error_code"] == ErrorCodes.AUTHENTICATION_ERROR.value
+
+
+def test_openapi_run_input_errors_name_the_field_or_step(openapi_spec: dict) -> None:
+    for path in (
+        "/api/v1/flows/{id}/runs/",
+        "/api/v1/flows/{id}/run-contract/check-json/",
+    ):
+        operation = _get_operation(openapi_spec, path, "post")
+        description = operation["responses"]["400"]["description"]
+        assert "flow_run_stale_version" in description
+        assert "flow_input_required_field_missing" in description
+        assert "context.field_name" in description
+    start = _get_operation(openapi_spec, "/api/v1/flows/{id}/runs/", "post")
+    description = start["responses"]["400"]["description"]
+    assert "`context.step_id`" in description
+    assert "`context.step_ids`" in description
+    assert "flow_run_input_payload_too_large" in description
+    assert "flow_run_input_exceeds_limit" in description
+    assert "context.max_inline_text_bytes" in description
+    assert "context.ceiling" in description
 
 
 def test_openapi_run_contract_response_schemas_are_closed(
@@ -4223,11 +4289,25 @@ def test_openapi_runtime_file_upload_error_codes_are_machine_readable(
         "flow_run_unknown_step_input",
         "flow_run_runtime_input_disabled",
         "flow_runtime_file_empty",
+        "flow_run_audio_unreadable",
+        "flow_run_audio_exceeds_limit",
+        "flow_run_upload_pdf_exceeds_limit",
     }
+    for code in ("flow_run_audio_exceeds_limit", "flow_run_upload_pdf_exceeds_limit"):
+        context = upload_400_examples[code]["value"]["context"]
+        assert context["limit"] in {"duration_seconds", "pages"}
+        assert context["measured"] > context["ceiling"]
+    assert "extraction_capacity" in responses["400"]["description"]
+    busy = responses["503"]
+    assert "retry" in busy["description"]
+    assert busy["content"]["application/json"]["example"]["eneo_error_code"] == int(
+        ErrorCodes.RESOURCE_NOT_READY
+    )
 
     expected_single_examples = {
         "413": "file_too_large",
         "415": "unsupported_media_type",
+        "503": "flow_run_audio_measurement_busy",
     }
     for status_code, error_code in expected_single_examples.items():
         example = (
@@ -4343,6 +4423,8 @@ def test_openapi_create_flow_run_documents_idempotency_contract(
     assert "rather than auto-approve" in operation_description
     assert "same key" in operation_description
     assert "matching run row is retained" in operation_description.lower()
+    assert "flow_run_stale_version" in operation_description
+    assert "expected_flow_version" in description
     assert (
         "committed before this endpoint returns `201 Created`" in operation_description
     )
@@ -4356,6 +4438,13 @@ def test_openapi_create_flow_run_documents_idempotency_contract(
         conflict_response.get("description", "")
     )
     assert "context.step_ids" in str(conflict_response.get("description", ""))
+    examples = conflict_response["content"]["application/json"]["examples"]
+    stale = examples["flow_run_stale_version"]["value"]
+    assert stale["code"] == "flow_run_stale_version"
+    assert (
+        stale["context"]["expected_flow_version"]
+        != stale["context"]["published_flow_version"]
+    )
 
 
 def test_openapi_flow_run_forbidden_docs_list_current_codes(

@@ -20,6 +20,16 @@ definition snapshot. Runs execute that snapshot and never read mutable draft
 steps for behavior. A changed draft requires a new published version and a new
 run.
 
+The snapshot pins input validation through `mixed_input_version`. This release
+reads versions 1 and 2 and still writes version 1. Version 1 checks nested JSON
+references for inputs combined with form fields or uploads. Version 2 extends
+the check to JSON without either.
+
+Enable version 2 writes in a separate release only after all API instances,
+workers and rollback targets can read both versions. Older readers reject
+every version 2 snapshot, even for flows without JSON. Once any version 2
+snapshots exist, roll back only to a release that can still read them.
+
 ## 3. Platform tasks own transport
 
 Flow code dispatches through a queue-neutral platform interface. The current

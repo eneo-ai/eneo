@@ -97,6 +97,8 @@ export type RecorderLimits = {
 export type StartOptions = {
   sessionId: string;
   firstIndex: number;
+  /** Applies to every part of this start. Omit to keep the previous format. */
+  format?: RecordingOptions;
   limits: () => RecorderLimits;
 };
 
@@ -331,6 +333,10 @@ export class AudioRecorder {
 
   getSnapshot = (): RecorderSnapshot => this.#snapshot;
 
+  get format(): Readonly<RecordingOptions> {
+    return this.#options;
+  }
+
   /** Parts started but not handed over yet, the running one included: each will take a file slot. */
   get pendingParts(): number {
     return this.#pendingHandovers;
@@ -351,6 +357,7 @@ export class AudioRecorder {
       return;
     }
     const attempt = ++this.#attempt;
+    this.#options = options.format ?? this.#options;
     this.#session = options;
     this.#nextIndex = options.firstIndex;
     this.#partsThisStart = 0;

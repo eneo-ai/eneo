@@ -284,6 +284,39 @@ function inputSentence(rest: Record<string, unknown>, t: Translator): string | n
   return empty(rest.text) && empty(rest.source_text) ? t("flow_runs_input_empty") : null;
 }
 
+function StepInputJson({ result, rest }: { result: RunStep; rest: Record<string, unknown> }) {
+  const t = useTranslations();
+  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const json = (
+    <JsonBlock
+      value={rest}
+      copy={{ label: t("flow_run_more_copy_input"), value: result.input_payload_json }}
+    />
+  );
+  // The diagnostic identifies how the text was made, not which fields it used.
+  const composed =
+    result.status === "completed" &&
+    result.diagnostics?.some(
+      (item) => item.code === "compose_text_used" && item.severity === "info"
+    );
+  if (!composed) return json;
+  return (
+    <VStack gap={2}>
+      <Text as="p" size="sm">
+        {t("flow_runs_input_composed")}
+      </Text>
+      <LazyCollapsible
+        isOpen={technicalOpen}
+        onOpenChange={setTechnicalOpen}
+        chevronPosition="start"
+        trigger={<Text type="label">{t("flow_run_extras_failure_technical")}</Text>}
+      >
+        {json}
+      </LazyCollapsible>
+    </VStack>
+  );
+}
+
 /**
  * What a step was sent, less what the card already shows (`stepInputRest`):
  * only a text as that text, none or files one at a time as a sentence,
@@ -323,7 +356,7 @@ function StepInput({ result }: { result: RunStep }) {
             <CopyButton label={copyLabel} value={result.input_payload_json} />
           </HStack>
         ) : (
-          <JsonBlock value={rest} copy={{ label: copyLabel, value: result.input_payload_json }} />
+          <StepInputJson result={result} rest={rest} />
         )}
       </div>
     </LazyCollapsible>

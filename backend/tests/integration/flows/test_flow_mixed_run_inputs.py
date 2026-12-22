@@ -6,6 +6,7 @@ import pytest
 
 from eneo.database.tables.mcp_server_table import SpacesMCPServers
 from eneo.files.transcriber import TranscribedAudio
+from eneo.flows import published_definition
 from eneo.flows.application import flow_service
 from eneo.flows.runtime.service_transcription import RegistryFlowTranscriber
 from tests.integration.flows.test_flow_delete_fencing import _wav
@@ -313,6 +314,107 @@ async def test_publication_pins_mixed_input_validation(
     else:
         assert response.status_code == 400, response.text
         assert response.json()["code"] == "flow_input_type_mismatch"
+
+
+async def _execute_and_read(client, db_container, admin_user, headers, start, run_id):
+    async with db_container() as container:
+        run = await container.flow_run_repo().get(
+            run_id=run_id, tenant_id=admin_user.tenant_id
+        )
+    await _execute(run, admin_user)
+    result = await client.get(f"{start}{run_id}/", headers=headers)
+    assert result.status_code == 200, result.text
+    return result.json()["result"]
+
+
+async def test_api_can_send_a_scalar_for_a_whole_json_read(
+    client,
+    db_container,
+    admin_user,
+    flow_process_auth_headers,
+    create_published_compose_text_flow,
+    dispatched,  # noqa: F811
+):
+    headers = dict(flow_process_auth_headers)
+    flow = await create_published_compose_text_flow(
+        client, headers, question="{{ flow_input.json }}"
+    )
+    contract = await _contract(client, headers, flow.flow_id)
+    assert contract["json_input"]["keys"] == ["json"]
+    assert contract["json_input"]["check_references"] is False
+    start = f"/api/v1/flows/{flow.flow_id}/runs/"
+    created = await client.post(
+        start,
+        headers=headers,
+        json={
+            "expected_flow_version": flow.published_version,
+            "input_payload_json": {"json": 7},
+        },
+    )
+    assert created.status_code == 201, created.text
+    run_id = UUID(created.json()["id"])
+    assert dispatched == [run_id]
+    result = await _execute_and_read(
+        client, db_container, admin_user, headers, start, run_id
+    )
+    assert result == {"kind": "inline_text", "text": "7"}
+
+
+@pytest.mark.parametrize("version", [1, 2])
+async def test_json_without_form_uses_the_published_admission_version(
+    version,
+    monkeypatch,
+    client,
+    db_container,
+    admin_user,
+    flow_process_auth_headers,
+    create_published_compose_text_flow,
+    dispatched,  # noqa: F811
+):
+    headers = dict(flow_process_auth_headers)
+    with monkeypatch.context() as writer:
+        if version == 2:
+            writer.setattr(published_definition, "MIXED_INPUT_VERSION", 2)
+        flow = await create_published_compose_text_flow(
+            client, headers, question="{{ indata_json.rows.0.count }}"
+        )
+    # Admission must follow the saved version even after a writer rollback.
+    contract = await _contract(client, headers, flow.flow_id)
+    assert contract["json_input"]["check_references"] is (version == 2)
+    path = f"/api/v1/flows/{flow.flow_id}"
+    check = f"{path}/run-contract/check-json/"
+    start = f"{path}/runs/"
+    body = {
+        "expected_flow_version": flow.published_version,
+        "input_payload_json": {"json": {"rows": []}},
+    }
+    if version == 1:
+        response = await client.post(check, headers=headers, json=body)
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "typed_io_validation_failed"
+        assert not dispatched
+        created = await client.post(start, headers=headers, json=body)
+        assert created.status_code == 201, created.text
+        assert dispatched == [UUID(created.json()["id"])]
+        return
+    for endpoint in (check, start):
+        response = await client.post(endpoint, headers=headers, json=body)
+        assert response.status_code == 400, response.text
+        assert response.json()["code"] == "flow_input_required_field_missing"
+        assert response.json()["context"] == {"field_name": "json"}
+    assert not dispatched
+    assert await _stored_inputs(db_container, flow.flow_id) == {}
+
+    body["input_payload_json"] = {"json": {"rows": [{"count": 0}]}}
+    assert (await client.post(check, headers=headers, json=body)).status_code == 204
+    created = await client.post(start, headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    run_id = UUID(created.json()["id"])
+    assert dispatched == [run_id]
+    result = await _execute_and_read(
+        client, db_container, admin_user, headers, start, run_id
+    )
+    assert result == {"kind": "inline_text", "text": "0"}
 
 
 async def test_mixed_run_enqueues_once_and_preserves_distinct_keys(

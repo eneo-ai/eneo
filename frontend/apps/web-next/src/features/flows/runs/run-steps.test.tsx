@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testQueryClient } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { makeResultFile, makeRunGraph, makeRunStep } from "./run-fixtures";
 import { RunLiveProgress } from "./run-live-progress";
 import { runStepViews } from "./run-progress";
@@ -295,6 +296,64 @@ describe("RunSteps copying", () => {
     expect(
       within(card).getByRole("button", { name: messages.flow_run_more_copy_input })
     ).toBeTruthy();
+  });
+});
+
+describe("Composed text input", () => {
+  const diagnostic = {
+    code: "compose_text_used",
+    severity: "info",
+    message: "Resolved text without calling the assistant."
+  } as const;
+  const input = {
+    text: "Antal: 0",
+    source_text: "",
+    used_question_binding: true,
+    diagnostics: [diagnostic]
+  };
+
+  function showInput(overrides: Partial<RunStep>) {
+    const steps = runStepViews(makeRunGraph([{ order: 1, label: "Antal", status: "completed" }]), [
+      makeRunStep(1, {
+        input_payload_json: input,
+        output_payload_json: { text: input.text },
+        num_tokens_input: 0,
+        num_tokens_output: 0,
+        ...overrides
+      })
+    ]);
+    const { container } = renderInApp(<RunSteps flowId="flow-1" runId="run-1" steps={steps} />);
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_step_input_show }));
+    return container;
+  }
+
+  it("explains the step first and keeps its technical details and original copy on demand", async () => {
+    setViewport("phone");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const container = showInput({ diagnostics: [diagnostic] });
+    expect(screen.getByText(messages.flow_runs_input_composed)).toBeTruthy();
+    expect(container.textContent).not.toContain(diagnostic.code);
+    const details = screen.getByRole("button", {
+      name: messages.flow_run_extras_failure_technical
+    });
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    details.focus();
+    fireEvent.click(details);
+    act(() => setViewport("phone-landscape"));
+    expect(document.activeElement).toBe(details);
+    expect(details.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain(diagnostic.code);
+    expect(container.textContent).not.toContain(input.text);
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_copy_input }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(JSON.stringify(input, null, 2)));
+    await expectNoAxeViolations(container);
+  });
+
+  it("does not infer composition from a matching output, raw input or zero tokens", () => {
+    const container = showInput({ diagnostics: [] });
+    expect(screen.queryByText(messages.flow_runs_input_composed)).toBeNull();
+    expect(container.textContent).toContain(diagnostic.code);
   });
 });
 

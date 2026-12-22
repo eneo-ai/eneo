@@ -11,6 +11,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { Token } from "@astryxdesign/core/Token";
 import { Download, Pencil, Undo2, Volume2 } from "lucide-react";
 import { useFormatter, useTranslations } from "use-intl";
+import { runChoiceProps } from "./run-choices";
 import {
   memo,
   useCallback,
@@ -178,6 +179,7 @@ function SpeakerEditor({
     <div className="border-ax-border flex flex-col gap-3 border-t pt-3">
       <Heading level={5}>{t("flow_transcript_speaker_heading")}</Heading>
       <Selector
+        {...runChoiceProps(others.length + 2, t)}
         label={t("flow_transcript_speaker_to")}
         value={to}
         onChange={setTo}

@@ -1193,16 +1193,23 @@ class FlowRunCreateRequest(BaseModel):
     input_payload_json: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "Structured form/runtime values for the flow. Field names should come "
-            "from `form_fields` in the run contract."
+            "Combine the inline inputs from the published run contract in one object. "
+            "Use each `form_fields` entry's `name` as its key. When `requires_text_input` "
+            "is true, include nonblank `text`. The browser collects an object or array "
+            "for each key in `json_input.keys`. For a flow without form fields or "
+            "uploads, a direct read of the whole value (such as `flow_input.json`) "
+            'can also take a scalar such as `{"json": 7}`. The `indata_json` alias, '
+            "nested reads and the separate `check-json` endpoint need objects or arrays. "
+            "Send the values again after a successful `check-json` request. Attach "
+            "uploads separately through `step_inputs`."
         ),
     )
     step_inputs: dict[UUID, StepRunInput] | None = Field(
         default=None,
         description=(
-            "Per-step runtime inputs keyed by step id. This is the supported way to "
-            "route uploads to step 3, 5, 8, or any other step that declares runtime "
-            "input in the run contract."
+            "Per-step runtime inputs keyed by the `step_id` from each entry in "
+            "`steps_requiring_input`. To route uploads, put the returned file ids "
+            "in `step_inputs[step_id].file_ids` in the order the step should read them."
         ),
     )
     speaker_labels: bool | None = Field(
@@ -1854,9 +1861,8 @@ class FlowRunPublic(FlowRunSummaryPublic):
     input_payload_json: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "Structured run input as accepted at creation, echoed back for display. "
-            "It holds the published form-field values; uploaded files are referenced "
-            "from step results, not from here."
+            "Inline input accepted at creation, including normalized form fields, "
+            "free text and JSON when supplied. Step results reference uploaded files."
         ),
     )
     speaker_labels: bool | None = Field(

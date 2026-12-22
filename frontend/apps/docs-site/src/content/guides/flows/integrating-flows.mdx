@@ -173,6 +173,8 @@ Endpoint order:
 ### 1. Discover contract
 
 Request the published run contract before you show upload or form controls.
+Keep service keys on your server. Authorize the signed-in user for the flow and
+its files before forwarding a request. Use the same principal for uploads and start.
 
 Request:
 
@@ -188,6 +190,10 @@ Response:
 {
   "flow_id": "00000000-0000-0000-0000-000000000001",
   "published_flow_version": 3,
+  "uses_flow_input": true,
+  "requires_text_input": false,
+  "requires_json_input": false,
+  "json_input": null,
   "final_output": {
     "step_id": "00000000-0000-0000-0000-000000000104",
     "step_order": 4,
@@ -242,7 +248,8 @@ Response:
     "min_timeout_seconds": 120,
     "seconds_per_mebibyte": 8,
     "max_timeout_seconds": 600,
-    "idle_timeout_seconds": 120
+    "idle_timeout_seconds": 120,
+    "response_timeout_seconds": 960
   },
   "steps_requiring_review": [
     {
@@ -269,7 +276,8 @@ Response:
     "speaker_labels": {
       "selectable": true,
       "required": false,
-      "default": true
+      "default": true,
+      "unavailable_reason": null
     },
     "max_speakers": {
       "form_field": null,
@@ -288,6 +296,25 @@ Response:
 `transcription` describes the audio options for a flow that transcribes recorded audio, and is `null` for any other flow. See [Live text and speaker labels](#live-text-and-speaker-labels).
 
 `security_classification` is the security classification of the flow's space, with its `name`, `description`, and `security_level`, so your app can tell users what information the flow may take; it is `null` when the space has none or the organization has turned security classifications off.
+
+#### Build the form from the published version
+
+Use each field’s `name` for submission and its `label` for display. Send form answers
+in `input_payload_json`. A number can be zero. Send dates as `YYYY-MM-DD` without
+a time zone, a single choice as its option string, and lists and multiple choices
+as arrays of strings. Keep the order of the list.
+
+A flow can also require free text and JSON alongside these answers. Add nonblank
+`text` if `requires_text_input` is true. The browser collects an object or array
+for each key in `json_input.keys`. If a flow has no form fields or uploads and
+reads the whole value directly, the API can also take a scalar. For example,
+send `{"json": 7}` for a step that reads `flow_input.json` as a number.
+
+The `indata_json` alias and the separate JSON check take only objects or arrays.
+If `json_input.check_references` is true, you can
+[check required JSON values](/guides/flows-api-guide#check-required-json-values)
+before uploading files. A successful check covers only those JSON references.
+Keep the answers for run creation and send the same `expected_flow_version`.
 
 ### 2. Upload runtime file
 
@@ -1110,6 +1137,7 @@ Endpoint facts:
 | Endpoint                                   | Method | Success       | Operation               |
 | ------------------------------------------ | ------ | ------------- | ----------------------- |
 | `/api/v1/flows/{id}/run-contract/`         | `GET`  | `200 OK`      | `get_flow_run_contract` |
+| `/api/v1/flows/{id}/run-contract/check-json/` | `POST` | `204 No Content` | `check_flow_run_json` |
 | `/api/v1/flows/{id}/runs/`                 | `POST` | `201 Created` | `create_flow_run`       |
 | `/api/v1/flows/{id}/runs/{run_id}/status/` | `GET`  | `200 OK`      | `get_flow_run_status`   |
 | `/api/v1/flows/{id}/runs/{run_id}/`        | `GET`  | `200 OK`      | `get_flow_run`          |
@@ -1281,7 +1309,7 @@ Use idempotency, version pins, cancellation, redispatch, polling backoff, and st
 
 1. Reuse the same `Idempotency-Key` only for the same create-run payload.
 2. Send `expected_flow_version` from the run contract so edited published versions do not surprise clients.
-3. If a Flow is republished while a run is being created, `flow_run_stale_version` tells you to refetch the run contract and resubmit the intended run.
+3. For `flow_run_stale_version`, fetch the run contract again. If you lost the response to an earlier start, check whether it created a run before submitting against the new version. The version check runs before the idempotency lookup.
 4. Call `runtime_paths.cancel_run_template` when the user intentionally abandons a non-terminal run.
 5. Call `runtime_paths.redispatch_run_template` only for stale queued recovery. For accepted or outcome-unknown exhaustion, send the observed `dispatch_exhausted_at` as `expected_dispatch_exhausted_at` to rearm that epoch. A zero `redispatched_count` means no broker acceptance was confirmed; poll the returned run.
 6. Back off polling when `status_capabilities.should_poll` is false.
@@ -2413,7 +2441,7 @@ This table checks workloads against the default limits. It does not establish pr
 
 Run history follows the space's time, which caps every Flow in the space; a Flow may set a shorter time, and a longer one is refused with code 9086. A run that starts while its space has a time is due once it is older than the time and is removed automatically at a coming check, every five minutes, with its steps, transcripts and run-owned files; a link to a removed file answers 404. Runs that started while the space had no time stay. The administrator settings API can also preview or explicitly purge due history with `retention_manage`; held runs remain stored. See [Flow run-history retention](/guides/flows/retention-policy#automatic-removal) for which runs are removed, delivery blockers, and the audit contract.
 
-Create-run idempotency replay is tied to the run row. Once a run is removed, the same `Idempotency-Key` creates a new run, and if the upload that request names has been removed too, the request can be refused when its input is checked. Read a run you need to keep before its time passes.
+Create-run idempotency replay is tied to the run row. After removal, the same `Idempotency-Key` can start another run if the request still passes validation. A changed publication or a missing upload can prevent that start. Read a run you need to keep before its time passes.
 
 Abandoned uploads that were never attached to a run are not swept automatically. Delete them yourself with `DELETE /api/v1/flows/{id}/runtime-files/{file_id}/`; a file already bound to a run returns `409 flow_runtime_file_attached`.
 

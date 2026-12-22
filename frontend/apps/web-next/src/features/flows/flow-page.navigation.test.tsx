@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { PublicationCheck } from "@/features/chat/tool-approvals";
 import { SpaceProvider } from "@/features/spaces/use-space";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
 import { renderWithRouter } from "@/test/router";
@@ -25,20 +26,26 @@ vi.unmock("@/lib/link");
 // The conversation is the chat feature's; the page only follows what it reports.
 vi.mock("@/features/chat/chat-view", () => ({
   ChatView: ({
-    onToolCallFinished
+    onToolCallFinished,
+    checkPublication
   }: {
     onToolCallFinished: (call: { serverName: string; isInternal: boolean }) => void;
-  }) => (
-    <button
-      type="button"
-      onClick={() => onToolCallFinished({ serverName: "flows", isInternal: true })}
-    >
-      Verktyg klart
-    </button>
-  )
+    checkPublication: PublicationCheck;
+  }) => {
+    api.checkPublication = checkPublication;
+    return (
+      <button
+        type="button"
+        onClick={() => onToolCallFinished({ serverName: "flows", isInternal: true })}
+      >
+        Verktyg klart
+      </button>
+    );
+  }
 }));
 
 const api = vi.hoisted(() => ({
+  checkPublication: undefined as PublicationCheck | undefined,
   routes: {} as Record<string, (init: never) => { status?: number; body: unknown }>,
   stub: null as unknown as ReturnType<typeof import("./editor/testing/fixtures").apiStub>
 }));
@@ -978,7 +985,7 @@ it("releases a pending navigation after the current draft is saved", async () =>
   const saving = new Promise<void>((resolve) => {
     saved = resolve;
   });
-  const { router } = await renderPage();
+  const { router, queryClient } = await renderPage();
   await openFirst();
   await changeName();
   // Hold this one real client call after its request, while navigation is attempted.
@@ -996,6 +1003,7 @@ it("releases a pending navigation after the current draft is saved", async () =>
   await waitFor(() =>
     expect(patch).toHaveBeenCalledWith(expect.stringContaining("/editor/"), expect.anything())
   );
+  expect(queryClient.isMutating({ mutationKey: flowKeys.draftWrite(flow.id) })).toBe(1);
   act(() => history.back());
   await screen.findByRole("alertdialog", { name: messages.flow_step_editor_discard_title });
   await act(async () => saved());
@@ -1091,6 +1099,31 @@ describe("the open step while the flow changes", () => {
       body: { id: "session-1", name: "", messages: [] }
     });
   }
+
+  it("only lets the chat publish the saved revision while editing a step", async () => {
+    withChat();
+    const revision = flow.draft_revision;
+    const { queryClient } = await renderPage("?step=step-1");
+    await screen.findByRole("button", { name: "Verktyg klart" });
+    const check = () => api.checkPublication!(revision);
+    expect(check()).toBeUndefined();
+    await changeName();
+    await waitFor(() => expect(check()?.action?.label).toBe(messages.flows_change_card_show_step));
+    act(() => check()?.action?.onClick());
+    expect(document.activeElement?.contains(await nameField())).toBe(true);
+    await click(messages.cancel);
+    await chooseLeave();
+    await waitFor(() => expect(check()).toBeUndefined());
+    // The click can precede the render of a newer revision.
+    queryClient.setQueryData(flowKeys.flow(flow.id), { ...flow, draft_revision: revision + 1 });
+    expect(check()?.message).toBe(messages.flows_publish_changed);
+    queryClient.setQueryData(flowKeys.flow(flow.id), {
+      ...flow,
+      draft_revision: revision + 2,
+      published_version: 1
+    });
+    expect(check()?.message).toBe(messages.flows_publish_already);
+  });
 
   /**
    * Holds each read of step 3's prompt until it is let go, answered with the

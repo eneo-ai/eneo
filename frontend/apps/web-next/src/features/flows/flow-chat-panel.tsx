@@ -30,6 +30,7 @@ import type { ChatPartner } from "@/lib/chat/types";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import type { PublicationCheck } from "@/features/chat/tool-approvals";
 import { ChatView, type ActivityState } from "@/features/chat/chat-view";
 import { partnerCompletionModel } from "@/features/chat/partner-model";
 import { spaceQueryOptions } from "@/features/spaces/space";
@@ -64,6 +65,7 @@ import { flowErrorText } from "./runs/run-messages";
 type RetryRead = { run: () => void; busy: boolean };
 
 type ChatPanelProps = {
+  checkPublication?: PublicationCheck;
   flow: FlowPublic;
   /** A failed background read left the last known publication on screen. */
   flowRetry?: RetryRead;
@@ -261,8 +263,12 @@ function AuthoringConversation({
   mode,
   onComposer,
   onWorkChange,
+  checkPublication,
   onAskChat
-}: Pick<ChatPanelProps, "flowRetry" | "onComposer" | "onAskChat" | "onWorkChange"> & {
+}: Pick<
+  ChatPanelProps,
+  "checkPublication" | "flowRetry" | "onComposer" | "onAskChat" | "onWorkChange"
+> & {
   flow: FlowPublic;
   chat: FlowAuthoringChat;
   onFlowMayHaveChanged: () => void;
@@ -379,9 +385,7 @@ function AuthoringConversation({
   // A file can finish uploading in the same tick as a query or mutation
   // changes. Compare the original intent with the cache before dispatch,
   // without a network round trip or waiting for the next render.
-  function recheckSend(question: string) {
-    // Includes retrying a failed Ask and restoring a draft in a new session.
-    if (editing && hasSketchRequest(question)) return t("flows_chat_sketch_send_in_ask");
+  function sessionChanged() {
     const key = flowKeys.authoringChat(flow.id);
     const latest = queryClient.getQueryState<FlowAuthoringChat>(key);
     // Another tab can change the model in place without replacing the assistant.
@@ -394,7 +398,8 @@ function AuthoringConversation({
       !definition.data?.permissions.can_edit ||
       definition.data.published_version !== flow.published_version ||
       latest?.status !== "success" ||
-      latest.data?.session_id !== chat.session_id ||
+      latest.data?.flow_id !== flow.id ||
+      latest.data.session_id !== chat.session_id ||
       latest.data?.assistant_id !== chat.assistant_id ||
       latest.data?.editing !== chat.editing ||
       latest.data.completion_model_id !== chat.completion_model_id ||
@@ -407,8 +412,14 @@ function AuthoringConversation({
       queryClient.isMutating({ mutationKey: key }) ||
       queryClient.isMutating({ mutationKey: flowKeys.chatSettings(flow.id) })
     ) {
-      return t("flows_chat_send_interrupted");
+      return true;
     }
+    return false;
+  }
+
+  function recheckSend(question: string) {
+    if (editing && hasSketchRequest(question)) return t("flows_chat_sketch_send_in_ask");
+    if (sessionChanged()) return t("flows_chat_send_interrupted");
   }
 
   return (
@@ -460,6 +471,14 @@ function AuthoringConversation({
       sendUnavailable={retryRead?.reason ?? mode.hold}
       flowDraftEditingAllowed={editing}
       recheckSend={recheckSend}
+      checkPublication={(revision) => {
+        // A publication from the header also changes the editing session.
+        // Explain an existing hold before treating that change as an unknown draft.
+        const hold = checkPublication?.(revision);
+        if (hold) return hold;
+        if (!checkPublication || !editing || sessionChanged())
+          return { message: t("flows_publish_unavailable") };
+      }}
       answerContext={{
         hint: t(editing ? "flows_chat_answer_edit" : "flows_chat_answer_ask"),
         // A recheck can return a different session after a lost response.
@@ -701,6 +720,7 @@ export function FlowChatPanel({
   onRefused,
   onComposer,
   onWorkChange,
+  checkPublication,
   onAskChat
 }: ChatPanelProps) {
   const t = useTranslations();
@@ -765,6 +785,7 @@ export function FlowChatPanel({
           onFlowMayHaveChanged={onFlowMayHaveChanged}
           mode={mode}
           onComposer={onComposer}
+          checkPublication={checkPublication}
           onWorkChange={onWorkChange}
           onAskChat={onAskChat}
         />

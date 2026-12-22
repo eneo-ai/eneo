@@ -3,12 +3,41 @@ import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
-import type { StartSummary } from "./start-run-checks";
+import { runRequest } from "./run-contract";
+import { makeContract } from "./run-fixtures";
+import { startSummary, type StartSummary } from "./start-run-checks";
 import { RunInputDetails, StartRunSummary } from "./start-run-summary";
 
 afterEach(cleanup);
 
 describe("StartRunSummary", () => {
+  it("shows exactly the submitted text, including whitespace-only answers and free text", () => {
+    const contract = makeContract({
+      requires_text_input: true,
+      form_fields: [
+        { name: "code", label: "Kod", type: "text" },
+        { name: "note", label: "Kommentar", type: "text" }
+      ]
+    });
+    const choices = {
+      values: { code: "  A ", note: "   " },
+      runLabel: "",
+      uploads: {},
+      freeText: "  Rad 1\nRad 2 ",
+      singleRecording: new Set<string>(),
+      speakerLabels: null,
+      maxSpeakers: null
+    };
+    const request = runRequest(contract, choices);
+    expect(request.input_payload_json).toEqual({ ...choices.values, text: choices.freeText });
+    renderInApp(<RunInputDetails summary={startSummary(contract, choices)} />);
+    const answers = screen.getAllByRole("definition");
+    expect(answers.map((answer) => answer.querySelector("span")?.textContent)).toEqual(
+      Object.values(request.input_payload_json ?? {})
+    );
+    expect(screen.getByText("Enbart blanktecken (3).")).toBeTruthy();
+  });
+
   const summary: StartSummary = {
     runLabel: null,
     fields: [

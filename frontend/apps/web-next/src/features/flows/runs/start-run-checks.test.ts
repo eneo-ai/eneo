@@ -4,6 +4,7 @@ import {
   fitRunLabel,
   inputsComeFirst,
   reusedInput,
+  reuseProposal,
   RUN_LABEL_MAX_LENGTH,
   startSummary,
   summaryIsEmpty,
@@ -61,6 +62,15 @@ describe("reusedInput", () => {
     steps_requiring_input: [makeInput()]
   });
 
+  it("keeps a previous answer intact when the entire string is a current option", () => {
+    const current = makeContract({
+      form_fields: [
+        { name: "val", label: "Val", type: "multiselect", options: ["Norr", "Öst", "Norr, Öst"] }
+      ]
+    });
+    expect(reusedInput(current, { val: "Norr, Öst" }).values.val).toEqual(["Norr, Öst"]);
+  });
+
   it("gives each field of the form the value the run sent, and leaves a new field empty", () => {
     expect(
       reusedInput(form, {
@@ -94,7 +104,83 @@ describe("reusedInput", () => {
   });
 });
 
+describe("reuseProposal", () => {
+  const form = makeContract({
+    form_fields: [
+      { name: "case", label: "Ärende", type: "text" },
+      { name: "count", label: "Antal", type: "number" },
+      { name: "tags", label: "Taggar", type: "multiselect", options: ["a"] }
+    ]
+  });
+
+  it("offers no clears when all previous answers are missing or already present", () => {
+    const values = { case: "Eget", count: "0" };
+    for (const payload of [null, {}, { count: 0, tags: [] }]) {
+      const proposal = reuseProposal(form, payload, values, "");
+      expect(proposal.changes).toEqual([]);
+      expect(proposal.replaces).toBe(false);
+      expect(proposal.skipped).toBe(false);
+    }
+  });
+
+  it("proposes the whole replacement, including fields to clear, and skips unavailable options", () => {
+    const proposal = reuseProposal(form, { count: 0, tags: ["a", "b"] }, { case: "Eget" }, "");
+    expect(proposal).toMatchObject({
+      changes: [
+        { field: { name: "case" }, value: "" },
+        { field: { name: "count" }, value: "0" }
+      ],
+      replaces: true,
+      skipped: true
+    });
+  });
+
+  it("does not offer to clear blank fields while filling a different answer", () => {
+    const proposal = reuseProposal(
+      { ...form, requires_text_input: true },
+      { count: 0 },
+      { case: "  ", tags: [" "] },
+      "\n"
+    );
+    expect(proposal.replaces).toBe(false);
+    expect(proposal.changes).toMatchObject([{ field: { name: "count" }, value: "0" }]);
+  });
+
+  it("ignores redundant list entries and number padding but preserves spaces in text", () => {
+    const contract = makeContract({
+      form_fields: [...(form.form_fields ?? []), { name: "items", label: "Lista", type: "list" }]
+    });
+    const proposal = reuseProposal(
+      contract,
+      { tags: ["a"], items: ["A", "B"], case: "A", count: 0 },
+      { tags: ["a", " "], items: ["A", " B ", "", "A"], case: "  A", count: "0 " },
+      ""
+    );
+    expect(proposal.changes).toMatchObject([
+      { field: { name: "case" }, current: "  A", value: "A" }
+    ]);
+  });
+
+  it("never silently combines current free text with earlier form fields", () => {
+    const mixed = { ...form, requires_text_input: true };
+    const proposal = reuseProposal(mixed, { case: "Tidigare" }, {}, "Nuvarande");
+    expect(proposal.replaces).toBe(true);
+    expect(proposal.changes).toContainEqual({ field: null, current: "Nuvarande", value: "" });
+  });
+});
+
 describe("takesReusableInput", () => {
+  it("does not mix earlier answers with JSON for the new run", () => {
+    expect(
+      takesReusableInput(
+        makeContract({
+          requires_json_input: true,
+          form_fields: [{ name: "a", label: "A", type: "text" }]
+        })
+      )
+    ).toBe(false);
+  });
+
   it("is true for a form with fields or a free text, and false for files only", () => {
     expect(takesReusableInput(makeContract())).toBe(true);
     expect(
@@ -140,8 +226,8 @@ describe("startSummary", () => {
     });
     expect(summary.runLabel).toBe("Ärende 12");
     expect(summary.fields.map(({ field, value }) => [field.name, value])).toEqual([
-      ["arende", "Bygglov"],
-      ["taggar", "a, b"]
+      ["arende", " Bygglov "],
+      ["taggar", ["a", "b"]]
     ]);
     expect(summary.freeText).toBeNull();
     expect(
@@ -194,9 +280,9 @@ describe("startSummary", () => {
     const choices = { runLabel: " ", values: {}, uploads: {} };
     expect(
       startSummary(free, { ...audioChoices, ...choices, freeText: " Hej\nhej " }).freeText
-    ).toBe("Hej\nhej");
-    expect(
-      summaryIsEmpty(startSummary(free, { ...audioChoices, ...choices, freeText: "  " }))
-    ).toBe(true);
+    ).toBe(" Hej\nhej ");
+    expect(summaryIsEmpty(startSummary(free, { ...audioChoices, ...choices, freeText: "" }))).toBe(
+      true
+    );
   });
 });

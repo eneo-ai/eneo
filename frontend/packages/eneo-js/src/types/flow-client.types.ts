@@ -23,15 +23,24 @@ flows.list({ spaceId: "space-1", limit: 25 });
 flows.list({ publishedOnly: true, limit: 25 });
 flows.list();
 flows.runContract.get({ id: "flow-1" });
+flows.runContract.checkJson({
+  id: "flow-1",
+  expected_flow_version: 3,
+  input_payload_json: { json: { rows: [{ count: 0 }] }, structured: [false, 0] }
+});
 flows.runs.create({
   flow: { id: "flow-1" },
   expected_flow_version: 3,
+  run_label: "Case A",
+  max_speakers: null,
   idempotencyKey: "flow-run:request-1",
   step_inputs: { "step-1": { file_ids: ["file-1"] } }
 });
 // A streamed recording, with a clean live session's stored transcript beside its one audio file.
 flows.runs.deriveUploadIntentIdempotencyKey({
   flowId: "flow-1",
+  run_label: "Case B",
+  max_speakers: 3,
   step_inputs: {
     "step-1": { file_ids: ["file-1"], streamed: true, live_transcript_id: "transcript-1" }
   }

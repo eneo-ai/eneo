@@ -12,8 +12,9 @@ import type { EneoUIMessage, SessionData, ToolApprovalData } from "@/lib/chat/ty
 import { sanitizeImageSrc, sanitizeWebHref } from "@/lib/safe-url";
 import { cn } from "@/lib/utils";
 import { FileTypeTile, useSignedUrl } from "./attachments";
-import { isFlowRun } from "./tool-presentation";
+import { isFlowPublication, isFlowRun } from "./tool-presentation";
 import {
+  DecisionPair,
   namesAction,
   pendingTools,
   ToolArguments,
@@ -292,22 +293,20 @@ export function McpSnippetButton({
 export function ToolApprovalCard({ data }: { data: ToolApprovalData }) {
   const t = useTranslations();
   const headingId = useId();
-  const { decisions, running, decide, barApprovalId } = useToolApprovals();
+  const state = useToolApprovals();
+  const { decisions, barApprovalId } = state;
   // On a phone the decision bar asks (decision 26): the card shows what is
   // asked and records the answer, without a second set of buttons.
   const asksHere = barApprovalId !== data.approval_id;
   const timedOut = data.status === "timeout_denied";
   const pending = pendingTools(data, decisions);
-  // The phone bar already shows the run and its version. Keep the question
-  // in view until there is a decision to record in the conversation.
-  if (!asksHere && data.tools.length === 1 && pending[0] && isFlowRun(pending[0])) return null;
-  const send = (control: string, items: { tool_call_id: string; approved: boolean }[]) =>
-    decide(data.approval_id, control, items);
-  const decideAll = (approved: boolean) =>
-    send(
-      approved ? "accept-all" : "deny-all",
-      pending.map((tool) => ({ tool_call_id: tool.tool_call_id ?? "", approved }))
-    );
+  const publishing = pending.some(isFlowPublication);
+  if (
+    !asksHere &&
+    pending.length === data.tools.length &&
+    (publishing || (pending.length === 1 && isFlowRun(pending[0]!)))
+  )
+    return null;
 
   return (
     <section
@@ -320,8 +319,10 @@ export function ToolApprovalCard({ data }: { data: ToolApprovalData }) {
           <h3 id={headingId} className="text-[13.5px] font-semibold">
             {pending.length > 0 ? t("chat_tool_awaiting_approval") : t("chat_tool_approval_record")}
           </h3>
-          {pending.length > 0 && asksHere && (
-            <p className="text-ax-text-secondary text-[13px]">{t("chat_tool_approval_hint")}</p>
+          {pending.length > 0 && asksHere && (!publishing || pending.length > 1) && (
+            <p className="text-ax-text-secondary text-[13px]">
+              {t(publishing ? "flows_publish_review" : "chat_tool_approval_hint")}
+            </p>
           )}
         </div>
       </div>
@@ -370,71 +371,32 @@ export function ToolApprovalCard({ data }: { data: ToolApprovalData }) {
                     ) : (
                       <ShieldX aria-hidden="true" className="size-3.5" />
                     )}
-                    {decision === "approved" ? t("chat_tool_approved") : t("chat_tool_denied")}
+                    {decision === "approved"
+                      ? t(isFlowPublication(tool) ? "flows_publish_approved" : "chat_tool_approved")
+                      : t("chat_tool_denied")}
                   </span>
-                ) : !asksHere ? null : (
-                  // Astryx Button names itself from `label` (aria-label) and shows
-                  // the children: each button names its tool, the text stays short.
-                  <span className="flex gap-1.5">
-                    <AxButton
-                      label={t(action ? "chat_tool_accept_action" : "chat_tool_accept_named", {
-                        tool: name
-                      })}
-                      variant="primary"
-                      size="sm"
-                      isLoading={running === `accept:${tool.tool_call_id}`}
-                      isInterruptible
-                      onClick={() =>
-                        send(`accept:${tool.tool_call_id}`, [
-                          { tool_call_id: tool.tool_call_id ?? "", approved: true }
-                        ])
-                      }
-                    >
-                      {t("tool_accept")}
-                    </AxButton>
-                    <AxButton
-                      label={t(action ? "chat_tool_deny_action" : "chat_tool_deny_named", {
-                        tool: name
-                      })}
-                      variant="secondary"
-                      size="sm"
-                      isLoading={running === `deny:${tool.tool_call_id}`}
-                      isInterruptible
-                      onClick={() =>
-                        send(`deny:${tool.tool_call_id}`, [
-                          { tool_call_id: tool.tool_call_id ?? "", approved: false }
-                        ])
-                      }
-                    >
-                      {t("tool_deny")}
-                    </AxButton>
-                  </span>
-                )}
+                ) : null}
               </div>
-              {!decision && !timedOut && <ToolArguments tool={tool} />}
+              {!decision && !timedOut && (
+                <>
+                  <ToolArguments tool={tool} />
+                  {asksHere && (
+                    <DecisionPair
+                      compact
+                      state={state}
+                      data={data}
+                      tools={[tool]}
+                      control={`card:${tool.tool_call_id}`}
+                    />
+                  )}
+                </>
+              )}
             </li>
           );
         })}
       </ul>
       {asksHere && pending.length > 1 && (
-        <div className="flex flex-wrap gap-2">
-          <AxButton
-            label={t("tool_accept_all", { count: pending.length })}
-            variant="primary"
-            size="sm"
-            isLoading={running === "accept-all"}
-            isInterruptible
-            onClick={() => decideAll(true)}
-          />
-          <AxButton
-            label={t("tool_deny_all")}
-            variant="secondary"
-            size="sm"
-            isLoading={running === "deny-all"}
-            isInterruptible
-            onClick={() => decideAll(false)}
-          />
-        </div>
+        <DecisionPair compact state={state} data={data} tools={pending} control="card-all" />
       )}
     </section>
   );

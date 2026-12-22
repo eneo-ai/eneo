@@ -1,5 +1,7 @@
 import { inspectJsonTokens } from "./json-tokens";
 
+export { preserveAnswerDigits, preservesDecimal } from "./json-tokens";
+
 export type JsonInputKey = "json" | "structured";
 export type JsonValueInput = Record<string, unknown> | unknown[];
 

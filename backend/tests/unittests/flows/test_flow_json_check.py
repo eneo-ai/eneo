@@ -8,7 +8,6 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from eneo.flows.api.flow_upload_router import router
-from eneo.flows.published_definition import published_definition_checksum
 from eneo.roles.permissions import Permission
 from eneo.server.exception_handlers import add_exception_handlers
 from tests.unit.api_key_test_utils import flatten_routes
@@ -21,11 +20,11 @@ from tests.unittests.flows.test_flow_run_contract_service import (
 from tests.unittests.flows.test_flow_run_service import (
     _flow,
     _flow_run_service,
-    _runtime_version,
+    _input_publication,
 )
 
 
-def _client(question, *, marked=True, can_run=True, source="form"):
+def _client(question, *, input_version=2, can_run=True, source="form"):
     container = MagicMock()
     user = _user()
     container.user.return_value = user
@@ -49,12 +48,7 @@ def _client(question, *, marked=True, can_run=True, source="form"):
             }
         }
     flow.steps[0] = flow.steps[0].model_copy(update=updated)
-    version = _runtime_version(user, flow)
-    if not marked:
-        del version.definition_json["mixed_input_version"]
-        version.definition_checksum = published_definition_checksum(
-            version.definition_json
-        )
+    version = _input_publication(user, flow, input_version)
     # A subsequent draft edit must have no effect on either endpoint.
     flow.steps[0] = flow.steps[0].model_copy(update={"input_bindings": None})
     versions = AsyncMock()
@@ -98,27 +92,85 @@ def _body(payload, *, version=1):
 
 
 @pytest.mark.parametrize(
-    ("question", "marked", "source"),
+    ("question", "input_version", "source"),
     [
         (
             "{{ indata_json }} {{ flow_input.json }} {{ flow.input.structured }}",
-            True,
+            2,
             "form",
         ),
-        ("{{ indata_json.private }}", False, "form"),
-        ("{{ indata_json.private }}", True, None),
+        ("{{ indata_json }}", 2, None),
+        ("{{ indata_json.private }}", None, "form"),
+        ("{{ indata_json.private }}", None, None),
+        ("{{ indata_json.private }}", 1, None),
     ],
 )
-def test_no_check_for_root_reads_json_only_or_legacy_publications(
-    question, marked, source
+def test_no_check_for_root_reads_or_legacy_publications(
+    question, input_version, source
 ):
-    client, path, _ = _client(question, marked=marked, source=source)
+    client, path, _ = _client(question, input_version=input_version, source=source)
     assert client.get(path).json()["json_input"]["check_references"] is False
     result = client.post(
         path + "check-json/", json=_body({"json": {}, "structured": []})
     )
     assert result.status_code == 400
     assert result.json()["code"] == "typed_io_validation_failed"
+
+
+@pytest.mark.parametrize(
+    ("source", "input_version", "text"),
+    [(None, 2, ""), (None, 2, "{{ indata_text }}"), ("form", 1, "")],
+)
+def test_check_json_resolves_published_paths_without_other_fields(
+    source, input_version, text, caplog
+):
+    client, path, _ = _client(
+        text + "{{ indata_json.private.0 }}", source=source, input_version=input_version
+    )
+    contract = client.get(path)
+    assert contract.json()["json_input"]["check_references"] is True
+    assert "private" not in contract.text
+    endpoint = path + "check-json/"
+    for payload in (
+        {},
+        {"json": {}},
+        {"json": {"private": []}},
+        {"json": {"private": "SENTINEL"}},
+        {"json": ["SENTINEL"]},
+    ):
+        result = client.post(endpoint, json=_body(payload))
+        assert result.status_code == 400
+        assert result.json()["code"] == "flow_input_required_field_missing"
+        assert result.json()["context"] == {"field_name": "json"}
+        assert "private" not in result.text + caplog.text
+        assert "SENTINEL" not in result.text + caplog.text
+    for value in (0, False, None, "", [], {}):
+        result = client.post(endpoint, json=_body({"structured": {"private": [value]}}))
+        assert result.status_code == 204
+
+
+def test_check_resolves_each_path_once_after_choosing_the_alias(monkeypatch):
+    from eneo.flows.variable_resolver import FlowVariableResolver
+
+    client, path, _ = _client(
+        "{{ indata_json . rows . 0 }} {{ flow_input.json.rows.0 }} "
+        "{{ flow . input . json . rows . 0 }} {{ flow_input.structured.rows.0 }}",
+        source=None,
+    )
+    paths = []
+    resolve = FlowVariableResolver.resolve_path
+
+    def track(self, context, path, **kwargs):
+        paths.append(path)
+        return resolve(self, context, path, **kwargs)
+
+    monkeypatch.setattr(FlowVariableResolver, "resolve_path", track)
+    result = client.post(
+        path + "check-json/",
+        json=_body({"json": {"rows": [0]}, "structured": {"rows": [False]}}),
+    )
+    assert result.status_code == 204
+    assert len(paths) == 2
 
 
 def test_json_can_be_checked_before_a_required_upload():
@@ -162,9 +214,12 @@ def test_check_json_needs_no_form_text_or_run(expression, key, good, bad, caplog
     container.audit_service.assert_not_called()
 
 
-def test_check_json_keeps_explicit_keys_distinct_and_uses_first_alias_source(caplog):
+@pytest.mark.parametrize("source", ["form", None])
+def test_check_json_keeps_explicit_keys_distinct_and_uses_first_alias_source(
+    caplog, source
+):
     client, path, _ = _client(
-        "{{ flow_input.structured.0 }} {{ indata_json.0.secret }}"
+        "{{ flow_input.structured.0 }} {{ indata_json.0.secret }}", source=source
     )
     result = client.post(
         path + "check-json/",

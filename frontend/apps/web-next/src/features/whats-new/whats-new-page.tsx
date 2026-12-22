@@ -234,7 +234,7 @@ export function WhatsNewPage({ title }: { title: string }) {
                 </Button>
               </div>
             ) : null}
-            <ul className="grid gap-3">
+            <ul className="grid gap-3 wrap-anywhere">
               {entries.map((entry) => (
                 <li
                   id={entry.id}

@@ -57,12 +57,11 @@ export function initFlows(client) {
       !(value instanceof Date) &&
       !(value instanceof File)
     ) {
-      return Object.keys(value)
-        .sort()
-        .reduce((acc, key) => {
-          acc[key] = _stableSortObjectKeys(value[key]);
-          return acc;
-        }, /** @type {Record<string, any>} */ ({}));
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, _stableSortObjectKeys(value[key])])
+      );
     }
     return value;
   };
@@ -120,10 +119,7 @@ export function initFlows(client) {
     throw error;
   };
 
-  /**
-   * @param {Record<string, {file_ids?: string[]}> | undefined} step_inputs
-   * @returns {Record<string, {file_ids?: string[]}> | undefined}
-   */
+  /** @param {FlowRunStepInputs | undefined} step_inputs */
   const _normalizeStepInputs = (step_inputs) =>
     step_inputs == null
       ? undefined
@@ -135,62 +131,26 @@ export function initFlows(client) {
           }, /** @type {Record<string, any>} */ ({}));
 
   /**
-   * @param {{
-   *   flowId: string,
-   *   expectedFlowVersion?: number,
+   * @typedef {{
    *   input_payload_json?: any,
-   *   step_inputs?: Record<string, {file_ids?: string[]}>,
-   *   speaker_labels?: boolean | null
-   * }} params
-   * @returns {{
-   *   flow_id: string,
-   *   expected_flow_version?: number,
-   *   input_payload_json?: any,
-   *   step_inputs?: Record<string, {file_ids?: string[]}>,
-   *   speaker_labels?: boolean
-   * }}
+   *   step_inputs?: FlowRunStepInputs,
+   *   speaker_labels?: boolean | null,
+   *   max_speakers?: number | null,
+   *   run_label?: string | null,
+   *   file_ids?: never
+   * }} FlowRunInputs
+   * @typedef {FlowRunInputs & {flowId: string, expectedFlowVersion?: number}} FlowRunIntent
    */
-  const _normalizeRunIntent = ({
-    flowId,
-    expectedFlowVersion,
-    input_payload_json,
-    step_inputs,
-    speaker_labels
-  }) => {
-    const normalizedStepInputs = _normalizeStepInputs(step_inputs);
-    return {
-      flow_id: flowId,
-      ...(expectedFlowVersion != null ? { expected_flow_version: expectedFlowVersion } : {}),
-      ...(input_payload_json !== undefined
-        ? { input_payload_json: _stableSortObjectKeys(input_payload_json) }
-        : {}),
-      ...(normalizedStepInputs ? { step_inputs: normalizedStepInputs } : {}),
-      // The API fingerprints the choice with the run request, so a different
-      // choice is a different intent.
-      ...(speaker_labels != null ? { speaker_labels } : {})
-    };
-  };
 
   /**
-   * @param {{
-   *   expected_flow_version?: number,
-   *   input_payload_json?: any,
-   *   step_inputs?: Record<string, {file_ids?: string[]}>,
-   *   speaker_labels?: boolean | null
-   * }} params
-   * @returns {{
-   *   expected_flow_version?: number,
-   *   input_payload_json?: any,
-   *   step_inputs?: Record<string, {file_ids?: string[]}>,
-   *   speaker_labels?: boolean
-   * }}
+   * @param {FlowRunInputs} inputs
+   * @param {number | undefined} expected_flow_version
    */
-  const _buildRunRequestBody = ({
-    expected_flow_version,
-    input_payload_json,
-    step_inputs,
-    speaker_labels
-  }) => {
+  const _buildRunRequestBody = (inputs, expected_flow_version) => {
+    const { file_ids, input_payload_json, step_inputs, speaker_labels, max_speakers, run_label } =
+      inputs;
+    _rejectTopLevelFileIds(file_ids);
+    _rejectReservedInputPayloadKeys(input_payload_json);
     const normalizedStepInputs = _normalizeStepInputs(step_inputs);
     return {
       ...(expected_flow_version != null ? { expected_flow_version } : {}),
@@ -198,29 +158,27 @@ export function initFlows(client) {
         ? { input_payload_json: _stableSortObjectKeys(input_payload_json) }
         : {}),
       ...(normalizedStepInputs ? { step_inputs: normalizedStepInputs } : {}),
-      ...(speaker_labels != null ? { speaker_labels } : {})
+      ...(speaker_labels != null ? { speaker_labels } : {}),
+      // A null bound requests automatic counting even when the flow sets a default.
+      ...(max_speakers !== undefined ? { max_speakers } : {}),
+      ...(run_label != null ? { run_label } : {})
     };
   };
 
   /**
-   * @param {{
-   *   flowId: string,
-   *   expectedFlowVersion?: number,
-   *   input_payload_json?: any,
-   *   step_inputs?: Record<string, {file_ids?: string[]}>,
-   *   speaker_labels?: boolean | null,
-   *   file_ids?: never
-   * }} params
+   * @param {FlowRunIntent} params
    * @returns {Promise<string>}
    */
   const _deriveUploadIntentIdempotencyKey = async (params) => {
-    _rejectTopLevelFileIds(params.file_ids);
-    _rejectReservedInputPayloadKeys(params.input_payload_json);
+    const requestBody = _buildRunRequestBody(params, params.expectedFlowVersion);
     if (!globalThis.crypto?.subtle) {
       throw new Error("Web Crypto is required to derive Flow run idempotency keys.");
     }
 
-    const normalizedPayload = _normalizeRunIntent(params);
+    const normalizedPayload = {
+      flow_id: params.flowId,
+      ...requestBody
+    };
     const digest = await globalThis.crypto.subtle.digest(
       "SHA-256",
       _textEncoder.encode(JSON.stringify(normalizedPayload))
@@ -553,6 +511,30 @@ export function initFlows(client) {
           method: "get",
           params: { path: { id } }
         });
+      },
+
+      /**
+       * Check nested JSON references before uploading files when the contract
+       * sets json_input.check_references. Only JSON answers go to this endpoint.
+       * @param {{id: string} & import('../types/schema').components['schemas']['FlowRunJsonCheckRequest']} params
+       * @returns {Promise<void>}
+       * @throws {EneoError}
+       */
+      checkJson: async ({ id, expected_flow_version, input_payload_json }) => {
+        const { json, structured } = input_payload_json;
+        await _fetch("/api/v1/flows/{id}/run-contract/check-json/", {
+          method: "post",
+          params: { path: { id } },
+          requestBody: {
+            "application/json": {
+              expected_flow_version,
+              input_payload_json: {
+                ...(json !== undefined ? { json } : {}),
+                ...(structured !== undefined ? { structured } : {})
+              }
+            }
+          }
+        });
       }
     },
 
@@ -796,39 +778,19 @@ export function initFlows(client) {
 
       /**
        * Create a flow run
-       * @param {{
-       *  flow: {id: string},
-       *  expected_flow_version?: number,
-       *  idempotencyKey?: string,
-       *  input_payload_json?: any,
-       *  step_inputs?: FlowRunStepInputs,
-       *  speaker_labels?: boolean | null,
-       *  file_ids?: never
-       * }} params
+       * @param {FlowRunInputs & {flow: {id: string}, expected_flow_version?: number, idempotencyKey?: string}} params
        * `step_inputs[stepId].file_ids` is ordered run input. The SDK preserves
        * caller order and leaves duplicate collapse to the API. Send
        * `speaker_labels` only when the run contract's
        * `transcription.speaker_labels.selectable` is true; null or omitted keeps
-       * the flow's default.
+       * the flow's default. When the contract offers `transcription.max_speakers`,
+       * omit `max_speakers` to use the form or flow default, or pass null to count
+       * automatically. A `run_label` overrides the form's run name.
        * @throws {EneoError}
        */
-      create: async ({
-        flow,
-        expected_flow_version,
-        idempotencyKey,
-        input_payload_json,
-        step_inputs,
-        speaker_labels,
-        file_ids
-      }) => {
-        _rejectTopLevelFileIds(file_ids);
-        _rejectReservedInputPayloadKeys(input_payload_json);
-        const requestBody = _buildRunRequestBody({
-          expected_flow_version,
-          input_payload_json,
-          step_inputs,
-          speaker_labels
-        });
+      create: async (params) => {
+        const { flow, idempotencyKey, expected_flow_version } = params;
+        const requestBody = _buildRunRequestBody(params, expected_flow_version);
         return _fetch("/api/v1/flows/{id}/runs/", {
           method: "post",
           params: {
@@ -859,14 +821,7 @@ export function initFlows(client) {
 
       /**
        * Derive a stable Idempotency-Key value for upload-driven Flow runs.
-       * @param {{
-       *  flowId: string,
-       *  expectedFlowVersion?: number,
-       *  input_payload_json?: any,
-       *  step_inputs?: FlowRunStepInputs,
-       *  speaker_labels?: boolean | null,
-       *  file_ids?: never
-       * }} params
+       * @param {FlowRunIntent} params
        * `step_inputs[stepId].file_ids` order contributes to the derived key.
        * Reordering the same file ids produces a different key.
        * @returns {Promise<string>}

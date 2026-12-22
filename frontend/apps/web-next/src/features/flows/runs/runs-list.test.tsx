@@ -66,6 +66,17 @@ function listCalls() {
   return state.stub.calls.filter((call) => `${call.method} ${call.path}` === LIST);
 }
 
+function holdList() {
+  const held = Promise.withResolvers<void>();
+  const get = state.stub.client.GET;
+  const spy = vi.spyOn(state.stub.client, "GET").mockImplementation((path, init) => {
+    const answer = get(path, init);
+    return `GET ${path}` === LIST ? held.promise.then(() => answer) : answer;
+  });
+  onTestFinished(() => spy.mockRestore());
+  return { release: held.resolve, spy };
+}
+
 beforeEach(() => {
   state.routes = {};
 });
@@ -230,6 +241,74 @@ describe("FlowRunsList", () => {
     ).toBeTruthy();
     await expectNoAxeViolations(container);
   });
+
+  it("clears the search, status and own runs together and returns focus to search", async () => {
+    answerList(withOthers(makeRunSummary()));
+    renderInApp(<List />);
+    const search = await screen.findByRole("textbox", { name: messages.flow_run_journey_search });
+    const mine = screen.getByRole("checkbox", { name: messages.flow_runs_only_mine });
+    const status = screen.getByRole("combobox", { name: messages.flow_run_extras_status_filter });
+
+    answerList([]);
+    fireEvent.click(status);
+    fireEvent.click(
+      await screen.findByRole("option", { name: `${messages.flow_runs_status_failed} (0)` })
+    );
+    await screen.findByText(/Inga körningar med status/);
+    fireEvent.click(mine);
+    fireEvent.change(search, { target: { value: "Mötet" } });
+    await screen.findByText(messages.flow_runs_filters_empty_title);
+    expect(screen.getByText(messages.flow_runs_filters_empty)).toBeTruthy();
+    expect(listCalls().at(-1)?.init.params?.query).toMatchObject({
+      mine: true,
+      status: ["failed"],
+      search: "Mötet"
+    });
+
+    const before = listCalls().length;
+    const clear = screen.getByRole("button", { name: messages.flow_runs_clear_filters });
+    act(() => clear.focus());
+    fireEvent.click(clear);
+    await screen.findByRole("table");
+    expect(document.activeElement).toBe(search);
+    expect((search as HTMLInputElement).value).toBe("");
+    expect((mine as HTMLInputElement).checked).toBe(false);
+    expect(status.textContent).toContain(messages.flow_run_extras_status_any);
+    // The full list is cached. There was no request for a half-cleared filter.
+    expect(listCalls()).toHaveLength(before);
+  });
+
+  it.each(["search", "elsewhere"])(
+    "only rescues focus inside filters that disappear after clearing (focus on %s)",
+    async (focus) => {
+      answerList(withOthers(makeRunSummary()));
+      const { queryClient } = renderInApp(
+        <>
+          <List />
+          <button type="button">{messages.flow_runs_show_more}</button>
+        </>
+      );
+      const search = await screen.findByRole("textbox", { name: messages.flow_run_journey_search });
+      const outside = screen.getByRole("button", { name: messages.flow_runs_show_more });
+      answerList([]);
+      fireEvent.click(screen.getByRole("checkbox", { name: messages.flow_runs_only_mine }));
+      await screen.findByText(messages.flow_runs_empty_mine_title);
+
+      // Retention removed runs while the filters were active. The next read replaces the cache.
+      queryClient.removeQueries({ predicate: (query) => !query.isActive() });
+      answerList([makeRunSummary()]);
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_clear_filters }));
+      expect(document.activeElement).toBe(search);
+      if (focus === "elsewhere") act(() => outside.focus());
+
+      await screen.findByRole("table");
+      expect(search.isConnected).toBe(false);
+      const heading = screen.getByRole("heading", { name: messages.flow_runs_heading });
+      await waitFor(() =>
+        expect(document.activeElement).toBe(focus === "search" ? heading : outside)
+      );
+    }
+  );
 
   it("names a run by its name, with its start time under it", async () => {
     answerList([makeRunSummary({ id: "run-9", run_label: "Ärende 42" })]);
@@ -645,6 +724,33 @@ describe("FlowRunsList", () => {
     expect(screen.queryByRole("button", { name: messages.flow_runs_redispatch })).toBeNull();
   });
 
+  it("keeps the only local run and sort focus until the sorted page answers", async () => {
+    const queryClient = testQueryClient();
+    const run = makeRunDetail({ id: "run-new", status: "queued", run_label: "Ärende 7" });
+    rememberStartedRun(queryClient, "flow-1", run, Date.now() + 60_000);
+    rememberStartedRun(queryClient, "flow-1", makeRunDetail({ id: "old", run_label: "Old" }), 1);
+    answerList([]);
+    renderInApp(<List />, { queryClient });
+    const link = await screen.findByRole("link", { name: "Ärende 7" });
+    const sort = screen.getByRole("button", { name: new RegExp(messages.flow_runs_column_status) });
+    const { release } = holdList();
+    answerList([makeRunSummary({ id: "listed", run_label: "Bekräftad körning" })]);
+    sort.focus();
+    fireEvent.click(sort);
+    await waitFor(() =>
+      expect(listCalls().at(-1)?.init.params?.query).toMatchObject({ sort: "status" })
+    );
+    expect(link.isConnected).toBe(true);
+    expect(link.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(sort);
+    expect(screen.queryByRole("link", { name: "Old" })).toBeNull();
+
+    release();
+    await screen.findByRole("link", { name: "Bekräftad körning" });
+    expect(screen.queryByRole("link", { name: "Ärende 7" })).toBeNull();
+    expect(document.activeElement).toBe(sort);
+  });
+
   it("shows a run this tab just started before the list reports it, and then once", async () => {
     const queryClient = testQueryClient();
     rememberStartedRun(
@@ -777,34 +883,37 @@ describe("FlowRunsList on a phone", () => {
     answerList(fourRuns().slice(0, 1));
     fireEvent.change(search, { target: { value: "ett" } });
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    const previous = screen.getByRole("listitem");
+    expect(state.announce).toHaveBeenCalledWith("1 körning visas");
+    state.announce.mockClear();
     // The whole list has left the cache by the time the search is cleared.
     queryClient.removeQueries({ predicate: (query) => !query.isActive() });
 
     // The one row stays until the answer is in, and so must the field the person is in.
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const get = state.stub.client.GET;
-    const spy = vi.spyOn(state.stub.client, "GET").mockImplementation((path, init) => {
-      const answer = get(path, init);
-      return `GET ${path}` === LIST ? held.then(() => answer) : answer;
-    });
-    onTestFinished(() => spy.mockRestore());
+    const { release, spy } = holdList();
     answerList(fourRuns());
     fireEvent.change(search, { target: { value: "" } });
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(screen.getByRole("textbox", { name: /Sök körningar/ })).toBe(search);
+    expect(screen.getByText(messages.flow_runs_loading)).toBeTruthy();
+    expect(previous.isConnected).toBe(true);
+    expect(previous.closest('[inert][aria-busy="true"]')).toBeTruthy();
+    expect(state.announce).not.toHaveBeenCalledWith("4 körningar visas");
     release();
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(4));
     expect(screen.getByRole("textbox", { name: /Sök körningar/ })).toBe(search);
+    expect(screen.queryByText(messages.flow_runs_loading)).toBeNull();
+    expect(screen.getByRole("list").closest("[inert]")).toBeNull();
+    expect(state.announce).toHaveBeenCalledWith("4 körningar visas");
   });
 
-  it("gives the search field the whole width, without its hint", async () => {
+  it("gives the search field the whole width and a search key, with the hint inside the field", async () => {
     setViewport("phone");
     answerList(fourRuns());
     withRun();
     const search = await screen.findByRole("textbox", { name: /Sök körningar/ });
+    expect(search.getAttribute("enterkeyhint")).toBe("search");
+    expect(search.getAttribute("placeholder")).toBe(messages.flow_run_journey_search_hint);
     expect(screen.queryByText(messages.flow_run_journey_search_hint)).toBeNull();
     expect(search.closest(".astryx-field")?.getAttribute("style")).toContain("100%");
   });

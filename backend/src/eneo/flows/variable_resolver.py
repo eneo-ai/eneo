@@ -358,7 +358,7 @@ class FlowVariableResolver:
     def interpolate(self, template: str, context: dict[str, Any]) -> str:
         def _replace(match: re.Match[str]) -> str:
             var_path = match.group(1).strip()
-            value = self._resolve_path(context, var_path)
+            value = self.resolve_path(context, var_path)
             return self._to_prompt_string(value)
 
         return _TEMPLATE_VAR_PATTERN.sub(_replace, template)
@@ -399,7 +399,7 @@ class FlowVariableResolver:
 
     def resolve_value(self, expression: str, context: dict[str, Any]) -> Any:
         """The value one reference names, as it is: a list stays a list."""
-        return self._resolve_path(context, expression)
+        return self.resolve_path(context, expression)
 
     def resolve_reference_with_evidence(
         self,
@@ -427,15 +427,16 @@ class FlowVariableResolver:
             selected_value=value,
         )
 
-    def resolve_path(self, context: dict[str, Any], path: str) -> Any:
-        return self._resolve_path(context, path)
-
-    def _resolve_path(self, context: dict[str, Any], path: str) -> Any:
-        value, _ = self._resolve_path_with_segments(context, path)
+    def resolve_path(
+        self, context: dict[str, Any], path: str, *, suggest_keys: bool = True
+    ) -> Any:
+        value, _ = self._resolve_path_with_segments(
+            context, path, suggest_keys=suggest_keys
+        )
         return value
 
     def _resolve_path_with_segments(
-        self, context: dict[str, Any], path: str
+        self, context: dict[str, Any], path: str, *, suggest_keys: bool = True
     ) -> tuple[Any, tuple[_ResolvedPathSegment, ...]]:
         current: Any = context
         resolved_path: list[_ResolvedPathSegment] = []
@@ -447,10 +448,14 @@ class FlowVariableResolver:
             if isinstance(current, dict):
                 current_dict = cast(FlowPersistedJsonObject, current)
                 if token not in current_dict:
-                    available_keys = [str(key) for key in current_dict.keys()]
-                    suggestion = _format_missing_key_suggestion(
-                        token=token, available_keys=available_keys
-                    )
+                    # Admission never displays nearby keys. Avoid scanning the
+                    # caller's entire object or copying its data into the error.
+                    suggestion = ""
+                    if suggest_keys:
+                        suggestion = _format_missing_key_suggestion(
+                            token=token,
+                            available_keys=[str(key) for key in current_dict],
+                        )
                     raise _variable_resolution_error(
                         f"Unknown variable reference: '{path}'. Missing key '{token}'.{suggestion}"
                     )
