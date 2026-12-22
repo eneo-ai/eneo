@@ -6723,6 +6723,7 @@
   "audit_entity": "Entitet",
   "audit_export_completed": "Exporten slutförd",
   "audit_export_csv": "Exportera till CSV",
+  "audit_search_too_short": "Skriv minst {min} tecken för att söka eller töm sökfältet.",
   "audit_filters": "Filter",
   "audit_last_30_days": "Senaste 30 dagarna",
   "audit_last_7_days": "Senaste 7 dagarna",
