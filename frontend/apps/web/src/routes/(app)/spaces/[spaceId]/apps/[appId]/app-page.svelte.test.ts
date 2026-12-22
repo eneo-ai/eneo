@@ -25,7 +25,10 @@ vi.mock("$lib/features/spaces/SpacesManager", async () => {
   return { getSpacesManager: () => ({ state: { currentSpace: readable(currentSpace) } }) };
 });
 vi.mock("$lib/features/apps/components/AppSwitcher.svelte", () => ({ default: () => {} }));
-vi.mock("./run/AppRunView.svelte", () => ({ default: () => {} }));
+vi.mock("./run/AppRunView.svelte", async () => {
+  const { createRawSnippet } = await import("svelte");
+  return { default: createRawSnippet(() => ({ render: () => "<p>The run form</p>" })) };
+});
 vi.mock("./results/AppResultsTable.svelte", () => ({ default: () => {} }));
 
 import AppPage from "./+page.svelte";
@@ -42,11 +45,16 @@ it("opens the form for a new run from the results", async () => {
     "position: relative; z-index: 10; display: flex; height: 100dvh; width: 100%;";
   const tab = (name: string) => page.getByRole("tab", { name, exact: true });
 
+  const runForm = page.getByText("The run form");
+  await expect.element(runForm).toBeVisible();
+
   await tab(m.results()).click();
   await expect.element(tab(m.results())).toHaveAttribute("aria-selected", "true");
+  await expect.element(runForm).not.toBeVisible();
 
   await page.getByRole("button", { name: m.new_run(), exact: true }).click();
 
   await expect.element(tab(m.run())).toHaveAttribute("aria-selected", "true");
+  await expect.element(runForm).toBeVisible();
   await expectNoAxeViolations(container);
 });
