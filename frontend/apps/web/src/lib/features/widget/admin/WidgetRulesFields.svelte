@@ -89,6 +89,10 @@
   // The next cleanup deletes what a shorter period no longer keeps, so the field
   // holds the value until that is confirmed. A draft has had no visitors.
   let shorterRetention = $state<number | null>(null);
+  // Not while another value is typed: leaving the field for Cancel would save that one.
+  const asksRetention = $derived(
+    shorterRetention !== null && pendingNumbers.retention === String(shorterRetention)
+  );
   function commitRetention(days: number) {
     const kept = Math.min(
       widget.privacy.retention_days ?? 0,
@@ -459,7 +463,7 @@
                 })
               : m.widget_admin_retention_description()}
           </Field.Description>
-          {#if shorterRetention !== null}
+          {#if asksRetention}
             <Alert.Root>
               <TriangleAlert aria-hidden="true" />
               <Alert.Description>{m.widget_admin_retention_shorter_warning()}</Alert.Description>

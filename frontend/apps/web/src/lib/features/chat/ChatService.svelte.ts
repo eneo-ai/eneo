@@ -831,6 +831,7 @@ export class ChatService {
       this.#activeDiagnosticsStreamGeneration = streamGen;
       let inrefBuffer = "";
       const isStale = () => this.#streamGen !== streamGen;
+      const partnerId = this.#chatPartner.id;
 
       // The question joins the conversation at once, before any upload or
       // backend work, so sending never feels stalled. Until the backend has
@@ -1216,8 +1217,9 @@ export class ChatService {
         }
         if (isStale()) {
           // Left while its answer was written, which ends the request. The
-          // conversation is saved, and belongs in the list from then on.
-          if (requestOpened) this.reloadHistory();
+          // conversation is saved, and belongs in the list from then on. A
+          // partner opened instead has already loaded a list of its own.
+          if (requestOpened && this.#chatPartner.id === partnerId) this.reloadHistory();
           return;
         }
         flushReceivedContent();

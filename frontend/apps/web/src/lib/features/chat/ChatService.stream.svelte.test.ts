@@ -9,7 +9,7 @@ import { ChatService, type ChatPartner } from "./ChatService.svelte";
 function chatService(
   ask: ReturnType<typeof vi.fn>,
   options: { inlineStreamErrors?: boolean } = {},
-  savedConversations: { id: string }[] = []
+  list = listing()
 ) {
   return new ChatService({
     ...options,
@@ -19,26 +19,31 @@ function chatService(
         ask,
         get: vi.fn(),
         getTurnDiagnostics: vi.fn(),
-        list: vi.fn().mockResolvedValue({
-          items: savedConversations,
-          count: savedConversations.length,
-          total_count: savedConversations.length,
-          next_cursor: null
-        })
+        list
       }
     } as never,
-    chatPartner: {
-      id: "assistant-1",
-      type: "assistant",
-      name: "Assistant",
-      completion_model: { id: "model-1", name: "gpt-4o", token_limit: 128000 },
-      effective_config: null,
-      tools: { assistants: [] },
-      attachments: []
-    } as unknown as ChatPartner,
+    chatPartner: partner("assistant-1"),
     initialConversation: null,
     initialHistory: { items: [], count: 0, total_count: 0 }
   });
+}
+
+function listing(...ids: string[]) {
+  const items = ids.map((id) => ({ id }));
+  const page = { items, count: ids.length, total_count: ids.length, next_cursor: null };
+  return vi.fn().mockResolvedValue(page);
+}
+
+function partner(id: string) {
+  return {
+    id,
+    type: "assistant",
+    name: "Assistant",
+    completion_model: { id: "model-1", name: "gpt-4o", token_limit: 128000 },
+    effective_config: null,
+    tools: { assistants: [] },
+    attachments: []
+  } as unknown as ChatPartner;
 }
 
 describe("ChatService stream finalization", () => {
@@ -173,7 +178,7 @@ describe("ChatService answers left behind", () => {
   });
 
   it("lists the conversation that was left, which is saved", async () => {
-    const chat = chatService(stillWriting(), {}, [{ id: "session-1" }]);
+    const chat = chatService(stillWriting(), {}, listing("session-1"));
 
     const answer = chat.askQuestion("Hej", [], undefined, false, new AbortController());
     await vi.waitFor(() => expect(chat.currentConversation.id).toBe("session-1"));
@@ -183,5 +188,18 @@ describe("ChatService answers left behind", () => {
     await vi.waitFor(() =>
       expect(chat.loadedConversations.map(({ id }) => id)).toEqual(["session-1"])
     );
+  });
+
+  it("leaves the list to the assistant that was opened instead", async () => {
+    const list = listing();
+    const chat = chatService(stillWriting(), {}, list);
+
+    const answer = chat.askQuestion("Hej", [], undefined, false, new AbortController());
+    await vi.waitFor(() => expect(chat.currentConversation.id).toBe("session-1"));
+    chat.changeChatPartner(partner("assistant-2"));
+    await answer;
+
+    // A second request could be answered after the user has moved on again.
+    expect(list.mock.calls.map(([asked]) => asked.chatPartner.id)).toEqual(["assistant-2"]);
   });
 });
