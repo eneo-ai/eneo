@@ -653,6 +653,46 @@ test("test-only backend inputs keep Python and React checks without starting Sve
   }
 });
 
+const reactUnit = "frontend/apps/web-next/src/features/widget/admin/widget-admin-page.test.tsx";
+const pythonUnit = "backend/tests/unit/conversations/test_history.py";
+
+test("isolated unit tests keep their owning suites and omit browser and image jobs only on PRs", () => {
+  for (const files of [[pythonUnit], ["backend/tests/unittests/apps/test_run.py"], [reactUnit],
+    ["frontend/apps/web-next/src/lib/auth/session.test.ts"], [pythonUnit, reactUnit]]) {
+    const plan = planCi(files, "pull_request");
+    const backend = files.some((file) => file.startsWith("backend/"));
+    const react = files.some((file) => file.startsWith("frontend/"));
+    assert.equal(plan.expected_jobs["backend-tests"], backend);
+    assert.equal(plan.expected_jobs["backend-quality"], backend);
+    assert.equal(plan.expected_jobs["frontend-web-next"], react);
+    assert.equal(plan.expected_jobs.security, true);
+    assert.equal(plan.web_next_e2e, false);
+    assert.equal(plan.frontend_e2e, false);
+    assert.deepEqual(plan.docker_matrix.include, []);
+    assert.deepEqual(evaluateCi(plan.expected_jobs, resultsFor(plan)), []);
+    for (const event of ["merge_group", "push", "workflow_dispatch", "workflow_call"]) {
+      assert.deepEqual(planCi(files, event), planCi([], event));
+    }
+  }
+});
+
+test("production changes, fixtures, configuration and unknown inputs prevent the unit-only shortcut", () => {
+  for (const extra of [
+    backendFile, "backend/tests/unit/conftest.py", "backend/tests/integration/test_api.py",
+    "backend/tests/unit/test_data.json", "backend/tests/unit/fixtures.py",
+    "backend/tests/unit/fixtures/test_input.py", "frontend/apps/web-next/src/lib/testing/fixture.test.ts",
+    "frontend/apps/web-next/src/features/widget/admin/widget-admin-page.tsx",
+    "frontend/apps/web-next/src/test/setup-dom.ts", "frontend/apps/web-next/src/routes/a.test.tsx",
+    "frontend/apps/web-next/tests/skills-parity.spec.ts", "frontend/apps/web-next/vitest.config.mts",
+    "frontend/bun.lock", "frontend/packages/ui/button.test.ts", "unknown/input",
+  ]) {
+    const plan = planCi([reactUnit, pythonUnit, extra], "pull_request");
+    assert.equal(plan.web_next_e2e, true, extra);
+    assert.ok(plan.docker_matrix.include.some(({ image }) => image === "backend"), extra);
+  }
+  assert.equal(planCi([], "pull_request").full, true);
+});
+
 test("web-next-only changes do not build the Svelte app", () => {
   const plan = planCi(["frontend/apps/web-next/src/routes/index.tsx"], "pull_request");
   assert.equal(plan.web_next, true);
@@ -719,7 +759,7 @@ test("every worker in ci.yml is included in the scope plan and aggregate needs",
 test("workflow selection matches the required-job plan for each kind of change", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
-    for (const files of [[appFile], [backendFile], [docsFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
+    for (const files of [[appFile], [backendFile], [docsFile], [pythonUnit], [reactUnit], [reactUnit, backendFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
       const plan = planCi(files, event);
       for (const [job, required] of Object.entries(plan.expected_jobs)) {
         if (["changes", "security"].includes(job)) continue;
