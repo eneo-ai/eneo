@@ -9,12 +9,12 @@ import {
   useState,
   type ReactNode
 } from "react";
-import { flushSync } from "react-dom";
 import { useTranslations } from "use-intl";
 import { LeaveConfirmation } from "@/components/composites/leave-confirmation";
 import { PageSaveBar } from "@/components/composites/page-save-bar";
 import {
   SaveStatusProvider,
+  type TrackedStatus,
   useSetSaveStatus,
   useSaveStatuses
 } from "@/components/composites/save-status";
@@ -31,46 +31,75 @@ import { toastApiError } from "@/lib/api/toast";
 type Changes = AssistantUpdate & AppUpdate & GroupChatUpdate;
 type FieldProblem = { id: string; message: string };
 type Edit = {
-  patch: Changes;
+  patch: Changes | null;
   problem?: FieldProblem;
   reset: (saved: boolean) => void;
 };
 type Draft = {
   fields: ReadonlyMap<string, Edit>;
   register: (key: string, edit: Edit) => () => void;
-  save: (changes: Changes) => Promise<unknown>;
+  changes: Changes;
+  save: () => Promise<void>;
   saving: boolean;
-  setSaving: (saving: boolean) => void;
 };
 
 const DraftContext = createContext<Draft | null>(null);
 
 /** One mounted editor per resource. Neither edits nor retries enter the query cache. */
-export function ResourceEditor({ save, children }: { save: Draft["save"]; children: ReactNode }) {
+export function ResourceEditor({
+  save,
+  children
+}: {
+  save: (changes: Changes) => Promise<unknown>;
+  children: ReactNode;
+}) {
   const [fields, setFields] = useState(() => new Map<string, Edit>());
+  const [status, setStatus] = useState<"saving" | "retrying" | "error" | null>(null);
   const register = useCallback((key: string, edit: Edit) => {
     setFields((current) => new Map(current).set(key, edit));
     return () =>
       setFields((current) => {
+        if (current.get(key) !== edit) return current;
         const next = new Map(current);
         next.delete(key);
         return next;
       });
   }, []);
-  const [saving, setSaving] = useState(false);
+
+  const saving = status === "saving" || status === "retrying";
+  const statuses: Record<string, TrackedStatus> = {};
+  const changes: Changes = {};
+  for (const [key, edit] of fields) {
+    if (!edit.patch) continue;
+    statuses[key] = "dirty";
+    Object.assign(changes, edit.patch);
+  }
+  if (status === "error" && !Object.keys(statuses).length) setStatus(null);
+  if (status) statuses["editor-save"] = status;
+
+  async function saveSnapshot() {
+    setStatus(status === "error" ? "retrying" : "saving");
+    try {
+      await save(changes);
+    } catch (error) {
+      setStatus("error");
+      throw error;
+    }
+    for (const edit of fields.values()) edit.reset(edit.patch !== null);
+    setStatus(null);
+  }
   return (
-    <DraftContext.Provider value={{ fields, register, save, saving, setSaving }}>
-      <SaveStatusProvider warnBeforeUnload={false}>{children}</SaveStatusProvider>
+    <DraftContext.Provider value={{ fields, register, changes, save: saveSnapshot, saving }}>
+      <SaveStatusProvider controlled={statuses} warnBeforeUnload={false}>
+        {children}
+      </SaveStatusProvider>
     </DraftContext.Provider>
   );
 }
 
 /** Other sections can preview dependent choices without changing query data. */
 export function useEditorChanges(): Changes {
-  const editor = useContext(DraftContext);
-  const changes: Changes = {};
-  if (editor) for (const edit of editor.fields.values()) Object.assign(changes, edit.patch);
-  return changes;
+  return useContext(DraftContext)?.changes ?? {};
 }
 
 /** Read the server value until edited. Keep later keystrokes, even a return
@@ -96,45 +125,65 @@ export function useEditorField<T>({
   onDiscard?: (value: T) => void;
 }) {
   const editor = useContext(DraftContext);
-  const setStatus = useSetSaveStatus();
   const register = editor?.register;
-  const [edit, setEdit] = useState<{
+  type FieldEdit = {
     value: T;
+    from: T;
+    equals: (a: T, b: T) => boolean;
     patch: Changes;
     onSaved?: (value: T) => void;
     onDiscard?: (value: T) => void;
-  } | null>(null);
-  const value = edit ? edit.value : saved;
-  const dirty = edit !== null && !equals(value, saved);
-  if (edit && !dirty && !editor?.saving) setEdit(null);
+  };
+  const [edit, setEdit] = useState<FieldEdit | null>(null);
+  // The mutation can resolve before the new query data renders. Until the
+  // source changes, compare later keystrokes to what was actually submitted.
+  const [confirmed, setConfirmed] = useState<{ from: T; value: T } | null>(null);
+  const waiting = confirmed && equals(saved, confirmed.from);
+  if (confirmed && !waiting) setConfirmed(null);
+  const base = waiting ? confirmed.value : saved;
+  const value = edit ? edit.value : base;
+  const dirty = edit !== null && (editor?.saving || !equals(value, base));
+  if (edit && !dirty) setEdit(null);
 
+  // Finish the matching registration in the same update as the save. The
+  // latest value can equal the submitted one even after several keystrokes.
+  const latest = useRef<{ edit: FieldEdit; unregister: () => void } | null>(null);
   // Register only mounted changes. A hidden phone section stays mounted.
   const issue = enabled && dirty ? problem?.(value) : undefined;
   const id = typeof issue === "string" ? key : issue?.id;
   const message = typeof issue === "string" ? issue : issue?.message;
   useLayoutEffect(() => {
     if (!register || !dirty || !edit) return;
-    return register(key, {
-      patch: enabled ? edit.patch : {},
+    const unregister = register(key, {
+      patch: enabled ? edit.patch : null,
       problem: id && message ? { id, message } : undefined,
       reset(saved) {
-        if (saved) edit.onSaved?.(edit.value);
-        else edit.onDiscard?.(edit.value);
-        setEdit((current) => (current === edit ? null : current));
+        if (saved) {
+          setConfirmed({ from: edit.from, value: edit.value });
+          edit.onSaved?.(edit.value);
+        } else edit.onDiscard?.(edit.value);
+        const active = latest.current;
+        if (
+          active &&
+          (active.edit === edit || (saved && edit.equals(active.edit.value, edit.value)))
+        ) {
+          active.unregister();
+          setEdit((current) => (current === active.edit ? null : current));
+        }
       }
     });
+    latest.current = { edit, unregister };
+    return () => {
+      latest.current = null;
+      unregister();
+    };
   }, [register, key, dirty, edit, id, message, enabled]);
-
-  useLayoutEffect(() => {
-    if (!enabled || !dirty) return;
-    setStatus?.(key, "dirty");
-    return () => setStatus?.(key, null);
-  }, [dirty, enabled, key, setStatus]);
 
   return {
     value,
     dirty,
-    setValue: (next: T) => setEdit({ value: next, patch: patch(next), onSaved, onDiscard })
+    setValue: (next: T) =>
+      setEdit({ value: next, from: saved, equals, patch: patch(next), onSaved, onDiscard })
   };
 }
 
@@ -153,20 +202,15 @@ export function useEditorUpload(key: string, uploading: boolean) {
 export function EditorSaveBar() {
   const editor = useContext(DraftContext);
   const statuses = useSaveStatuses();
-  const changes = useEditorChanges();
-  const setStatus = useSetSaveStatus();
   const t = useTranslations();
   const announce = useAnnounce();
   const [submitted, setSubmitted] = useState(false);
   const rescue = useFocusRescue();
   const status = useRef<HTMLSpanElement>(null);
   const submitting = useRef<{ left: boolean } | null>(null);
-  const dirty = Object.keys(changes).length > 0;
-  useLayoutEffect(() => {
-    if (statuses["editor-save"] === "error" && !dirty) setStatus?.("editor-save", null);
-  }, [statuses, dirty, setStatus]);
   if (!editor) throw new Error("EditorSaveBar requires ResourceEditor");
-  const { fields, save, saving, setSaving } = editor;
+  const { fields, changes, save, saving } = editor;
+  const dirty = Object.keys(changes).length > 0;
   const invalid = [...fields.values()].find((edit) => edit.problem)?.problem;
   const uploading = Object.values(statuses).includes("uploading");
   const active = dirty || saving || uploading;
@@ -200,7 +244,6 @@ export function EditorSaveBar() {
     restoreFocus();
     abandon();
     setSubmitted(false);
-    setStatus?.("editor-save", null);
     announce(t("form_changes_discarded"));
   }
 
@@ -219,10 +262,8 @@ export function EditorSaveBar() {
     const request = { left: false };
     submitting.current = request;
     setSubmitted(false);
-    setSaving(true);
-    setStatus?.("editor-save", "saving");
     try {
-      await save(changes);
+      await save();
     } catch (error) {
       // Only a definitive rejection lets us release abandoned uploads. A lost
       // response could mean the server is still attaching them.
@@ -233,19 +274,11 @@ export function EditorSaveBar() {
       ) {
         for (const edit of edits) edit.reset(false);
       }
-      setStatus?.("editor-save", "error");
       toastApiError(error, t);
       return;
     } finally {
       submitting.current = null;
-      setSaving(false);
     }
-    // The saved fields first: were they still unsaved when the save ends, the
-    // header would go from saving to unsaved to saved, and not announce the save.
-    flushSync(() => {
-      for (const edit of edits) edit.reset(true);
-    });
-    setStatus?.("editor-save", null);
     if (!request.left) restoreFocus();
   }
 

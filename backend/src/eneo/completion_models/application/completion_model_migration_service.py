@@ -10,6 +10,7 @@ the base; this class supplies only the completion-specific parts:
   - usage-stats recalculation after a successful migration
 """
 
+import logging
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from eneo.completion_models.presentation.completion_model_models import (
 from eneo.database.affected_rows import affected_row_count
 from eneo.database.tables.ai_models_table import CompletionModels
 from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.completion_models.domain.completion_model_repo import (
@@ -225,19 +227,25 @@ class CompletionModelMigrationService(BaseModelMigrationService):
         from_model_id: UUID,
     ) -> tuple[bool, bool]:
         threshold = self.settings.migration_auto_recalc_threshold
+        # Recoverable statistics errors must not roll back a successful move.
+        await self.session.flush()
         try:
-            await self.usage_service.update_usage_stats_incremental(
-                tenant_id, from_model_id
-            )
-            if migrated_count <= threshold:
-                await self.usage_service.recalculate_all_usage_stats_in_transaction(
+            async with self.session.begin_nested():
+                await self.usage_service.update_usage_stats_incremental(
+                    tenant_id, from_model_id
+                )
+                if migrated_count > threshold:
+                    return (False, True)
+                outcome = await self.usage_service.recalculate_all_usage_stats(
                     tenant_id
                 )
-                return (True, False)
-            return (False, True)
+            return (outcome.success, not outcome.success)
         except Exception as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Usage-stats recalculation failed, manual recalculation required",
-                extra={"migration_id": str(migration_id), "error": str(e)},
+                error=e,
+                extra={"migration_id": str(migration_id)},
             )
             return (False, True)
