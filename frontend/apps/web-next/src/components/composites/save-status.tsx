@@ -1,7 +1,7 @@
 import { CircleAlert, Loader2, OctagonX } from "lucide-react";
 import { SuccessMark } from "./success-mark";
 import { useTranslations } from "use-intl";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
 
@@ -9,7 +9,7 @@ import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
 export type SaveStatus = "dirty" | "saving" | "uploading" | "error";
 
 /** A failed field saving again is not plain "saving": its link stays until the outcome is known. */
-type TrackedStatus = SaveStatus | "retrying";
+export type TrackedStatus = SaveStatus | "retrying";
 
 // Split contexts so callers that only set status don't re-render on every map
 // change. The map drives the header indicator and the unsaved-changes guard.
@@ -22,12 +22,16 @@ const StatusMapContext = createContext<Readonly<Record<string, TrackedStatus>>>(
  * already cover reload and tab close through their leave confirmation. */
 export function SaveStatusProvider({
   children,
+  controlled,
   warnBeforeUnload = true
 }: {
   children: React.ReactNode;
+  /** A form that saves a single snapshot owns all its field statuses together. */
+  controlled?: Readonly<Record<string, TrackedStatus>>;
   warnBeforeUnload?: boolean;
 }) {
-  const [statuses, setStatuses] = useState<Record<string, TrackedStatus>>({});
+  const [reported, setStatuses] = useState<Record<string, TrackedStatus>>({});
+  const statuses = controlled ? { ...reported, ...controlled } : reported;
 
   const setStatus = useCallback((key: string, status: SaveStatus | null) => {
     setStatuses((current) => {
@@ -44,10 +48,7 @@ export function SaveStatusProvider({
     });
   }, []);
 
-  const guarded = useMemo(
-    () => Object.values(statuses).some((status) => status !== null),
-    [statuses]
-  );
+  const guarded = Object.keys(statuses).length > 0;
 
   // Catch full reloads / tab close while local state may not be durably saved.
   useBeforeUnloadWarning(warnBeforeUnload && guarded);
