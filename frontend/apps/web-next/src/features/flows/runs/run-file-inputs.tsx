@@ -1,3 +1,4 @@
+import { Button } from "@astryxdesign/core/Button";
 import { Banner } from "@astryxdesign/core/Banner";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
@@ -7,7 +8,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Download, RotateCw, X } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { runChoicePresentation } from "./run-choices";
 import { saveUrl, signedFileUrl, toastDownloadError } from "@/features/files/signed-file-url";
@@ -59,6 +60,19 @@ export function inputLabel(
   return showStep ? t("flow_runs_input_label_step", { order, label }) : label;
 }
 
+// Only call a file a replacement while the earlier, usable file is still selected.
+function refusedReplacement(input: RuntimeInput, entries: readonly UploadEntry[]) {
+  if (input.max_files !== 1 || input.input_format === "audio" || entries.length !== 2)
+    return undefined;
+  const kept = entries.some(
+    (entry) =>
+      (entry.state === "done" || entry.state === "uploading") &&
+      matchesUpload(entry, input) &&
+      documentTextIssue(input, entry) !== "error"
+  );
+  return kept ? entries.find((entry) => entry.refused) : undefined;
+}
+
 export function inputProblemText(
   input: RuntimeInput,
   problem: InputProblem,
@@ -67,6 +81,11 @@ export function inputProblemText(
   entries: readonly UploadEntry[] = []
 ): string {
   const label = inputLabel(input, t, showStep);
+  if (
+    (problem === "document_text" || problem === "refused" || problem === "changed") &&
+    refusedReplacement(input, entries)
+  )
+    return t("flow_runs_document_kept");
   switch (problem) {
     case "changed":
       return t("flow_runs_input_changed", { input: label });
@@ -82,10 +101,8 @@ export function inputProblemText(
       const hasUsableFile = entries.some(
         (entry) => entry.state === "done" && documentTextIssue(input, entry) !== "error"
       );
-      if (input.max_files === 1) {
-        if (hasUsableFile) return t("flow_runs_document_kept");
-        if (input.required) return t("flow_runs_document_replace");
-      }
+      if (input.max_files === 1 && input.required && !hasUsableFile)
+        return t("flow_runs_document_replace");
       const count = entries.filter((entry) => documentTextIssue(input, entry) === "error").length;
       return input.required && !hasUsableFile
         ? t("flow_runs_document_fix_required", { count })
@@ -166,6 +183,7 @@ async function downloadUploaded(
 
 function UploadRow({
   entry,
+  isReplacement,
   issue,
   recordingFull,
   order,
@@ -176,6 +194,7 @@ function UploadRow({
   onDownload
 }: {
   entry: UploadEntry;
+  isReplacement: boolean;
   issue: ReturnType<typeof documentTextIssue>;
   recordingFull: boolean;
   order?: { position: number; total: number; move: (delta: number) => void };
@@ -187,6 +206,7 @@ function UploadRow({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const fileNameId = useId();
   const percent = Math.round((entry.progress ?? 0) * 100);
   const canMove = order && !entry.recording;
   const retryMessage =
@@ -215,7 +235,7 @@ function UploadRow({
         ) : null}
       </span>
       <span className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-        <span className="text-ax-text text-sm">
+        <span id={fileNameId} className="text-ax-text text-sm">
           {order && (
             <span className="text-ax-text-secondary tabular-nums">{order.position}.&nbsp;</span>
           )}
@@ -235,7 +255,7 @@ function UploadRow({
         {issue && (
           <span className={issue === "error" ? "text-ax-error text-sm" : "text-ax-text text-sm"}>
             {t(
-              entry.refused
+              isReplacement
                 ? "flow_runs_document_replacement_refused"
                 : issue === "error"
                   ? "flow_runs_document_needs_text"
@@ -313,19 +333,26 @@ function UploadRow({
             onClick={onDownload}
           />
         ) : null}
-        <IconButton
-          label={
-            entry.state === "uploading"
-              ? t("flow_runs_upload_stop", { name: entry.name })
-              : entry.refused && issue
-                ? t("flow_runs_document_remove_refused", { name: entry.name })
+        {isReplacement ? (
+          <Button
+            label={t("flow_runs_document_remove_refused")}
+            aria-describedby={fileNameId}
+            size="sm"
+            onClick={onRemove}
+          />
+        ) : (
+          <IconButton
+            label={
+              entry.state === "uploading"
+                ? t("flow_runs_upload_stop", { name: entry.name })
                 : t("flow_runs_upload_remove", { name: entry.name })
-          }
-          icon={<X aria-hidden="true" />}
-          variant="ghost"
-          size="sm"
-          onClick={onRemove}
-        />
+            }
+            icon={<X aria-hidden="true" />}
+            variant="ghost"
+            size="sm"
+            onClick={onRemove}
+          />
+        )}
       </HStack>
     </li>
   );
@@ -400,6 +427,7 @@ export function RunFileInput({
   const [pickRejected, setPickRejected] = useState(false);
   const { counted, retryBlock, remaining } = uploadCapacity(input, entries, reserved);
   const recordingFull = reserved > 0 && remaining <= 0;
+  const replacement = refusedReplacement(input, entries);
   const ready = entries.filter((entry) => entry.state === "done").length;
   const canOrder =
     entries.length > 1 && entries.length === ready && entries.some((entry) => !entry.recording);
@@ -494,6 +522,7 @@ export function RunFileInput({
             <UploadRow
               key={entry.key}
               entry={entry}
+              isReplacement={entry === replacement}
               issue={documentTextIssue(input, entry)}
               recordingFull={recordingFull}
               order={

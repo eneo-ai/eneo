@@ -339,7 +339,12 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(view.getByText("scan.pdf").closest("li"));
     await expectNoAxeViolations(document.body);
 
-    fireEvent.click(button(dialog, "Ta bort scan.pdf (avvisad fil)"));
+    fireEvent.click(
+      view.getByRole("button", {
+        name: messages.flow_runs_document_remove_refused,
+        description: "scan.pdf"
+      })
+    );
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     fireEvent.click(button(dialog, messages.flow_runs_start_submit));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
@@ -385,7 +390,9 @@ describe("StartRunDialog", () => {
         rule === "size" ? /Filen är större än/ : messages.flow_runs_document_replacement_refused
       );
 
-      fireEvent.click(view.getByRole("button", { name: /^Ta bort scan\.pdf/ }));
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      expect(view.getByText(messages.flow_runs_document_kept)).toBeTruthy();
+      fireEvent.click(button(dialog, messages.flow_runs_document_remove_refused));
       api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
       fireEvent.click(button(dialog, messages.flow_runs_summary_next));
       fireEvent.click(button(dialog, messages.flow_runs_start_submit));
@@ -408,7 +415,9 @@ describe("StartRunDialog", () => {
     expect(view.queryByRole("button", { name: "Ladda ner brev.pdf" })).toBeNull();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
     expect(document.activeElement).toBe(view.getByText("brev.pdf").closest("li"));
-    fireEvent.click(button(dialog, "Ta bort brev.pdf (avvisad fil)"));
+    expect(view.queryByText(messages.flow_runs_document_remove_refused)).toBeNull();
+    expect(view.getByText(messages.flow_runs_document_needs_text)).toBeTruthy();
+    fireEvent.click(button(dialog, "Ta bort brev.pdf"));
     await view.findByText(/Lägg till en fil/);
     expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
   });
