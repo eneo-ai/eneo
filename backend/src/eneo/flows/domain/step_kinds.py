@@ -85,7 +85,7 @@ STEP_KIND_DESCRIPTIONS: Final[Mapping[FlowStepKind, str]] = {
 
 
 class StepKindUpload(BaseModel):
-    """The first step's upload, in the words of its saved input_config.runtime_input."""
+    """A step's upload, in the words of its saved input_config.runtime_input."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -163,8 +163,10 @@ class StepKindValues(BaseModel):
     upload: StepKindUpload | None = Field(
         default=None,
         description=(
-            "First step only. A single document field can take several files "
-            "for one combined result."
+            "For ai and structured, first step only. Omit input_bindings to read "
+            "the upload automatically. Compose accepts document uploads at any "
+            "position. Only compose can use {{ step_input.document_text }} in "
+            "input_bindings.question to omit source headers."
         ),
     )
     long_material: LongMaterialConfig | None = Field(
@@ -273,7 +275,7 @@ STEP_KIND_VALUES: Final[Mapping[FlowStepKind, tuple[str, ...]]] = {
         "upload",
         "long_material",
     ),
-    FlowStepKind.COMPOSE: ("input_bindings",),
+    FlowStepKind.COMPOSE: ("input_bindings", "upload"),
     FlowStepKind.DOCUMENT: ("input_bindings", "format"),
     FlowStepKind.TEMPLATE: ("template_asset_id", "bindings"),
     FlowStepKind.TRANSCRIBE: (),
@@ -323,6 +325,16 @@ def step_kind_takes(kind: FlowStepKind) -> str:
 
 def check_step_kind_values(kind: FlowStepKind, values: StepKindValues) -> None:
     """Refuse values ``kind`` does not use and values it cannot do without."""
+
+    if (
+        kind is FlowStepKind.COMPOSE
+        and values.upload is not None
+        and values.upload.input_format != "document"
+    ):
+        raise BadRequestException(
+            "A compose step accepts only documents. Set upload.input_format to 'document'.",
+            code="flow_step_kind_values_invalid",
+        )
 
     takes = STEP_KIND_VALUES[kind]
     unused = sorted(
@@ -384,7 +396,10 @@ def step_kind_configuration(
     # beside the other, and the save's rules judge what goes together.
     input_config: FlowPersistedJsonObject = {}
     if (upload := given("upload")) is not None:
-        configuration["input_type"] = FlowInputType(upload.input_format)
+        # Compose always assembles text. The upload belongs to this step,
+        # independently of the position that supplies its default input.
+        if kind is not FlowStepKind.COMPOSE:
+            configuration["input_type"] = FlowInputType(upload.input_format)
         input_config["runtime_input"] = upload.model_dump(exclude_none=True)
     if (long_material := given("long_material")) is not None:
         input_config[LONG_MATERIAL_KEY] = long_material.model_dump(mode="json")
@@ -566,8 +581,8 @@ def run_input_hand_over(
     """The change that turns the first step, when it reads the run's input,
     to reading a step put before it that gives ``new_output_type``; None when
     it does not read the run's input. A type that step cannot read becomes
-    the one it can, except an upload type: uploads are the first step's, so
-    the step keeps it and the rules judge it."""
+    the one it can, except a file input type: only the first step takes
+    such a type, so the step keeps it and the rules judge it."""
 
     if first.input_source != FlowInputSource.FLOW_INPUT:
         return None

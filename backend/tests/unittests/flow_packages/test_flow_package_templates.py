@@ -357,7 +357,9 @@ async def test_template_package_does_not_disable_strict_validation_of_other_step
     step.output_mode = OutputMode.PASS_THROUGH
     step.output_type = OutputType.TEXT
     step.output_config = None
-    step.assistant_spec.instructions = "Read {{ indata_text }}"
+    step.assistant_spec.instructions = (
+        "Read {{ indata_text }} {{ flow_input.file_ids }}"
+    )
     with pytest.raises(FlowPackageValidationError) as error:
         await build_flow_package_import_plan(
             envelope, candidates=FlowPackageImportPlannerCandidates()

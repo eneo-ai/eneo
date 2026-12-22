@@ -28,11 +28,12 @@ export function formatBytes(bytes: number, locale: string, maximumFractionDigits
     value /= 1024;
     exponent += 1;
   }
+  if (exponent === 0) return `${value.toLocaleString(locale, { maximumFractionDigits: 0 })} B`;
   return new Intl.NumberFormat(locale, {
     style: "unit",
     unit: BYTE_UNITS[exponent],
     unitDisplay: "short",
-    maximumFractionDigits: exponent === 0 ? 0 : maximumFractionDigits
+    maximumFractionDigits
   }).format(value);
 }
 

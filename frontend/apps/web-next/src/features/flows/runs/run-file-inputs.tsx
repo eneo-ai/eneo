@@ -17,6 +17,7 @@ import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
 import { UploadRetryHint } from "./recording/upload-retry-hint";
 import {
   uploadCapacity,
+  matchesUpload,
   type InputProblem,
   type UploadEntry,
   type excludedRecordingParts
@@ -53,6 +54,8 @@ export function inputProblemText(
 ): string {
   const label = inputLabel(input, t, showStep);
   switch (problem) {
+    case "changed":
+      return t("flow_runs_input_changed", { input: label });
     case "checking":
       return t("flow_runs_input_checking", { input: label });
     case "refused":
@@ -341,10 +344,7 @@ export function RunFileInput({
   const recordingFull = reserved > 0 && remaining <= 0;
   const ready = entries.filter((entry) => entry.state === "done").length;
   const canOrder =
-    input.input_format === "audio" &&
-    entries.length > 1 &&
-    entries.length === ready &&
-    entries.some((entry) => !entry.recording);
+    entries.length > 1 && entries.length === ready && entries.some((entry) => !entry.recording);
   // A removed row takes its button with it: focus goes back to the field, not to the page.
   const rescue = useFocusRescue();
   const fieldControl = () =>
@@ -448,7 +448,10 @@ export function RunFileInput({
               }}
               retryBlock={entry.state === "failed" && entry.retryable ? retryBlock(entry) : null}
               onRetry={
-                entry.state === "failed" && entry.retryable && onRetry
+                entry.state === "failed" &&
+                entry.retryable &&
+                onRetry &&
+                matchesUpload(entry, input)
                   ? () => {
                       rescue(fieldControl);
                       onRetry(entry.key);

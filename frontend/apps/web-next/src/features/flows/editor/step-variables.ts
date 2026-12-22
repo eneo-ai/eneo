@@ -85,6 +85,7 @@ export type VariableEntry = {
     | { type: "input_text" }
     | { type: "input_json" }
     | { type: "upload" }
+    | { type: "document_text" }
     | { type: "transcription" }
     | { type: "date" }
     | { type: "section_index" }
@@ -98,6 +99,23 @@ export type VariableGroup =
   | { type: "fields"; entries: VariableEntry[] }
   | { type: "run"; entries: VariableEntry[] }
   | { type: "step"; stepOrder: number; stepName: string; entries: VariableEntry[] };
+
+// Only the composition's own text can read the bodies without source headings.
+// Never offer this reference in AI instructions, tool arguments or delivery settings.
+export function withDocumentText(groups: VariableGroup[]): VariableGroup[] {
+  return groups.map((group) =>
+    group.type === "run"
+      ? {
+          ...group,
+          entries: group.entries.flatMap((entry): VariableEntry[] =>
+            entry.kind.type === "upload"
+              ? [{ token: "step_input.document_text", kind: { type: "document_text" } }, entry]
+              : [entry]
+          )
+        }
+      : group
+  );
+}
 
 /** A target can accept plain text, structured input, or both. */
 export function filterRunSources(
@@ -155,13 +173,13 @@ export function variableGroups(params: {
   const steps = currentStep
     ? [...flow.steps.filter((step) => step.step_order !== currentStep.step_order), currentStep]
     : flow.steps;
-  const hasFiles = steps.some(
+  const needsFileOutsideForm = steps.some(
     (step) =>
-      readRuntimeInput(step.input_config).enabled ||
-      (step.input_source === "flow_input" && FILE_INPUT_TYPES.has(step.input_type))
+      step.input_source === "flow_input" &&
+      FILE_INPUT_TYPES.has(step.input_type) &&
+      !readRuntimeInput(step.input_config).enabled
   );
-  // The start dialog collects standalone text and JSON only without a form or file inputs.
-  if (!formFields.length && !hasFiles) {
+  if (!needsFileOutsideForm) {
     // Template analysis checks step names first, but a supplied input alias wins
     // at runtime. Keep ambiguous aliases out of the picker.
     const names = new Set(steps.map((step) => step.user_description?.trim()));

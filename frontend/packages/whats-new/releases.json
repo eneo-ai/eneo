@@ -187,8 +187,40 @@
             "sv": "Kontrollera underlaget innan du startar ett flöde"
           },
           "body": {
-            "en": "In the new web app, you can see which steps use your form answers directly. If the start dialog shows a JSON field, paste the data or load a file and review the contents. If the flow requires JSON but shows no JSON field, start it through the API.",
-            "sv": "I den nya webbappen ser du vilka steg som använder dina formulärsvar direkt. Om startdialogen visar ett JSON-fält kan du klistra in uppgifter eller läsa in en fil och granska innehållet. Kräver flödet JSON men saknar ett sådant fält behöver du starta det via API:et."
+            "en": "In the new web app, you can combine form answers, text and JSON with documents or audio for individual steps. Select “Review inputs” to preview JSON, see which steps use your answers and check file order. Short JSON previews use colour to distinguish keys and values.",
+            "sv": "I den nya webbappen kan du kombinera formulärsvar, text och JSON med dokument eller ljud till enskilda steg. Välj ”Kontrollera uppgifter” för att granska JSON, se vilka steg som använder svaren och kontrollera filernas ordning. I korta förhandsvisningar av JSON har nycklar och värden olika färg."
+          }
+        },
+        {
+          "id": "flow-optional-document-input",
+          "permissions": {
+            "allOf": ["flows_run"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Run a flow without an optional attachment",
+            "sv": "Kör flödet utan en valfri bilaga"
+          },
+          "body": {
+            "en": "If a step reads your form answer and accepts an optional document, you can now send just the answer. Previously, the run could stop and ask you to replace a file you never uploaded.",
+            "sv": "När ett steg läser ditt formulärsvar och tar emot en valfri bilaga kan du nu skicka enbart svaret. Tidigare kunde körningen stanna och be dig byta ut en fil som du aldrig hade laddat upp."
+          }
+        },
+        {
+          "id": "flow-compose-document-text",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "improved",
+          "area": "spaces",
+          "title": {
+            "en": "Combine document text without file names",
+            "sv": "Sammanställ dokumenttext utan filnamn"
+          },
+          "body": {
+            "en": "In the new web app, ask the flow assistant to combine documents in file order without adding source headings. You can also choose “Document text only” when inserting a variable in a text composition step.",
+            "sv": "I den nya webbappen kan du be flödesassistenten sammanställa dokument i filernas ordning utan att lägga till källrubriker. Du kan också infoga variabeln ”Enbart dokumenttext” i ett steg av typen ”Sätt ihop text”."
           }
         },
         {
@@ -203,8 +235,8 @@
             "sv": "Kontrollera vilka filer och verktyg stegen använder"
           },
           "body": {
-            "en": "In the new web app, you can see which steps take files, reuse a file in several steps and arrange audio clips before starting. When you choose a tool, you can see why some options are unavailable.",
-            "sv": "I den nya webbappen kan du se vilka steg som tar emot filer, använda samma fil i flera steg och ordna ljudklipp före start. När du väljer verktyg ser du varför vissa alternativ inte går att använda."
+            "en": "In the new web app, you can see which steps take files, reuse a file in several steps and arrange audio clips before starting. The editor warns you when an optional file is an AI step’s only input. When you choose a tool, you can see why some options are unavailable.",
+            "sv": "I den nya webbappen kan du se vilka steg som tar emot filer, använda samma fil i flera steg och ordna ljudklipp före start. Redigeraren varnar när en valfri fil är ett AI-stegs enda underlag. När du väljer verktyg ser du varför vissa alternativ inte går att använda."
           }
         },
         {

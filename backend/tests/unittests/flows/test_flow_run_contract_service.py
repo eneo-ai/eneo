@@ -138,6 +138,7 @@ def _limits() -> FlowInputLimits:
         ([1], None, {"case": "{{ flow_input . json . case_id }}"}, None, True, True),
         ([], None, {}, "{{ flow_input.json }}", True, True),
         ([1], None, {"case": "{{ flow.input }}"}, None, True, False),
+        ([1], None, {"case": "{{ flow_input }}"}, None, True, False),
         ([1], None, {"case": "{{ datum }}"}, None, False, False),
     ],
 )
@@ -216,6 +217,9 @@ async def test_run_contract_inputs_come_from_the_published_version(
     assert contract.published_flow_version == 2
     assert contract.uses_flow_input is uses_flow_input
     assert contract.tool_step_orders == tool_orders
+    assert contract.whole_input_in_request is (
+        arguments.get("case") in {"{{ flow.input }}", "{{ flow_input }}"}
+    )
     assert contract.requires_json_input is requires_json
     assert (contract.json_input is not None) is requires_json
     assert contract.json_input_steps == []
@@ -260,8 +264,10 @@ async def test_run_contract_inputs_come_from_the_published_version(
         (["{{indata_json}} {{flow_input.file_ids}}"], None, None, False),
         (["{{flow.input.transcript}}", "{{indata_json}}"], None, None, False),
         (["{{indata_json}} {{transkribering}}"], None, None, False),
-        (["{{indata_json}}"], "form", None, False),
-        (["{{indata_json}}"], "upload", None, False),
+        (["{{indata_json}} {{flow_input.case_id}}"], "form", ["json"], False),
+        (["{{indata_json}} {{step_input.text}}"], "upload", ["json"], False),
+        (["{{flow.input.structured}} {{indata_text}}"], "form", ["structured"], True),
+        (["{{indata_json}} {{flow_input.file_ids}}"], "form", None, False),
         (["", "{{indata_json}}"], "document", None, False),
         (["", "{{indata_json}}"], "audio", None, False),
         (["", "{{indata_json}}"], "file", None, False),
@@ -320,6 +326,7 @@ async def test_public_json_input_contract(
     ).get_run_contract(flow_id=flow.id, space=_SPACE)
 
     assert contract.requires_json_input
+    assert contract.requires_text_input is requires_text
     assert contract.json_input_steps == []
     if keys is None:
         assert contract.json_input is None

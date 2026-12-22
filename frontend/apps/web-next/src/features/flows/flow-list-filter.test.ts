@@ -41,7 +41,8 @@ describe("matchingFlows", () => {
       }),
       flow({ id: "audio", name: "Mötesprotokoll", input_type: "audio" })
     ];
-    const subtitle = (item: FlowSparse) => (item.input_type === "audio" ? "Indata: Ljud" : null);
+    const subtitle = (item: FlowSparse) =>
+      item.input_type === "audio" ? "Tar emot ljudfiler" : null;
     expect(ids(matchingFlows(flows, "REMISS", subtitle))).toEqual(["letter"]);
     expect(ids(matchingFlows(flows, "ljud", subtitle))).toEqual(["audio"]);
     expect(ids(matchingFlows(flows, "  medborgar  ", subtitle))).toEqual(["letter"]);

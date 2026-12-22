@@ -19,6 +19,8 @@ from eneo.flows.domain.tool_input import tool_reference_sites
 from eneo.flows.enums import FlowInputSource, FlowOutputMode
 from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
 from eneo.flows.flow_variable_definitions import (
+    FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
+    FLOW_INPUT_JSON_ALIAS,
     PREVIOUS_STEP_TEXT_ALIAS,
     can_expose_form_field_bare_alias,
 )
@@ -413,6 +415,7 @@ class FormFieldRead:
     whole_input: bool = False
     in_request: bool = False
     via_alias: bool = False
+    json_expression: str | None = None
 
 
 def step_form_field_reads(
@@ -442,9 +445,11 @@ def step_form_field_reads(
         return ()
     reads: list[FormFieldRead] = []
 
-    def every_field(channel: ReadChannel, site: str) -> None:
+    def every_field(
+        channel: ReadChannel, site: str, *, in_request: bool = False
+    ) -> None:
         reads.extend(
-            FormFieldRead(channel, name, site, whole_input=True)
+            FormFieldRead(channel, name, site, whole_input=True, in_request=in_request)
             for name in sorted(fields)
         )
 
@@ -471,7 +476,7 @@ def step_form_field_reads(
                     )
                 continue
             if reference.reads_whole_flow_input:
-                every_field(channel, read_site)
+                every_field(channel, read_site, in_request=in_request)
                 continue
             reads.extend(
                 FormFieldRead(
@@ -480,6 +485,9 @@ def step_form_field_reads(
                     read_site,
                     in_request=in_request,
                     via_alias=bool(reference.alias_payload_keys),
+                    json_expression=reference.expression
+                    if name in FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
+                    else None,
                 )
                 for name in sorted(
                     referenced_form_fields([reference], form_field_names=fields)

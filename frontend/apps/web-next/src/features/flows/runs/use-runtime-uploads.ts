@@ -14,6 +14,7 @@ import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
   excludedRecordingParts,
+  matchesUpload,
   stays,
   uploadCapacity,
   type RecordingPartInfo,
@@ -173,6 +174,7 @@ export function reusableFiles(
         entry.state !== "done" ||
         !entry.fileId ||
         entry.recording ||
+        !matchesUpload(entry, source) ||
         seen.has(entry.fileId) ||
         !acceptsType(target.accepted_mimetypes ?? [], entry.mimetype) ||
         (target.max_file_size_bytes != null && entry.size > target.max_file_size_bytes)
@@ -237,7 +239,11 @@ function uploadProblem(error: unknown, input: RuntimeInput, t: Translator, local
 }
 
 /** What else a file added to the form is: a recording's part, with the name the form shows. */
-export type AddedFileInfo = { recording?: RecordingPartInfo; label?: string };
+export type AddedFileInfo = {
+  recording?: RecordingPartInfo;
+  label?: string;
+  selectedFor?: RuntimeInput;
+};
 
 type LocalFile = {
   input: RuntimeInput;
@@ -498,6 +504,7 @@ export function useRuntimeUploads(
     const started: { entry: UploadEntry; file: File }[] = [];
     const added = picked.map((file): UploadEntry => {
       const base = {
+        selectedFor: info.selectedFor ?? input,
         key: crypto.randomUUID(),
         name: info.label ?? file.name,
         size: file.size,
@@ -513,6 +520,8 @@ export function useRuntimeUploads(
         problem,
         ...(info.recording ? {} : { refused: true })
       });
+      // Keep a recording local if the step changed while the microphone was open.
+      if (!matchesUpload(base, input)) return refuse(t("flow_runs_recording_excluded"));
       const refusal = refusalOf(input, file);
       if (refusal) return refuse(refusal);
       if (slots <= 0 && durationLimit == null) {
@@ -569,7 +578,7 @@ export function useRuntimeUploads(
       return;
     replace({
       ...current.current,
-      [input.step_id]: [...rows, { ...entry, key: crypto.randomUUID() }]
+      [input.step_id]: [...rows, { ...entry, selectedFor: input, key: crypto.randomUUID() }]
     });
     announce(t("flow_runs_reused_file", { name: entry.name, step: input.step_order }));
   }
@@ -599,12 +608,12 @@ export function useRuntimeUploads(
     if (entry?.state !== "failed" || !entry.retryable || !kept) return;
     // Cancel a withdrawn step's scheduled retry. If it returns the person can
     // retry explicitly, without a stale promise to upload at a time in the past.
-    if (inputs && !inputs.some((input) => input.step_id === stepId)) {
+    const input = inputs ? inputs.find((candidate) => candidate.step_id === stepId) : kept.input;
+    if (!input || !matchesUpload(entry, input)) {
       retries.reset(key);
       update(stepId, key, { nextRetryAt: undefined });
       return;
     }
-    const { input, file } = kept;
     if (uploadCapacity(input, rows, reservations.current[stepId]).retryBlock(entry)) return;
     update(stepId, key, {
       state: "uploading",
@@ -612,7 +621,7 @@ export function useRuntimeUploads(
       problem: undefined,
       nextRetryAt: undefined
     });
-    void upload(input, { ...entry, state: "uploading" }, file);
+    void upload(input, { ...entry, state: "uploading" }, kept.file);
   }
 
   useEffect(() => {

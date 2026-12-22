@@ -53,6 +53,14 @@ class TemplateReference:
     path_error_context: dict[str, object] | None = None
 
     @property
+    def reads_document_text(self) -> bool:
+        return (
+            self.kind is TemplateReferenceKind.RUNTIME
+            and self.head == "step_input"
+            and self.tail == "document_text"
+        )
+
+    @property
     def alias_payload_keys(self) -> tuple[str, ...]:
         if self.kind is TemplateReferenceKind.RUNTIME:
             if self.head == FLOW_INPUT_TRANSCRIPTION_KEY:

@@ -81,6 +81,7 @@ def test_the_instructions_build_the_whole_flow_in_the_turn_that_asks() -> None:
     instructions = _unwrapped(AUTHORING_INSTRUCTIONS)
 
     assert "Build the whole flow in the turn that asks for it" in instructions
+    assert "one add_step call per new step in order" in instructions
     assert "when one change is saved, go on to the next" in instructions
     # What waits for the person is named at the end, not waited for.
     assert "never stops the building: go on, and name it once" in instructions
@@ -217,6 +218,13 @@ def test_the_instructions_say_what_a_word_step_and_a_delivery_step_can_do() -> N
     assert "A new Word step takes the flow's only template" in instructions
     assert "a field of a json step that is required and of one type" in (instructions)
     assert 'the body {"mode": "auto"}' in instructions
+    assert "prefer one named form field and reuse it across steps" in instructions
+    assert "{{ indata_json }} (json first, then structured)" in instructions
+    assert "{{ indata_text }} for separate text" in instructions
+    assert "include {{ step_input.text }} in it to read the upload" in instructions
+    assert "{{ step_input.document_text }}" in instructions
+    assert "Before changing bindings explain which steps and recipients" in instructions
+    assert "Never attach chat files automatically" in instructions
     # An upload is chosen by its value, never by raw fields. The value has
     # the words of the saved configuration, so one example shows both.
     assert (
@@ -253,7 +261,8 @@ def test_pasted_text_with_optional_files_declares_and_reads_a_run_form_field() -
 
     assert "metadata_json.form_schema.fields" in recipe
     assert "{{ flow_input.underlag }}" in recipe
-    assert "input_type text" in recipe
+    assert "one add_step call" in recipe
+    assert "update_step" not in recipe
     assert "input_bindings unset" in recipe
     assert recipe.count("required false") == 2  # Upload and text field.
 

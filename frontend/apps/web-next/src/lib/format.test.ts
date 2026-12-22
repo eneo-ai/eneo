@@ -11,6 +11,7 @@ describe("formatBytes", () => {
   });
 
   it("writes sizes the English way", () => {
+    expect(formatBytes(33, "en")).toBe("33 B");
     expect(formatBytes(1_258_291, "en")).toBe("1.2 MB");
     expect(formatBytes(188_416, "en")).toBe("184 kB");
   });

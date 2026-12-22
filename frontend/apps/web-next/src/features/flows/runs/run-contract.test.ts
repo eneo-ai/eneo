@@ -16,6 +16,7 @@ import {
   runRequest,
   speakersBlockRun,
   takesFreeText,
+  withLiveTranscripts,
   type RecordingPartInfo,
   type UploadEntry
 } from "./run-contract";
@@ -95,6 +96,17 @@ describe("inputPayload", () => {
     ).toEqual({ text: "Hej", antal: 3, val: null, lista: ["a", "b"] });
   });
 
+  it("preserves explicit text with named answers and drops withdrawn JSON keys", () => {
+    const contract = makeContract({
+      form_fields: [field({ name: "antal", type: "number" })],
+      requires_text_input: true
+    });
+    expect(inputPayload(contract, { antal: "0" }, "Text", { json: [1] })).toEqual({
+      antal: 0,
+      text: "Text"
+    });
+  });
+
   it("omits stale text when the published flow no longer reads it", () => {
     const contract = makeContract({ uses_flow_input: false });
     expect(inputPayload(contract, {}, "Brevet")).toEqual({});
@@ -109,6 +121,13 @@ describe("inputPayload", () => {
 
 describe("inputProblem", () => {
   const input = makeInput({ required: true, max_files: 2 });
+
+  it("keeps attachments when a step moves but blocks reuse after its purpose or limits change", () => {
+    const entries = [{ ...done("a"), selectedFor: input }];
+    expect(inputProblem({ ...input, step_order: 2 }, entries)).toBeNull();
+    expect(inputProblem({ ...input, label: "Ny mottagare" }, entries)).toBe("changed");
+    expect(inputProblem({ ...input, max_file_size_bytes: 5 }, entries)).toBe("changed");
+  });
 
   it("waits for uploads and names a failed one", () => {
     expect(inputProblem(input, [{ ...done("a"), state: "uploading" }])).toBe("uploading");
@@ -268,7 +287,10 @@ describe("runRequest", () => {
     });
     const parts = [part("f1", 0), part("f2", 1), part("f3", 2)];
     const stepInput = (uploads: UploadEntry[], liveTranscripts?: Record<string, string>) =>
-      runRequest(contract, { ...choices, uploads: { s1: uploads }, liveTranscripts }).step_inputs;
+      withLiveTranscripts(
+        runRequest(contract, { ...choices, uploads: { s1: uploads } }),
+        liveTranscripts ?? {}
+      ).step_inputs;
 
     it("goes with its live transcript: of its one file, or of every part of one recording", () => {
       expect(stepInput([part("f1", 0)], { s1: "transcript-1" })).toEqual({
@@ -295,7 +317,7 @@ describe("runRequest", () => {
         transcription: { ...contract.transcription!, single_recording: false }
       });
       expect(
-        runRequest(apart, { ...choices, uploads: { s1: parts }, liveTranscripts: { s1: "t" } })
+        withLiveTranscripts(runRequest(apart, { ...choices, uploads: { s1: parts } }), { s1: "t" })
           .step_inputs
       ).toEqual({ s1: { file_ids: ["f1", "f2", "f3"], streamed: true } });
     });

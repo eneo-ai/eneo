@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { formFieldsOf, restrictedBeforeApproval } from "../flow-form-fields";
 import type { FlowPublic } from "../flows-api";
 import { structuredAnchor, StructuredRunField } from "./structured-run-fields";
+import { exceedsInlineLimit } from "./structured-input";
 import { JsonInputGuidance } from "./json-input-guidance";
 import { RecordingKeeper } from "./recording/recording-keeper";
 import { RunRecorder, type RecorderHandle } from "./recording/run-recorder";
@@ -44,8 +45,8 @@ import {
   doneKeys,
   exceedsAggregate,
   excludedRecordingParts,
-  fieldLabel,
   fieldProblems,
+  formEntry,
   inputProblems,
   labelsSpeakers,
   offersMaxSpeakers,
@@ -54,10 +55,11 @@ import {
   orderedInputs,
   refusalTargets,
   runRequest,
+  withLiveTranscripts,
   speakersBlockRun,
   takesFreeText,
   type FieldValue,
-  type RunChoices,
+  type UploadsByStep,
   type FormValues
 } from "./run-contract";
 import {
@@ -84,6 +86,7 @@ import {
   type RunPublic
 } from "./runs-api";
 import {
+  carryFormAnswers,
   inputsComeFirst,
   startSummary,
   summaryIsEmpty,
@@ -164,6 +167,14 @@ function ContractNotices({
           collapsible={false}
         />
       ) : null}
+      {contract.whole_input_in_request && (
+        <Banner
+          status="warning"
+          title={t("flow_runs_whole_request_title")}
+          description={t("flow_runs_whole_request_detail")}
+          collapsible={false}
+        />
+      )}
       {toolSteps == null ? (
         <Banner
           id={toolNoticeId}
@@ -232,7 +243,8 @@ function ContractNotices({
 
 type Review = {
   contract: RunContract;
-  choices: RunChoices;
+  request: RunCreateRequest;
+  uploads: UploadsByStep;
   summary: StartSummary;
   /** Null unless the browser could not confirm a local copy of omitted audio. */
   audioLossAccepted: boolean | null;
@@ -273,6 +285,7 @@ function StartRunForm({
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
   const locale = useLocale();
+  const format = useFormatter();
   const structured = structuredInputFor(contract);
   const apiOnly = !!contract.requires_json_input && !structured;
   useEffect(() => {
@@ -313,8 +326,14 @@ function StartRunForm({
       else recorders.current.delete(stepId);
     };
   }
+  const [runLabel, setRunLabel] = useState("");
   const [values, setValues] = useState<FormValues>({});
   const [freeText, setFreeText] = useState("");
+  const reading = useRef(new Set<string>());
+  const trackRead = useCallback((name: string, active: boolean) => {
+    if (active) reading.current.add(name);
+    else reading.current.delete(name);
+  }, []);
   const [jsonDraft, setJsonDraft] = useState<StructuredDraft>({});
   const [jsonErrors, setJsonErrors] = useState<StructuredErrors>({});
   const [groupedFiles, setGroupedFiles] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
@@ -334,49 +353,86 @@ function StartRunForm({
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
   const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
 
-  // A JSON publication can replace a form while it is open. Keep the original
-  // field labels so the person can still identify and copy their answers.
-  const [lastForm, setLastForm] = useState(contract);
-  if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
-
   const fields = orderedFields(contract);
   const namedByForm = formNamesRun(flow, contract);
   const freeTextForm = takesFreeText(contract);
+  const [lastForm, setLastForm] = useState(contract);
+  const [retired, setRetired] = useState<{ name: string; value: string }[]>([]);
+  const [updated, setUpdated] = useState(false);
+  const updatedVersion =
+    updated && !formProblem && !apiOnly && !reviewed ? contract.published_flow_version : null;
+  useEffect(() => {
+    if (updatedVersion != null) announce(t("flow_runs_version_changed"));
+  }, [updatedVersion, announce, t]);
+  if (!apiOnly && lastForm !== contract) {
+    setLastForm(contract);
+    const { kept, withdrawn } = carryFormAnswers(lastForm, contract, values);
+    setValues(kept);
+    if (namedByForm && runLabel.trim()) {
+      withdrawn.push({ name: t("flow_run_extras_run_label"), value: runLabel });
+      setRunLabel("");
+    }
+    if (!freeTextForm && freeText.trim()) {
+      withdrawn.push({ name: t("flow_runs_free_text"), value: freeText });
+      setFreeText("");
+    }
+    const nextDraft: StructuredDraft = {};
+    for (const name of ["json", "structured"] as const) {
+      const value = jsonDraft[name];
+      if (!value) continue;
+      if (structured?.keys.includes(name)) nextDraft[name] = value;
+      else withdrawn.push({ name, value });
+    }
+    setJsonDraft(nextDraft);
+    setJsonErrors({});
+    setServer(NO_SERVER_PROBLEMS);
+    if (withdrawn.length) setRetired([...retired, ...withdrawn]);
+    if (lastForm.published_flow_version !== contract.published_flow_version) setUpdated(true);
+  }
   const labels = contract.transcription?.speaker_labels;
   const blocked = blockingTemplates(contract).length > 0 || speakersBlockRun(contract);
   // In reading and Tab order alike.
-  const inputsFirst = inputsComeFirst(inputs, fields);
+  const mixed = !!structured || !!contract.requires_text_input;
+  const showFileStep = inputs.length > 1 || mixed;
+  const inputsFirst = inputsComeFirst(inputs, fields, mixed);
 
   // A step reads the free text: a run without it has nothing to work with.
-  const freeTextNeeded = freeTextForm && takesInput(flow, contract);
+  const freeTextNeeded = freeTextForm && (mixed || takesInput(flow, contract));
+  const requirements = new Set<string>();
+  if (fields.some((field) => field.required)) requirements.add(t("flow_runs_need_fields"));
+  if (structured) requirements.add(t("flow_runs_need_json"));
+  if (freeTextNeeded) requirements.add(t("flow_runs_need_text"));
+  for (const input of inputs) {
+    if (input.required) requirements.add(t(`flow_runs_need_${input.input_format}`));
+  }
   const freeTextAnchor = `${formId}-free-text`;
   const freeTextMissing = submitted && freeTextNeeded && !freeText.trim();
   const maxSpeakerOption = contract.transcription?.max_speakers;
   const speakerCountField = labelsSpeakers(contract, speakerLabels)
     ? maxSpeakerOption?.form_field
     : null;
-  const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : {};
+  const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : null;
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
   function fieldMessage(name: string): string | null {
     const field = fields.find((candidate) => candidate.name === name);
-    const issue = fieldIssues[name];
+    const issue = fieldIssues?.[name];
     if (field && issue) return fieldProblemText(field, issue, t);
-    return server.fields[name] ?? null;
+    return formEntry(server.fields, name) ?? null;
   }
 
   function inputMessage(stepId: string): string | null {
     if (stopFirst === stepId) return t("flow_transcript_rec_stop_first");
     const input = inputs.find((candidate) => candidate.step_id === stepId);
     const issue = inputIssues[stepId];
-    if (input && issue) return inputProblemText(input, issue, t, inputs.length > 1);
+    if (input && issue) return inputProblemText(input, issue, t, showFileStep);
     return server.inputs[stepId] ?? null;
   }
 
   function setValue(name: string, value: FieldValue) {
     setValues((current) => ({ ...current, [name]: value }));
-    if (server.fields[name]) {
+    if (formEntry(server.fields, name)) {
       setServer((current) => ({ ...current, fields: without(current.fields, name) }));
     }
   }
@@ -391,13 +447,12 @@ function StartRunForm({
     summaryRef.current?.focus();
   }
 
-  const [runLabel, setRunLabel] = useState("");
-
   useImperativeHandle(handleRef, () => ({
     holdsRecording: () =>
       [...recorders.current.values()].some((recorder) => recorder.busy()) ||
       Object.values(uploads).some((entries) => entries.some((entry) => entry.recording)),
     holdsInput: () =>
+      retired.length > 0 ||
       Object.values(values).some((value) =>
         Array.isArray(value) ? value.some((item) => item.trim()) : value.trim() !== ""
       ) ||
@@ -446,6 +501,16 @@ function StartRunForm({
         );
         return;
       }
+      const key = error.context?.field_name;
+      if (
+        error.reason === "flow_input_required_field_missing" &&
+        (key === "json" || key === "structured") &&
+        structured?.keys.includes(key)
+      ) {
+        flushSync(() => setJsonErrors({ [key]: "missingValue" }));
+        focusFirstControl(structuredAnchor(formId, key));
+        return;
+      }
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
@@ -479,7 +544,9 @@ function StartRunForm({
       }
       // A republished flow may ask for other fields: read the contract again.
       void queryClient.invalidateQueries({ queryKey: runKeys.contract(flow.id) });
-      showFormProblem(message);
+      showFormProblem(
+        error.reason === "flow_run_stale_version" ? t("flow_runs_version_changed") : message
+      );
     }
   });
 
@@ -488,6 +555,10 @@ function StartRunForm({
     if (!contractCurrent || start.isPending || waitingForText) return;
     if (reviewed) {
       if (reviewed.audioLossAccepted !== false) void startNow(reviewed);
+      return;
+    }
+    if (reading.current.size) {
+      announce(t("flow_runs_json_reading"));
       return;
     }
     const checked = structured ? checkStructuredInput(structured, jsonDraft) : null;
@@ -500,6 +571,8 @@ function StartRunForm({
     });
     // Focus goes to the first problem in the order the form shows them.
     const focusField = () => {
+      const firstField = fields.find((field) => foundFields[field.name]);
+      if (firstField) return focusFirstControl(fieldAnchorId(formId, firstField.name));
       if (checked?.first) {
         const id = structuredAnchor(formId, checked.first);
         focusFirstControl(id);
@@ -508,9 +581,7 @@ function StartRunForm({
         return true;
       }
       if (freeTextNeeded && !freeText.trim()) return focusFirstControl(freeTextAnchor);
-      const firstField = fields.find((field) => foundFields[field.name]);
-      if (firstField) focusFirstControl(fieldAnchorId(formId, firstField.name));
-      return Boolean(firstField);
+      return false;
     };
     const focusInput = () => {
       // A recording still running is not a file yet.
@@ -535,7 +606,6 @@ function StartRunForm({
       showFormProblem(t("flow_runs_blocked"));
       return;
     }
-    // Everything can be sent: the person sees what before the run starts.
     const choices = {
       values,
       freeText,
@@ -549,10 +619,25 @@ function StartRunForm({
       ({ stepId, recording }) =>
         keeper.keeping(stepId, recording.sessionId, recording.index) !== "device"
     );
+    const name = namedByForm ? "" : runLabel;
+    const request = withRunLabel(runRequest(contract, choices), name);
+    if (
+      structured &&
+      request.input_payload_json &&
+      exceedsInlineLimit(request.input_payload_json, structured.max_bytes)
+    ) {
+      showFormProblem(
+        t("flow_runs_json_error_large", { limit: formatBytes(structured.max_bytes, locale) }),
+        t("flow_runs_input_too_large")
+      );
+      return;
+    }
+    setUpdated(false);
     onReview({
       contract,
-      choices,
-      summary: startSummary(contract, { ...choices, runLabel: namedByForm ? "" : runLabel }),
+      uploads,
+      request,
+      summary: startSummary(contract, { ...choices, runLabel: name }, request),
       audioLossAccepted: atRisk ? false : null
     });
   }
@@ -575,7 +660,7 @@ function StartRunForm({
     if (
       current?.status !== "success" ||
       current.data !== review.contract ||
-      !isCurrent(review.choices.uploads)
+      !isCurrent(review.uploads)
     ) {
       onReview(null);
       showFormProblem(t("flow_runs_selection_changed"));
@@ -585,36 +670,26 @@ function StartRunForm({
       inputs.flatMap((input) => {
         const id = recorders.current
           .get(input.step_id)
-          ?.liveTranscriptFor(doneKeys(review.choices.uploads[input.step_id]));
+          ?.liveTranscriptFor(doneKeys(review.uploads[input.step_id]));
         return id ? [[input.step_id, id]] : [];
       })
     );
-    const request = runRequest(review.contract, { ...review.choices, liveTranscripts });
-    start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
+    start.mutate(withLiveTranscripts(review.request, liveTranscripts));
   }
 
   // Only current inputs reach the review. Keep withdrawn drafts available
   // verbatim, even when they are unfinished or not valid JSON.
-  const withdrawn = Object.entries(jsonDraft)
-    .filter(([name, value]) => value && !structured?.keys.some((key) => key === name))
-    .map(([name, value]) => ({ key: name, name, value }));
-  if (!apiOnly && namedByForm && runLabel.trim()) {
-    withdrawn.push({ key: "run-label", name: t("flow_run_extras_run_label"), value: runLabel });
-  }
-  if (!freeTextForm && freeText.trim()) {
-    withdrawn.push({ key: "text", name: t("flow_runs_free_text"), value: freeText });
-  }
-  if (structured) {
-    for (const field of orderedFields(lastForm)) {
-      const answer = values[field.name];
-      const value = Array.isArray(answer) ? answer.join("\n") : answer;
-      if (value?.trim())
-        withdrawn.push({ key: `field-${field.name}`, name: fieldLabel(field), value });
+  const withdrawn = [...retired];
+  if (apiOnly) {
+    withdrawn.push(...carryFormAnswers(lastForm, null, values).withdrawn);
+    for (const [name, value] of Object.entries(jsonDraft)) {
+      if (value) withdrawn.push({ name, value });
     }
+    if (freeText.trim()) withdrawn.push({ name: t("flow_runs_free_text"), value: freeText });
   }
-  const previousInputs = withdrawn.map(({ key, name, value }) => (
+  const previousInputs = withdrawn.map(({ name, value }, index) => (
     <TextArea
-      key={key}
+      key={`${index}-${name}`}
       label={t("flow_runs_json_previous", { name })}
       value={value}
       isReadOnly
@@ -631,7 +706,7 @@ function StartRunForm({
       lastForm.requires_json_input && !structuredInputFor(lastForm)
         ? null
         : startSummary(lastForm, {
-            values,
+            values: {},
             freeText: "",
             uploads,
             singleRecording,
@@ -677,7 +752,7 @@ function StartRunForm({
           key={field.name}
           formId={formId}
           field={field}
-          value={values[field.name]}
+          value={formEntry(values, field.name)}
           onChange={(value) => setValue(field.name, value)}
           message={fieldMessage(field.name)}
         />
@@ -697,13 +772,15 @@ function StartRunForm({
               multiple={structured.keys.length > 1}
               value={jsonDraft[name] ?? ""}
               problem={jsonErrors[name]}
-              onChange={(value) => {
+              onReading={trackRead}
+              onChange={(value, problem) => {
                 setJsonDraft((previous) => ({ ...previous, [name]: value }));
-                if (jsonErrors[name])
-                  setJsonErrors((previous) => ({ ...previous, [name]: undefined }));
+                if (jsonErrors[name] !== problem)
+                  setJsonErrors((previous) => ({ ...previous, [name]: problem }));
               }}
             />
           ))}
+          <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
         </>
       )}
       {freeTextForm ? (
@@ -728,12 +805,26 @@ function StartRunForm({
   );
   const inputsBlock = (
     <Fragment key="inputs">
+      {mixed && inputs.length > 0 && (
+        <div>
+          <h3 className="text-ax-text m-0 text-base font-semibold">
+            {t(
+              inputs.some((input) => input.required)
+                ? "flow_runs_attachments_required"
+                : "flow_runs_attachments"
+            )}
+          </h3>
+          <p className="text-ax-text-secondary m-0 mt-1 text-sm">
+            {t("flow_runs_attachments_hint")}
+          </p>
+        </div>
+      )}
       {inputs.map((input) => (
         <RunFileInput
           key={input.step_id}
           formId={formId}
           input={input}
-          showStep={inputs.length > 1}
+          showStep={showFileStep}
           entries={uploads[input.step_id] ?? []}
           reserved={reserved[input.step_id]}
           message={inputMessage(input.step_id)}
@@ -769,9 +860,9 @@ function StartRunForm({
                 input={input}
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
-                onPart={(file, recording, label) => {
+                onPart={(file, recording, label, selectedFor) => {
                   clearInputProblem(input.step_id);
-                  return add(input, [file], { recording, label })[0]?.key;
+                  return add(input, [file], { recording, label, selectedFor })[0]?.key;
                 }}
                 keeper={keeper}
                 publishedFlowVersion={contract.published_flow_version ?? null}
@@ -832,6 +923,11 @@ function StartRunForm({
         <StartRunSummary
           summary={reviewed.summary}
           showFieldUsage={reviewed.contract === contract && contractCurrent}
+          jsonSteps={
+            flow.permissions.can_edit && flow.id === reviewed.contract.flow_id
+              ? reviewed.contract.json_input_steps
+              : undefined
+          }
           takesInput={takesInput(flow, reviewed.contract)}
           headingRef={summaryHeading}
           notices={
@@ -860,10 +956,18 @@ function StartRunForm({
         hidden={reviewed !== null}
         noValidate
         onSubmit={submit}
-        className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
+        className="flex flex-col gap-5 [&_:focus]:scroll-my-4 [&_button:focus]:scroll-my-12"
       >
+        {updatedVersion != null && (
+          <Banner status="info" title={t("flow_runs_version_changed")} collapsible={false} />
+        )}
         {!reviewed && excludedRecordings}
         <ContractNotices flow={flow} contract={contract} />
+        {requirements.size > 1 && (
+          <p className="text-ax-text m-0 text-sm">
+            {t("flow_runs_needs", { items: format.list([...requirements]) })}
+          </p>
+        )}
         {/* Only there with a problem: an empty box would add a second gap to the form's rhythm. */}
         {formProblem || tooManyInAll ? (
           <div
@@ -886,9 +990,6 @@ function StartRunForm({
 
         {/* Keyed: a contract read again keeps each block, and a running recording, mounted. */}
         {inputsFirst ? [inputsBlock, fieldsBlock] : [fieldsBlock, inputsBlock]}
-        {structured && (
-          <JsonInputGuidance flow={flow} contract={contract} current={contractCurrent} />
-        )}
         {/* What the run is called is optional: it comes last, so the form opens with the input. A
           form field that names the run (its run_label role) already asks it. */}
         {!namedByForm && <RunLabelField value={runLabel} onChange={setRunLabel} />}

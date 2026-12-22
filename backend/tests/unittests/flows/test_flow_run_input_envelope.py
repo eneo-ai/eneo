@@ -16,8 +16,12 @@ from eneo.flows.flow_run_input_envelope import (
     read_semantic_flow_input_payload,
     with_admitted_audio_seconds,
 )
-from eneo.flows.flow_run_payload_validation import reject_reserved_input_payload_keys
+from eneo.flows.flow_run_payload_validation import (
+    ensure_inline_payload_size_allowed,
+    reject_reserved_input_payload_keys,
+)
 from eneo.flows.runtime.step_input_resolution import resolve_input_source_text
+from eneo.main.config import get_settings
 from eneo.main.exceptions import BadRequestException
 
 
@@ -119,3 +123,35 @@ def test_the_run_keeps_the_limit_each_audio_step_was_admitted_under() -> None:
     }
     assert read_admitted_audio_seconds(payload) == {step_id: 18_000}
     assert read_admitted_audio_seconds(None) == {}
+
+
+def test_mixed_input_limit_includes_audio_metadata_and_utf8(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    step_id = uuid4()
+    flow_id = uuid4()
+    payload = with_admitted_audio_seconds(
+        build_initial_run_input_envelope(
+            normalized_inline_payload={"case": "Å", "json": [0.25], "text": "Mätning"},
+            flow_version=12,
+            speaker_labels=True,
+            max_speakers=2,
+            single_recording_steps=frozenset({step_id}),
+        ),
+        {step_id: 1800},
+    )
+    expected = (
+        '{"case":"Å","expected_flow_version":12,"json":[0.25],"max_speakers":2,'
+        '"speaker_labels":true,"step_inputs":{"'
+        + str(step_id)
+        + '":{"audio_max_duration_seconds":1800,"single_recording":true}},"text":"Mätning"}'
+    )
+    monkeypatch.setattr(
+        get_settings(), "flow_max_inline_text_bytes", len(expected.encode())
+    )
+    ensure_inline_payload_size_allowed(flow_id=flow_id, input_payload_json=payload)
+    with pytest.raises(BadRequestException) as exc:
+        ensure_inline_payload_size_allowed(
+            flow_id=flow_id, input_payload_json={**payload, "case": "Å1"}
+        )
+    assert exc.value.code == "flow_run_input_payload_too_large"

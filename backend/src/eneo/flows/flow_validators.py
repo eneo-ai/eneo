@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from pydantic import ValidationError
 
+from eneo.flows.application.flow_run_input_requirements import analyze_run_inputs
 from eneo.flows.citation_sidecar import (
     CITATION_MODE_INLINE_INREF_SIDECAR,
     CITATION_MODE_OFF,
@@ -52,7 +53,7 @@ from eneo.flows.domain.step_mapped_execution import (
     single_mapped_array_key,
 )
 from eneo.flows.domain.text_processing import text_processing_config
-from eneo.flows.domain.tool_input import BoundArgument, tool_reference_sites
+from eneo.flows.domain.tool_input import BoundArgument
 from eneo.flows.domain.tool_input_validation import (
     invalid_tool_config,
     tool_argument_context,
@@ -97,10 +98,8 @@ from eneo.flows.flow_validators_template import (
 from eneo.flows.flow_variable_definitions import (
     PREVIOUS_STEP_TEXT_ALIAS,
     RESERVED_RUNTIME_VARIABLES,
-    FlowRunInput,
     VariableShape,
     flow_input_key_shape,
-    reads_unreceived_run_input,
     runtime_variable_shape,
     runtime_variables_for_step,
 )
@@ -166,7 +165,6 @@ from eneo.flows.transcription_config import (
 )
 from eneo.flows.type_policies import INPUT_TYPE_POLICIES
 from eneo.flows.variable_resolver import (
-    iter_template_expressions,
     runtime_step_alias_order,
 )
 from eneo.main.exceptions import BadRequestException, TypedIOValidationException
@@ -185,10 +183,8 @@ __all__ = [
     "FLOW_AUDIO_TRANSCRIPTION_REQUIRED",
     "collect_step_graph_issues",
     "draft_step_refusals",
-    "flow_run_input",
     "publish_step_refusals",
     "retained_contracts",
-    "run_input_alias_refusal",
     "step_limit_issue",
     "takes_runtime_files",
     "validate_form_schema",
@@ -466,10 +462,6 @@ def collect_step_graph_issues(
         field.name
         for field in (form_schema.fields if form_schema is not None else ())
         if field.role == "run_date"
-    )
-    run_input = flow_run_input(
-        form_fields=bool(form_field_names),
-        step_input_configs=[step.input_config for step in sorted_steps],
     )
     step_ref_mapping = build_step_ref_mapping(
         {
@@ -825,18 +817,12 @@ def collect_step_graph_issues(
         if require_complete_template_fill_config:
             _capture_flow_step_validation(
                 issues,
-                FlowGraphIssueCode.FLOW_INPUT_ALIAS_NOT_RECEIVED,
-                lambda: _validate_run_input_alias_reads(step=step, run_input=run_input),
-            )
-            _capture_flow_step_validation(
-                issues,
                 FlowGraphIssueCode.FLOW_INPUT_BINDING_INVALID_STEP_REFERENCE,
                 lambda: _validate_template_reads(
                     step=step,
                     steps_by_order=steps_by_order,
                     step_ref_mapping=step_ref_mapping,
                     form_field_names=form_field_names,
-                    run_input=run_input,
                 ),
             )
             _capture_flow_step_validation(
@@ -875,6 +861,18 @@ def collect_step_graph_issues(
             require_model=require_complete_template_fill_config,
         ),
     )
+    if require_complete_template_fill_config and not issues:
+        inputs = analyze_run_inputs(
+            sorted_steps, field_names=form_field_names, step_refs=step_ref_mapping
+        )
+        if inputs.mixed and inputs.unsupported_step is not None:
+            issues.append(
+                _flow_step_issue(
+                    code=FlowGraphIssueCode.FLOW_INPUT_ALIAS_NOT_RECEIVED,
+                    step_order=inputs.unsupported_step,
+                    message=f"Step {inputs.unsupported_step}: This input cannot be collected alongside text or JSON in the run form. Use a named field or a step upload.",
+                )
+            )
     return issues
 
 
@@ -2800,92 +2798,6 @@ def takes_runtime_files(input_config: FlowPersistedJsonObject | None) -> bool:
         return False
 
 
-def flow_run_input(
-    *,
-    form_fields: bool,
-    step_input_configs: Sequence[FlowPersistedJsonObject | None],
-) -> FlowRunInput:
-    """What a flow's run form collects: the run contract's form fields and the
-    steps that take uploaded files."""
-
-    return FlowRunInput(
-        form_fields=form_fields,
-        runtime_files=any(takes_runtime_files(config) for config in step_input_configs),
-    )
-
-
-def run_input_alias_refusal(
-    expression: str, run_input: FlowRunInput, *, takes_upload: bool
-) -> str:
-    """The refusal of a read of free-text run input on a flow whose run form
-    collects only fields or uploads; ``takes_upload`` is whether the reading
-    step is the one taking the upload."""
-
-    if run_input.form_fields:
-        collects = "only its form fields"
-        instead = (
-            "Read a field with {{ flow_input.<field> }}, or remove the form fields "
-            "so the run takes free text."
-        )
-    else:
-        collects = "only uploaded files"
-        instead = (
-            "Read the upload with {{ step_input.text }}."
-            if takes_upload
-            else "Read an earlier step's output instead."
-        )
-    return (
-        f"'{{{{ {expression} }}}}' reads the run's free-text input, but this flow's "
-        f"run collects {collects}. The run dialog and the documented run contract "
-        "supply only the declared form fields (and uploads), so publish refuses a "
-        f"step that reads run text on such a flow. {instead}"
-    )
-
-
-def _validate_run_input_alias_reads(
-    *, step: FlowStepValidationView, run_input: FlowRunInput
-) -> None:
-    """Refuse at publish a read of free-text run input on a flow whose run form
-    declares only fields or uploads."""
-
-    if run_input.free_text:
-        return
-    sites = (
-        []
-        if sends_run_result(step.output_mode, step.output_config)
-        # A step that sends the run's result reads no step input or prompt.
-        else [
-            ("input_bindings.question", question_binding(step.input_bindings)),
-            ("prompt", step.prompt_template),
-        ]
-    )
-    sites.append(("output_config", _template_text(step.output_config)))
-    if step.input_source == "http_get":
-        # The fetch's URL, headers and body are interpolated with the run
-        # context like a question is.
-        sites.append(("input_config", _template_text(step.input_config)))
-    elif step.input_source == "tool":
-        # An unreadable tool configuration is refused by its own check.
-        sites.extend(
-            (".".join(("input_config", *(str(part) for part in path))), template)
-            for path, template in tool_reference_sites(step.input_config) or []
-        )
-    for field, template in sites:
-        for expression in iter_template_expressions(template or ""):
-            if reads_unreceived_run_input(expression, run_input):
-                raise FlowStepValidationError(
-                    f"Step {step.step_order}: "
-                    + run_input_alias_refusal(
-                        expression,
-                        run_input,
-                        takes_upload=takes_runtime_files(step.input_config),
-                    ),
-                    code=FlowGraphIssueCode.FLOW_INPUT_ALIAS_NOT_RECEIVED.value,
-                    context=_binding_reference_context(field, expression),
-                    step_order=step.step_order,
-                )
-
-
 _STEP_RESULT_TAILS = frozenset(
     {"", "output", "output.text", "output.structured", "status", "error_message"}
 )
@@ -2897,15 +2809,12 @@ def _validate_template_reads(
     steps_by_order: Mapping[int, FlowStepValidationView],
     step_ref_mapping: Mapping[str, int],
     form_field_names: set[str],
-    run_input: FlowRunInput,
 ) -> None:
     """Refuse at publish a read the run cannot resolve when it interpolates the
     step's assistant prompt or its HTTP request: a name the flow does not
     declare, a path its value does not have, or a step without a result yet
     (the step itself, a later one, an order the flow does not have, or the
-    previous step of the first). The run would fail the step on it. Reads of
-    run text the run form does not collect are refused by their own rule;
-    template fills and tool arguments by theirs."""
+    previous step of the first). The run would fail the step on it. Template fills and tool arguments have their own rules."""
 
     sites: list[tuple[str, str, int, frozenset[str]]] = []
     if step_calls_completion_model(step.output_mode, step.output_config):
@@ -2949,8 +2858,6 @@ def _validate_template_reads(
             form_field_names=form_field_names,
             runtime_variables=runtime_variables,
         ):
-            if reads_unreceived_run_input(reference.expression, run_input):
-                continue
             _validate_template_read(
                 reference,
                 field=field,
@@ -2977,6 +2884,25 @@ def _validate_template_read(
     is interpolated."""
 
     read = f"{field} reads '{{{{ {reference.expression} }}}}'"
+    if reference.reads_document_text:
+        step = steps_by_order[step_order]
+        try:
+            upload = build_runtime_input_config(step.input_config)
+        except BadRequestException:
+            return  # The step's upload configuration check reports this.
+        if not (
+            field == "input_bindings.question"
+            and step.output_mode == "compose_text"
+            and upload.enabled
+            and upload.input_format == FlowRuntimeInputFormat.DOCUMENT
+        ):
+            raise FlowStepValidationError(
+                f"Step {step_order}: the {read}, which is available only in "
+                "input_bindings.question for compose_text with document uploads.",
+                code=FlowGraphIssueCode.FLOW_INPUT_BINDING_UNSUPPORTED_KEY.value,
+                context=_binding_reference_context(field, reference.expression),
+                step_order=step_order,
+            )
     problem = _template_read_problem(
         reference,
         context_order=context_order,
@@ -3083,10 +3009,6 @@ def _template_read_problem(
         f"a path a step result does not have. Read {reference.head}.output.text "
         f"or {reference.head}.output.structured.<field>.",
     )
-
-
-def _template_text(config: FlowPersistedJsonObject | None) -> str | None:
-    return json.dumps(config, ensure_ascii=False) if config else None
 
 
 def _validate_section_source_reads(

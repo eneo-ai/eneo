@@ -702,6 +702,26 @@ async def test_a_first_step_reads_an_upload_only_when_asked(
     }
 
 
+@pytest.mark.parametrize("first", [True, False])
+async def test_compose_keeps_text_input_with_its_own_document_upload(
+    first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload = {**_DOCUMENT_UPLOADS["runtime_input"], "max_files": 2}
+    bindings = {"question": "{{ step_input.document_text }}"}
+    step = await _added(
+        _flow([] if first else [_step(1, output_type="json")]),
+        FlowStepKind.COMPOSE,
+        {"input_bindings": bindings, "upload": upload},
+        monkeypatch,
+    )
+
+    assert step.input_source == ("flow_input" if first else "previous_step")
+    assert step.input_type == "text"
+    assert step.input_config == {"runtime_input": upload}
+    assert step.input_bindings == bindings
+    assert step.output_mode == "compose_text"
+
+
 async def test_an_upload_is_given_in_the_words_its_saved_configuration_has(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -813,6 +833,11 @@ def test_a_step_put_first_hands_over_from_its_final_shape() -> None:
             {"long_material": {"mode": "digest"}},
             "not use long_material",
         ),
+        (
+            FlowStepKind.COMPOSE,
+            {"upload": {"input_format": "file"}},
+            "Set upload.input_format to 'document'",
+        ),
         (FlowStepKind.DOCUMENT, {"instruction": "Skriv."}, "not use instruction"),
         (FlowStepKind.TEMPLATE, {"instruction": "Fyll i."}, "not use instruction"),
         (FlowStepKind.TRANSCRIBE, {"instruction": "Skriv ut."}, "not use instruction"),
@@ -866,7 +891,7 @@ def test_a_value_the_kind_does_not_use_or_lacks_is_refused(
     [None, {"question": "Läs {{ step_1.output.text }}"}],
     ids=["after the step before", "with its own reads"],
 )
-async def test_an_upload_on_a_later_step_is_refused_by_the_save(
+async def test_an_upload_on_a_later_ai_step_is_refused_by_the_save(
     reads: dict[str, str] | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     flow = _flow([_step(1)])

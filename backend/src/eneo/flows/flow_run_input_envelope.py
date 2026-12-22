@@ -116,6 +116,26 @@ def read_semantic_flow_input_payload(
     }
 
 
+def flow_input_has_material(value: object, *, path: tuple[str | int, ...] = ()) -> bool:
+    """Count selected answers or resolved transcript text, excluding run metadata.
+
+    Only the outer envelope has reserved keys. A JSON answer is data in its
+    own right, even when its keys happen to match those of the envelope.
+    """
+    if not path:
+        return isinstance(value, dict) and any(
+            flow_input_has_material(answer, path=(key,))
+            for key, answer in cast(FlowPersistedJsonObject, value).items()
+        )
+    if path[0] == FLOW_INPUT_TRANSCRIPTION_KEY:
+        return isinstance(value, str) and bool(value.strip())
+    if path[0] in FLOW_RUN_RESERVED_INPUT_PAYLOAD_KEYS:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value is not None and value != []
+
+
 def speaker_labels_choice(value: object) -> bool | None:
     """The run's recorded speaker-label setting: only a boolean is one."""
     return value if isinstance(value, bool) else None

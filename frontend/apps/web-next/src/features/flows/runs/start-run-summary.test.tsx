@@ -61,10 +61,10 @@ describe("StartRunSummary", () => {
     const { rerender } = renderInApp(review([1, 2, 3, 6, 8, 9]));
     expect(screen.getByText("Används i steg 1 till 3, 6, 8 och 9.")).toBeTruthy();
     rerender(review([]));
-    expect(screen.getByText(/Här visas bara direkta kopplingar/)).toBeTruthy();
+    expect(screen.getByText(/Här ser du vilka steg som använder uppgifterna direkt/)).toBeTruthy();
     expect(screen.queryByText(/Används i steg/)).toBeNull();
     rerender(review());
-    expect(screen.queryByText(/Här visas bara direkta kopplingar/)).toBeNull();
+    expect(screen.queryByText(/Här ser du vilka steg som använder uppgifterna direkt/)).toBeNull();
   });
 
   it("keeps the previous values without step references after a contract change", () => {

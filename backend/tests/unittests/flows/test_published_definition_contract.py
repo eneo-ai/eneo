@@ -70,6 +70,21 @@ def test_writer_owns_definition_envelope_and_orders_steps() -> None:
     assert [step["step_order"] for step in definition["steps"]] == [1, 2]
 
 
+def test_unknown_mixed_input_version_cannot_fall_back_to_legacy_admission() -> None:
+    definition = build_published_definition_json(
+        flow_id=uuid4(),
+        name="Flow",
+        description=None,
+        metadata_json=None,
+        steps=[_step()],
+    )
+    definition["mixed_input_version"] = 999
+    published = parse_published_definition(definition, flow_version=1)
+    with pytest.raises(FlowBadRequestException) as exc_info:
+        published.validates_mixed_inputs()
+    assert exc_info.value.code is FlowApiErrorCode.DEFINITION_INVALID
+
+
 def test_parser_round_trips_definition_and_runtime_steps() -> None:
     flow_id = uuid4()
     step_id = uuid4()

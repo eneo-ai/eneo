@@ -125,7 +125,7 @@ async function completedRun(
     });
     await expect(dialog.getByText(/^Uppladdad, /)).toBeVisible();
     await dialog.getByRole("textbox", { name: /^Namn i listan över körningar/ }).fill(label);
-    await dialog.getByRole("button", { name: "Nästa", exact: true }).click();
+    await dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true }).click();
     const created = page.waitForResponse(
       (response) =>
         response.url().endsWith(`/api/v1/flows/${flow.id}/runs/`) &&

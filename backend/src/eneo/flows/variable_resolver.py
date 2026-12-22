@@ -22,7 +22,10 @@ from eneo.flows.domain.step_output import (
     material_reference_identity,
 )
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
-from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
+from eneo.flows.flow_run_input_envelope import (
+    FLOW_INPUT_TRANSCRIPTION_KEY,
+    flow_input_has_material,
+)
 from eneo.flows.flow_run_provenance import (
     FlowResolvedInputEdge,
     FlowResolvedInputFlowInputSource,
@@ -139,6 +142,7 @@ class FlowVariableContext(dict[str, Any]):
 class FlowVariableInterpolation:
     text: str
     edges: tuple[FlowResolvedInputEdge, ...]
+    has_substantive_input: bool = False
 
 
 def iter_template_expressions(template: str) -> list[str]:
@@ -367,17 +371,30 @@ class FlowVariableResolver:
         binding_ref: str,
     ) -> FlowVariableInterpolation:
         edges: list[FlowResolvedInputEdge] = []
+        has_substantive_input = False
 
         def _replace(match: re.Match[str]) -> str:
+            nonlocal has_substantive_input
             value, edge = self.resolve_reference_with_evidence(
                 match.group(1).strip(), context, binding_ref=binding_ref
             )
             edges.append(edge)
-            return self._to_prompt_string(value)
+            rendered = self._to_prompt_string(value)
+            # Evidence records even nulls and empty lists. Count the substitution
+            # before adding any surrounding template text.
+            if edge.source.kind == "step_result" and rendered.strip():
+                has_substantive_input = True
+            elif edge.source.kind == "flow_input" and rendered.strip():
+                has_substantive_input |= flow_input_has_material(
+                    value, path=edge.source.selector.path
+                )
+            return rendered
 
+        text = _TEMPLATE_VAR_PATTERN.sub(_replace, template)
         return FlowVariableInterpolation(
-            text=_TEMPLATE_VAR_PATTERN.sub(_replace, template),
+            text=text,
             edges=merge_resolved_input_edges(edges),
+            has_substantive_input=has_substantive_input,
         )
 
     def resolve_value(self, expression: str, context: dict[str, Any]) -> Any:

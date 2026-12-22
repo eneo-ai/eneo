@@ -1,5 +1,7 @@
 import {
   isMultiValue,
+  fieldLabel,
+  formEntry,
   labelsSpeakers,
   runRequest,
   type RunChoices,
@@ -70,7 +72,8 @@ export function reusedInput(
   const previous = payload ?? {};
   const values = Object.fromEntries(
     orderedFields(contract).map(
-      (field) => [field.name, reusedValue(isMultiValue(field), previous[field.name])] as const
+      (field) =>
+        [field.name, reusedValue(isMultiValue(field), formEntry(previous, field.name))] as const
     )
   );
   const text = previous.text;
@@ -94,9 +97,42 @@ export function takesReusableInput(contract: RunInputContract): boolean {
  */
 export function inputsComeFirst(
   inputs: readonly Pick<RuntimeInput, "required">[],
-  fields: readonly Pick<RunFormField, "required">[]
+  fields: readonly Pick<RunFormField, "required">[],
+  otherRequired = false
 ): boolean {
-  return inputs.some((input) => input.required) && fields.every((field) => !field.required);
+  return (
+    !otherRequired &&
+    inputs.some((input) => input.required) &&
+    fields.every((field) => !field.required)
+  );
+}
+
+/** A field name alone is not enough to transfer an answer to another version. */
+export function carryFormAnswers(
+  previous: RunContract,
+  next: RunContract | null,
+  values: FormValues
+) {
+  const fields = new Map((next ? orderedFields(next) : []).map((field) => [field.name, field]));
+  const kept: FormValues = Object.create(null);
+  const withdrawn: { name: string; value: string }[] = [];
+  for (const field of orderedFields(previous)) {
+    const answer = formEntry(values, field.name);
+    if (answer === undefined) continue;
+    const target = fields.get(field.name);
+    if (
+      target &&
+      target.type === field.type &&
+      fieldLabel(target) === fieldLabel(field) &&
+      target.role === field.role
+    ) {
+      kept[field.name] = answer;
+    } else {
+      const value = Array.isArray(answer) ? answer.join("\n") : answer;
+      if (value.trim()) withdrawn.push({ name: fieldLabel(field), value });
+    }
+  }
+  return { kept, withdrawn };
 }
 
 /** What the run is sent, as the summary before starting lists it. */
@@ -118,17 +154,6 @@ export type StartSummary = {
   }[];
 };
 
-function shownValue(field: RunFormField, value: FieldValue | undefined): string {
-  if (isMultiValue(field)) {
-    const items = Array.isArray(value) ? value : [];
-    return items
-      .map((item) => item.trim())
-      .filter((item) => item.length > 0)
-      .join(", ");
-  }
-  return typeof value === "string" ? value.trim() : "";
-}
-
 /** Match settle_max_speakers without sending an inherited value as an override. */
 function speakerLimit(contract: RunContract, request: RunCreateRequest) {
   // An explicit null requests automatic counting. Only an omitted limit inherits.
@@ -145,14 +170,17 @@ function speakerLimit(contract: RunContract, request: RunCreateRequest) {
  */
 export function startSummary(
   contract: RunContract,
-  choices: RunChoices & { runLabel: string }
+  choices: RunChoices & { runLabel: string },
+  request = runRequest(contract, choices)
 ): StartSummary {
+  const payload = request.input_payload_json;
   const fields = orderedFields(contract).flatMap((field) => {
-    const value = shownValue(field, choices.values[field.name]);
+    const answer = payload && formEntry(payload, field.name);
+    const value = Array.isArray(answer) ? answer.join(", ") : String(answer ?? "").trim();
     return value ? [{ field, value }] : [];
   });
-  const freeText = takesFreeText(contract) ? choices.freeText.trim() : "";
-  const request = runRequest(contract, choices);
+  const freeText =
+    takesFreeText(contract) && typeof payload?.text === "string" ? payload.text.trim() : "";
   const firstStep = new Map<string, number>();
   const inputs = orderedInputs(contract);
   const files = inputs.flatMap((input) => {
@@ -169,7 +197,7 @@ export function startSummary(
   return {
     structured: choices.structured,
     runLabel: choices.runLabel.trim() || null,
-    multipleFileInputs: inputs.length > 1,
+    multipleFileInputs: inputs.length > 1 || !!choices.structured || !!contract.requires_text_input,
     speakers:
       contract.transcription?.speaker_labels &&
       files.some((group) => group.input.input_format === "audio")

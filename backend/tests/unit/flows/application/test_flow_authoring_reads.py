@@ -33,7 +33,7 @@ def _step(order: int, name: str, **config):
         user_description=name,
         input_source=config.pop("input_source", "previous_step"),
         input_type="text",
-        input_bindings=None,
+        input_bindings=config.pop("input_bindings", None),
         input_config=config.pop("input_config", None),
         output_mode=config.pop("output_mode", "pass_through"),
         output_type=config.pop("output_type", "text"),
@@ -115,6 +115,29 @@ def test_each_step_lists_what_it_reads_and_who_reads_it():
     ]
     assert summary[3]["readers"] == []
     assert "unreadable" not in summary[2]
+
+
+def test_overview_keeps_explicit_json_paths_separate_from_form_answers():
+    step = _step(
+        1,
+        "Compose",
+        input_source="flow_input",
+        output_mode="compose_text",
+        input_bindings={
+            "question": "Heading {{ flow_input.site }} {{ flow_input.json.report.count }} "
+            "{{ indata_json.details }} {{ indata_json.details }}"
+        },
+    )
+    form = {"form_schema": {"fields": [{"name": "site", "type": "text"}]}}
+    row = step_reads_summary(_flow(step, metadata_json=form), {})[1]
+    assert [read["field"] for read in row["form_fields"]] == ["site"]
+    assert row["json_reads"] == ["flow_input.json.report.count", "indata_json.details"]
+    assert (
+        "json_reads"
+        not in step_reads_summary(
+            _flow(_step(1, "Default", input_source="flow_input")), {}
+        )[1]
+    )
 
 
 def test_a_step_whose_configuration_cannot_be_read_is_marked():

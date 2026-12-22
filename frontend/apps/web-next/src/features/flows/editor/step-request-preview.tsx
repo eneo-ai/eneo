@@ -17,6 +17,7 @@ import { tokenColor } from "./reference-text-area";
 import { answerShape, modelParameters, previewParts, type PreviewPart } from "./request-preview";
 import {
   argumentText,
+  canReadDocumentText,
   hasHttpConfig,
   headerSent,
   readHttpConfig,
@@ -189,7 +190,12 @@ function RequestPreview({
           </ul>
         ) : null}
         {bindings.status === "valid" && bindings.question.trim() ? (
-          <Template parts={previewParts(bindings.question, stepOrder, flow)} flow={flow} />
+          <Template
+            parts={previewParts(bindings.question, stepOrder, flow, {
+              documentText: canReadDocumentText(draft)
+            })}
+            flow={flow}
+          />
         ) : null}
         {tool ? (
           <MetadataList label={label}>

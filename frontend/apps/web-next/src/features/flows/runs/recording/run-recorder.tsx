@@ -344,7 +344,12 @@ export function RunRecorder({
   entries: readonly UploadEntry[];
   reserve: (stepId: string, count: number) => void;
   /** Adds a finished part to the step's files and answers its entry key. */
-  onPart: (file: File, recording: RecordingPartInfo, label: string) => string | undefined;
+  onPart: (
+    file: File,
+    recording: RecordingPartInfo,
+    label: string,
+    selectedFor: RuntimeInput
+  ) => string | undefined;
   /** Keeps the form's recordings on the device, and finds those kept before. */
   keeper: RecordingKeeper;
   /** The published version the run contract describes, kept with each part. */
@@ -415,11 +420,15 @@ export function RunRecorder({
 
   const stepId = input.step_id;
   const keptWhere = (part: RecordingPartInfo) => keeper.keeping(stepId, part.sessionId, part.index);
-  const snapshotOfContract = () => contractSnapshot(input, publishedFlowVersion);
+  const capture = useRef({ input, publishedFlowVersion });
+  const capturedContract = () =>
+    contractSnapshot(capture.current.input, capture.current.publishedFlowVersion);
   const partLabel = (index: number, durationMs: number) =>
     t("flow_transcript_rec_part_name", { part: index + 1, length: clockText(durationMs) });
 
-  useEffect(() => {
+  // A part may finish as soon as the refreshed form commits. Check it against
+  // the current step even before the browser paints the new form.
+  useLayoutEffect(() => {
     latestEntries.current = entries;
     recorder.setCallbacks({
       onPart: (part: RecordedPart) => {
@@ -431,7 +440,7 @@ export function RunRecorder({
           mimeType: part.file.type,
           durationMs: part.durationMs,
           capturedAt: part.capturedAt,
-          contract: snapshotOfContract(),
+          contract: capturedContract(),
           streamed: streamed.current
         });
         const label = partLabel(part.index, part.durationMs);
@@ -443,7 +452,8 @@ export function RunRecorder({
             durationMs: part.durationMs,
             streamed: streamed.current
           },
-          label
+          label,
+          capture.current.input
         );
         if (key) partsByKey.set(key, { sessionId: part.sessionId, index: part.index });
         live.addPart(key);
@@ -453,7 +463,7 @@ export function RunRecorder({
           return key ? { key, url: URL.createObjectURL(part.file) } : null;
         });
       },
-      journal: keeper.journalFor(stepId, snapshotOfContract, () => streamed.current),
+      journal: keeper.journalFor(stepId, capturedContract, () => streamed.current),
       onAudioGraph: (graph, signal) => {
         if (!graph) {
           live.stop();
@@ -625,7 +635,7 @@ export function RunRecorder({
         return;
       }
       // The flow may have changed since: its step must still take these parts as they are.
-      const refusal = resumeRefusal(snapshotOfContract(), parts);
+      const refusal = resumeRefusal(contractSnapshot(input, publishedFlowVersion), parts);
       if (refusal) {
         setResumeProblem(resumeRefusalText(refusal, t));
         return;
@@ -642,7 +652,8 @@ export function RunRecorder({
             streamed: part.streamed,
             liveTranscript: part.liveTranscript
           },
-          partLabel(part.index, part.durationMs)
+          partLabel(part.index, part.durationMs),
+          input
         );
       }
       settle(saved);
@@ -719,6 +730,9 @@ export function RunRecorder({
     }
     setSession(sessionId);
     automatic.current = byItself;
+    // Choose before asking for the microphone. Rotations and automatic restarts
+    // belong to that same choice, even if a refresh repurposes the step id.
+    if (!byItself) capture.current = { input, publishedFlowVersion };
     // What the person chose as the recording begins: a later toggle or outage does not change it.
     streamed.current = liveWanted;
     return recorder.start({

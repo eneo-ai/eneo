@@ -414,6 +414,74 @@ describe("RunRecorder in the start dialog", () => {
     expect(api.stub.calls.some((call) => call.method === "DELETE")).toBe(false);
   });
 
+  it("keeps audio local when a new JSON version repurposes the step during recording", async () => {
+    installBrowser();
+    grantMicrophone();
+    const audio = audioContract();
+    const { dialog, queryClient, onStarted } = await openDialog(audio);
+    const view = within(dialog);
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    await view.findByRole("button", { name: messages.flow_transcript_rec_stop });
+    api.routes[CONTRACT] = () => ({
+      body: {
+        ...audio,
+        published_flow_version: 5,
+        requires_json_input: true,
+        json_input: { keys: ["json"], requires_text: false, max_bytes: 4096 },
+        steps_requiring_input: [{ ...audio.steps_requiring_input![0]!, label: "Intervjun" }]
+      }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const area = await view.findByRole("textbox", { name: /Underlag som JSON/ });
+    fireEvent.change(area, { target: { value: "[7]" } });
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_stop));
+    const save = await view.findByRole("button", { name: /^Spara Inspelning, del 1 .* som fil$/ });
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(save);
+    expect(download.mock.contexts[0]).toMatchObject({
+      download: expect.stringMatching(/^recording-.*-seg00-.*\.webm$/)
+    });
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(await view.findByText(/Kraven för .*Intervjun har ändrats/)).toBeTruthy();
+    expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
+    expect(FakeUpload.sent).toHaveLength(0);
+
+    // A new choice on the updated step belongs to that step.
+    fireEvent.click(view.getByRole("button", { name: /^Ta bort Inspelning, del 1/ }));
+    await recordAndStop(dialog);
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(startBody()?.step_inputs).toEqual({ "step-1": { file_ids: ["file-1"] } });
+  });
+
+  it("keeps the input chosen before microphone permission through every part", async () => {
+    installBrowser();
+    grantMicrophone();
+    const permission = Promise.withResolvers<MediaStream>();
+    microphone.mockReturnValueOnce(permission.promise);
+    const audio = audioContract(false, 1, 2);
+    const { dialog, queryClient } = await openDialog(audio);
+    fireEvent.click(button(dialog, messages.flow_transcript_rec_start));
+    await within(dialog).findByText(messages.flow_transcript_rec_starting);
+    api.routes[CONTRACT] = () => ({
+      body: {
+        ...audio,
+        published_flow_version: 5,
+        steps_requiring_input: [{ ...audio.steps_requiring_input![0]!, label: "Intervjun" }]
+      }
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    await within(dialog).findByText(/^Intervjun/);
+    await act(async () => permission.resolve(await microphone()));
+    await waitFor(() => expect(device.db.parts.size).toBe(2), { timeout: 4_000 });
+    expect([...device.db.parts.values()].map((part) => part.contract.publishedFlowVersion)).toEqual(
+      [4, 4]
+    );
+    expect(FakeUpload.sent).toHaveLength(0);
+  });
+
   it("keeps a recording the new JSON version did not take and releases its temporary upload", async () => {
     installBrowser();
     grantMicrophone();

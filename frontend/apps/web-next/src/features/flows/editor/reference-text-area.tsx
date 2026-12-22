@@ -157,13 +157,14 @@ export function TemplateTextArea({
   // The caret while the text has focus: the reference being typed there is not yet unclosed.
   const [caret, setCaret] = useState<number | null>(null);
 
-  // The text's menus offer what it can read: the section's number only in
-  // an instruction run once per section.
-  const sectionIndex = groups.some((group) =>
-    group.entries.some((entry) => entry.kind.type === "section_index")
-  );
+  // Use the current field's menus so unsaved changes also update its warnings.
+  const offers = (type: "section_index" | "document_text") =>
+    groups.some((group) => group.entries.some((entry) => entry.kind.type === type));
   const parts: PreviewPart[] = scope
-    ? previewParts(value, scope.stepOrder, scope.flow, { sectionIndex })
+    ? previewParts(value, scope.stepOrder, scope.flow, {
+        sectionIndex: offers("section_index"),
+        documentText: offers("document_text")
+      })
     : [{ kind: "text", text: value }];
   const reads = [
     ...new Map(

@@ -2,6 +2,7 @@ import {
   FILE_INPUT_TYPES,
   hasUnderlag,
   readDeliverable,
+  readInputBindings,
   readRuntimeInput,
   readSpeakerMapping,
   readTemplateFill,
@@ -44,7 +45,7 @@ import {
   type OutputType,
   type StepConfig
 } from "./step-types";
-import { templateParts } from "../flow-steps";
+import { templateParts, tokensOf, unclosedReference } from "../flow-steps";
 import { readMeaning, readTone } from "./request-preview";
 import {
   formFieldHoldsOneValue,
@@ -606,6 +607,70 @@ export function applyOutputTypeChange(step: StepConfig, type: OutputType): StepC
 /** Whether the step runs an AI model, and so has an instruction and a model. */
 export function stepUsesModel(step: { output_mode: OutputMode; output_config?: unknown }): boolean {
   return usesCompletionModel(step);
+}
+
+export type UploadAdvice = "only" | "check_draft" | null;
+
+/**
+ * Advice only. Mirror _missing_upload_material for cases we can know before a run.
+ * An explicit question replaces the default source. The instruction can still
+ * supply material, even if the question reads only the attachment.
+ */
+export function optionalUploadAdvice(
+  step: Pick<
+    FlowStep,
+    | "input_source"
+    | "input_type"
+    | "input_config"
+    | "input_bindings"
+    | "output_mode"
+    | "output_config"
+  >,
+  prompt: string,
+  flow: Pick<FlowPublic, "steps" | "metadata_json">,
+  stepOrder: number,
+  explicitRunInput?: boolean
+): UploadAdvice {
+  if (!stepUsesModel(step) || !sourceTakesUploads(step.input_source)) return null;
+  const upload = readRuntimeInput(step.input_config);
+  if (
+    !upload.enabled ||
+    upload.required ||
+    upload.inputFormat === "audio" ||
+    upload.executionMode !== "single_call"
+  ) {
+    return null;
+  }
+  const bindings = readInputBindings(step.input_bindings);
+  if (bindings.status !== "valid" || bindings.sourceRefs.length) return null;
+  const implicit = !bindings.question.trim();
+  if (
+    implicit &&
+    (step.input_source !== "flow_input" || formFieldsOf(flow).length > 0 || explicitRunInput)
+  ) {
+    return null;
+  }
+  let readsUpload = implicit && (step.input_type === "document" || step.input_type === "file");
+  for (const text of [bindings.question, prompt]) {
+    if (unclosedReference(text) !== null) return null;
+    for (const token of tokensOf(text)) {
+      const { kind } = readMeaning(token, stepOrder, flow);
+      if (kind === "upload") readsUpload = true;
+      else if (kind !== "date" && kind !== "section_index") return null;
+    }
+  }
+  if (!readsUpload) return null;
+
+  // Another prompt or outbound call can make the run request text or JSON.
+  // Only the saved draft check has all of those reads for the same revision.
+  if (
+    implicit &&
+    explicitRunInput === undefined &&
+    (flow.steps.length > 1 || step.output_mode === "http_post")
+  ) {
+    return "check_draft";
+  }
+  return "only";
 }
 
 /**

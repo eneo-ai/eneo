@@ -20,7 +20,11 @@ import { formFieldsOf } from "./step-variables";
 export type ReadMeaning =
   | { kind: "form_field"; label: string }
   | { kind: "flow_input" }
+  | { kind: "input_text" }
+  | { kind: "input_json" }
   | { kind: "upload" }
+  | { kind: "document_text" }
+  | { kind: "document_text_unavailable" }
   | { kind: "transcription" }
   | { kind: "date" }
   /** The number of the section an instruction run once per section is on. */
@@ -43,8 +47,8 @@ export type ReadMeaning =
   /** A name the flow does not declare, or a path its value does not have. */
   | { kind: "other"; token: string };
 
-/** A section prompt can read the section number. A source ref names only a step. */
-export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean };
+/** References available only in a particular field of a step. */
+export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean; documentText?: boolean };
 
 /** A step result's own keys (`_STEP_RESULT_TAILS`) beside its text and fixed-format answer. */
 const RESULT_VALUES = new Set(["output", "status", "error_message"]);
@@ -62,6 +66,7 @@ const FLOW_INPUT_KEYS = new Set([
 /** The keys of `step_input` and whether a path below them is an index (`STEP_INPUT_KEY_SHAPES`). */
 const STEP_INPUT_KEYS: Record<string, "scalar" | "sequence"> = {
   text: "scalar",
+  document_text: "scalar",
   file_ids: "sequence",
   extracted_text_length: "scalar",
   input_format: "scalar"
@@ -119,9 +124,9 @@ export function readMeaning(
     case "transkribering":
       return tail ? other : { kind: "transcription" };
     case "indata_text":
-      return tail ? other : { kind: "flow_input" };
+      return tail ? other : { kind: "input_text" };
     case "indata_json":
-      return tail ? { kind: "run_value" } : { kind: "flow_input" };
+      return tail ? { kind: "run_value" } : { kind: "input_json" };
     case "föregående_steg": {
       if (tail) return other;
       const order = stepOrder - 1;
@@ -134,6 +139,11 @@ export function readMeaning(
       return place.sectionIndex ? { kind: "section_index" } : { kind: "section_index_unavailable" };
     case "step_input": {
       const [key = "", ...rest] = selectors;
+      if (key === "document_text" && !rest.length) {
+        return place.documentText
+          ? { kind: "document_text" }
+          : { kind: "document_text_unavailable" };
+      }
       const shape = STEP_INPUT_KEYS[key];
       if (!shape) return other;
       if (rest.length === 0) return key === "text" ? { kind: "upload" } : { kind: "run_value" };
@@ -143,14 +153,15 @@ export function readMeaning(
     }
     case "flow_input":
     case "flow": {
-      const input = head === "flow_input" ? tail : tail.startsWith("input.") ? tail.slice(6) : null;
-      if (input === null) return tail === "input" ? { kind: "flow_input" } : { kind: "run_value" };
-      if (!input) return { kind: "flow_input" };
-      const key = input.split(".")[0]!;
+      // The flow object contains the entire run input under its "input" key.
+      if (head === "flow" && tail && selectors[0] !== "input") return { kind: "run_value" };
+      const path = head === "flow" ? selectors.slice(1) : selectors;
+      const [key] = path;
+      if (!key) return { kind: "flow_input" };
       const label = fieldLabel(key);
       if (label !== undefined) return { kind: "form_field", label };
       if (!FLOW_INPUT_KEYS.has(key)) return other;
-      return key === "text" && input === "text" ? { kind: "flow_input" } : { kind: "run_value" };
+      return key === "text" && path.length === 1 ? { kind: "input_text" } : { kind: "run_value" };
     }
   }
 
@@ -203,6 +214,7 @@ export function readTone(meaning: ReadMeaning): "reads" | "warning" | "missing" 
       return "missing";
     case "other":
     case "fields_of_text":
+    case "document_text_unavailable":
     case "section_index_unavailable":
       return "warning";
     default:

@@ -1408,6 +1408,115 @@ async def test_resolve_step_input_document_labels_multiple_files_in_requested_or
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("file_count", [1, 2])
+async def test_compose_document_text_preserves_contents_and_evidence(user, file_count):
+    executor, _, repo, _ = _build_executor(user)
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    step = _runtime_step(
+        step_order=2,
+        input_source="previous_step",
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True, "max_files": 2}},
+        input_bindings={"question": "Bilaga\n{{ step_input.document_text }}"},
+    )
+    files = [
+        _runtime_file(file_id=uuid4(), name="a.txt", text="  Åsa\nRad två  "),
+        _runtime_file(
+            file_id=uuid4(), name="b.txt", text="[SOURCE 9]\nfile_name: innehåll"
+        ),
+    ][:file_count]
+    repo.list_step_input_file_ids.return_value = [f.id for f in files]
+    executor.file_service.get_files_by_ids.return_value = list(reversed(files))
+
+    output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+
+    expected = "Åsa\nRad två" + (
+        "\n\n[SOURCE 9]\nfile_name: innehåll" if file_count == 2 else ""
+    )
+    assert output.persisted_text == f"Bilaga\n{expected}"
+    assistant.get_response.assert_not_awaited()
+    metadata = output.runtime_input_metadata
+    assert "document_text" not in metadata
+    assert metadata["text"].startswith("[SOURCE 1]\nfile_name: a.txt\n\nÅsa")
+    assert [s["file_id"] for s in metadata["source_headers"]] == [
+        str(f.id) for f in files
+    ]
+    edges = repo.activate_step_attempt.await_args.kwargs["resolved_input_edges"].edges
+    assert [e.source.file_id for e in edges if e.source.kind == "runtime_file"] == [
+        f.id for f in files
+    ]
+    [binding] = [e for e in edges if e.source.kind == "runtime_input"]
+    assert binding.source.selector.path == ("document_text",)
+    assert binding.selection.byte_size == len(expected.encode())
+
+
+@pytest.mark.asyncio
+async def test_compose_document_text_distinguishes_omitted_and_unreadable_uploads(user):
+    executor, _, _, _ = _build_executor(user)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    step = _runtime_step(
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True}},
+        input_bindings={"question": "Förord{{ step_input.document_text }}"},
+    )
+    resolved = await executor._resolve_step_input(
+        step=step, context={}, run=run, prior_results=[]
+    )
+    assert resolved.text == "Förord"
+    assert resolved.runtime_input_metadata is None
+
+    with pytest.raises(TypedIOValidationException) as missing:
+        await executor._resolve_step_input(
+            step=replace(
+                step,
+                input_config={"runtime_input": {"enabled": True, "required": True}},
+            ),
+            context={},
+            run=run,
+            prior_results=[],
+        )
+    assert missing.value.code == "typed_io_missing_required_files"
+
+    files = [_runtime_file(file_id=uuid4(), text=text) for text in ("A", "   ")]
+    executor.file_service.get_files_by_ids.return_value = files
+    with pytest.raises(TypedIOValidationException, match="document 2") as error:
+        await executor._resolve_step_input(
+            step=step,
+            context={},
+            run=run,
+            prior_results=[],
+            requested_file_ids=[f.id for f in files],
+        )
+    assert error.value.code == "typed_io_empty_extraction"
+
+
+@pytest.mark.asyncio
+async def test_compose_document_text_caps_the_resolved_utf8_text(user):
+    executor, _, _, _ = _build_executor(user, max_inline_text_bytes=7)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    step = _runtime_step(
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True}},
+        input_bindings={
+            "question": "{{step_input.document_text}}{{step_input.document_text}}"
+        },
+    )
+    file = _runtime_file(file_id=uuid4(), text="Åsa")
+    executor.file_service.get_files_by_ids.return_value = [file]
+    with pytest.raises(TypedIOValidationException) as error:
+        await executor._resolve_step_input(
+            step=step,
+            context={},
+            run=run,
+            prior_results=[],
+            requested_file_ids=[file.id],
+        )
+    assert error.value.code == "typed_io_input_too_large"
+
+
+@pytest.mark.asyncio
 async def test_resolve_step_input_document_preserves_empty_source_slot(
     user,
     caplog,
@@ -2394,6 +2503,197 @@ async def test_audio_input_previous_step_rejected_runtime(user):
 
 
 # --- Typed validation tests ---
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["file", "document"])
+@pytest.mark.parametrize(
+    ("source", "answer"),
+    [
+        ("implicit", "Bike racks"),
+        ("binding", "Bike racks"),
+        ("prompt", "Bike racks"),
+        ("implicit", 0),
+        ("binding", False),
+        ("prompt", 0),
+    ],
+)
+async def test_optional_upload_uses_the_form_without_inventing_a_file(
+    user, kind, source, answer
+):
+    executor, _, repo, _ = _build_executor(user)
+    executor.flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    assistant.get_prompt_text.return_value = (
+        "Read {{ flow_input.comment }}" if source == "prompt" else "Summarize."
+    )
+    bindings = {
+        "implicit": None,
+        "binding": {
+            "question": "{{ flow_input.comment }}{{ flow_input.choice }}{{ step_input.text }}"
+        },
+        "prompt": {"question": "{{ step_input.text }}"},
+    }
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    step = _runtime_step(
+        input_type=kind,
+        input_config={
+            "runtime_input": {"enabled": True, "input_format": kind, "required": False}
+        },
+        input_bindings=bindings[source],
+    )
+    run = _run(
+        status=FlowRunStatus.RUNNING,
+        user=user,
+        input_payload={"comment": answer, "choice": None},
+    )
+    result = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+    if source == "prompt":
+        assert not result.input_text
+        assert str(answer) in result.effective_prompt
+    else:
+        assert str(answer) in result.input_text
+    if source == "binding":
+        edges = repo.activate_step_attempt.await_args.kwargs[
+            "resolved_input_edges"
+        ].edges
+        assert {
+            e.source.selector.path for e in edges if e.source.kind == "flow_input"
+        } == {
+            ("comment",),
+            ("choice",),
+        }
+    assert result.runtime_input_metadata is None
+    executor.file_service.get_files_by_ids.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        (None, "First"),
+        ("{{ step_1.output.text }}{{ step_input.text }}", "First"),
+        ("{{ step_input.text }}", ""),
+    ],
+)
+async def test_omitted_attachment_never_substitutes_an_earlier_answer(
+    user, question, expected
+):
+    executor, _, _, _ = _build_executor(user)
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    previous = _completed_step_result(
+        run_id=run.id,
+        flow_id=run.flow_id,
+        tenant_id=run.tenant_id,
+        step_order=1,
+        text="First",
+    )
+    step = _runtime_step(
+        step_order=2,
+        input_source="previous_step",
+        input_config={"runtime_input": {"enabled": True}},
+        input_bindings={"question": question} if question else None,
+    )
+    resolved = await executor._resolve_step_input(
+        step=step, context={}, run=run, prior_results=[previous]
+    )
+    assert resolved.text == expected
+    assert resolved.runtime_input_metadata is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "prompt", "payload"),
+    [
+        ("Read: {{ step_input.text }}", "", {}),
+        ("Read: {{ flow_input.choice }} {{ step_input.text }}", "", {"choice": None}),
+        ("Read: {{ flow_input.choice }} {{ step_input.text }}", "", {"choice": []}),
+        (
+            "Read: {{ step_input.text }}",
+            "Choice: {{ flow_input.choice }}",
+            {"choice": " \t"},
+        ),
+        (None, "Read.", {"choice": None, "tags": [], "comment": " "}),
+        (
+            "Read: {{ flow_input }} {{ step_input.text }}",
+            "",
+            {"expected_flow_version": 1},
+        ),
+        ("Read: {{ flow.input }} {{ step_input.text }}", "", {}),
+        (
+            "{{ step_input.text }}",
+            "Read: {{ flow.input }}",
+            {
+                "expected_flow_version": 1,
+                "speaker_labels": False,
+                "step_inputs": {},
+                "choice": None,
+                "tags": [],
+                "comment": " ",
+                "transkribering": " ",
+            },
+        ),
+        (
+            "{{ step_input.text }}",
+            "{{ flow_input.expected_flow_version }}",
+            {"expected_flow_version": 1, "comment": "Not read"},
+        ),
+    ],
+)
+async def test_omitted_upload_alone_cannot_trigger_an_empty_model_call(
+    user, question, prompt, payload
+):
+    executor, _, _, _ = _build_executor(user)
+    executor.flow_run_repo.list_step_input_file_ids = AsyncMock(return_value=[])
+    assistant = _mock_assistant_for_execute_step()
+    assistant.get_prompt_text.return_value = prompt
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    step = _runtime_step(
+        input_type="document",
+        input_bindings={"question": question} if question else None,
+    )
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload=payload)
+    with pytest.raises(TypedIOValidationException) as exc:
+        await executor._execute_step(step=step, run=run, attempt_no=1)
+    assert exc.value.code == "typed_io_missing_required_files"
+    assistant.get_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reference", "answer"),
+    [
+        ("flow_input", {"amount": 0}),
+        ("flow.input", {"approved": False}),
+        ("flow_input", {"json": {}}),
+        ("flow.input", {"transkribering": "Meeting notes"}),
+        ("indata_json", {"structured": {"expected_flow_version": 3}}),
+    ],
+)
+async def test_omitted_upload_preserves_selected_run_input(user, reference, answer):
+    executor, _, repo, _ = _build_executor(user)
+    repo.list_step_input_file_ids.return_value = []
+    executor._load_assistant = AsyncMock(
+        return_value=_mock_assistant_for_execute_step()
+    )
+    question = "Read: {{ " + reference + " }} {{ step_input.text }}"
+    step = _runtime_step(input_type="document", input_bindings={"question": question})
+    payload = {"expected_flow_version": 1, **answer}
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload=payload)
+
+    output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+
+    context = executor.variable_resolver.build_context(
+        payload, [], current_step_input={"text": ""}
+    )
+    assert output.input_text == executor.variable_resolver.interpolate(
+        question, context
+    )
+    edges = repo.activate_step_attempt.await_args.kwargs["resolved_input_edges"].edges
+    [edge] = [e for e in edges if e.source.kind == "flow_input"]
+    assert edge.source.selector.path == (
+        ("structured",) if reference == "indata_json" else ()
+    )
 
 
 @pytest.mark.asyncio

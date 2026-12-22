@@ -20504,7 +20504,7 @@ export interface components {
       keys: ("json" | "structured")[];
       /**
        * Max Bytes
-       * @description UTF-8 byte limit for compact input_payload_json after reserving space for run metadata.
+       * @description UTF-8 byte limit for compact input_payload_json after reserving the version. Normalized fields and additional run metadata also count toward this limit.
        */
       max_bytes: number;
       /**
@@ -22417,6 +22417,7 @@ export interface components {
      *       ],
      *       "published_flow_version": 3,
      *       "requires_json_input": false,
+     *       "requires_text_input": false,
      *       "runtime_upload_policy": {
      *         "idle_timeout_seconds": 120,
      *         "max_timeout_seconds": 600,
@@ -22505,7 +22506,7 @@ export interface components {
       flow_id: string;
       /** Form Fields */
       form_fields?: components["schemas"]["FormFieldPublic"][];
-      /** @description Run form requirements for JSON input without declared form fields or uploads. When absent and requires_json_input is true, use the API. */
+      /** @description Supply JSON alongside any declared form fields and step uploads. When absent and requires_json_input is true, the run form cannot collect all required inputs. */
       json_input?: components["schemas"]["FlowJsonInputPublic"] | null;
       /**
        * Json Input Steps
@@ -22520,6 +22521,12 @@ export interface components {
        * @default false
        */
       requires_json_input?: boolean;
+      /**
+       * Requires Text Input
+       * @description Supply nonblank input_payload_json.text when a step explicitly reads it. Whole-input reads alone do not require text.
+       * @default false
+       */
+      requires_text_input?: boolean;
       /** @description Client-side timeout policy for runtime file uploads. Consumers should calculate each upload's initial timeout from the actual file size: `clamp(min_timeout_seconds, max_timeout_seconds, ceil(file_size_mib * seconds_per_mebibyte))`, then keep a progressing upload alive until `idle_timeout_seconds` passes without progress, and wait `response_timeout_seconds` for the response once every byte is sent. */
       runtime_upload_policy?: components["schemas"]["FlowRuntimeUploadPolicyPublic"];
       /** @description The security classification of the flow's space, which tells users what information the flow may take. Null when the space has none or the organization has turned security classifications off. */
@@ -22551,6 +22558,12 @@ export interface components {
        * @default true
        */
       uses_flow_input?: boolean;
+      /**
+       * Whole Input In Request
+       * @description A configured HTTP request or fixed tool argument references the entire run input. Does not identify the destination or imply the call ran.
+       * @default false
+       */
+      whole_input_in_request?: boolean;
     };
     /** FlowRunContractViolation */
     FlowRunContractViolation: {

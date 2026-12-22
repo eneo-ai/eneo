@@ -25,6 +25,7 @@ import type { FieldProblems } from "./field-problems";
 import { takesAudio, transcriptionEnabled } from "./step-draft";
 import {
   FILE_INPUT_TYPES,
+  canReadDocumentText,
   hasUnderlag,
   longMaterialEligibility,
   newSourceRef,
@@ -65,11 +66,17 @@ import {
   inputSourceOptions,
   inputTypeOptions,
   isDocument,
-  sourceTakesUploads
+  sourceTakesUploads,
+  type UploadAdvice
 } from "./step-rules";
 import { ToolFields } from "./step-tool-fields";
 import type { FlowPublic, InputSource, InputType, OutputType, StepConfig } from "./step-types";
-import { materialOptions, stepsBefore, type VariableGroup } from "./step-variables";
+import {
+  materialOptions,
+  stepsBefore,
+  withDocumentText,
+  type VariableGroup
+} from "./step-variables";
 
 const WHOLE = "whole";
 
@@ -182,12 +189,14 @@ function UploadMimeTypes({
 }
 
 function Uploads({
+  uploadAdvice,
   formId,
   draft,
   onChange,
   onToggleDocumentContract,
   problem
 }: {
+  uploadAdvice: UploadAdvice;
   formId: string;
   draft: StepConfig;
   onChange: (next: StepConfig) => void;
@@ -265,7 +274,18 @@ function Uploads({
           )}
           <Switch
             label={t("flow_runtime_input_required")}
-            description={t("flow_runtime_input_required_desc")}
+            description={
+              uploadAdvice === "check_draft"
+                ? t("flow_runtime_input_check_draft")
+                : uploadAdvice === "only"
+                  ? undefined
+                  : t("flow_runtime_input_required_desc")
+            }
+            status={
+              uploadAdvice === "only"
+                ? { type: "warning", message: t("flow_runtime_input_only_upload") }
+                : undefined
+            }
             value={runtime.required}
             onChange={(required) => change({ required })}
           />
@@ -489,7 +509,8 @@ function Underlag({
   }
   const options = materialOptions(flow, stepOrder);
   const chosen = new Set(state.sourceRefs.map(sourceRefKey));
-  const uploads = readRuntimeInput(draft.input_config).enabled;
+  const upload = readRuntimeInput(draft.input_config);
+  const composeDocuments = canReadDocumentText(draft, upload);
   const replaces = state.question.trim() !== "" || state.sourceRefs.length > 0;
   // Results the step reads that are not offered here: a removed or later
   // step, or a field the earlier step no longer declares.
@@ -531,9 +552,11 @@ function Underlag({
         <Text type="label" as="p" display="block" className="m-0">
           {t("flow_step_editor_underlag_title")}
         </Text>
-        <Text type="supporting" size="sm" as="p" display="block" className="m-0">
-          {t("flow_step_editor_underlag_description")}
-        </Text>
+        {options.length > 0 && (
+          <Text type="supporting" size="sm" as="p" display="block" className="m-0">
+            {t("flow_step_editor_underlag_description")}
+          </Text>
+        )}
       </div>
       {options.length > 0 && (
         <CheckboxList
@@ -591,15 +614,17 @@ function Underlag({
       <TemplateTextArea
         label={t("flow_step_editor_underlag_text")}
         description={
-          uploads
-            ? t("flow_step_editor_underlag_text_uploads")
-            : t("flow_step_editor_underlag_text_description")
+          composeDocuments
+            ? t("flow_step_editor_underlag_document_text")
+            : upload.enabled
+              ? t("flow_step_editor_underlag_text_uploads")
+              : t("flow_step_editor_underlag_text_description")
         }
         value={state.question}
         onChange={(question) =>
           onChange({ ...draft, input_bindings: writeInputBindings(question, state.sourceRefs) })
         }
-        groups={groups}
+        groups={composeDocuments ? withDocumentText(groups) : groups}
         rows={4}
         isOptional
         status={problemStatus(problem)}
@@ -615,6 +640,7 @@ function Underlag({
 
 /** What the step reads: its source, the type, and the source's own settings. */
 export function StepInputSection({
+  uploadAdvice,
   formId,
   sectionId,
   flow,
@@ -639,6 +665,7 @@ export function StepInputSection({
   problems: FieldProblems;
   groups: VariableGroup[];
   toolGroups: VariableGroup[];
+  uploadAdvice: UploadAdvice;
   showUnderlag: boolean;
 }) {
   const t = useTranslations();
@@ -777,6 +804,7 @@ export function StepInputSection({
 
       {sourceTakesUploads(draft.input_source) && (
         <Uploads
+          uploadAdvice={uploadAdvice}
           formId={formId}
           draft={draft}
           onChange={onChange}

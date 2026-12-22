@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeFlow, makeStep } from "../flow-fixtures";
 import { fillsTemplateField } from "./step-rules";
-import { contractFields, variableGroups } from "./step-variables";
+import { contractFields, variableGroups, withDocumentText } from "./step-variables";
 
 describe("variableGroups", () => {
   const flow = makeFlow({ steps: [makeStep(1), makeStep(2)] });
@@ -27,14 +27,45 @@ describe("variableGroups", () => {
     ).toEqual(["indata_text"]);
   });
 
-  it("checks fields, uploads throughout the flow and unsaved changes to this step", () => {
+  it("offers explicit text and JSON alongside fields and uploads, including unsaved edits", () => {
     const form = makeFlow({ metadata_json: { form_schema: { fields: [{ name: "namn" }] } } });
-    expect(startEntries({ flow: form })).toEqual([]);
+    expect(startEntries({ flow: form })).toHaveLength(2);
     const currentStep = makeStep(2, { input_config: { runtime_input: { enabled: true } } });
-    expect(startEntries({ currentStep })).toEqual([]);
+    expect(startEntries({ currentStep })).toHaveLength(2);
     const withFiles = makeFlow({ steps: [makeStep(1), currentStep] });
-    expect(startEntries({ flow: withFiles, stepOrder: 1 })).toEqual([]);
-    expect(startEntries({ flow: withFiles, currentStep: makeStep(2) })).toHaveLength(2);
+    expect(startEntries({ flow: withFiles, stepOrder: 1 })).toHaveLength(2);
+    expect(
+      variableGroups({ flow: form, stepOrder: 2, currentStep }).flatMap((group) =>
+        group.entries.map((entry) => entry.token)
+      )
+    ).toEqual(
+      expect.arrayContaining(["flow_input.namn", "indata_text", "indata_json", "step_input.text"])
+    );
+  });
+
+  it("offers mixed inputs for a file source only when the step collects the file", () => {
+    const input = { input_source: "flow_input", input_type: "audio" } as const;
+    expect(startEntries({ currentStep: makeStep(1, input) })).toEqual([]);
+    const step = makeStep(1, {
+      ...input,
+      input_config: { runtime_input: { enabled: true, input_format: "audio" } }
+    });
+    expect(startEntries({ currentStep: step })).toHaveLength(2);
+  });
+
+  it("adds a plain document choice only to the composition without changing shared menus", () => {
+    const currentStep = makeStep(2, { input_config: { runtime_input: { enabled: true } } });
+    const groups = variableGroups({ flow, stepOrder: 2, currentStep });
+    const uploads = (source: typeof groups) =>
+      source
+        .flatMap((group) => group.entries.map(({ token }) => token))
+        .filter((token) => token.startsWith("step_input."));
+    expect(uploads(withDocumentText(groups))).toEqual([
+      "step_input.document_text",
+      "step_input.text"
+    ]);
+    expect(uploads(groups)).toEqual(["step_input.text"]);
+    expect(uploads(withDocumentText(variableGroups({ flow, stepOrder: 2 })))).toEqual([]);
   });
 
   it("omits a run input alias that matches a step name", () => {

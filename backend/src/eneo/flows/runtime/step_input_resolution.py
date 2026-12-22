@@ -61,6 +61,7 @@ from eneo.flows.flow_input_limits import (
 from eneo.flows.flow_run_input_envelope import (
     FLOW_INPUT_TRANSCRIPTION_KEY,
     TRANSCRIPT_FORMAT_UNSUPPORTED_MESSAGE,
+    flow_input_has_material,
     read_admitted_audio_seconds,
     read_semantic_flow_input_payload,
 )
@@ -203,6 +204,7 @@ class ResolvedStepInputBinding:
     edges: tuple[FlowResolvedInputEdge, ...]
     diagnostic: StepDiagnostic
     structured: dict[str, Any] | None = None
+    has_substantive_input: bool = False
 
 
 async def _open_audio_download(
@@ -259,6 +261,32 @@ async def resolve_step_input(
         )
     runtime_input_config = build_runtime_input_config(step.input_config)
     requested_ids = list(requested_file_ids) if runtime_input_config.enabled else []
+    optional_upload_omitted = (
+        step_input_override is None
+        and not requested_ids
+        and runtime_input_config.enabled
+        and not runtime_input_config.required
+        and runtime_input_config.input_format in {"document", "file"}
+        and runtime_input_config.execution_mode == "single_call"
+    )
+    reads_document_text = (
+        step.output_mode == "compose_text"
+        and runtime_input_config.enabled
+        and runtime_input_config.input_format == "document"
+        and any(
+            reference.reads_document_text
+            for reference in analyze_template(
+                question_binding(step.input_bindings) or "",
+                step_refs=state.step_ref_mapping if state else {},
+                form_field_names=set(),
+            )
+        )
+    )
+    if reads_document_text and runtime_input_config.required and not requested_ids:
+        raise TypedIOValidationException(
+            f"Step {step.step_order}: document upload is required.",
+            code=FlowApiErrorCode.TYPED_IO_MISSING_REQUIRED_FILES.value,
+        )
     runtime_admission = (
         await admit_runtime_files(
             run=run, requested_ids=requested_ids, state=state, deps=deps
@@ -275,6 +303,8 @@ async def resolve_step_input(
         prompt_template=prompt_template,
         runtime_admission=runtime_admission,
         runtime_file_ids=requested_ids,
+        reads_document_text=reads_document_text,
+        optional_upload_omitted=optional_upload_omitted,
         step_input_override=step_input_override,
     )
     if state is not None:
@@ -472,12 +502,22 @@ async def resolve_step_input(
         )
 
     explicit_binding_edges: tuple[FlowResolvedInputEdge, ...] = ()
+    # Keep the presentation value local to this binding. Persist the original
+    # labelled text and file identities once, as for any other upload.
+    binding_metadata = (
+        {"text": ""} if optional_upload_omitted else runtime_input_metadata
+    )
+    if reads_document_text:
+        binding_metadata = {
+            **(binding_metadata or {}),
+            "document_text": _document_text(files or [], step_order=step.step_order),
+        }
     binding = resolve_step_input_binding(
         step=step,
         run=run,
         prior_results=prior_results,
         state=state,
-        runtime_input_metadata=runtime_input_metadata,
+        runtime_input_metadata=binding_metadata,
         variable_resolver=deps.variable_resolver,
         resolved_file_text={material.identity: material.text for material in materials},
     )
@@ -563,10 +603,9 @@ async def resolve_step_input(
         max_inline_text_bytes=processing_ceiling_bytes or deps.max_inline_text_bytes,
     )
 
-    if not used_question_binding and step.input_source in (
-        "previous_step",
-        "all_previous_steps",
-    ):
+    if binding is not None:
+        has_substantive_input = binding.has_substantive_input
+    elif step.input_source in ("previous_step", "all_previous_steps"):
         has_substantive_input = False
         source_description = ""
         if step.input_source == "previous_step":
@@ -611,7 +650,14 @@ async def resolve_step_input(
                     severity="info",
                 )
             )
-    elif (
+    elif step.input_source == "flow_input" and optional_upload_omitted:
+        has_substantive_input = flow_input_has_material(
+            _implicit_flow_input_values(run)
+        )
+    else:
+        has_substantive_input = bool(input_text.strip())
+
+    if (
         not used_question_binding
         and step.input_source == "flow_input"
         and runtime_input_metadata is None
@@ -643,6 +689,8 @@ async def resolve_step_input(
         diagnostics=diagnostics,
         transcription_metadata=transcription_metadata,
         runtime_input_metadata=runtime_input_metadata,
+        optional_upload_omitted=optional_upload_omitted,
+        has_substantive_input=has_substantive_input,
         edges=resolved_edges,
     )
 
@@ -686,6 +734,13 @@ def finalize_step_input_question(
     return text, structured
 
 
+def _implicit_flow_input_values(run: FlowRun) -> dict[str, Any]:
+    text = (run.input_payload_json or {}).get("text")
+    if isinstance(text, str):
+        return {"text": text}
+    return read_semantic_flow_input_payload(run.input_payload_json)
+
+
 def _implicit_input_source_edges(
     *,
     step: RuntimeStep,
@@ -698,24 +753,13 @@ def _implicit_input_source_edges(
     if step.input_source in OUTSIDE_INPUT_SOURCES:
         return outside_edges
     if step.input_source == "flow_input":
-        payload = run.input_payload_json or {}
-        text_value = payload.get("text")
-        if isinstance(text_value, str):
-            return (
-                _flow_input_edge(
-                    binding_ref="input_source",
-                    selector_path=("text",),
-                    selected_value=text_value,
-                ),
-            )
-        semantic_payload = read_semantic_flow_input_payload(run.input_payload_json)
         return tuple(
             _flow_input_edge(
                 binding_ref="input_source",
                 selector_path=(key,),
                 selected_value=value,
             )
-            for key, value in sorted(semantic_payload.items())
+            for key, value in sorted(_implicit_flow_input_values(run).items())
         )
     if step.input_source == "previous_step":
         previous = next(
@@ -907,6 +951,7 @@ def resolve_step_input_binding(
         return ResolvedStepInputBinding(
             text=text,
             structured=structured_source_refs_input.structured,
+            has_substantive_input=bool(structured_source_refs_input.structured),
             edges=structured_source_refs_input.edges,
             diagnostic=StepDiagnostic(
                 code="flow_underlag_summary",
@@ -921,6 +966,7 @@ def resolve_step_input_binding(
     if source_refs_input is not None:
         return ResolvedStepInputBinding(
             text=source_refs_input.text,
+            has_substantive_input=bool(source_refs_input.text.strip()),
             edges=source_refs_input.edges,
             diagnostic=StepDiagnostic(
                 code="flow_underlag_summary",
@@ -969,6 +1015,7 @@ def resolve_step_input_binding(
     return ResolvedStepInputBinding(
         text=interpolated_question.text,
         edges=interpolated_question.edges,
+        has_substantive_input=interpolated_question.has_substantive_input,
         diagnostic=StepDiagnostic(
             code="flow_underlag_summary",
             message=(
@@ -1422,6 +1469,8 @@ async def _resolve_step_materials(
     prompt_template: str = "",
     runtime_admission: InputFileAdmission | None = None,
     runtime_file_ids: Sequence[UUID] = (),
+    reads_document_text: bool = False,
+    optional_upload_omitted: bool = False,
     step_input_override: StepInputValue | None = None,
 ) -> tuple[ResolvedStepMaterial, ...]:
     results = _prior_results_by_order(prior_results=prior_results, state=state)
@@ -1646,6 +1695,11 @@ async def _resolve_step_materials(
         if runtime_admission is not None
         else None
     )
+    if optional_upload_omitted:
+        runtime_metadata = {"text": ""}
+    if reads_document_text:
+        # Admission measures file content separately from the inline template.
+        runtime_metadata = {**(runtime_metadata or {}), "document_text": ""}
     interpolation_context = deps.variable_resolver.build_context_with_evidence(
         run.input_payload_json,
         list(results.values()),
@@ -1655,7 +1709,7 @@ async def _resolve_step_materials(
         resolved_file_text=empty_material,
         input_config=step.input_config,
         current_step_input=(
-            step_input_override.runtime_input_metadata
+            step_input_override.template_input
             if step_input_override is not None
             else runtime_metadata
         ),
@@ -1945,6 +1999,19 @@ def _require_every_requested_file(
             f"File(s) not found or not accessible: {missing}",
             code=FlowApiErrorCode.TYPED_IO_FILE_NOT_FOUND.value,
         )
+
+
+def _document_text(files: Sequence[File], *, step_order: int) -> str:
+    bodies: list[str] = []
+    for number, file in enumerate(files, start=1):
+        body = (file.text or "").strip()
+        if not body:
+            raise TypedIOValidationException(
+                f"Step {step_order}: no readable text in uploaded document {number}.",
+                code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
+            )
+        bodies.append(body)
+    return "\n\n".join(bodies)
 
 
 def _extract_text_from_files(

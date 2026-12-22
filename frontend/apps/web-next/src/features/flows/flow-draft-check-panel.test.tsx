@@ -70,6 +70,50 @@ const ASSISTANTS = {
 };
 
 describe("FlowDraftCheck", () => {
+  it.each(["flow", "flow . input", "flow_input"])("flags whole reads via %s", async (via) => {
+    route(ASSISTANTS);
+    const onOpenStep = vi.fn();
+    const flow = makeFlow({
+      metadata_json: {
+        form_schema: { fields: [{ name: "ref", label: "Referens", type: "text" }] }
+      },
+      steps: [
+        makeStep(1, {
+          input_source: "tool",
+          input_config: {
+            tool: {
+              mcp_server_id: "s1",
+              tool_id: "t1",
+              arguments: { ref: "{{flow_input.ref}}", data: "{{indata_json}}" }
+            }
+          }
+        }),
+        makeStep(2, {
+          output_mode: "http_post",
+          output_config: {
+            auth: { mode: "none" },
+            body: {
+              mode: "json_template",
+              template: `{"all": {{ ${via} }}, "details": {{indata_json}}, "ref": {{ref}}}`
+            }
+          }
+        })
+      ]
+    });
+    renderInApp(
+      <FlowDraftCheck
+        flow={flow}
+        transcription={{ models: [], services: [] }}
+        onOpenStep={onOpenStep}
+      />
+    );
+    expect(screen.getByText(/JSON vid start.*steg 1 och 2/)).toBeTruthy();
+    expect(screen.getByText(/Referens.*steg 1 och 2/)).toBeTruthy();
+    expect(screen.getAllByText(/kan skicka hela underlaget/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Öppna.*steg 2/i }));
+    expect(onOpenStep).toHaveBeenCalledWith(flow.steps[1], "output_config.http.body");
+  });
+
   it("never reports a previous revision's blocker during a return visit or failed read", async () => {
     const flow = makeFlow({ draft_revision: 5 });
     const queryClient = testQueryClient();
@@ -493,6 +537,31 @@ describe("FlowDraftCheck", () => {
     expect(await screen.findByText("Redo att publicera")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Kontrollera igen" }));
     await waitFor(() => expect(state.announce).toHaveBeenCalledWith("Redo att publicera"));
+  });
+
+  it("points to the upload setting without adding a publication blocker", async () => {
+    route(ASSISTANTS);
+    const step = makeStep(1, {
+      input_type: "file",
+      input_config: { runtime_input: { enabled: true, input_format: "file" } }
+    });
+    const onProblemCount = vi.fn();
+    const onOpenStep = vi.fn();
+    renderInApp(
+      <FlowDraftCheck
+        flow={makeFlow({ steps: [step] })}
+        transcription={{ models: [], services: [] }}
+        onOpenStep={onOpenStep}
+        onProblemCount={onProblemCount}
+      />
+    );
+    await screen.findByText("Filen är enda underlaget");
+    expect(screen.queryByText("Redo att publicera")).toBeNull();
+    expect(onProblemCount).toHaveBeenLastCalledWith(0);
+    fireEvent.click(screen.getByRole("button", { name: /Öppna Steg 1/ }));
+    expect(onOpenStep).toHaveBeenCalledWith(step, "input_config.runtime_input");
+    fireEvent.click(screen.getByRole("button", { name: "Kontrollera igen" }));
+    await waitFor(() => expect(state.announce).toHaveBeenCalledWith("Filen är enda underlaget"));
   });
 
   it("says how many suggestions the draft has, and brings their summary into view and focus", async () => {

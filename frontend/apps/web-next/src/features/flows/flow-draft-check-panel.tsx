@@ -27,6 +27,7 @@ import { readTemplateFill } from "./editor/step-configs";
 import { savedFlowPreviewRequest } from "./editor/step-draft";
 import {
   chainIssueText,
+  meaningLabel,
   outputModeIssueText,
   readWarning,
   stepLabel as stepNumberLabel
@@ -47,6 +48,7 @@ import {
   problemAnchor,
   problemCount,
   stepWithoutInput,
+  runInputReads,
   type DraftCheck,
   type DraftFacts,
   type FlowProblem,
@@ -177,10 +179,18 @@ const SETTINGS_FIELD: Partial<Record<FlowProblem["code"], SettingsField>> = {
 };
 
 /** The check's verdict; a clean check beside the core's refusal says the refusal stands. */
-function resultSentence(check: DraftCheck, t: Translate, refused: boolean): string {
+function resultSentence(
+  check: DraftCheck,
+  t: Translate,
+  refused: boolean,
+  needsUpload: boolean
+): string {
   const count = problemCount(check);
   if (count > 0) return t("flow_editor_tools_check_problems", { count });
-  return refused ? t("flow_editor_tools_check_refused") : t("flow_editor_tools_check_clean");
+  if (refused) return t("flow_editor_tools_check_refused");
+  return needsUpload
+    ? t("flow_editor_tools_check_upload_advice")
+    : t("flow_editor_tools_check_clean");
 }
 
 /** What the core answered for the draft, as the query cache holds it now. */
@@ -396,20 +406,26 @@ export function FlowDraftCheck({
     (hasTools && toolOptions.isError) ||
     preview.isError;
 
+  const currentAssistants = new Map(
+    assistants.flatMap((query) =>
+      query.data?.readForRevision === flow.draft_revision
+        ? [[query.data.id, query.data] as [string, FlowAssistant]]
+        : []
+    )
+  );
   const check = checkDraft(flow, {
-    assistants: new Map(
-      assistants.flatMap((query) =>
-        query.data?.readForRevision === flow.draft_revision
-          ? [[query.data.id, query.data] as [string, FlowAssistant]]
-          : []
-      )
-    ),
+    assistants: currentAssistants,
     toolOptions: toolOptions.data?.items ?? null,
     classification: preview.data?.steps ?? null,
     transcription
   });
   const count = problemCount(check);
-  const unfed = stepWithoutInput(flow);
+  const { calls, shared, explicitInput, textDefault, uploadOnly } = runInputReads(
+    flow,
+    currentAssistants
+  );
+  const showUploadAdvice = !pending && !unchecked && uploadOnly.length > 0;
+  const unfed = explicitInput ? null : stepWithoutInput(flow);
   const reported = pending || unchecked ? null : count;
   useEffect(() => {
     onProblemCount?.(reported);
@@ -451,7 +467,28 @@ export function FlowDraftCheck({
     announce(
       !facts || results.some((result) => result.isError)
         ? t("flow_editor_tools_check_incomplete")
-        : resultSentence(checkDraft(flow, facts), t, request.refused)
+        : resultSentence(
+            checkDraft(flow, facts),
+            t,
+            request.refused,
+            runInputReads(flow, facts.assistants).uploadOnly.length > 0
+          )
+    );
+  }
+
+  function stepAction(step: FlowStep, anchor: FieldAnchor | null) {
+    const label = stepLabel(step, t);
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-ax-text text-sm font-semibold wrap-anywhere">{label}</span>
+        <Button
+          label={t("flow_editor_tools_check_open_step")}
+          aria-label={t("flow_editor_tools_check_open_step_named", { step: label })}
+          size="sm"
+          variant="ghost"
+          onClick={() => onOpenStep(step, anchor)}
+        />
+      </div>
     );
   }
 
@@ -485,7 +522,8 @@ export function FlowDraftCheck({
           }}
         />
       </div>
-      {pending || (count === 0 && !unchecked) ? (
+      {showUploadAdvice && count === 0 && !refused ? null : pending ||
+        (count === 0 && !unchecked) ? (
         // One quiet line, the same while it checks, so what follows does not move when it lands.
         <div className="flex min-h-6 items-center gap-2">
           {pending ? (
@@ -548,21 +586,9 @@ export function FlowDraftCheck({
               );
             })}
             {check.steps.map(({ step, problems }) => {
-              const label = stepLabel(step, t);
               return (
                 <li key={step.id ?? step.step_order} className="flex flex-col gap-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-ax-text text-sm font-semibold break-words">{label}</span>
-                    <Button
-                      label={t("flow_editor_tools_check_open_step")}
-                      aria-label={t("flow_editor_tools_check_open_step_named", { step: label })}
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        onOpenStep(step, problems[0] ? problemAnchor(problems[0]) : null)
-                      }
-                    />
-                  </div>
+                  {stepAction(step, problems[0] ? problemAnchor(problems[0]) : null)}
                   <ul className="text-ax-text m-0 flex list-disc flex-col gap-0.5 pl-5 text-sm">
                     {problems.map((problem, index) => (
                       <li key={`${problem.code}-${index}`} className="break-words">
@@ -591,6 +617,50 @@ export function FlowDraftCheck({
           </ul>
         </Banner>
       )}
+      {showUploadAdvice && (
+        <Banner
+          status="warning"
+          title={t("flow_editor_tools_check_upload_advice")}
+          description={t("flow_runtime_input_only_upload")}
+          collapsible={false}
+        >
+          <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            {uploadOnly.map((step) => (
+              <li key={step.id}>{stepAction(step, "input_config.runtime_input")}</li>
+            ))}
+          </ul>
+        </Banner>
+      )}
+      {textDefault && (
+        <Text size="sm" as="p" display="block" className="m-0 wrap-anywhere">
+          {t("flow_editor_tools_check_default_text", { step: stepLabel(textDefault, t) })}
+        </Text>
+      )}
+      {shared.map(([path, { meaning, orders }]) => (
+        <Text key={path} size="sm" as="p" display="block" className="m-0 wrap-anywhere">
+          {t("flow_editor_tools_check_shared_input", {
+            source: meaningLabel(meaning, path, flow, t),
+            steps: format.list([...orders].sort((a, b) => a - b).map(String))
+          })}
+        </Text>
+      ))}
+      {[...calls].map(([step, anchor]) => (
+        <Banner
+          key={step.id}
+          status="warning"
+          title={t("flow_editor_tools_check_whole_input", { step: stepLabel(step, t) })}
+          description={t("flow_editor_tools_check_whole_input_detail")}
+          collapsible={false}
+        >
+          <Button
+            label={t("flow_editor_tools_check_open_step")}
+            aria-label={t("flow_editor_tools_check_open_step_named", { step: stepLabel(step, t) })}
+            size="sm"
+            variant="ghost"
+            onClick={() => onOpenStep(step, anchor)}
+          />
+        </Banner>
+      ))}
       {unfed && !pending ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Info aria-hidden="true" className="text-ax-text-secondary size-4 shrink-0" />

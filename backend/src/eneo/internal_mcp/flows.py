@@ -177,7 +177,8 @@ def _example(value: Any) -> str:
 _INPUT_BINDINGS_SHAPE = (
     "\ninput_bindings sets what the step reads; its input_source is then not"
     " read. It takes question (the input as text with {{ }} references)"
-    " and/or source_refs, a list of reads. A source_ref has step_ref"
+    " and/or source_refs, reads appended after question. For exact layout,"
+    " use question alone. A source_ref has step_ref"
     ' ("step_N"), output ("text": the step\'s whole text; "structured":'
     " its json result, with field_path naming one field of its"
     ' output_contract, dotted for a nested field: "sak.diarienummer"),'
@@ -1277,6 +1278,69 @@ def require_safe_model_configuration(
             )
 
 
+def _check_compose_bindings(
+    changes: Mapping[str, Any], saved: Mapping[str, Any], step_order: int
+) -> None:
+    """Catch two mistakes in chat-authored compositions before saving.
+
+    Match {label} only as a whole line or after a plain heading on that
+    line. Braces inside prose and JSON may be part of the desired text.
+    """
+    from eneo.flows.flow_variable_definitions import (
+        PREVIOUS_STEP_TEXT_ALIAS,
+        variable_path_segments,
+    )
+    from eneo.flows.input_binding_contract_rules import (
+        InputBindingContractError,
+        question_binding,
+        source_ref_bindings,
+    )
+    from eneo.flows.variable_resolver import (
+        iter_template_expressions,
+        runtime_step_alias,
+    )
+
+    if changes.get("output_mode", saved.get("output_mode")) != "compose_text":
+        return
+    bindings = changes.get("input_bindings")
+    question = question_binding(bindings)
+    if question is None or bindings == saved.get("input_bindings"):
+        return
+    try:
+        refs = source_ref_bindings(bindings)
+    except InputBindingContractError:
+        return  # The editor reports the malformed source and its field.
+    if not refs:
+        return
+
+    reads = set()
+    for expression in iter_template_expressions(question):
+        path = variable_path_segments(expression)
+        if path == [PREVIOUS_STEP_TEXT_ALIAS] and step_order > 1:
+            path = [runtime_step_alias(step_order - 1), "output", "text"]
+        reads.add("{{ " + ".".join(path) + " }}")
+    placeholders = {
+        match[1]
+        for line in question.splitlines()
+        if (match := re.fullmatch(r"(?:[\w -]+:\s*)?\{([\w -]+)\}", line.strip()))
+    }
+    for index, ref in enumerate(refs):
+        if ref.output != "text" or ref.item_template is not None:
+            continue
+        if ref.label in placeholders:
+            problem = "A single-braced label in question stays literal."
+        elif ref.template_expression() in reads:
+            problem = "This text would appear twice, even if labelled."
+        else:
+            continue
+        raise BadRequestException(
+            f"Step {step_order}, input_bindings.source_refs[{index}]. {problem} "
+            "source_refs append text after question. Use {{ step_N.output.text }} "
+            "in question, repeating it there only if requested. Omit the "
+            "corresponding source_refs and keep distinct ones. Retry the full request."
+        )
+
+
 @_tool(_EDITS_DRAFT, appendix=_INPUT_BINDINGS_SHAPE, closed=True)
 async def update_step(
     ctx: Context,
@@ -1560,6 +1624,7 @@ async def _step_edit(
         )
     saved = step.model_dump(mode="json", include=fields)
     require_safe_model_configuration(changes, saved)
+    _check_compose_bindings(changes, saved, step.step_order)
     changes = await with_word_template(container, flow_id, changes, saved)
     return _StepEdit(
         step_edits=[{"step_id": str(step_id), "changes": changes}] if changes else [],
@@ -1963,6 +2028,7 @@ async def add_step(
         except ExampleProblemError as error:
             raise BadRequestException(_EXAMPLE_PROBLEMS[error.problem]) from error
         require_safe_model_configuration(change.configuration, {})
+        _check_compose_bindings(change.configuration, {}, place)
         # A change cannot be read on from an offset: when the page cannot
         # carry even the least this addition answers with, nothing is saved.
         orders = {step.id: step.step_order for step in flow.steps}

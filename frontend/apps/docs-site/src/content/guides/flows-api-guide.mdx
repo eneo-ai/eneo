@@ -519,8 +519,9 @@ This endpoint is the canonical published runtime contract. It includes:
 - `form_fields` describes the answers to collect. The published `role` is `run_label`, `run_date` or `null`. A separate `run_label` on the request overrides a field that names the run. Each field can include `used_by_steps` for steps that reference it directly. The subset `request_steps` marks direct references in a configured HTTP request or fixed tool call.
 - `steps_requiring_input` for runtime step uploads
 - `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. A fixed question can replace the default run input. Use `form_fields` to decide which answers to collect.
+- `requires_text_input` means a step explicitly reads text, for example through `indata_text`. When true, supply nonblank `text` in `input_payload_json`. When false, omit `text` if a newly published flow combines JSON input with named form fields or step uploads. Such a flow rejects extra `text` even if a step reads the entire input.
 - `requires_json_input` means a step explicitly reads structured data from `input_payload_json`. For `indata_json`, send an object or array under `json` or `structured`. For a direct reference such as `flow_input.json.case_id`, use the exact key (`json`). Pasting JSON into a plain text field cannot supply that value.
-- `json_input` describes how the new web app can collect this input. Supply a separate object or array under each of its `keys` in `input_payload_json`. If `requires_text` is true, also provide nonblank `text`. The `max_bytes` limit applies to the whole compact UTF-8 `input_payload_json` object. Space for run metadata is already reserved. For an alias alone, the app uses `json`. A flow reading both keys directly gets two independent values. The contract does not describe fields inside the objects. If `requires_json_input` is true and `json_input` is absent or null, use the API.
+- `json_input` describes how the new web app can collect this input. Supply a separate object or array under each of its `keys` in `input_payload_json`. If `requires_text` is true, also provide nonblank `text`. The `max_bytes` limit applies to the whole compact UTF-8 `input_payload_json` object. The version is already accounted for. Normalized form answers and any additional audio metadata also count toward the limit. For an alias alone, the app uses `json`. A flow reading both keys directly gets two independent values. The contract does not describe fields inside the objects. If `requires_json_input` is true and `json_input` is absent or null, use the API.
 - `json_input_steps` helps editors locate JSON input in the published version. Each entry gives the `step_id`, `step_order` and whether the reference appears in a request (`in_request`). The list is empty for API keys and for users without edit access. Use `requires_json_input` to decide whether to supply JSON.
 - `tool_step_orders` lists the steps that read input from a fixed tool in this published version. Show these step numbers before starting a run. The tool can send data to another service or make a change there before a reviewer sees the result.
 - `runtime_upload_policy` for upload timeout behavior
@@ -528,6 +529,8 @@ This endpoint is the canonical published runtime contract. It includes:
 - `aggregate_max_files`, which is the combined runtime-step file limit when the published flow can calculate one
 - `template_readiness` for document-assembly readiness, such as whether a DOCX template is fully configured
 - `transcription` for a flow that transcribes recorded audio: whether the app can show live text (`live`) and whether a run may choose speaker labels (`speaker_labels`). It is `null` for any other flow; see [Live text and speaker labels](/guides/flows/integrating-flows#live-text-and-speaker-labels)
+
+Check `whole_input_in_request` before collecting answers. When true, a configured HTTP request or fixed tool argument references the entire run input. Tell the person starting the run that the call can include all their answers, text and JSON.
 
 These lists describe the published configuration. Reading the whole input or passing an answer through another step does not count as a direct field reference. A listed request may never run, and an empty list does not guarantee that data stays in the flow.
 
@@ -545,6 +548,7 @@ Response shape:
   "flow_id": "00000000-0000-0000-0000-000000000001",
   "published_flow_version": 3,
   "uses_flow_input": true,
+  "requires_text_input": false,
   "requires_json_input": false,
   "json_input": null,
   "json_input_steps": [],
@@ -675,13 +679,21 @@ POST /api/v1/flows/{flow_id}/runs/
 Idempotency-Key: your-stable-client-key
 ```
 
-Minimal request shape:
+For a published version that requests an employee name, JSON measurements
+and a document, combine the named answer and the nested JSON value in one
+object. Send file IDs under the step ID from the same version. Missing
+required values, invalid JSON paths and undeclared top-level inputs in a
+mixed request can prevent the run from starting. Versions published before
+these checks were introduced keep their previous input rules. Before you
+republish, check that callers send JSON objects or arrays and only declared
+inputs.
 
 ```json
 {
   "expected_flow_version": 3,
   "input_payload_json": {
-    "employee_name": "Alex Example"
+    "employee_name": "Alex Example",
+    "json": { "measurements": [0, 7] }
   },
   "step_inputs": {
     "00000000-0000-0000-0000-000000000101": {

@@ -1283,6 +1283,151 @@ async def _add(**arguments):
     return result, json.loads(result.content[0].text)
 
 
+_COMPOSE_QUESTION = (
+    "Tillsyn\n{{ step_1.output.text }}\nAnteckningar\n{{ step_2.output.text }}"
+)
+_COMPOSE_SOURCES = [
+    {"step_ref": "step_1", "output": "text"},
+    {"step_ref": "step_2", "output": "text"},
+]
+
+
+@pytest.mark.parametrize(
+    ("question", "sources", "reason"),
+    [
+        (
+            "Tillsyn\n{Plats och antal avvikelser}\nAnteckningar\n{Anteckningar}",
+            [
+                {**_COMPOSE_SOURCES[0], "label": "Plats och antal avvikelser"},
+                {**_COMPOSE_SOURCES[1], "label": "Anteckningar"},
+            ],
+            "stays literal",
+        ),
+        (
+            "Tillsyn: {Plats och antal avvikelser}",
+            [{**_COMPOSE_SOURCES[0], "label": "Plats och antal avvikelser"}],
+            "stays literal",
+        ),
+        (_COMPOSE_QUESTION, _COMPOSE_SOURCES, "appear twice"),
+        ("{{ föregående_steg }}", _COMPOSE_SOURCES[1:], "appear twice"),
+        (
+            _COMPOSE_QUESTION,
+            [{**_COMPOSE_SOURCES[0], "label": "Bilaga"}],
+            "appear twice",
+        ),
+    ],
+)
+async def test_compose_explains_how_to_fix_the_layout_before_saving(
+    monkeypatch, question, sources, reason
+):
+    from tests.unit.flows.application.test_flow_step_kinds import _step
+
+    save = _adding_chat(monkeypatch, [_step(1), _step(2)])
+    result, refusal = await _add(
+        name="Rapport",
+        kind="compose",
+        values={"input_bindings": {"question": question, "source_refs": sources}},
+    )
+    assert result.isError
+    assert "Step 3" in refusal["message"] and reason in refusal["message"]
+    assert "{{ step_N.output.text }}" in refusal["message"]
+    assert "Omit the corresponding source_refs" in refusal["message"]
+    assert "repeating it there only if requested" in refusal["message"]
+    assert "Tillsyn" not in str(refusal) and "Plats" not in str(refusal)
+    save.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "bindings",
+    [
+        {"question": _COMPOSE_QUESTION},
+        {"question": _COMPOSE_QUESTION + "\nBilaga: {{ step_1.output.text }}"},
+        {"source_refs": _COMPOSE_SOURCES},
+        {"question": "{{ step_1.output.text }}", "source_refs": _COMPOSE_SOURCES[1:]},
+        {"question": "{{ föregående_steg }}", "source_refs": _COMPOSE_SOURCES[:1]},
+        {
+            "question": '{"example":"{Plats}"}\nBehåll {Plats}\n{Annat}\n{{step_2.output.text}}',
+            "source_refs": [{**_COMPOSE_SOURCES[0], "label": "Plats"}],
+        },
+        {
+            "question": "{{ step_1.output.structured.items }}",
+            "source_refs": [
+                {
+                    "step_ref": "step_1",
+                    "output": "structured",
+                    "field_path": "items",
+                    "item_template": "{name}",
+                }
+            ],
+        },
+    ],
+)
+async def test_compose_preserves_distinct_sections_and_literal_text(
+    monkeypatch, bindings
+):
+    from tests.unit.flows.application.test_flow_step_kinds import _step
+
+    save = _adding_chat(monkeypatch, [_step(1), _step(2)])
+    result, page = await _add(
+        name="Rapport", kind="compose", values={"input_bindings": bindings}
+    )
+    assert result.isError is not True, page
+    assert save.await_args.args[2].new_steps[0].configuration.input_bindings == bindings
+
+
+@pytest.mark.parametrize("tool", ["update_step", "update_steps"])
+async def test_compose_checks_new_reads_in_a_saved_step_before_any_write(
+    monkeypatch, tool
+):
+    save = _changing_chat(monkeypatch, before="", after="")
+    step = flow_authoring_operations.get_flow.return_value.steps[0]
+    step.model_dump.return_value = {"output_mode": "compose_text"}
+    edit = {
+        "step_id": str(step.id),
+        "changes": {
+            "input_bindings": {
+                "question": "{{step_1.output.text}}",
+                "source_refs": [{"step_ref": "step_01", "output": "text"}],
+            }
+        },
+    }
+    arguments = (
+        edit
+        if tool == "update_step"
+        else {"edits": [edit], "settings": {"name": "New"}}
+    )
+    refused, text = await _through_the_server(tool, expected_revision=4, **arguments)
+    assert refused and "Step 2" in text and "appear twice" in text
+    save.assert_not_awaited()
+
+
+async def test_existing_compose_reads_survive_inspection_and_a_rename(monkeypatch):
+    from eneo.flows.enums import FlowOutputMode
+
+    bindings = {
+        "question": "{{ step_1.output.text }}",
+        "source_refs": _COMPOSE_SOURCES[:1],
+    }
+    public = _reading_chat(monkeypatch)
+    public.steps[1].output_mode = FlowOutputMode.COMPOSE_TEXT
+    public.steps[1].input_bindings = bindings
+    _, content = await _read(section="steps", steps=[2])
+    assert content["steps"][0]["input_bindings"] == bindings
+
+    save = _changing_chat(monkeypatch, before="", after="")
+    step = flow_authoring_operations.get_flow.return_value.steps[0]
+    saved = {"output_mode": "compose_text", "input_bindings": bindings}
+    step.model_dump.return_value = saved
+    result = await flows.update_step(
+        MagicMock(),
+        expected_revision=4,
+        step_id=step.id,
+        changes={**saved, "user_description": "Rapport"},
+    )
+    assert not result.isError, result.content[0].text
+    save.assert_awaited_once()
+
+
 async def test_add_step_preserves_a_nullable_list_and_upload_limit_together(
     monkeypatch,
 ):
@@ -1315,6 +1460,36 @@ async def test_add_step_preserves_a_nullable_list_and_upload_limit_together(
     assert receipt["output_contract"] == schema
     assert receipt["configured_max_files"] == 2
     assert receipt["review"] is True
+
+
+async def test_add_step_saves_a_later_compose_step_with_its_document_upload(
+    monkeypatch,
+):
+    from tests.unit.flows.application.test_flow_step_kinds import _step
+
+    save = _adding_chat(monkeypatch, [_step(1)])
+    upload = {
+        "enabled": True,
+        "required": True,
+        "input_format": "document",
+        "max_files": 2,
+    }
+    bindings = {"question": "{{ step_input.document_text }}"}
+    result, page = await _add(
+        name="Läs bilagorna",
+        kind="compose",
+        values={"upload": upload, "input_bindings": bindings},
+    )
+
+    assert result.isError is not True, page
+    save.assert_awaited_once()
+    (added,) = save.await_args.args[2].new_steps
+    assert added.configuration.input_type == "text"
+    assert added.configuration.input_config == {"runtime_input": upload}
+    assert added.configuration.input_bindings == bindings
+    receipt = json.loads(page["content"])["step"]
+    assert receipt["step_order"] == 2
+    assert receipt["configured_max_files"] == 2
 
 
 async def test_a_step_is_added_by_its_kind_in_one_revision_at_its_place(monkeypatch):
@@ -3722,6 +3897,8 @@ async def test_update_step_states_the_shape_of_what_a_step_reads():
     for key in SUPPORTED_INPUT_BINDING_KEYS | SOURCE_REF_KEYS:
         assert key in shape, key
     assert "input_contract" in shape
+    assert "source_refs, reads appended after question" in shape
+    assert "For exact layout, use question alone" in shape
     for example in [*flows.INPUT_BINDINGS_EXAMPLES.values(), flows.JSON_READ_EXAMPLE]:
         assert json.dumps(example, ensure_ascii=False) in shape
     # What a json step's projection excludes, and when no contract is sent.
@@ -4242,6 +4419,7 @@ async def test_read_step_kinds_reads_after_the_last_step_by_default(monkeypatch)
     answer = json.loads(json.loads(result.content[0].text)["content"])
     assert answer["position"] == 2
     kinds = {item["kind"]: item for item in answer["kinds"]}
+    assert kinds["compose"]["may_take"] == ["input_bindings", "upload"]
     assert kinds["send_http"]["allowed"] is True
     assert kinds["transcribe"]["allowed"] is False
 

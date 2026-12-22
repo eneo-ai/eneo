@@ -216,6 +216,22 @@ SDK-specific idempotency helpers are covered in the <a href="/guides/flows-api-g
 
 To read an uploaded file alongside the previous step’s result, choose `text` or `any` as the input type. A step that reads JSON directly from the previous step cannot accept uploads. If you need JSON, define an explicit input that uses `step_input.text` and resolves to valid JSON. A step that processes one item at a time (`item_map`) cannot accept uploads.
 
+An AI step can combine a form answer with an optional document or file.
+When you omit the attachment, `{{ step_input.text }}` contributes an empty
+string. The step can still read your answer, including a field referenced
+in its instruction. In the new web app, the editor warns you when it can
+tell that an optional file is the only input the step reads. The draft
+check links to the affected step. Make the upload required or give the
+step another input, such as a form answer. The warning does not block
+publication.
+
+A `compose_text` step with document uploads can read
+`{{ step_input.document_text }}` in `input_bindings.question`. This joins
+the extracted text in upload order without adding source headings or file
+names. An omitted optional upload contributes an empty string. An uploaded
+document without readable text fails the step. The existing
+`{{ step_input.text }}` reference keeps the source headings.
+
 Runtime files are uploaded through step-scoped paths and passed to run creation in `step_inputs[step_id].file_ids`. A file id can be reused for multiple compatible steps in the same run. Orphan uploads can be deleted before run creation through `DELETE /api/v1/flows/{id}/runtime-files/{file_id}/`; after a file is attached to run input or output state, deletion returns HTTP 409 instead of mutating persisted execution history.
 
 The same run contract also tells clients whether the flow can pause for human review through `steps_requiring_review`, what final output shape to expect through `final_output`, and which runtime upload timeout policy to apply through `runtime_upload_policy`.
@@ -327,20 +343,20 @@ runtime input names, earlier steps, and their output contracts:
 - `{"{{ flow_input.<field> }}"}` accepts a declared form field. A declared field
   can also be bare, such as `{"{{ case_id }}"}`, only when the runtime exposes
   that safe alias. Bare `flow_input` and its primary input keys are valid
-  where the run supplies them (see the free-text rule below); undeclared names
+  where the run supplies them (see the input rules below); undeclared names
   and unknown `flow_input` keys are rejected.
 - In a valid publish graph, bare `datum`, `indata_text`, and `transkribering`
   keep their runtime meanings. Form fields named `datum` or `indata_text` are
   reached through `flow_input.datum` or `flow_input.indata_text`.
   `transkribering` is a primary runtime input key, not a custom form field.
-- Free-text run input (`indata_text`, `indata_json`, `flow_input.text`,
-  `flow_input.json`, `flow_input.structured`) is what the run dialog's text box
-  supplies, and the box appears only when the run form collects free text. The
-  run dialog and the documented run contract supply only a flow's declared form
-  fields (and uploads), so publish refuses a question, prompt, output mapping,
-  or HTTP step URL and header that reads run text on a flow with form fields or
-  uploaded files. A version published earlier that reads it keeps running as
-  before.
+- A flow can request text (`indata_text`, `flow_input.text`) and JSON
+  (`indata_json`, `flow_input.json`, `flow_input.structured`) alongside form
+  fields and step uploads. Explicit references determine which values the
+  person supplies at the start. A reference to the whole input alone adds no
+  required fields. Check what each step reads before publishing. The default
+  text source prefers the supplied text, while a reference to the whole
+  input can include other answers. Use an explicit field in a tool argument
+  or HTTP request to send just that value.
 - Questions accept an earlier `step_N` reference or the exact trimmed earlier
   display label as a bare expression. Labels represent complete step text, so
   current, future, unknown, and dotted label paths are rejected. `source_refs`

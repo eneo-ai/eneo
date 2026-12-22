@@ -1,11 +1,19 @@
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import { FileInput } from "@astryxdesign/core/FileInput";
+import { ScrollableArea } from "@astryxdesign/core/ScrollableArea";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { formatBytes } from "@/lib/format";
-import { MAX_JSON_SOURCE_BYTES, type JsonInputKey, type JsonValueInput } from "./structured-input";
+import { JsonText } from "./json-text";
+import {
+  parseStructuredInput,
+  MAX_JSON_SOURCE_BYTES,
+  type JsonInputKey,
+  type JsonValueInput
+} from "./structured-input";
 import type { StructuredErrors } from "./run-contract";
 
 export function structuredAnchor(formId: string, name: JsonInputKey) {
@@ -18,6 +26,7 @@ export function StructuredRunField({
   multiple,
   value,
   problem,
+  onReading,
   onChange
 }: {
   formId: string;
@@ -25,7 +34,8 @@ export function StructuredRunField({
   multiple: boolean;
   value: string;
   problem: StructuredErrors[JsonInputKey];
-  onChange: (value: string) => void;
+  onReading: (name: JsonInputKey, active: boolean) => void;
+  onChange: (value: string, problem?: StructuredErrors[JsonInputKey]) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -34,12 +44,14 @@ export function StructuredRunField({
   const area = useRef<HTMLTextAreaElement>(null);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
+  const [replacement, setReplacement] = useState<string | null>(null);
   const pending = useRef<File | null>(null);
   useEffect(
     () => () => {
       pending.current = null;
+      onReading(name, false);
     },
-    []
+    [name, onReading]
   );
   const label = multiple ? t("flow_runs_json_named", { name }) : t("flow_runs_json_label");
   const limit = formatBytes(MAX_JSON_SOURCE_BYTES, locale);
@@ -47,12 +59,16 @@ export function StructuredRunField({
   // The file is a convenient way to fill the field. It is never attached to the run.
   async function load(file: File) {
     if (file.size > MAX_JSON_SOURCE_BYTES) {
+      pending.current = null;
+      setReading(false);
+      onReading(name, false);
       setReadError(t("flow_runs_json_error_source", { limit }));
       return;
     }
     const focusAtStart = document.activeElement;
     pending.current = file;
     setReading(true);
+    onReading(name, true);
     setReadError(null);
     try {
       const bytes = await file.arrayBuffer();
@@ -62,14 +78,19 @@ export function StructuredRunField({
         setReadError(t("flow_runs_json_error_required"));
         return;
       }
-      // The picker disappears on success. Pointer activation can leave focus
-      // on the enclosing dialog. Never pull it back from another control.
+      const parsed = parseStructuredInput(text);
+      if (value) {
+        if (parsed.problem) setReadError(t(`flow_runs_json_error_${parsed.problem}`, { limit }));
+        else setReplacement(text);
+        return;
+      }
+      // Never pull focus back from a control the person reached during the read.
       const active = document.activeElement;
       const handOff =
         field.current?.contains(active) ||
         (active === focusAtStart && active?.contains(field.current));
-      onChange(text);
-      announce(t("flow_runs_json_loaded", { label }));
+      onChange(text, parsed.problem);
+      if (!parsed.problem) announce(t("flow_runs_json_loaded", { label }));
       if (handOff) area.current?.focus();
     } catch {
       if (pending.current === file) setReadError(t("flow_runs_json_file_error"));
@@ -77,6 +98,7 @@ export function StructuredRunField({
       if (pending.current === file) {
         pending.current = null;
         setReading(false);
+        onReading(name, false);
       }
     }
   }
@@ -91,6 +113,7 @@ export function StructuredRunField({
         onChange={(next) => {
           pending.current = null;
           setReading(false);
+          onReading(name, false);
           setReadError(null);
           onChange(next);
         }}
@@ -107,31 +130,61 @@ export function StructuredRunField({
             : undefined
         }
       />
-      {!value && (
-        <FileInput
-          label={t("flow_runs_json_file", { label })}
-          isLabelHidden
-          value={null}
-          placeholder={t("flow_runs_json_from_file")}
-          accept=".json,application/json"
-          width="100%"
-          isLoading={reading}
-          onChange={(files) => {
-            const file = Array.isArray(files) ? files[0] : files;
-            if (file) void load(file);
-          }}
-          status={readError ? { type: "error", message: readError } : undefined}
-        />
+      <FileInput
+        label={t(value ? "flow_runs_json_change_file_label" : "flow_runs_json_file", { label })}
+        isLabelHidden
+        value={null}
+        placeholder={t(value ? "flow_runs_json_change_file" : "flow_runs_json_from_file")}
+        accept=".json,application/json"
+        width="100%"
+        isLoading={reading}
+        onChange={(files) => {
+          const file = Array.isArray(files) ? files[0] : files;
+          if (file) void load(file);
+        }}
+        status={readError ? { type: "error", message: readError } : undefined}
+      />
+      {reading && (
+        <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_reading")}</p>
       )}
+      <AlertDialog
+        isOpen={replacement !== null}
+        onOpenChange={(open) => {
+          if (!open) setReplacement(null);
+        }}
+        title={t("flow_runs_json_replace_title", { label })}
+        description={t("flow_runs_json_replace_description")}
+        cancelLabel={t("cancel")}
+        actionLabel={t("flow_runs_json_replace")}
+        onAction={() => {
+          if (replacement !== null) {
+            onChange(replacement);
+            setReplacement(null);
+            announce(t("flow_runs_json_loaded", { label }));
+          }
+        }}
+      />
     </div>
   );
+}
+
+// Indent only small, validated values. Never let whitespace displace content
+// that fits the preview, or expand a large upload just to show its beginning.
+const previewLimit = 4000;
+function previewText(value: JsonValueInput) {
+  const compact = JSON.stringify(value);
+  if (compact.length > previewLimit) {
+    const text = compact.slice(0, previewLimit).replace(/[\uD800-\uDBFF]$/, "");
+    return { text, shortened: true };
+  }
+  const indented = JSON.stringify(value, null, 2);
+  return { text: indented.length <= previewLimit ? indented : compact, shortened: false };
 }
 
 export function StructuredPreview({ value }: { value: JsonValueInput }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
-  const preview = open ? JSON.stringify(value) : "";
-  const limit = 4000;
+  const preview = open ? previewText(value) : null;
   const description = Array.isArray(value)
     ? t("flow_runs_json_array", { count: value.length })
     : t("flow_runs_json_object", { count: Object.keys(value).length });
@@ -140,15 +193,23 @@ export function StructuredPreview({ value }: { value: JsonValueInput }) {
       isOpen={open}
       onOpenChange={setOpen}
       trigger={
-        <span className="block py-2 text-start text-sm pointer-coarse:py-3">{description}</span>
+        <span className="block py-2 text-start text-sm pointer-coarse:py-3">
+          {open ? t("flow_runs_json_collapse") : description}
+        </span>
       }
     >
       {preview && (
-        <pre className="text-ax-text m-0 py-2 font-mono text-sm wrap-anywhere whitespace-pre-wrap">
-          {preview.slice(0, limit)}
-        </pre>
+        <ScrollableArea
+          label={t("flow_runs_json_label")}
+          className="bg-ax-sunken rounded-ax-inner focus-visible:outline-ring min-w-0 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          style={{ maxHeight: "min(18rem, 40dvh)" }}
+        >
+          <pre className="text-ax-text m-0 px-3 py-2 font-mono text-sm wrap-anywhere whitespace-pre-wrap">
+            {preview.shortened ? preview.text : <JsonText text={preview.text} />}
+          </pre>
+        </ScrollableArea>
       )}
-      {preview.length > limit && (
+      {preview?.shortened && (
         <p className="text-ax-text-secondary m-0 text-sm">{t("flow_runs_json_short_preview")}</p>
       )}
     </Collapsible>

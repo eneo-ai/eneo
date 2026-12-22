@@ -388,6 +388,7 @@ def create_published_compose_text_flow() -> Callable[
         headers: Mapping[str, str],
         *,
         name: str | None = None,
+        question: str | None = None,
         output_mode: str = "compose_text",
         output_type: str = "text",
         metadata_json: Mapping[str, object] | None = None,
@@ -436,6 +437,11 @@ def create_published_compose_text_flow() -> Callable[
                         "user_description": "Return the submitted text unchanged.",
                         "input_source": "flow_input",
                         "input_type": "text",
+                        **(
+                            {}
+                            if question is None
+                            else {"input_bindings": {"question": question}}
+                        ),
                         "output_mode": output_mode,
                         "output_type": output_type,
                         **(

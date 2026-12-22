@@ -13,6 +13,7 @@ import { httpAnchor, type FieldAnchor } from "./editor/field-problems";
 import { readMeaning, readTone, type ReadMeaning, type TextPlace } from "./editor/request-preview";
 import {
   FILE_INPUT_TYPES,
+  canReadDocumentText,
   hasHttpConfig,
   hasUnderlag,
   headerSent,
@@ -32,6 +33,7 @@ import {
   chainIssue,
   formFieldFitsArgument,
   outputModeIssue,
+  optionalUploadAdvice,
   stepUsesModel,
   templateReadiness,
   type ChainIssue,
@@ -155,7 +157,7 @@ export function problemAnchor(problem: StepProblem): FieldAnchor | null {
 }
 
 /**
- * The references of a step that read nothing the run has, per field: the
+ * The references of a step, per field: the
  * places publish reads them (`_validate_template_reads`,
  * `_validate_binding_references` and the tool's rule in the core). Its
  * instruction only when the step runs a model, its underlag, its tool
@@ -163,11 +165,7 @@ export function problemAnchor(problem: StepProblem): FieldAnchor | null {
  * has answered, so it reads the step's own result too. A Word step's fields
  * are the template rule's (`template_unbound`).
  */
-function unreadReferences(
-  step: FlowStep,
-  flow: Pick<FlowPublic, "steps" | "metadata_json">,
-  assistant: FlowAssistant | undefined
-): StepProblem[] {
+function referenceSites(step: FlowStep, assistant: FlowAssistant | undefined) {
   const sites: { anchor: FieldAnchor; tokens: string[]; order: number; place?: TextPlace }[] = [];
   if (stepUsesModel(step) && assistant) {
     sites.push({
@@ -183,7 +181,8 @@ function unreadReferences(
     sites.push({
       anchor: "input_bindings",
       tokens: tokensOf(bindings.question),
-      order: step.step_order
+      order: step.step_order,
+      place: { documentText: canReadDocumentText(step) }
     });
     sites.push({
       anchor: "input_bindings",
@@ -240,6 +239,101 @@ function unreadReferences(
     }
   }
 
+  return sites;
+}
+
+/** Show direct references separately from implicit source reads and call history. */
+export function runInputReads(
+  flow: Pick<FlowPublic, "steps" | "metadata_json">,
+  assistants: DraftFacts["assistants"]
+) {
+  const calls = new Map<FlowStep, FieldAnchor>();
+  const readers = new Map<string, { meaning: ReadMeaning; orders: Set<number> }>();
+  let readsText = false;
+  let readsJson = false;
+  for (const step of flow.steps) {
+    for (const site of referenceSites(step, assistants.get(step.assistant_id))) {
+      if (site.place?.sourceRef) continue;
+      for (const token of site.tokens) {
+        const meaning = readMeaning(token, site.order, flow, site.place);
+        const { kind } = meaning;
+        if (
+          kind === "flow_input" &&
+          (site.anchor === "input_config.tool" ||
+            site.anchor.startsWith("input_config.http") ||
+            site.anchor.startsWith("output_config.http"))
+        ) {
+          calls.set(step, site.anchor);
+        }
+        const path = token
+          .split(".")
+          .map((part) => part.trim())
+          .join(".");
+        const json =
+          kind === "input_json" ||
+          (kind === "run_value" &&
+            /^(?:indata_json(?:\.|$)|(?:flow_input|flow\.input)\.(?:json|structured)(?:\.|$))/.test(
+              path
+            ));
+        if (json) readsJson = true;
+        else if (kind === "input_text") readsText = true;
+        else if (kind !== "form_field") continue;
+        // A field can be read by its bare name or by either qualified path.
+        // Two fields with the same display label must remain separate.
+        const qualified = path.replace(/^flow\.input\./, "flow_input.");
+        const key =
+          kind === "form_field" && !qualified.includes(".")
+            ? `flow_input.${qualified}`
+            : kind === "input_text"
+              ? "flow_input.text"
+              : qualified;
+        const reader = readers.get(key) ?? { meaning, orders: new Set<number>() };
+        reader.orders.add(step.step_order);
+        readers.set(key, reader);
+      }
+    }
+  }
+  // resolve_input_source_text prefers text over the serialized payload.
+  const textDefault =
+    readsText && (readsJson || formFieldsOf(flow).length > 0)
+      ? flow.steps.find(
+          (step) =>
+            step.input_source === "flow_input" &&
+            (step.input_type === "text" ||
+              step.input_type === "any" ||
+              step.input_type === "json") &&
+            step.output_mode !== "template_fill" &&
+            !sendsRunResult(step) &&
+            !hasUnderlag(step.input_bindings)
+        )
+      : undefined;
+  return {
+    calls,
+    shared: [...readers].filter(([, reader]) => reader.orders.size > 1),
+    explicitInput: readsText || readsJson,
+    uploadOnly: flow.steps.filter((step) => {
+      const assistant = assistants.get(step.assistant_id);
+      return (
+        assistant &&
+        optionalUploadAdvice(
+          step,
+          assistant.prompt?.text ?? "",
+          flow,
+          step.step_order,
+          readsText || readsJson
+        ) === "only"
+      );
+    }),
+    textDefault
+  };
+}
+
+function unreadReferences(
+  step: FlowStep,
+  flow: Pick<FlowPublic, "steps" | "metadata_json">,
+  assistant: FlowAssistant | undefined
+): StepProblem[] {
+  const sites = referenceSites(step, assistant);
   const unread = new Map<FieldAnchor, UnreadReference[]>();
   for (const site of sites) {
     for (const token of new Set(site.tokens)) {

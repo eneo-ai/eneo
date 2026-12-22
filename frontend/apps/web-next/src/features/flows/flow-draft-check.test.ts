@@ -5,6 +5,7 @@ import {
   problemAnchor,
   problemCount,
   stepWithoutInput,
+  runInputReads,
   type DraftFacts
 } from "./flow-draft-check";
 import { makeFlow, makeStep } from "./flow-fixtures";
@@ -454,6 +455,30 @@ describe("checkDraft", () => {
     ]);
   });
 
+  it("flags a document text reference if the author removes the upload or switches to AI", () => {
+    const references = (step: Partial<FlowStep>) => {
+      const flow = makeFlow({
+        steps: [
+          makeStep(1, {
+            output_mode: "compose_text",
+            input_bindings: { question: "{{ step_input.document_text }}" },
+            input_config: { runtime_input: { enabled: true, input_format: "document" } },
+            ...step
+          })
+        ]
+      });
+      return checkDraft(flow, none).steps.flatMap(({ problems }) =>
+        problems.filter((problem) => problem.code === "reference")
+      );
+    };
+    expect(references({})).toEqual([]);
+    for (const step of [{ input_config: null }, { output_mode: "pass_through" as const }]) {
+      expect(references(step)).toMatchObject([
+        { anchor: "input_bindings", reads: [{ meaning: { kind: "document_text_unavailable" } }] }
+      ]);
+    }
+  });
+
   it("checks the texts of an HTTP call, a webhook reading its own step's answer", () => {
     const problems = (step: Partial<FlowStep>) =>
       checkDraft(makeFlow({ steps: [makeStep(1), makeStep(2, step)] }), none)
@@ -756,6 +781,67 @@ describe("checkDraft", () => {
   });
 });
 
+describe("optional uploads as the only material", () => {
+  const upload = { enabled: true, required: false, input_format: "document" };
+  const file = makeStep(1, { input_type: "document", input_config: { runtime_input: upload } });
+  const form = { form_schema: { fields: [{ name: "note", type: "text" }] } };
+  const assistants = new Map([["assistant-1", makeAssistant()]]);
+
+  it("counts material the run can supply, including text or JSON requested by another step", () => {
+    const flow = makeFlow({ steps: [file] });
+    expect(runInputReads(flow, assistants).uploadOnly).toEqual([file]);
+    expect(runInputReads({ ...flow, metadata_json: form }, assistants).uploadOnly).toEqual([]);
+    for (const question of ["{{flow_input.text}}", "{{flow_input.json.value}}"]) {
+      const later = makeStep(2, { input_bindings: { question } });
+      expect(runInputReads(makeFlow({ steps: [file, later] }), assistants).uploadOnly).toEqual([]);
+    }
+  });
+
+  it("checks what a custom question and the instruction actually read", () => {
+    const step = makeStep(2, {
+      input_config: file.input_config,
+      input_bindings: { question: "Bilaga {{ datum }}: {{ step_input . text }}" }
+    });
+    const check = (prompt: string, patch: Partial<FlowStep> = {}) => {
+      const flow = makeFlow({ steps: [makeStep(1), { ...step, ...patch }], metadata_json: form });
+      const assistant = makeAssistant({ id: step.assistant_id });
+      return runInputReads(
+        flow,
+        new Map([[assistant.id, { ...assistant, prompt: { ...assistant.prompt!, text: prompt } }]])
+      ).uploadOnly;
+    };
+    expect(check("Sammanfatta")).toEqual([step]);
+    expect(check("{{flow_input.note}}")).toEqual([]);
+    expect(check("{{step_1.output.text}}")).toEqual([]);
+    expect(check("{{flow_input.")).toEqual([]);
+    expect(check("", { input_bindings: null })).toEqual([]);
+    expect(
+      check("", {
+        input_bindings: {
+          ...step.input_bindings,
+          source_refs: [{ step_ref: "step_1", output: "text" }]
+        }
+      })
+    ).toEqual([]);
+  });
+
+  it("leaves other execution modes and required files alone", () => {
+    const steps: FlowStep[] = [
+      { ...file, input_type: "text" },
+      { ...file, output_mode: "compose_text" },
+      ...[
+        { required: true },
+        { enabled: false },
+        { execution_mode: "per_source" },
+        { input_format: "audio" }
+      ].map((patch) => ({ ...file, input_config: { runtime_input: { ...upload, ...patch } } }))
+    ];
+    for (const step of steps) {
+      expect(runInputReads(makeFlow({ steps: [step] }), assistants).uploadOnly).toEqual([]);
+    }
+  });
+});
+
 describe("stepWithoutInput", () => {
   const uploads = { runtime_input: { enabled: true } };
   const first = makeStep(1, { input_source: "flow_input", input_type: "text" });
@@ -766,6 +852,21 @@ describe("stepWithoutInput", () => {
     expect(stepWithoutInput(flow)?.step_order).toBe(1);
     expect(checkDraft(flow, none).steps).toEqual([]);
   });
+
+  it.each(["text", "json", "any"] as const)(
+    "distinguishes the default %s source from explicit mixed bindings",
+    (input_type) => {
+      const input_bindings = { question: "{{indata_text}} {{flow_input.structured}}" };
+      const source = { ...first, input_type };
+      const flow = makeFlow({ steps: [source, { ...later, input_bindings }] });
+      expect(runInputReads(flow, none.assistants)).toMatchObject({
+        explicitInput: true,
+        textDefault: source
+      });
+      const bound = makeFlow({ steps: [{ ...source, input_bindings }, later] });
+      expect(runInputReads(bound, none.assistants).textDefault).toBeUndefined();
+    }
+  );
 
   it("is quiet when the step can get something", () => {
     const form = { form_schema: { fields: [{ name: "arende", type: "text" }] } };

@@ -10,9 +10,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+
 from eneo.flows.api.flow_graph import build_graph_from_steps
 from eneo.flows.application.flow_run_export_json import _build_input_lineage
 from eneo.flows.domain.flow import FlowStep, FlowStepResult, FlowStepResultStatus
@@ -438,27 +438,16 @@ def test_a_tool_step_cannot_also_have_underlag() -> None:
     assert "'tool'" in str(refused)
 
 
-def test_publish_refuses_a_tool_argument_that_reads_run_text_of_a_form_run() -> None:
-    # Kills the mutant that does not show the tool's bound arguments to the
-    # run-form check: the argument would read a value no run supplies.
+def test_publish_accepts_explicit_run_text_in_tool_arguments_with_form_fields() -> None:
     config = {"tool": {**_IDS, "arguments": {"q": "{{ flow_input.text }}"}}}
     form: dict[str, object] = {
         "form_schema": {"fields": [{"name": "case_id", "type": "text"}]}
     }
 
-    refused = _refusal(
-        [_tool_step(input_config=config)], metadata_json=form, publish=True
-    )
-
-    assert refused.code == "flow_input_alias_not_received"
-    assert refused.context == {
-        "field": "input_config.tool.arguments.q",
-        "reference": "flow_input.text",
-        "issue_code": "flow_input_alias_not_received",
-        "step_order": 1,
-    }
     validate_steps(
-        [_tool_step(input_config=config)], require_complete_template_fill_config=True
+        [_tool_step(input_config=config)],
+        metadata_json=form,
+        require_complete_template_fill_config=True,
     )
 
 

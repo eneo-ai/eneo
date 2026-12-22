@@ -92,7 +92,7 @@ test(
     await expect(page).toHaveURL(/\/flows$/);
     await expect(page.getByRole("table")).toHaveCount(0);
     const rows = page.getByRole("region", { name: "Publicerad", exact: true }).getByRole("list");
-    await expect(rows.getByText("Indata: Ljud")).toBeVisible();
+    await expect(rows.getByText("Tar emot ljudfiler")).toBeVisible();
     await expect(page.getByRole("button", { name: "Nytt flöde" })).toHaveCount(0);
     await fitsTheWidth(page);
     await axeFindsNothing(page);
@@ -101,6 +101,7 @@ test(
     await rows.getByRole("link", { name: /E2E audio flow/ }).click();
     await expect(page).toHaveURL(new RegExp(`/flows/${flow.flowId}$`));
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByText("Tar emot ljudfiler")).toBeVisible();
     await expect(page.getByRole("tab")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Körningar", exact: true })).toBeVisible();
     await expect(
@@ -127,13 +128,13 @@ test(
       .setInputFiles({ name: "kort.wav", mimeType: "audio/wav", buffer: silenceWav(64_000) });
     expect((await uploaded).status()).toBe(201);
     // The button is in its resting colour once the upload is done (axe reads a half-faded one).
-    const next = dialog.getByRole("button", { name: "Nästa", exact: true });
+    const next = dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true });
     await expect
       .poll(() => next.evaluate((element) => getComputedStyle(element).backgroundColor))
       .toBe("rgb(26, 111, 210)");
     await fitsTheWidth(page);
     await axeFindsNothing(page);
-    await dialog.getByRole("button", { name: "Nästa", exact: true }).click();
+    await dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true }).click();
     await dialog.getByRole("button", { name: "Starta körningen", exact: true }).click();
 
     // The run: no breadcrumbs, the result before everything else, the rest folded.
@@ -199,7 +200,7 @@ test(
 
     // Turned sideways (past 768 px) and back, the recording goes on, and the form scrolls above its
     // footer in both.
-    const review = dialog.getByRole("button", { name: "Nästa", exact: true });
+    const review = dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true });
     await onScreen(page, review);
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(stop).toBeVisible();
@@ -293,7 +294,10 @@ test.describe("on the smallest phone", () => {
     await page.getByRole("button", { name: "Kör flödet", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: "Spela in", exact: true })).toBeVisible();
-    await onScreen(page, dialog.getByRole("button", { name: "Nästa", exact: true }));
+    await onScreen(
+      page,
+      dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true })
+    );
     await onScreen(page, dialog.getByRole("button", { name: "Avbryt", exact: true }));
     await fitsTheWidth(page);
 
@@ -316,6 +320,9 @@ test.describe("on the smallest phone", () => {
         return Math.round(field.y + field.height) <= Math.round(actions.y);
       })
       .toBe(true);
-    await onScreen(page, dialog.getByRole("button", { name: "Nästa", exact: true }));
+    await onScreen(
+      page,
+      dialog.getByRole("button", { name: "Kontrollera uppgifter", exact: true })
+    );
   });
 });

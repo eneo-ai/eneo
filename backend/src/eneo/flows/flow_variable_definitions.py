@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any, TypedDict
 
@@ -103,6 +102,7 @@ RUNTIME_VARIABLE_SHAPES: dict[str, VariableShape] = {
 
 STEP_INPUT_KEY_SHAPES: dict[str, VariableShape] = {
     "text": VariableShape.SCALAR,
+    "document_text": VariableShape.SCALAR,
     "file_ids": VariableShape.SEQUENCE,
     "extracted_text_length": VariableShape.SCALAR,
     "input_format": VariableShape.SCALAR,
@@ -113,33 +113,6 @@ SECTION_VARIABLE_SHAPES: dict[str, VariableShape] = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class FlowRunInput:
-    """What the run form of a flow collects: the run contract's form fields and
-    the steps that take uploaded files.
-
-    The run dialog offers a free text box only when it collects neither, and
-    the documented run contract lists only the declared form fields and
-    uploads. A step that reads the run-input aliases on a flow that collects
-    fields or files is refused at publish (the frontend's
-    ``showFreeformTextInput`` is the same rule). This says what the run form
-    declares, not what a runtime payload can hold.
-    """
-
-    form_fields: bool = False
-    runtime_files: bool = False
-
-    @property
-    def free_text(self) -> bool:
-        return not (self.form_fields or self.runtime_files)
-
-
-def unreceived_flow_input_aliases(run_input: FlowRunInput) -> frozenset[str]:
-    """The run-input aliases this flow's run form does not declare."""
-
-    return frozenset() if run_input.free_text else FLOW_INPUT_ALIASES
-
-
 def variable_path_segments(path: str) -> list[str]:
     """The segments the resolver walks a template path by: split at each dot,
     each stripped (an empty one is the resolver's error to report). The web
@@ -147,27 +120,6 @@ def variable_path_segments(path: str) -> list[str]:
     to tell which contract field names a path can reach."""
 
     return [segment.strip() for segment in path.split(".")]
-
-
-def reads_unreceived_run_input(expression: str, run_input: FlowRunInput) -> bool:
-    """Whether a template expression reads free-text run input this flow's run
-    form does not declare: a run-input alias (``indata_text``) or the payload key
-    behind one (``flow_input.text``, ``flow.input.json``)."""
-
-    unreceived = unreceived_flow_input_aliases(run_input)
-    if not unreceived:
-        return False
-    head, *path = variable_path_segments(expression)
-    if head in unreceived:
-        return True
-    if head == "flow" and path[:1] == ["input"]:
-        path = path[1:]
-    elif head != "flow_input":
-        return False
-    unreceived_keys = {
-        key for alias in unreceived for key in FLOW_INPUT_ALIAS_PAYLOAD_KEYS[alias]
-    }
-    return bool(path) and path[0] in unreceived_keys
 
 
 def flow_input_alias_source(

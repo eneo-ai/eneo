@@ -387,7 +387,9 @@ class DraftReads:
     role_form_fields: frozenset[str]
 
     @classmethod
-    def of(cls, flow: SuggestionFlow) -> DraftReads:
+    def of(
+        cls, flow: SuggestionFlow, *, extra_input_keys: Sequence[str] = ()
+    ) -> DraftReads:
         ordered = tuple(sorted(flow.steps, key=lambda step: step.step_order))
         step_ref_mapping = build_step_ref_mapping(
             {"step_order": step.step_order, "user_description": step.user_description}
@@ -395,6 +397,7 @@ class DraftReads:
         )
         form = run_form_field_roles(flow.metadata_json)
         form_fields = tuple(name for name, _ in form)
+        input_keys = (*form_fields, *extra_input_keys)
         reads: dict[int, tuple[StepRead, ...]] = {}
         field_reads: dict[int, tuple[FormFieldRead, ...]] = {}
         unreadable: set[int] = set()
@@ -410,7 +413,7 @@ class DraftReads:
                     input_config=step.input_config,
                     output_config=step.output_config,
                     step_ref_mapping=step_ref_mapping,
-                    form_field_names=form_fields,
+                    form_field_names=input_keys,
                 )
             except _UNREADABLE_ERRORS:
                 reads[step.step_order] = ()
