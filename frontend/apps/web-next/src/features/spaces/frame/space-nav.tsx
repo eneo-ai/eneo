@@ -41,7 +41,7 @@ import { RecentConversationItem } from "@/components/shell/recent-conversation-i
 import { spaceRouteIdFromPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/shell-context";
 import { browserApi } from "@/lib/api/browser";
-import { EneoApiError } from "@/lib/api/errors";
+import { EneoApiError, isForbidden } from "@/lib/api/errors";
 import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import {
@@ -71,15 +71,16 @@ const ITEM_ICONS: Record<SpaceNavItem["id"] | "flows", LucideIcon> = {
  * The space the sidebar shows: the committed route's, read from the cache
  * entry the `$spaceId` loader fills. The loader owns fetching it (and its
  * existence check), so the sidebar never requests it itself; the page's own
- * readers keep it fresh. A space that does not exist (404) shows no sidebar
- * content, even with an older copy cached. The shell sits outside the route's
- * SpaceProvider, so it cannot use `useSpace()`.
+ * readers keep it fresh. A space that does not exist (404) or that the user may
+ * not open (403) shows no sidebar content, even with an older copy cached: the
+ * page says why. The shell sits outside the route's SpaceProvider, so it cannot
+ * use `useSpace()`.
  */
 function useNavSpace() {
   const routeId = spaceRouteIdFromPath(usePathname());
   const query = useQuery({ ...spaceQueryOptions(browserApi, routeId ?? ""), enabled: false });
   const missing = query.error instanceof EneoApiError && query.error.status === 404;
-  return { routeId: missing ? null : routeId, query };
+  return { routeId: missing || isForbidden(query.error) ? null : routeId, query };
 }
 
 /**

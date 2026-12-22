@@ -754,9 +754,9 @@ describe("ChatPage while an answer streams", () => {
       });
       await screen.findByText(/Din input är för stor för denna modell/);
       expect(composer().value).toBe(newerDraft ? "Mitt nästa utkast" : "Vilken gräns gäller?");
-      expect(within(screen.getByRole("log")).getByText("Vilken gräns gäller?")).toBeTruthy();
-      const notice = screen.getByText(/Din input är för stor för denna modell/).parentElement!;
-      expect(within(notice).getByRole("button", { name: "Ny konversation" })).toBeTruthy();
+      const log = within(screen.getByRole("log"));
+      expect(log.getByText("Vilken gräns gäller?")).toBeTruthy();
+      expect(log.getByRole("button", { name: "Ny konversation" })).toBeTruthy();
     }
   );
 

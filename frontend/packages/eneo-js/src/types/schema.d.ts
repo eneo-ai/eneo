@@ -15707,8 +15707,13 @@ export interface components {
        * @description Filter by actor
        */
       actor_id?: string | null;
-      /** @description Filter by action type */
+      /** @description Filter by single action type (deprecated, use actions) */
       action?: components["schemas"]["ActionType"] | null;
+      /**
+       * Actions
+       * @description Filter by multiple action types
+       */
+      actions?: components["schemas"]["ActionType"][] | null;
       /**
        * From Date
        * @description Filter from date
@@ -15719,6 +15724,11 @@ export interface components {
        * @description Filter to date
        */
       to_date?: string | null;
+      /**
+       * Search
+       * @description Search entity names in log descriptions (min 3 chars)
+       */
+      search?: string | null;
       /**
        * Format
        * @description Export format: csv, json, or jsonl

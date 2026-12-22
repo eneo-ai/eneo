@@ -123,13 +123,13 @@ class AuditSessionService:
                 or "description" not in parsed
                 or "created_at" not in parsed
             ):
-                logger.warning(f"Session {session_id} missing required fields")
+                logger.warning("Audit session is missing required fields")
                 return None
 
             return cast(AuditSessionData, parsed)
         except json.JSONDecodeError as e:
             # Handle corrupted JSON in Redis (should not happen in normal operation)
-            logger.warning(f"Corrupted session JSON for {session_id}: {e}")
+            logger.warning(f"Audit session holds invalid JSON: {e.msg}")
             return None
         except redis.exceptions.RedisError as e:
             logger.error(f"Redis error retrieving audit session: {e}", exc_info=True)
@@ -177,7 +177,7 @@ class AuditSessionService:
             return session
         except (TypeError, AttributeError) as e:
             # Handle unexpected data types in session
-            logger.warning(f"Invalid session data type for {session_id}: {e}")
+            logger.warning(f"Audit session holds an unexpected type: {e}")
             return None
 
     async def revoke_session(self, session_id: str) -> None:

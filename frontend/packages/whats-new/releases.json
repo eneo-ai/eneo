@@ -273,6 +273,32 @@
           }
         },
         {
+          "id": "screen-readers-name-options",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "Hear what each option is called with a screen reader",
+            "sv": "Hör vad varje alternativ heter med skärmläsare"
+          },
+          "body": {
+            "en": "Screen readers now say the name of each option you choose between, for example when you edit an assistant or change settings on My account. The options used to be read out without a name.",
+            "sv": "Skärmläsare säger nu namnet på varje alternativ du väljer mellan, till exempel när du redigerar en assistent eller ändrar inställningar på Mitt konto. Tidigare lästes alternativen upp utan namn."
+          }
+        },
+        {
+          "id": "no-access-page-explained",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "See when you lack access to a page",
+            "sv": "Se när du saknar åtkomst till en sida"
+          },
+          "body": {
+            "en": "The error page you get when you lack access now says so and links to the start page. It used to ask you to wait or to delete your cookies, which did not help.",
+            "sv": "Felsidan du får när du saknar åtkomst säger nu just det och länkar till startsidan. Tidigare blev du ombedd att vänta eller radera cookies, vilket inte hjälpte."
+          }
+        },
+        {
           "id": "chat-send-files-without-text",
           "type": "fixed",
           "area": "chat",
@@ -368,6 +394,20 @@
           }
         },
         {
+          "id": "system-model-migration-history",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "See which model migrations a system administrator starts",
+            "sv": "Se vilka modellbyten en systemadministratör startar"
+          },
+          "body": {
+            "en": "In the model migration history, you now see “System” for new migrations started by a system administrator. Previously, a user in your organisation could appear to have started the migration.",
+            "sv": "I migreringshistoriken för modeller ser du nu ”System” när en systemadministratör startar ett nytt modellbyte. Tidigare kunde en användare i din organisation stå som ansvarig för bytet."
+          }
+        },
+        {
           "id": "retention-runs-in-audit-log",
           "type": "improved",
           "area": "admin",
@@ -410,6 +450,20 @@
           "body": {
             "en": "The audit log shows IDs in place of file and conversation names. You can also see file size and type. The change applies to older entries too.",
             "sv": "Granskningsloggen visar id i stället för filnamn och konversationsnamn. För filer kan du också se storlek och filtyp. Ändringen gäller även äldre loggposter."
+          }
+        },
+        {
+          "id": "audit-log-export-follows-filters",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Export exactly the audit log entries you see",
+            "sv": "Exportera samma urval som granskningsloggen visar"
+          },
+          "body": {
+            "en": "When you export the audit log, the file now follows all the filters applied to the list, including several actions and text searches. If your access has ended, you are asked for a new reason instead of getting an error.",
+            "sv": "När du exporterar granskningsloggen följer filen nu alla filter som gäller för listan, även flera åtgärder och textsökning. Om din åtkomst har gått ut får du ange ett nytt åtkomstskäl i stället för ett felmeddelande."
           }
         },
         {
