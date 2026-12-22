@@ -266,10 +266,17 @@ function verbatim(node: Node): string {
   if (!isElement(node) || SKIPPED.has(node.tagName)) return "";
   if (node.tagName === "BR") return "\n";
   let text = "";
+  let afterBlock = false;
   for (const child of node.childNodes) {
-    text += verbatim(child);
-    const ownLine = isElement(child) && BLOCKS.has(child.tagName);
-    if (ownLine && !text.endsWith("\n")) text += "\n";
+    const block = isElement(child) && BLOCKS.has(child.tagName);
+    const content = verbatim(child);
+    if (!block && !content) continue;
+
+    // Wait for the next node so a literal newline can end the previous block.
+    const startsLine = block || (afterBlock && !content.startsWith("\n"));
+    if (startsLine && text && !text.endsWith("\n")) text += "\n";
+    text += content || "\n"; // An empty block is a blank line.
+    afterBlock = block;
   }
   return text;
 }

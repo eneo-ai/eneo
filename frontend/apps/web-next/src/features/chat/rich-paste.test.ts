@@ -92,6 +92,16 @@ describe("formatted text pasted into the composer", () => {
     expect(htmlToMarkdown("<pre><div>def f(x):</div><div>    return x</div></pre>")).toBe(code);
   });
 
+  it.each([
+    ["<div>a</div><div></div><div>b</div>", "a\n\nb"],
+    ["<div>a</div><div><br></div><div>b</div>", "a\n\nb"],
+    ["first<div>    <span>second</span></div>third", "first\n    second\nthird"],
+    ["<div>a</div>\n<div>b</div>", "a\nb"],
+    ["<div>a<br></div><div>b</div>", "a\nb"]
+  ])("keeps line boundaries in <pre>%s</pre>", (html, expected) => {
+    expect(htmlToMarkdown(`<pre>${html}</pre>`)).toBe("```\n" + expected + "\n```");
+  });
+
   it("tells copied text from a copied picture", () => {
     const clipboard = (html: string) => ({ getData: () => html });
 

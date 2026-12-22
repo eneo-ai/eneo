@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -131,6 +132,10 @@ async def test_a_turn_with_specialists_answers_a_client_that_does_not_stream(res
             Completion(
                 response_type=ResponseType.CONSULTATION, consultations=[consultation]
             ),
+            Completion(
+                response_type=ResponseType.CONSULTATION,
+                consultations=[replace(consultation, status="failed")],
+            ),
             Completion(response_type=ResponseType.TEXT, text="An exit plan "),
             Completion(
                 response_type=ResponseType.TEXT,
@@ -142,6 +147,9 @@ async def test_a_turn_with_specialists_answers_a_client_that_does_not_stream(res
     )
 
     assert response.answer == "An exit plan is needed."
+    assert [(c.id, c.status) for c in response.consultations] == [
+        (consultation.id, "failed")
+    ]
     assert [reference.id for reference in response.mcp_tool_references] == [source.id]
 
 
