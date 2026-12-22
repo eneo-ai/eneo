@@ -393,6 +393,7 @@ export class ChatService {
       this.#chatPartner = data.chatPartner;
 
       this.#historyVersion++;
+      this.#historyReload = null;
       this.loadedConversations = data.initialHistory?.items ?? [];
       this.totalConversations = data.initialHistory?.total_count ?? 0;
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
