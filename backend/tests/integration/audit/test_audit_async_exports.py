@@ -281,6 +281,48 @@ class TestAsyncExportJobCreation:
         _, entry = queued[Task.LOG_AUDIT_EVENT]
         assert entry["metadata"]["filters_applied"] == stated
 
+    @pytest.mark.parametrize("route", ["direct", "async"])
+    async def test_a_persons_export_states_only_the_filters_it_follows(
+        self, client, auth_headers, sample_audit_logs, redis_client, monkeypatch, route
+    ):
+        """An export of one person's data holds every action by or about them."""
+        from eneo.jobs.job_manager import job_manager
+        from eneo.jobs.job_models import Task
+
+        queued = {}
+
+        async def queue(task, job_id, params):
+            queued[task] = params
+
+        monkeypatch.setattr(job_manager, "enqueue", queue)
+        person = str(uuid4())
+        followed = {"user_id": person, "from_date": "2026-01-01T00:00:00+00:00"}
+        asked = {**followed, "actor_id": str(uuid4()), "action": "user_created"}
+        if route == "direct":
+            response = await client.get(
+                "/api/v1/audit/logs/export", params=asked, headers=auth_headers
+            )
+            listed = await client.get(
+                "/api/v1/audit/logs",
+                params={"action": "audit_log_exported"},
+                headers=auth_headers,
+            )
+            stated = listed.json()["logs"][0]["metadata"]
+        else:
+            response = await client.post(
+                "/api/v1/audit/logs/export/async",
+                json={**asked, "actions": ["user_deleted"], "search": "log 1"},
+                headers=auth_headers,
+            )
+            params = queued[Task.EXPORT_AUDIT_LOGS]
+            job = response.json()["job_id"]
+            await redis_client.delete(f"audit_export:{params['tenant_id']}:{job}")
+            stated = queued[Task.LOG_AUDIT_EVENT]["metadata"]
+
+        assert response.status_code == 200, response.text
+        assert stated["export_type"] == "GDPR_EXPORT"
+        assert stated["filters_applied"] == followed
+
     async def test_request_export_rejects_invalid_format(self, client, auth_headers):
         """Verify invalid format is rejected."""
         response = await client.post(

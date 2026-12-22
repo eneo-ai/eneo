@@ -46,6 +46,7 @@ from eneo.internal_mcp.knowledge import (
 )
 from eneo.main.exceptions import AuthenticationException, NotFoundException
 from tests.fixtures import TEST_USER
+from tests.log_capture import SENTINEL, emitted
 
 
 def _chunk(**overrides):
@@ -1045,6 +1046,43 @@ def _patch_describe_context(monkeypatch, assistant, *, listings=(), excerpts=())
     monkeypatch.setattr(
         "eneo.internal_mcp.knowledge.internal_tool_context", fake_context
     )
+
+
+class TestLoggedSources:
+    """The log says which source by id: its title or address is content."""
+
+    async def test_a_search_in_one_document(self, monkeypatch):
+        cid, blob_id = uuid4(), uuid4()
+        assistant = _assistant_with_sources(collections=[(cid, "Waste FAQ")])
+        blob = SimpleNamespace(
+            id=blob_id,
+            title=SENTINEL,
+            group_id=cid,
+            website_id=None,
+            integration_knowledge_id=None,
+        )
+        _patch_search_context(monkeypatch, assistant, blob=blob)
+
+        with emitted() as records:
+            await search_knowledge("garden waste", ctx=None, within=str(blob_id))
+
+        lines = [record.getMessage() for record in records]
+        assert [line for line in lines if f"source={blob_id}" in line]
+        assert SENTINEL not in " ".join(lines)
+
+    async def test_an_overview_of_an_unnamed_website(self, monkeypatch):
+        wid = uuid4()
+        assistant = _assistant_with_sources(
+            websites=[(wid, None, f"https://kommun.se/{SENTINEL}")]
+        )
+        _patch_describe_context(monkeypatch, assistant)
+
+        with emitted() as records:
+            await describe_source(ctx=None)
+
+        lines = [record.getMessage() for record in records]
+        assert [line for line in lines if f"source={wid}" in line]
+        assert SENTINEL not in " ".join(lines)
 
 
 class TestDescribeSource:
