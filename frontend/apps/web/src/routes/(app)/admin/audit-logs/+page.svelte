@@ -177,12 +177,11 @@
   let resumeExport: (() => void) | undefined; // set while an export waits for a new access session
   let _isInitializingFromUrl = false; // Flag to prevent auto-apply during URL initialization
 
-  // Retention policy state - initialize from server data
-  let retentionDays = $state<number>(untrack(() => data.retentionPolicy?.retention_days ?? 365));
+  // The saved period, or null while it is unknown: a guess must not be shown or
+  // edited, since saving a shorter period than the real one deletes log entries.
+  let retentionDays = $derived<number | null>(data.retentionPolicy?.retention_days ?? null);
   let isEditingRetention = $state(false);
-  let retentionInputValue = $state<string>(
-    untrack(() => String(data.retentionPolicy?.retention_days ?? 365))
-  );
+  let retentionInputValue = $state("");
   let retentionInputNum = $derived(parseInt(retentionInputValue) || 0);
   let isSavingRetention = $state(false);
   let retentionError = $state<string | null>(null);
@@ -780,8 +779,12 @@
     }
   }
 
-  function cancelRetentionEdit() {
+  function editRetention() {
     retentionInputValue = String(retentionDays);
+    isEditingRetention = true;
+  }
+
+  function cancelRetentionEdit() {
     isEditingRetention = false;
     retentionError = null;
   }
@@ -951,18 +954,16 @@
                   </p>
                 </div>
               </div>
-              {#if !isEditingRetention}
-                <Button
-                  onclick={() => (isEditingRetention = true)}
-                  variant="ghost"
-                  class="min-w-[80px]"
-                >
+              {#if retentionDays !== null && !isEditingRetention}
+                <Button onclick={editRetention} variant="ghost" class="min-w-[80px]">
                   {m.audit_retention_edit()}
                 </Button>
               {/if}
             </div>
 
-            {#if !isEditingRetention}
+            {#if retentionDays === null}
+              <p class="text-default text-sm">{m.audit_retention_unavailable()}</p>
+            {:else if !isEditingRetention}
               <!-- Display Mode -->
               <div class="bg-primary space-y-2 rounded-lg p-4" transition:slide={{ duration: 200 }}>
                 <div class="flex items-start gap-3">
