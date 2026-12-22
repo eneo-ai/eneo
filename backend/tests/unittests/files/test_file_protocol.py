@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 import weakref
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import replace
 from io import BytesIO
@@ -15,6 +16,7 @@ from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 from fastapi import UploadFile
@@ -24,11 +26,14 @@ from eneo.files import file_protocol as file_protocol_module
 from eneo.files import file_size_service as file_size_module
 from eneo.files.file_models import FileContentVariant, FileType
 from eneo.files.file_protocol import FileProtocol, upload_limit
+from eneo.files.file_service import FileService
 from eneo.files.file_size_service import FileSizeService
 from eneo.files.text import (
     PdfExtractionLimitExceeded,
     PdfExtractionLimits,
     TextExtractor,
+    TextMimeTypes,
+    document_body,
 )
 from eneo.main.config import get_settings
 from eneo.main.exceptions import FileTooLargeException
@@ -123,6 +128,87 @@ def _make_upload(content_type: str, size: int) -> tuple[UploadFile, int]:
 
 async def _content_bytes(content) -> bytes:
     return b"".join([chunk async for chunk in content.chunks])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "admission", [_UPLOAD_ADMISSION, _OBJECT_STORE_ADMISSION], ids=["inline", "object"]
+)
+@pytest.mark.parametrize(
+    ("media_type", "text", "expected"),
+    [
+        ("application/pdf", "", False),
+        ("application/pdf", "  En sida  ", True),
+        ("text/plain", "\u00a0\n\t", False),
+        ("text/plain", "å", True),
+        ("text/plain", "File: literal.txt", True),
+        (TextMimeTypes.XLSX.value, "File: blank.xlsx", False),
+        (TextMimeTypes.XLS.value, "File: old.xls\n\nSheet: A | headers: Item", True),
+        ("audio/mpeg", None, None),
+        ("image/png", None, None),
+    ],
+)
+async def test_upload_reports_only_nonblank_extracted_text(
+    protocol, admission, media_type, text, expected
+):
+    upload, size = _make_upload(media_type, 25)
+    protocol.file_size_service.get_file_size.return_value = size
+    protocol.text_extractor.extract_from_pdf_async = AsyncMock(return_value=text)
+    protocol.text_extractor.extract_bounded.return_value = text
+    user = SimpleNamespace(id=uuid4(), tenant_id=uuid4())
+    repo = AsyncMock()
+    repo.session = MagicMock()
+    repo.session.in_transaction.return_value = False
+    repo.add_metadata.side_effect = lambda data: SimpleNamespace(
+        **data.model_dump(), id=uuid4(), created_at=None, updated_at=None
+    )
+    captured = []
+
+    @asynccontextmanager
+    async def capture(chunks, *, verified_media_type, **kwargs):
+        body = b"".join([chunk async for chunk in chunks])
+        captured.append(body)
+        yield SimpleNamespace(
+            sha256=b"x" * 32,
+            size_bytes=len(body),
+            verified_media_type=verified_media_type,
+        )
+
+    target = admission.new_write_storage_target
+    storage = MagicMock()
+    storage.capture_for_target = capture
+    storage.ensure_target_ready = AsyncMock()
+    storage.prepare_in_transaction = AsyncMock(
+        return_value=SimpleNamespace(id=uuid4(), storage_kind=target)
+    )
+    storage.upload_for_publication.return_value = nullcontext()
+    storage.adopt_verified_in_transaction = AsyncMock(
+        side_effect=lambda *args, contents, **kwargs: [
+            SimpleNamespace(id=uuid4(), storage_kind=target) for _ in contents
+        ]
+    )
+    service = FileService(
+        user=user,
+        repo=repo,
+        protocol=protocol,
+        object_content=storage,
+        upload_admission=admission,
+    )
+    saved = await service.save_file(
+        upload, pdf_limits=PdfExtractionLimits(10, 1024, 60)
+    )
+
+    assert saved.has_text is expected
+    assert saved.original_size == size
+    if target is StorageKind.OBJECT_STORE:
+        storage.adopt_verified_in_transaction.assert_awaited_once()
+    else:
+        assert storage.prepare_in_transaction.await_count == len(captured)
+    if text is not None:
+        assert saved.size == len(captured[1])
+        assert captured[1].decode().strip() == text.strip()
+    repo.get_content_references.assert_not_awaited()
+    repo.get_legacy_infos.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -263,6 +349,53 @@ async def test_cancelled_pdf_upload_kills_child_and_cleans_up(
     [pid] = spawned_pids
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("header", "cell", "body"),
+    [
+        ("  ", " \t ", ""),
+        ("Code", "   ", "Sheet: Sheet | headers: Code"),
+        ("Count", 0, "Sheet: Sheet | Count: 0"),
+        ("Confirmed", False, "Sheet: Sheet | Confirmed: False"),
+        ("Key", "NA", "Sheet: Sheet | Key: NA"),
+        ("headers", " .1", "Sheet: Sheet | [1] headers:  .1"),
+        (
+            "Path",
+            "archive/sales\nreport.xlsx",
+            "Sheet: Sheet | Path: archive/sales\nreport.xlsx",
+        ),
+    ],
+)
+async def test_workbook_readiness_matches_the_stored_body(protocol, header, cell, body):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.append([header])
+    book.active.append([cell])
+    source = BytesIO()
+    book.save(source)
+    protocol.file_size_service.get_file_size.return_value = source.tell()
+    protocol.text_extractor = TextExtractor()
+    source.seek(0)
+    upload = UploadFile(
+        file=source,
+        filename="archive/sales\nreport.xlsx",
+        headers={"content-type": TextMimeTypes.XLSX.value},
+    )
+    async with protocol.prepare_upload(
+        upload, upload_admission_snapshot=_UPLOAD_ADMISSION
+    ) as prepared:
+        assert prepared.has_text is bool(body)
+        assert prepared.name == "sales\nreport.xlsx"
+        by_variant = {content.variant: content for content in prepared.contents}
+        stored = await _content_bytes(by_variant[FileContentVariant.EXTRACTED_TEXT])
+        assert stored.decode() == f"File: sales report.xlsx\n\n{body}".strip()
+        assert (
+            document_body(stored.decode(), TextMimeTypes.XLSX, filename=prepared.name)
+            == body
+        )
 
 
 @pytest.mark.asyncio

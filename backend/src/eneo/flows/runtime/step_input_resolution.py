@@ -23,8 +23,10 @@ from eneo.files.file_models import FileContentVariant, FileType
 from eneo.files.text import (
     TextExtractionWarning,
     TextExtractor,
+    document_body,
+    is_workbook_mimetype,
 )
-from eneo.flows.domain.flow import FlowRun, FlowStepResult
+from eneo.flows.domain.flow import FlowRun, FlowRuntimeInputConfig, FlowStepResult
 from eneo.flows.domain.runtime import (
     InputFileAdmission,
     InputFileSize,
@@ -110,6 +112,7 @@ from eneo.flows.template_reference_analyzer import (
     TemplateReference,
     analyze_template,
     consumes_runtime_input,
+    requires_text_per_document,
 )
 from eneo.main.exceptions import (
     BadRequestException,
@@ -269,19 +272,10 @@ async def resolve_step_input(
         and runtime_input_config.input_format in {"document", "file"}
         and runtime_input_config.execution_mode == "single_call"
     )
-    reads_document_text = (
-        step.output_mode == "compose_text"
-        and runtime_input_config.enabled
-        and runtime_input_config.input_format == "document"
-        and any(
-            reference.reads_document_text
-            for reference in analyze_template(
-                question_binding(step.input_bindings) or "",
-                step_refs=state.step_ref_mapping if state else {},
-                form_field_names=set(),
-            )
-        )
+    requires_text = requires_text_per_document(
+        step, runtime_input_config, step_refs=state.step_ref_mapping if state else {}
     )
+    reads_document_text = requires_text and step.output_mode == "compose_text"
     if reads_document_text and runtime_input_config.required and not requested_ids:
         raise TypedIOValidationException(
             f"Step {step.step_order}: document upload is required.",
@@ -507,11 +501,15 @@ async def resolve_step_input(
     binding_metadata = (
         {"text": ""} if optional_upload_omitted else runtime_input_metadata
     )
-    if reads_document_text:
-        binding_metadata = {
-            **(binding_metadata or {}),
-            "document_text": _document_text(files or [], step_order=step.step_order),
-        }
+    if requires_text:
+        bodies = _required_document_bodies(
+            files or [], step_order=step.step_order, config=runtime_input_config
+        )
+        if reads_document_text:
+            binding_metadata = {
+                **(binding_metadata or {}),
+                "document_text": "\n\n".join(bodies),
+            }
     binding = resolve_step_input_binding(
         step=step,
         run=run,
@@ -1949,7 +1947,18 @@ async def _load_runtime_files(
             requested_ids=requested_ids, deps=deps, exc=exc
         )
     _require_every_requested_file(files, requested_ids=requested_ids)
-    return files
+    return [_runtime_document(file) for file in files]
+
+
+def _runtime_document(file: File) -> File:
+    # Keep stored text and the shared file cache intact. Every step projection
+    # (including the labelled source and its metadata) reads the same body.
+    if not file.text:
+        return file
+    body = document_body(
+        file.text, getattr(file, "mimetype", None), filename=getattr(file, "name", None)
+    )
+    return file if body == file.text else file.model_copy(update={"text": body})
 
 
 async def _describe_runtime_files(
@@ -2001,17 +2010,35 @@ def _require_every_requested_file(
         )
 
 
-def _document_text(files: Sequence[File], *, step_order: int) -> str:
-    bodies: list[str] = []
-    for number, file in enumerate(files, start=1):
-        body = (file.text or "").strip()
-        if not body:
-            raise TypedIOValidationException(
-                f"Step {step_order}: no readable text in uploaded document {number}.",
-                code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
-            )
-        bodies.append(body)
-    return "\n\n".join(bodies)
+def _required_document_bodies(
+    files: Sequence[File], *, step_order: int, config: FlowRuntimeInputConfig
+) -> list[str]:
+    bodies = [(file.text or "").strip() for file in files]
+    if "" in bodies:
+        # Per-source preflight sees one file at a time, not its position in the upload.
+        source = (
+            "an uploaded document"
+            if config.execution_mode == "per_source"
+            else f"uploaded document {bodies.index('') + 1}"
+        )
+        error = TypedIOValidationException(
+            f"Step {step_order}: no readable text in {source}.",
+            code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
+        )
+        # Other input paths share this error code. Record the precise failure
+        # on this attempt without persisting names or any of the document text.
+        error.input_payload_json = {
+            "runtime_input": {
+                "input_format": config.input_format.value,
+                "document_text_missing": True,
+                "files": [
+                    {"id": str(file.id), "has_text": bool(body)}
+                    for file, body in zip(files, bodies, strict=True)
+                ],
+            }
+        }
+        raise error
+    return bodies
 
 
 def _extract_text_from_files(
@@ -2049,11 +2076,10 @@ def _extract_text_from_files(
             if logger is not None:
                 logger.warning(
                     "flow_executor.runtime_input_source_text_unavailable "
-                    "step_order=%d source_number=%d file_id=%s file_name=%s",
+                    "step_order=%d source_number=%d file_id=%s",
                     step_order,
                     source_number,
                     getattr(file, "id", None),
-                    _runtime_source_file_name(file),
                 )
             continue
         extraction_warnings = _runtime_source_extraction_warnings(
@@ -2081,11 +2107,10 @@ def _extract_text_from_files(
             if logger is not None:
                 logger.warning(
                     "flow_executor.runtime_input_source_extraction_warning "
-                    "step_order=%d source_number=%d file_id=%s file_name=%s warning=%s",
+                    "step_order=%d source_number=%d file_id=%s warning=%s",
                     step_order,
                     source_number,
                     getattr(file, "id", None),
-                    _runtime_source_file_name(file),
                     warning,
                 )
     return "\n\n".join(extracted), diagnostics, extraction_warnings_by_file
@@ -2258,7 +2283,7 @@ def _build_runtime_file_metadata(
         file_type = None
     text_value = getattr(file, "text", None)
     transcription_value = getattr(file, "transcription", None)
-    return {
+    metadata: dict[str, Any] = {
         "id": str(getattr(file, "id")),
         "name": getattr(file, "name", None),
         "checksum": getattr(file, "checksum", None),
@@ -2272,6 +2297,9 @@ def _build_runtime_file_metadata(
         ),
         RUNTIME_SOURCE_EXTRACTION_WARNINGS_FIELD: list(extraction_warnings),
     }
+    if isinstance(text_value, str) and is_workbook_mimetype(metadata["mimetype"]):
+        metadata["workbook_text_checked"] = True
+    return metadata
 
 
 def _compose_runtime_and_chained_input(

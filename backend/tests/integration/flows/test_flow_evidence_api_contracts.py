@@ -5,6 +5,7 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -38,9 +39,10 @@ from eneo.database.tables.security_classifications_table import (
 )
 from eneo.database.tables.spaces_table import Spaces
 from eneo.database.tables.users_table import users_roles_table
-from eneo.files.file_models import FileContentVariant, FileType
+from eneo.files.file_models import FileContentVariant, FileInfo, FileType
 from eneo.files.file_protocol import PendingFileContent, PreparedFileUpload
 from eneo.files.file_service import FileService
+from eneo.files.text import TextMimeTypes
 from eneo.flows import FlowRepository, FlowVersionRepository
 from eneo.flows.api import flow_run_lifecycle_router
 from eneo.flows.application.flow_run_evidence_export_manifest import (
@@ -96,29 +98,43 @@ async def _bytes_source(payload: bytes) -> AsyncGenerator[bytes]:
     yield payload
 
 
-async def _save_runtime_input_file(*, file_service: FileService) -> UUID:
-    file = await file_service.save_prepared_file(
+async def _save_runtime_input_file(
+    *, file_service: FileService, legacy_workbook: bool
+) -> FileInfo:
+    if legacy_workbook:
+        from openpyxl import Workbook
+
+        buffer = BytesIO()
+        Workbook().save(buffer)
+        original = buffer.getvalue()
+        # Older workers treated the filename alone as non-empty extracted text.
+        extracted = b"File: blank.xlsx"
+        media_type = TextMimeTypes.XLSX.value
+    else:
+        original = _RUNTIME_INPUT_ORIGINAL
+        extracted = _RUNTIME_INPUT_EXTRACTED_TEXT
+        media_type = TextMimeTypes.PDF.value
+    return await file_service.save_prepared_file(
         PreparedFileUpload(
-            name="underlag.pdf",
-            file_type=FileType.DOCUMENT,
-            display_media_type="application/pdf",
+            name="blank.xlsx" if legacy_workbook else "underlag.pdf",
+            file_type=FileType.TEXT if legacy_workbook else FileType.DOCUMENT,
+            display_media_type=media_type,
             contents=(
                 PendingFileContent(
                     variant=FileContentVariant.ORIGINAL,
-                    chunks=_bytes_source(_RUNTIME_INPUT_ORIGINAL),
-                    declared_media_type="application/pdf",
-                    verified_media_type="application/pdf",
+                    chunks=_bytes_source(original),
+                    declared_media_type=media_type,
+                    verified_media_type=media_type,
                 ),
                 PendingFileContent(
                     variant=FileContentVariant.EXTRACTED_TEXT,
-                    chunks=_bytes_source(_RUNTIME_INPUT_EXTRACTED_TEXT),
+                    chunks=_bytes_source(extracted),
                     declared_media_type="text/plain",
                     verified_media_type="text/plain",
                 ),
             ),
         )
     )
-    return file.id
 
 
 def test_evidence_export_413_context_has_typed_section_and_limit_unions() -> None:
@@ -292,6 +308,7 @@ async def _seed_flow_run_contract_data(
     attempt_provenance_json: dict[str, Any] | None = None,
     include_review_checkpoint_lineage: bool = False,
     recorded_step_fields: dict[str, Any] | None = None,
+    legacy_workbook: bool = False,
 ) -> dict[str, str]:
     async with db_container() as container:
         session = container.session()
@@ -375,9 +392,11 @@ async def _seed_flow_run_contract_data(
         flow = flow.model_copy(update={"published_version": 1})
         flow = await flow_repo.update(flow=flow, tenant_id=admin_user.tenant_id)
 
-        runtime_input_file_id = await _save_runtime_input_file(
-            file_service=container.file_service(user=admin_user)
+        runtime_file = await _save_runtime_input_file(
+            file_service=container.file_service(user=admin_user),
+            legacy_workbook=legacy_workbook,
         )
+        runtime_input_file_id = runtime_file.id
 
         session.add(
             FlowRuntimeUploadedFiles(
@@ -432,12 +451,16 @@ async def _seed_flow_run_contract_data(
                     "files": [
                         {
                             "id": str(runtime_input_file_id),
-                            "name": "json-stale.pdf",
+                            "name": runtime_file.name
+                            if legacy_workbook
+                            else "json-stale.pdf",
                             "checksum": "json-stale-checksum",
                             "size": 999,
-                            "mimetype": "application/pdf",
-                            "file_type": "document",
-                            "text_length": 999,
+                            "mimetype": runtime_file.mimetype,
+                            "file_type": runtime_file.file_type.value,
+                            "text_length": runtime_file.size
+                            if legacy_workbook
+                            else 999,
                             "has_text": True,
                             "has_transcription": False,
                         }
@@ -683,6 +706,7 @@ async def _seed_trace_view_flow_run_contract_data(
     attempt_provenance_json: dict[str, Any] | None = None,
     include_review_checkpoint_lineage: bool = False,
     recorded_step_fields: dict[str, Any] | None = None,
+    legacy_workbook: bool = False,
 ) -> tuple[dict[str, str], UserInDB, str]:
     trace_user, trace_token = await _create_trace_view_user_and_token(
         db_container=db_container,
@@ -698,6 +722,7 @@ async def _seed_trace_view_flow_run_contract_data(
         attempt_provenance_json=attempt_provenance_json,
         include_review_checkpoint_lineage=include_review_checkpoint_lineage,
         recorded_step_fields=recorded_step_fields,
+        legacy_workbook=legacy_workbook,
     )
     return seeded, trace_user, trace_token
 
@@ -814,6 +839,13 @@ async def test_flow_run_steps_endpoint_rejects_view_only_access_to_other_users_r
     assert payload["code"] == "flow_run_access_denied"
 
 
+@pytest.mark.parametrize(
+    ("legacy_workbook", "filename", "media_type", "has_text"),
+    [
+        (False, "underlag.pdf", TextMimeTypes.PDF.value, True),
+        (True, "blank.xlsx", TextMimeTypes.XLSX.value, None),
+    ],
+)
 async def test_step_outputs_name_the_input_files_next_to_their_ids(
     client,
     db_container,
@@ -822,6 +854,10 @@ async def test_step_outputs_name_the_input_files_next_to_their_ids(
     space_factory,
     assistant_factory,
     admin_user,
+    legacy_workbook,
+    filename,
+    media_type,
+    has_text,
 ):
     seeded, _owner, owner_token = await _seed_trace_view_flow_run_contract_data(
         db_container=db_container,
@@ -830,6 +866,7 @@ async def test_step_outputs_name_the_input_files_next_to_their_ids(
         space_factory=space_factory,
         assistant_factory=assistant_factory,
         admin_user=admin_user,
+        legacy_workbook=legacy_workbook,
     )
     run_path = f"/api/v1/flows/{seeded['flow_id']}/runs/{seeded['run_id']}"
     headers = {"Authorization": f"Bearer {owner_token}"}
@@ -840,7 +877,12 @@ async def test_step_outputs_name_the_input_files_next_to_their_ids(
     (step,) = [item for item in response.json() if item["step_id"] == seeded["step_id"]]
     (file_id,) = step["runtime_input_file_ids"]
     assert step["runtime_input_files"] == [
-        {"file_id": file_id, "name": "underlag.pdf", "mimetype": "application/pdf"}
+        {
+            "file_id": file_id,
+            "name": filename,
+            "mimetype": media_type,
+            "has_text": has_text,
+        }
     ]
     evidence = await client.get(f"{run_path}/evidence/", headers=headers)
     assert evidence.status_code == 200, evidence.text

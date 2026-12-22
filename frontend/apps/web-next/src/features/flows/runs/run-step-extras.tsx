@@ -9,7 +9,7 @@ import { formatCount, formatSeconds } from "./run-format";
 import { JsonValue } from "./run-json";
 import {
   rejectedOutput,
-  runtimeInputSummary,
+  type RuntimeInputSummary,
   sectionReading,
   templateProvenance,
   transcriptionFacts
@@ -151,16 +151,10 @@ export function StepTemplateProvenance({ payload }: { payload: RunStep["output_p
   );
 }
 
-/** What was sent in at run time, as tags: how many files, the text read out of them and its format. */
-export function StepRuntimeInputSummary({
-  result
-}: {
-  result: Pick<RunStep, "input_payload_json" | "runtime_input_file_ids">;
-}) {
+/** A single document's text status appears with its name in the file list. */
+export function StepRuntimeInputSummary({ summary }: { summary: RuntimeInputSummary }) {
   const t = useTranslations();
   const locale = useLocale();
-  const summary = runtimeInputSummary(result);
-  if (!summary) return null;
   const facts = [
     summary.fileCount > 0 ? t("flow_run_runtime_input_files", { count: summary.fileCount }) : null,
     summary.extractedTextLength !== null
@@ -178,13 +172,23 @@ export function StepRuntimeInputSummary({
   ].filter((fact): fact is string => fact !== null);
   if (facts.length === 0) return null;
   return (
-    <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-      {facts.map((fact) => (
-        <li key={fact} className="min-w-0">
-          <Token size="sm" label={fact} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+        {facts.map((fact) => (
+          <li key={fact} className="min-w-0">
+            <Token size="sm" label={fact} />
+          </li>
+        ))}
+      </ul>
+      {summary.fileCount > 1 && summary.documentsWithText !== null ? (
+        <p className="text-ax-text m-0 text-sm">
+          {t("flow_run_documents_with_text", {
+            found: summary.documentsWithText,
+            total: summary.fileCount
+          })}
+        </p>
+      ) : null}
+    </>
   );
 }
 

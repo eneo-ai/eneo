@@ -88,6 +88,8 @@ from eneo.flows.published_runtime import (
     load_published_runtime_inputs,
 )
 from eneo.flows.runtime.live_transcription.admission import resolve_live_transcription
+from eneo.flows.step_lineage import build_step_ref_mapping
+from eneo.flows.template_reference_analyzer import requires_text_per_document
 from eneo.flows.transcription_config import (
     FlowTranscriptionConfig,
     FlowTranscriptionConfigError,
@@ -162,6 +164,7 @@ class FlowRunContractService:
             form_fields=inputs.fields,
             steps_requiring_input=_runtime_input_contracts(
                 runtime_inputs.input_specs,
+                step_refs=build_step_ref_mapping(runtime_inputs.steps),
                 audio_max_duration_seconds=flow_audio_decode_limits(
                     runtime_inputs.limits, self.settings
                 ).longest_audio_seconds,
@@ -750,10 +753,11 @@ def _published_form_fields(
 def _runtime_input_contracts(
     specs: Mapping[UUID, RuntimeStepInputSpec],
     *,
+    step_refs: dict[str, int],
     audio_max_duration_seconds: int,
 ) -> list[FlowRuntimeInputContractPublic]:
     return [
-        _runtime_input_contract(spec, audio_max_duration_seconds)
+        _runtime_input_contract(spec, audio_max_duration_seconds, step_refs=step_refs)
         for spec in sorted(
             specs.values(),
             key=lambda item: (item.step.step_order, str(item.step.step_id)),
@@ -762,7 +766,10 @@ def _runtime_input_contracts(
 
 
 def _runtime_input_contract(
-    spec: RuntimeStepInputSpec, audio_max_duration_seconds: int
+    spec: RuntimeStepInputSpec,
+    audio_max_duration_seconds: int,
+    *,
+    step_refs: dict[str, int],
 ) -> FlowRuntimeInputContractPublic:
     audio = spec.runtime_input.input_format is FlowRuntimeInputFormat.AUDIO
     # One limit per file and for a recording's parts together: the decoder
@@ -775,6 +782,9 @@ def _runtime_input_contract(
         description=spec.runtime_input.description,
         required=spec.runtime_input.required,
         input_format=spec.runtime_input.input_format,
+        requires_text_per_document=requires_text_per_document(
+            spec.step, spec.runtime_input, step_refs=step_refs
+        ),
         max_files=spec.max_files,
         max_file_size_bytes=spec.max_file_size_bytes,
         max_duration_seconds=longest,

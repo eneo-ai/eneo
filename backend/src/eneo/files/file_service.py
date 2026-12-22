@@ -329,6 +329,7 @@ class FileService:
                         )
                         if before_commit is not None:
                             await before_commit(file, prepared.audio_seconds)
+                    file.has_text = prepared.has_text
                     return file
 
                 contents = tuple(
@@ -348,6 +349,7 @@ class FileService:
                         )
                         if before_commit is not None:
                             await before_commit(file, prepared.audio_seconds)
+                    file.has_text = prepared.has_text
                     return file
 
     async def _capture_prepared_file(

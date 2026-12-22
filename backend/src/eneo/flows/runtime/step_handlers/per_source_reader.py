@@ -21,7 +21,7 @@ from eneo.flows.domain.runtime import (
     StepDiagnostic,
     StepExecutionOutput,
 )
-from eneo.flows.domain.runtime_input import build_runtime_input_config
+from eneo.flows.domain.runtime_input import runtime_input_for_step
 from eneo.flows.enums import FlowStepPhase
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_run_provenance import (
@@ -68,7 +68,6 @@ from eneo.flows.source_identity import (
     has_required_runtime_managed_source_fields,
     without_runtime_managed_source_json_fields,
 )
-from eneo.flows.type_policies import INPUT_TYPE_POLICIES
 from eneo.main.exceptions import TypedIOValidationException
 
 logger = logging.getLogger(__name__)
@@ -109,7 +108,7 @@ async def execute_per_source_reader(
     mapped_execution_policy: FlowMappedExecutionPolicy,
     rag_evidence_policy: FlowRagEvidencePolicy,
 ) -> StepExecutionResult:
-    runtime_input = build_runtime_input_config(step.input_config)
+    runtime_input = runtime_input_for_step(step)
     file_ids = await list_step_input_file_ids(
         step=step,
         run=run,
@@ -147,7 +146,7 @@ async def execute_per_source_reader(
             code=FlowApiErrorCode.TYPED_IO_CONTRACT_VIOLATION.value,
         )
     if not file_ids:
-        if runtime_input.required or _uploads_are_the_whole_input(step):
+        if runtime_input.required:
             raise TypedIOValidationException(
                 f"Step {step.step_order}: per-source reader received no source files.",
                 code=FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value,
@@ -293,15 +292,6 @@ async def execute_per_source_reader(
         if partial is not None:
             attach_failure_evidence(exc, rag_metadata=partial)
         raise
-
-
-def _uploads_are_the_whole_input(step: RuntimeStep) -> bool:
-    """Whether the step has nothing to pass on without an uploaded file: a
-    document or file step reads its uploads as its whole input, where a step
-    that reads earlier steps reads its uploads beside them."""
-
-    policy = INPUT_TYPE_POLICIES.get(step.input_type)
-    return policy is not None and policy.requires_extraction
 
 
 async def _complete_without_sources(

@@ -1025,6 +1025,12 @@
     )[data-status]:focus-within {
     box-shadow: inset 0 0 0 2px var(--color-accent);
   }
+
+  /* FileInput focuses a visually hidden trigger in both the field and the drop zone. */
+  .astryx-file-input:focus-within {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
 
 /*

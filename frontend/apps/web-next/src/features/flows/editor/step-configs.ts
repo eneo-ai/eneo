@@ -182,6 +182,18 @@ export function readRuntimeInput(inputConfig: unknown): RuntimeInput {
   };
 }
 
+function readsOnlyDocuments(inputType: InputType) {
+  return inputType === "document" || inputType === "file";
+}
+
+/** Keep the author's choice for when the step goes back to reading all files together. */
+export function readStepUpload(step: Pick<FlowStep, "input_type" | "input_config">) {
+  const upload = readRuntimeInput(step.input_config);
+  const requiredByMode =
+    upload.enabled && upload.executionMode === "per_source" && readsOnlyDocuments(step.input_type);
+  return { ...upload, requiredByMode, required: requiredByMode || upload.required };
+}
+
 /** Only the material of a text composition can read the documents without source headings. */
 export function canReadDocumentText(
   step: Pick<FlowStep, "output_mode" | "input_config">,
@@ -332,7 +344,7 @@ export function withoutDocumentSources(draft: StepConfig): JsonObject | null {
 export function perSourceProblem(step: StepConfig, runtime: RuntimeInput) {
   const readsDocuments =
     step.input_source === "flow_input"
-      ? step.input_type === "document" || step.input_type === "file"
+      ? readsOnlyDocuments(step.input_type)
       : (step.input_source === "previous_step" || step.input_source === "all_previous_steps") &&
         (step.input_type === "text" || step.input_type === "any");
   if (!runtime.enabled || !readsDocuments || runtime.inputFormat === "audio") return "input";

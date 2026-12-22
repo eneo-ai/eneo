@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
-import messages from "@/lib/i18n/messages/sv.json";
-import { makeRunStep } from "./run-fixtures";
-import { formatSeconds, stepInputFiles } from "./run-format";
+import { testTranslator } from "@/test/i18n";
+import { makeInput, makeRunStep } from "./run-fixtures";
+import { formatSeconds, inputLimitsText, stepInputFiles } from "./run-format";
 
 describe("formatSeconds", () => {
-  const t = (key: string, values: Record<string, string | number> = {}) =>
-    (messages as Record<string, string>)[key]!.replace(/\{(\w+)\}/g, (_, name: string) =>
-      String(values[name])
-    );
+  const t = testTranslator();
+
+  it.each([
+    [30, "30 s"],
+    [90, "1 min 30 s"],
+    [120, "2 min"],
+    [3601, "60 min 1 s"]
+  ] as const)("keeps the exact audio limit of %i seconds in the picker", (limit, expected) => {
+    const input = makeInput({ input_format: "audio", max_duration_seconds: limit });
+    expect(inputLimitsText(input, t, "sv")).toContain(expected);
+  });
 
   it("says seconds and minutes, and from an hour hours and minutes without the seconds", () => {
     expect(formatSeconds(45, t)).toBe("45 s");

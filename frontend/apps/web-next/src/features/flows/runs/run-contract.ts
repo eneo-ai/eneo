@@ -31,7 +31,14 @@ export type FieldProblem = "required" | "number" | "range" | "speakerCount" | "d
 
 /** What keeps a step's files from being accepted. */
 export type InputProblem =
-  "changed" | "checking" | "refused" | "required" | "too_many" | "uploading" | "failed";
+  | "changed"
+  | "checking"
+  | "refused"
+  | "required"
+  | "too_many"
+  | "uploading"
+  | "failed"
+  | "document_text";
 
 /** One picked file of a step, from the moment it is picked until the run starts. */
 export type UploadEntry = {
@@ -42,20 +49,18 @@ export type UploadEntry = {
   size: number;
   mimetype: string;
   state: "checking" | "uploading" | "done" | "failed";
-  /** Previous selection in a single-file field, kept until the server accepts this upload. */
+  /** Previous selection in a single-file field, kept until the step can use this upload. */
   replaces?: string;
   /** The stored file, once the upload finished. */
   fileId?: string;
+  hasText?: boolean | null;
   /** Share of the bytes sent, 0 to 1, while uploading. */
   progress?: number;
   /** Why the upload failed, as a sentence. */
   problem?: string;
   /** The failure may pass (the network, a timeout, a busy server): the same file can be sent again. */
   retryable?: boolean;
-  /**
-   * Never sent: the form refused the file before uploading it (its type, its size, one too
-   * many). The person must resolve the refusal before reviewing the run.
-   */
+  /** Not selected. The person must resolve the refusal before reviewing the run. */
   refused?: boolean;
   /**
    * A recorded part that failed and goes again by itself: when (epoch ms),
@@ -346,6 +351,18 @@ export function doneKeys(uploads: readonly UploadEntry[] | undefined): string[] 
   );
 }
 
+/** A reused file counts once per step. File type alone cannot tell us which files contributed. */
+export function budgetFileKeys(
+  inputs: readonly RuntimeInput[],
+  uploads: UploadsByStep,
+  countedFileIds?: ReadonlySet<string>
+): string[] {
+  if (!countedFileIds?.size) return [];
+  return inputs.flatMap(({ step_id }) =>
+    doneKeys(uploads[step_id]?.filter((entry) => entry.fileId && countedFileIds.has(entry.fileId)))
+  );
+}
+
 /**
  * Whether a step's stored files are the parts of one recording made in the
  * form: more than one, every one recorded, all in the same recording.
@@ -392,6 +409,18 @@ export function matchesUpload(
   );
 }
 
+/** The same document can be optional evidence in one step and essential in another. */
+export function documentTextIssue(
+  input: RuntimeInput,
+  entry: Pick<UploadEntry, "state" | "hasText" | "refused">
+) {
+  if (entry.hasText !== false || input.input_format === "audio") return null;
+  if (entry.refused) return "error";
+  if (entry.state !== "done") return null;
+  if (input.requires_text_per_document) return "error";
+  return input.input_format === "document" ? "warning" : null;
+}
+
 /** Whether a step's files can be sent, and if not, why. */
 export function inputProblem(
   input: RuntimeInput,
@@ -402,6 +431,7 @@ export function inputProblem(
   if (entries.some((entry) => entry.state === "checking")) return "checking";
   if (entries.some((entry) => entry.state === "uploading")) return "uploading";
   if (entries.some((entry) => entry.state === "failed" && !entry.refused)) return "failed";
+  if (entries.some((entry) => documentTextIssue(input, entry) === "error")) return "document_text";
   if (entries.some((entry) => entry.refused)) return "refused";
   const count = doneFiles(entries).length;
   if (input.max_files != null && count > input.max_files) return "too_many";

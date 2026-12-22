@@ -1,4 +1,3 @@
-import { Button, type ButtonProps } from "@astryxdesign/core/Button";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, type LayoutProps } from "@astryxdesign/core/Layout";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +7,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { toastApiError } from "@/lib/api/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
+import { RunActionButton as RunFormAction } from "./run-action-button";
 import { refusalText } from "./run-messages";
 import {
   fitRunLabel,
@@ -133,14 +133,7 @@ export function RunDialogLayout({
   );
 }
 
-/** A choice must remain readable at enlarged text sizes without hovering. */
-export function RunFormAction({ label, ...props }: ButtonProps) {
-  return (
-    <Button {...props} label={label} className="h-auto min-h-8 py-1 pointer-coarse:min-h-11">
-      <span className="wrap-anywhere whitespace-normal">{label}</span>
-    </Button>
-  );
-}
+export { RunFormAction };
 
 type Proposal = ReturnType<typeof reuseProposal>;
 export type AnswerPreview = Proposal & { version: number };

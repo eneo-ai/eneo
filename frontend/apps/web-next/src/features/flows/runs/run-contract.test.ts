@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EneoApiError } from "@/lib/api/errors";
 import {
   blockingTemplates,
+  budgetFileKeys,
   exceedsAggregate,
   fieldProblem,
   fieldProblems,
@@ -135,8 +136,44 @@ describe("inputPayload", () => {
   });
 });
 
+it("tracks only the submitted uses included in the server's total", () => {
+  const inputs = [
+    makeInput({ step_id: "a" }),
+    makeInput({ step_id: "b" }),
+    makeInput({ step_id: "c", input_format: "audio" })
+  ];
+  const uploads = {
+    a: [done("doc"), done("scan")],
+    b: [{ ...done("doc"), key: "reuse" }],
+    c: [done("recording")]
+  };
+  expect(budgetFileKeys(inputs, uploads)).toEqual([]);
+  expect(budgetFileKeys(inputs, uploads, new Set())).toEqual([]);
+  expect(budgetFileKeys(inputs, uploads, new Set(["doc"]))).toEqual(["doc", "reuse"]);
+  expect(budgetFileKeys(inputs, uploads, new Set(["recording"]))).toEqual(["recording"]);
+});
+
 describe("inputProblem", () => {
+  it("only blocks a verified empty document at a step that needs its text", () => {
+    const strict = makeInput({ requires_text_per_document: true, required: false });
+    const empty = { ...done("scan"), hasText: false };
+    expect(inputProblem(strict, [done("letter"), empty])).toBe("document_text");
+    expect(inputProblem({ ...strict, input_format: "file" }, [empty])).toBe("document_text");
+    expect(inputProblem(makeInput({ input_format: "file" }), [empty])).toBeNull();
+    expect(inputProblem(strict, [])).toBeNull();
+    expect(inputProblem(strict, [{ ...empty, hasText: null }, done("old")])).toBeNull();
+    expect(inputProblem(makeInput(), [empty])).toBeNull();
+    expect(inputProblem({ ...strict, input_format: "audio" }, [empty])).toBeNull();
+  });
+
   const input = makeInput({ required: true, max_files: 2 });
+
+  it("keeps the reason for a rejected replacement if the step no longer requires text", () => {
+    const scan = { ...done("scan"), state: "failed" as const, hasText: false, refused: true };
+    expect(inputProblem(makeInput({ input_format: "file" }), [done("letter"), scan])).toBe(
+      "document_text"
+    );
+  });
 
   it("keeps attachments when a step moves but blocks reuse after its purpose or limits change", () => {
     const entries = [{ ...done("a"), selectedFor: input }];

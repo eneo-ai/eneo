@@ -89,16 +89,74 @@ describe("templateProvenance", () => {
 });
 
 describe("runtimeInputSummary", () => {
-  it("counts the files and says how much text was read out of them and in what format", () => {
+  it("keeps the transcript size for audio and omits the assembled length for documents", () => {
+    const summary = (input_format?: string) =>
+      runtimeInputSummary({
+        input_payload_json: { runtime_input: { extracted_text_length: 63, input_format } },
+        runtime_input_file_ids: ["file-1"]
+      });
+    expect(summary("audio")?.extractedTextLength).toBe(63);
+    for (const format of ["file", "document", undefined]) {
+      expect(summary(format)?.extractedTextLength).toBeNull();
+    }
+    expect(runtimeInputSummary({ input_payload_json: {}, runtime_input_file_ids: [] })).toBeNull();
+  });
+
+  it("does not count missing or conflicting evidence as a document without text", () => {
+    const file = { file_id: "file-1", name: "avtal.pdf", mimetype: "application/pdf" };
     expect(
       runtimeInputSummary({
-        input_payload_json: {
-          runtime_input: { extracted_text_length: 1234, input_format: "document" }
-        },
-        runtime_input_file_ids: ["file-1", "file-2"]
+        runtime_input_file_ids: ["file-1", "file-2", "file-3"],
+        runtime_input_files: [
+          { ...file, has_text: true },
+          { ...file, has_text: false },
+          { ...file, file_id: "file-2", has_text: null },
+          { ...file, file_id: "other", has_text: true }
+        ]
       })
-    ).toEqual({ fileCount: 2, extractedTextLength: 1234, inputFormat: "document" });
-    expect(runtimeInputSummary({ input_payload_json: {}, runtime_input_file_ids: [] })).toBeNull();
+    ).toMatchObject({
+      fileCount: 3,
+      files: [{ hasText: undefined }, { hasText: undefined }, { hasText: undefined }],
+      documentsWithText: null
+    });
+  });
+
+  it("keeps a known document's result when another is unknown, without claiming a total", () => {
+    const summary = runtimeInputSummary({
+      runtime_input_file_ids: ["a", "b"],
+      runtime_input_files: [
+        { file_id: "a", name: "avtal.pdf", mimetype: "application/pdf", has_text: true },
+        { file_id: "b", name: "kopia.pdf", mimetype: "application/pdf", has_text: null }
+      ]
+    });
+    expect(summary?.files.map((file) => file.hasText)).toEqual([true, undefined]);
+    expect(summary?.documentsWithText).toBeNull();
+  });
+
+  it("does not restore historical files or their text status after removal", () => {
+    const result = {
+      input_payload_json: {
+        runtime_input: {
+          input_format: "document",
+          file_ids: ["gone", "kept"],
+          files: [{ id: "kept", has_text: false }]
+        }
+      },
+      runtime_input_file_ids: ["kept"],
+      runtime_input_files: [
+        { file_id: "gone", name: "removed.pdf", mimetype: "application/pdf", has_text: true }
+      ]
+    };
+    expect(
+      runtimeInputSummary({ ...result, runtime_input_file_removal_status: "partial" })
+    ).toMatchObject({
+      fileCount: 1,
+      files: [{ fileId: "kept", name: null, hasText: undefined }],
+      documentsWithText: null
+    });
+    expect(
+      runtimeInputSummary({ ...result, runtime_input_file_removal_status: "complete" })
+    ).toMatchObject({ fileCount: 0, files: [], documentsWithText: null });
   });
 });
 

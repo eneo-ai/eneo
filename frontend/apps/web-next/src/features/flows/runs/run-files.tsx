@@ -157,6 +157,13 @@ export function RunInputFiles({
               {file.typeName && !ending ? (
                 <span className="text-ax-text-secondary text-xs">{file.typeName}</span>
               ) : null}
+              {file.hasText !== undefined ? (
+                <span className="text-ax-text-secondary text-sm [overflow-wrap:anywhere]">
+                  {t(
+                    file.hasText ? "flow_run_document_text_found" : "flow_run_document_text_missing"
+                  )}
+                </span>
+              ) : null}
             </span>
             <DownloadButton
               label={

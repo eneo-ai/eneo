@@ -24,11 +24,13 @@ from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.outcome import Outcome
 from eneo.completion_models.domain.model_capacity import ModelCapacity
 from eneo.completion_models.domain.model_kwargs_capabilities import SupportedModelKwargs
-from eneo.files.file_models import FileType
+from eneo.files.file_models import File, FileType
+from eneo.files.file_protocol import sanitize_filename
 from eneo.files.text import (
     PDF_TEXT_LIKELY_REVERSED_WARNING,
     TEXT_EXTRACTION_WARNINGS,
     TextExtractor,
+    TextMimeTypes,
 )
 from eneo.flows.application.flow_run_export_json import (
     _build_step_output_summary,
@@ -1453,8 +1455,92 @@ async def test_compose_document_text_preserves_contents_and_evidence(user, file_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "sheet", "readable"),
+    [
+        ("path/report.xlsx", "", False),
+        ("report\n\nSheet: Archive\n2025.xlsx", "", False),
+        ("report\n\nSheet: Archive\n2025.xlsx", "Sheet: B | ID: 0", True),
+        ("path/report\n\nSheet: A | ID: 1.xlsx", "", False),
+        ("path/report\n\nSheet: A | ID: 1.xlsx", "Sheet: B | ID: 0", True),
+        ("dir\n\nSheet: A | ID: 1/report.xlsx", "", False),
+        ("dir\n\nSheet: A | ID: 1/ report.xlsx \n", "Sheet: B | ID: 0", True),
+        (" report\n\nSheet: A | ID: 1.xlsx ", "", False),
+        ("report.xlsx", "Sheet: A | Path: dir/report.xlsx", True),
+        ("dir/sales\nreport.xlsx", "Sheet: A | Path: dir/sales report.xlsx", True),
+        ("retained\n\nreport.xlsx", "Sheet: A |    :   ", False),
+        ("report.xlsx", "Sheet: Q1\nNorth |    :", False),
+        ("report.xlsx", "Sheet: Q1\nNorth |    : 0", True),
+        ("report.xlsx", "Sheet: A |    :  \nSheet: Q1 | Results", True),
+        ("report.xlsx", "Sheet: Data |    : \nSheet: Q1 |", True),
+        ("report.xlsx", "Sheet: A |  : \nSheet: A | Unnamed: 0:", True),
+        ("report.xlsx", "Sheet: A |  :  | \nSheet: A |  :", True),
+        ("report.xlsx", "Sheet: A |  :   \nSheet: A |  :", False),
+        ("report.xlsx", "Sheet: A |  :  |  |   :", True),
+        ("report.xlsx", "Sheet: A |  :  | :", True),
+        ("report.xlsx", "Sheet: A | \nSheet: A |  :", False),
+        (
+            "report.xlsx",
+            "Sheet: A | Unnamed: 1:  \nSheet: A |  :   | Unnamed: 1:",
+            False,
+        ),
+        ("report.xlsx", "Sheet: Data |    : \n\nSheet: Q1 |", False),
+        ("report.xlsx", "Sheet: A |    :  \n\nSheet: Q1 | 2024 | ", False),
+        ("retained\n\nreport.xlsx", "Sheet: A | headers: Sheet: Quarter", True),
+        ("report.xlsx", "Sheet: A | headers:  |", True),
+        ("path/report.xlsx", "Sheet: A |    :   \n\nSheet: B | ID: 0", True),
+    ],
+)
+async def test_compose_uses_workbook_cells_without_the_file_heading(
+    user, filename, sheet, readable
+):
+    executor, _, repo, _ = _build_executor(user)
+    step = _runtime_step(
+        output_mode="compose_text",
+        input_config={"runtime_input": {"enabled": True, "max_files": 2}},
+        input_bindings={"question": "{{ step_input.document_text }}"},
+    )
+    run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
+    stored = f"File: {filename}\n\n{sheet}".strip()
+    workbook = File.model_construct(
+        id=uuid4(),
+        name=sanitize_filename(filename),
+        mimetype=TextMimeTypes.XLSX.value,
+        file_type=FileType.TEXT,
+        checksum="checksum",
+        size=100,
+        text=stored,
+    )
+    literal = _runtime_file(file_id=uuid4(), text="File: literal.txt")
+    literal.mimetype = "text/plain"
+    repo.list_step_input_file_ids.return_value = [literal.id, workbook.id]
+    executor.file_service.get_files_by_ids.return_value = [literal, workbook]
+    executor._load_assistant = AsyncMock(
+        return_value=_mock_assistant_for_execute_step()
+    )
+
+    if not readable:
+        with pytest.raises(TypedIOValidationException, match="document 2") as exc:
+            await executor._execute_step(step=step, run=run, attempt_no=1)
+        assert exc.value.code == "typed_io_empty_extraction"
+        assert exc.value.input_payload_json is not None
+        evidence = exc.value.input_payload_json["runtime_input"]
+        assert evidence["document_text_missing"] is True
+        assert evidence["files"][1] == {"id": str(workbook.id), "has_text": False}
+    else:
+        output = (await executor._execute_step(step=step, run=run, attempt_no=1)).output
+        assert output.persisted_text == f"File: literal.txt\n\n{sheet}"
+        assert output.runtime_input_metadata["files"][1]["has_text"] is True
+        assert (
+            output.runtime_input_metadata["files"][1]["workbook_text_checked"] is True
+        )
+        assert "workbook_text_checked" not in output.runtime_input_metadata["files"][0]
+    assert workbook.text == stored
+
+
+@pytest.mark.asyncio
 async def test_compose_document_text_distinguishes_omitted_and_unreadable_uploads(user):
-    executor, _, _, _ = _build_executor(user)
+    executor, _, repo, _ = _build_executor(user)
     run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
     step = _runtime_step(
         output_mode="compose_text",
@@ -1479,17 +1565,54 @@ async def test_compose_document_text_distinguishes_omitted_and_unreadable_upload
         )
     assert missing.value.code == "typed_io_missing_required_files"
 
-    files = [_runtime_file(file_id=uuid4(), text=text) for text in ("A", "   ")]
-    executor.file_service.get_files_by_ids.return_value = files
+    files = [
+        _runtime_file(file_id=uuid4(), text=text, name="private.pdf")
+        for text in ("private contents", "   ", "more text")
+    ]
+    assistant = _mock_assistant_for_execute_step()
+    executor._load_assistant = AsyncMock(return_value=assistant)
+    repo.list_step_input_file_ids.return_value = [f.id for f in files]
+    executor.file_service.get_files_by_ids.return_value = list(reversed(files))
     with pytest.raises(TypedIOValidationException, match="document 2") as error:
-        await executor._resolve_step_input(
-            step=step,
-            context={},
-            run=run,
-            prior_results=[],
-            requested_file_ids=[f.id for f in files],
-        )
+        await executor._execute_step(step=step, run=run, attempt_no=1)
+    assistant.get_response.assert_not_awaited()
     assert error.value.code == "typed_io_empty_extraction"
+    executor._terminalize_run = AsyncMock()
+    claimed = _completed_step_result(
+        run_id=run.id,
+        flow_id=run.flow_id,
+        tenant_id=run.tenant_id,
+        step_order=1,
+        text="",
+    )
+    claimed.step_id = step.step_id
+    await executor._handle_typed_step_failure(
+        run_id=run.id,
+        tenant_id=run.tenant_id,
+        step=step,
+        attempt_no=1,
+        claimed=claimed,
+        typed_exc=error.value,
+        failed_input_payload=error.value.input_payload_json,
+    )
+    saved = repo.save_step_result.await_args.args[1]
+    assert saved.status == FlowStepResultStatus.FAILED
+    assert saved.error_code == "typed_io_empty_extraction"
+    assert saved.input_payload_json == {
+        "effective_prompt_truncated": False,
+        "runtime_input": {
+            "input_format": "document",
+            "document_text_missing": True,
+            "files": [
+                {"id": str(files[0].id), "has_text": True},
+                {"id": str(files[1].id), "has_text": False},
+                {"id": str(files[2].id), "has_text": True},
+            ],
+        },
+    }
+    attempt = repo.finish_attempt.await_args.kwargs["attempt_input"]
+    assert attempt.resolved_input == saved.input_payload_json
+    assert executor._terminalize_run.await_args.kwargs["error"].details is None
 
 
 @pytest.mark.asyncio
@@ -1579,6 +1702,7 @@ async def test_resolve_step_input_document_preserves_empty_source_slot(
     assert diagnostic.severity == "warning"
     assert "[SOURCE 2] (second.pdf)" in diagnostic.message
     assert "flow_executor.runtime_input_source_text_unavailable" in caplog.text
+    assert "second.pdf" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1636,6 +1760,7 @@ async def test_resolve_step_input_document_warns_when_pdf_text_looks_reversed(
         f"{_LIKELY_REVERSED_PDF_TEXT.strip()}"
     )
     assert "flow_executor.runtime_input_source_extraction_warning" in caplog.text
+    assert "reversed.pdf" not in caplog.text
 
 
 def test_runtime_input_metadata_rejects_explicit_warning_cardinality_mismatch() -> None:
@@ -3127,8 +3252,10 @@ async def test_per_source_reader_on_a_later_step_reads_one_file_and_the_previous
     }
 
 
+@pytest.mark.parametrize("input_format", ["document", "file"])
 async def test_per_source_reader_on_a_later_step_rejects_textless_file_before_provider_dispatch(
     user,
+    input_format,
 ):
     executor, _, flow_run_repo, _ = _build_executor(user)
     file_id = uuid4()
@@ -3150,12 +3277,27 @@ async def test_per_source_reader_on_a_later_step_rejects_textless_file_before_pr
     run = _run(status=FlowRunStatus.RUNNING, user=user, input_payload={})
     state = _state_after_first_step(run, text="Inventory from the first step")
 
+    step = _later_step_reader(max_files=1)
+    step = replace(
+        step,
+        input_config={
+            "runtime_input": {
+                **step.input_config["runtime_input"],
+                "input_format": input_format,
+            }
+        },
+    )
     with pytest.raises(TypedIOValidationException) as exc_info:
-        await executor._execute_step(
-            step=_later_step_reader(max_files=1), run=run, state=state, attempt_no=1
-        )
+        await executor._execute_step(step=step, run=run, state=state, attempt_no=1)
 
     assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    runtime_input = (exc_info.value.input_payload_json or {}).get("runtime_input", {})
+    assert runtime_input == {
+        "input_format": input_format,
+        "document_text_missing": True,
+        "files": [{"id": str(file_id), "has_text": False}],
+    }
+    assistant.preflight_response_context.assert_not_awaited()
     assistant.get_response.assert_not_awaited()
 
 
@@ -3689,6 +3831,9 @@ async def test_per_source_reader_rejects_textless_file_before_provider_dispatch(
         await executor._execute_step(step=step, run=run, attempt_no=1)
 
     assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    assert (exc_info.value.input_payload_json or {})["runtime_input"][
+        "document_text_missing"
+    ] is True
     assistant.preflight_response_context.assert_not_awaited()
     assistant.get_response.assert_not_awaited()
 
@@ -3745,6 +3890,9 @@ async def test_per_source_reader_rejects_zero_sources_before_provider_dispatch(u
         await executor._execute_step(step=step, run=run, attempt_no=1)
 
     assert exc_info.value.code == FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    assert "document_text_missing" not in (exc_info.value.input_payload_json or {}).get(
+        "runtime_input", {}
+    )
     assistant.preflight_response_context.assert_not_awaited()
     assistant.get_response.assert_not_awaited()
 

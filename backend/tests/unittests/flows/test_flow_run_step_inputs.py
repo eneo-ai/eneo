@@ -12,7 +12,7 @@ from eneo.files.audio import AudioDecodeLimits
 from eneo.files.file_models import FileContentVariant, FileMetadata, FileType
 from eneo.files.file_repo import FileRepository
 from eneo.flows.domain.mapped_execution_policy import FlowMappedExecutionPolicy
-from eneo.flows.domain.runtime import RuntimeStep
+from eneo.flows.domain.runtime import InputFileSize, RuntimeStep
 from eneo.flows.enums import FlowRuntimeInputFormat
 from eneo.flows.flow_input_limits import FlowInputLimits
 from eneo.flows.flow_run_step_inputs import (
@@ -25,6 +25,7 @@ from eneo.flows.flow_run_step_inputs import (
     validate_submitted_step_inputs,
 )
 from eneo.flows.principal import FlowPrincipal
+from eneo.flows.runtime.input_files import ensure_input_file_budget
 from eneo.main.config import get_settings
 from eneo.main.exceptions import BadRequestException
 
@@ -113,14 +114,51 @@ async def test_admission_measures_all_steps_from_metadata(
         with pytest.raises(BadRequestException) as error:
             await validate_submitted_step_inputs(**kwargs)
         assert error.value.code == "flow_run_input_exceeds_limit"
-        assert error.value.context == {
-            "kind": expected_kind,
-            "measured": 12 if expected_kind == "inline_text" else 160,
-            "ceiling": inline_ceiling
-            if expected_kind == "inline_text"
-            else binary_ceiling,
-        }
+        if expected_kind == "inline_text":
+            assert error.value.context == {
+                "kind": "inline_text",
+                "counted_file_ids": [str(file_id) for file_id in file_ids],
+                "measured": 12,
+                "ceiling": inline_ceiling,
+            }
+        else:
+            assert error.value.context == {
+                "kind": "binary",
+                "file_group": "audio" if input_format == "audio" else "other",
+                "counted_file_ids": [str(file_id) for file_id in file_ids],
+                "measured": 160,
+                "ceiling": binary_ceiling,
+            }
     file_repo.get_legacy_content.assert_not_awaited()
+
+
+def test_binary_refusal_identifies_only_submitted_contributors_and_keeps_worker_ids_private():
+    pdf, text, audio = uuid4(), uuid4(), uuid4()
+    sizes = {
+        pdf: InputFileSize(inline_bytes=2, binary_bytes=6, upload_bytes=6, audio=False),
+        text: InputFileSize(
+            inline_bytes=3, binary_bytes=0, upload_bytes=3, audio=False
+        ),
+        audio: InputFileSize(
+            inline_bytes=0, binary_bytes=5, upload_bytes=5, audio=True
+        ),
+    }
+    for submitted in (True, False):
+        with pytest.raises(BadRequestException) as error:
+            ensure_input_file_budget(
+                file_ids=[pdf, text, audio, pdf],
+                sizes=sizes,
+                max_inline_text_bytes=10,
+                file_max_size_bytes=10,
+                audio_max_size_bytes=10,
+                include_counted_file_ids=submitted,
+            )
+        assert error.value.context is not None
+        assert error.value.context["measured"] == 12
+        if submitted:
+            assert error.value.context["counted_file_ids"] == [str(pdf)]
+        else:
+            assert "counted_file_ids" not in error.value.context
 
 
 def _runtime_step() -> RuntimeStep:
@@ -199,6 +237,8 @@ async def test_admission_bounds_selected_image_and_original_upload_separately(
     if original_bytes < 100:
         assert error.value.context == {
             "kind": "binary",
+            "file_group": "other",
+            "counted_file_ids": [str(file_id)],
             "measured": 120,
             "ceiling": 100,
         }
@@ -888,6 +928,27 @@ async def test_a_step_that_must_have_files_is_refused_without_them() -> None:
 
     assert refused.value.code == "flow_run_required_step_input_missing"
     assert refused.value.context == {"step_ids": [str(step.step_id)]}
+
+
+async def test_only_a_per_source_reader_with_other_input_can_omit_its_files() -> None:
+    step = replace(
+        _runtime_step(),
+        input_type="document",
+        input_config={
+            "runtime_input": {
+                "enabled": True,
+                "execution_mode": "per_source",
+                "max_files": 2,
+            }
+        },
+    )
+    with pytest.raises(BadRequestException) as refused:
+        await _validate_without_files(step)
+    assert refused.value.code == "flow_run_required_step_input_missing"
+    assert refused.value.context == {"step_ids": [str(step.step_id)]}
+    await _validate_without_files(
+        replace(step, step_order=2, input_source="previous_step", input_type="text")
+    )
 
 
 async def test_a_step_whose_result_is_imported_needs_no_files() -> None:

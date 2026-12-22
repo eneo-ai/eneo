@@ -40,6 +40,7 @@ import {
 } from "./run-webhooks";
 import { RunFiles } from "./run-files";
 import { JsonValue } from "./run-json";
+import { RunActionButton } from "./run-action-button";
 import { refusalText, runErrorText, stepWarningText, type Translator } from "./run-messages";
 import { outputText, progressSignature, runStepViews, type RunStepView } from "./run-progress";
 import { RunLiveProgress } from "./run-live-progress";
@@ -68,7 +69,13 @@ import {
   runStatusView,
   shouldPoll
 } from "./run-status";
-import { CancelRunButton, RetryRunButton, runActions, type RunActionNotice } from "./run-actions";
+import {
+  CancelRunButton,
+  RetryRunButton,
+  runActions,
+  runRetryFacts,
+  type RunActionNotice
+} from "./run-actions";
 import { ReviewPanel } from "./review-panel";
 import { followsResultOnly, runProgressQueryOptions, type RunProgress } from "./run-progress-read";
 import {
@@ -160,11 +167,13 @@ function copyableResult(result: RunDetail["result"] | undefined): unknown {
 function RunResult({
   flowId,
   run,
+  refreshFailed,
   steps,
   delivery
 }: {
   flowId: string;
   run: RunDetail;
+  refreshFailed: boolean;
   steps: readonly RunStepView[];
   /** The run's latest delivery as its status last said it: the result's own state is older. */
   delivery: Delivery | null;
@@ -173,6 +182,8 @@ function RunResult({
   const result = run.result;
   const retryAt = useClientTimeText(delivery?.next_delivery_at, "time");
   if (!result) {
+    // The header can already be final while the last detail still says "running".
+    if (!isTerminal(run.status) && !refreshFailed) return <LoadingState rows={2} />;
     const stopped = run.status === "failed" || run.status === "cancelled";
     const finished = steps.findLast((step) => step.status === "completed");
     return (
@@ -183,7 +194,7 @@ function RunResult({
             ? t("flow_runs_result_none_after_step", { order: finished.order })
             : stopped
               ? t("flow_runs_result_none_stopped")
-              : t("flow_runs_result_pending")}
+              : t("flow_runs_detail_failed")}
       </p>
     );
   }
@@ -254,12 +265,14 @@ function RunProblem({
   flow,
   steps,
   onShowStep,
+  documentTextMissing,
   rerunOffered
 }: {
   run: RunDetail;
   flow: FlowPublic;
   steps: readonly RunStepView[];
   onShowStep: (order: number) => void;
+  documentTextMissing: boolean;
   rerunOffered: boolean;
 }) {
   const t = useTranslations();
@@ -270,6 +283,7 @@ function RunProblem({
         stepName={(order) => steps.find((step) => step.order === order)?.label.trim() || null}
         reviewSteps={flow.steps}
         onShowStep={onShowStep}
+        documentTextMissing={documentTextMissing}
         rerunOffered={rerunOffered}
       />
     );
@@ -462,24 +476,22 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   const [firstSignature, setFirstSignature] = useState<string | null>(null);
   if (firstSignature === null && signature !== null) setFirstSignature(signature);
   const readSignature = shown ? signature : firstSignature;
-  const detail = useShownRead(
-    useRunRead({
-      ...runDetailQueryOptions(browserApi, flowId, runId, readSignature ?? ""),
-      enabled: readSignature !== null
-    })
-  );
+  const detailRead = useRunRead({
+    ...runDetailQueryOptions(browserApi, flowId, runId, readSignature ?? ""),
+    enabled: readSignature !== null
+  });
+  const detail = useShownRead(detailRead);
   const settled = progress.data ? isTerminal(progress.data.status.status) : false;
   // The run's latest delivery as its status last said it: sent after the run, it moves on without it.
   const latestDelivery = progress.data?.status.result_delivery ?? null;
   // Retention changes steps and evidence independently of the run lifecycle.
   // Keep the detail and open review on their existing keys to preserve edits.
   const filesRevision = progress.data?.status.input_files_revision;
-  const steps = useShownRead(
-    useRunRead({
-      ...runStepsQueryOptions(flowId, runId, readSignature ?? "", settled, filesRevision),
-      enabled: readSignature !== null
-    })
-  );
+  const stepsRead = useRunRead({
+    ...runStepsQueryOptions(flowId, runId, readSignature ?? "", settled, filesRevision),
+    enabled: readSignature !== null
+  });
+  const steps = useShownRead(stepsRead);
   const awaitingReview = progress.data ? isAwaitingReview(progress.data.status.status) : false;
   const review = useRunRead({
     ...activeReviewQueryOptions(flowId, runId, signature ?? ""),
@@ -593,18 +605,26 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     run?.run_label?.trim() ||
     (time ? t("flow_runs_run_title", { time }) : t("flow_runs_run_title_plain"));
 
-  // Retrying needs the principal that started the run; said up front, not on refusal.
-  const offers = summary
-    ? runActions(
-        summary,
-        {
-          canRun: can("flows_run") && flow.permissions.can_run,
-          userId: user.id,
-          publishedVersion: flow.published_version
-        },
-        { steps: stepViews }
-      )
-    : null;
+  // Previous results can stay on screen, but must never qualify a step for reuse.
+  const awaitingDetail = !hasAnswered(detail) && !detail.isError;
+  const awaitingSteps = !hasAnswered(steps) && !steps.isError;
+  const retryFacts =
+    progress.data && readSignature === signature && !awaitingDetail
+      ? runRetryFacts(progress.data.graph, detailRead.data, stepsRead.data ? stepViews : undefined)
+      : null;
+  const person = {
+    canRun: can("flows_run") && flow.permissions.can_run,
+    userId: user.id,
+    publishedVersion: flow.published_version
+  };
+  const offers = summary ? runActions(summary, person, retryFacts) : null;
+  // Avoid swapping actions under the pointer while the decisive read is pending.
+  const waitingForRetry =
+    summary?.status === "failed" &&
+    !retryFacts &&
+    ((awaitingDetail && detail.isFetching) || (awaitingSteps && steps.isFetching)) &&
+    runActions(summary, person, { steps: stepViews }).retry;
+  const showNewRun = offers?.newRun && !waitingForRetry;
   const [starting, setStarting] = useState(false);
   // A finished run that lost an input: done, but its result may miss what the person sent.
   const inputLoss =
@@ -633,7 +653,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   const actions = summary ? (
     <div className="flex flex-wrap items-center gap-2">
       {offersRefresh ? (
-        <Button
+        <RunActionButton
           label={t("flow_run_more_refresh")}
           icon={<RefreshCw aria-hidden="true" />}
           onClick={() => void refreshNow()}
@@ -642,7 +662,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
         />
       ) : null}
       {offersRedispatch ? (
-        <Button
+        <RunActionButton
           label={t("flow_runs_redispatch")}
           onClick={() => {
             if (!redispatch.isPending) redispatch.mutate(summary);
@@ -660,8 +680,8 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
           variant={offers.primary === "retry" ? "primary" : "secondary"}
         />
       ) : null}
-      {offers?.newRun ? (
-        <Button
+      {showNewRun ? (
+        <RunActionButton
           label={t("flow_runs_new_run")}
           variant={offers.primary === "new_run" ? "primary" : "secondary"}
           onClick={() => setStarting(true)}
@@ -930,13 +950,14 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
               queries={[progress, detail, steps, ...(awaitingReview ? [review] : [])]}
             />
             {/* Why it failed or was cancelled waits for the header to say so, as the result does. */}
-            {run && (settled || run.status === "queued") ? (
+            {run && run.status === status && (settled || status === "queued") ? (
               <RunProblem
                 run={run}
                 flow={flow}
                 steps={stepViews}
                 onShowStep={revealStep}
-                rerunOffered={Boolean(offers?.retry || offers?.newRun)}
+                documentTextMissing={offers?.documentTextMissing ?? false}
+                rerunOffered={Boolean(offers?.retry || showNewRun)}
               />
             ) : null}
             {inputLoss.length > 0 ? (
@@ -993,6 +1014,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
                     <RunResult
                       flowId={flowId}
                       run={run}
+                      refreshFailed={detail.isError}
                       steps={stepViews}
                       delivery={latestDelivery}
                     />

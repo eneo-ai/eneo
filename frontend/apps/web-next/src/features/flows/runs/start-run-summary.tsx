@@ -174,6 +174,11 @@ export function RunInputDetails({
             )}
             <span className="min-w-0 flex-1 wrap-anywhere">
               {file.name}
+              {file.missingText && (
+                <Text type="supporting" display="block">
+                  {t("flow_runs_document_text_missing_still_included")}
+                </Text>
+              )}
               {file.sameFileAsStep !== undefined && (
                 <Text type="supporting" display="block">
                   {t("flow_runs_summary_shared_file", { step: file.sameFileAsStep })}

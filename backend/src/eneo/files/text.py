@@ -3,17 +3,18 @@ import logging
 import math
 import multiprocessing
 import os
+import re
 import signal
 import time
 import zipfile
-from collections.abc import Generator, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Generator, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from multiprocessing.process import BaseProcess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal
 
 import magic
 import pdfplumber
@@ -194,6 +195,127 @@ class TextMimeTypes(MimeTypesBase):
 # =============================================================================
 # Text Processing
 # =============================================================================
+
+_WORKBOOK_TYPES: Final = (TextMimeTypes.XLSX, TextMimeTypes.XLS)
+_WORKBOOK_TITLE: Final = "File: "
+_WORKBOOK_TITLE_END: Final = re.compile(r"\s*(?:\n\n(?=Sheet: )|\Z)")
+_WORKBOOK_HEADERS: Final = "headers:"
+# Sheet names can contain newlines and pipes, but no colon. Consume the
+# full prefix before treating any following line as a cell continuation.
+_WORKBOOK_ROW_PREFIX: Final = r"Sheet: [^:]+ \|"
+_WORKBOOK_ROWS: Final = re.compile(rf"^{_WORKBOOK_ROW_PREFIX}", re.MULTILINE)
+
+
+def _workbook_has_text(body: str) -> bool:
+    """Read legacy rows without splitting a multiline cell at every newline."""
+    rows = _WORKBOOK_ROWS.finditer(body)
+    row = next(rows, None)
+    previous: list[str] | None = None
+    while row is not None:
+        following = next(rows, None)
+        end = following.start() if following else len(body)
+        cells = body[row.end() : end].removeprefix(" ").rstrip("\n")
+        # A cell can end in a newline. A new sheet also needs a new name.
+        sheet_end = following is None or following[0] != row[0]
+        if sheet_end and following is not None and not body.endswith("\n\n", 0, end):
+            return True
+
+        if cells.startswith(_WORKBOOK_HEADERS):
+            # A header-only sheet cannot have another row.
+            if previous is not None or not sheet_end or _headers_have_text(cells):
+                return True
+        else:
+            columns = _blank_workbook_columns(cells)
+            if columns is None:
+                return True
+            # Forward filling retained every populated column in order, even
+            # when new columns appeared between them. Otherwise this apparent
+            # row is a continuation of cell text, not an empty row.
+            if previous:
+                remaining = iter(columns)
+                if any(label not in remaining for label in previous):
+                    return True
+            previous = None if sheet_end else columns
+        row = following
+    return False
+
+
+def _headers_have_text(cells: str) -> bool:
+    headers = cells.removeprefix(_WORKBOOK_HEADERS).removeprefix(" ")
+    if not headers:
+        return False
+    columns = headers.removesuffix(" |").split(" | ")
+    # Older exports skipped empty labels and only suffixed duplicates.
+    # A leading separator or a first label like " .1" is cell data
+    # from a column named "headers", not an empty header list.
+    if not columns[0] or columns[0].strip():
+        return True
+    return any(
+        header.strip() and not re.fullmatch(r"\s+\.[0-9]+", header)
+        for header in columns[1:]
+    )
+
+
+def _blank_workbook_columns(cells: str) -> list[str] | None:
+    """Return labels in order, or None if a label or value contains real text."""
+    # A row can have no pairs. Within a row every separator must join two
+    # pairs, otherwise the pipe itself is cell text.
+    if not cells.strip():
+        return []
+    columns: list[str] = []
+    for pair in cells.split(" | "):
+        # Pandas named missing headers and suffixed duplicate labels.
+        # Even a whitespace-only label has at least one character.
+        match = re.fullmatch(r"(Unnamed: [0-9]+|\s+(?:\.[0-9]+)?):\s*", pair)
+        if not match:
+            return None
+        columns.append(match[1])
+    return columns
+
+
+def is_workbook_mimetype(mimetype: object) -> bool:
+    return (
+        isinstance(mimetype, str)
+        and mimetype.partition(";")[0].strip().lower() in _WORKBOOK_TYPES
+    )
+
+
+def _workbook_display_name(filename: str) -> str:
+    return filename.replace("\r", " ").replace("\n", " ")
+
+
+def _workbook_rows(text: str, filename: str | None) -> str:
+    # Only the first line can contain a flattened title. Older titles used
+    # raw paths spanning multiple lines. A cell can also contain a path.
+    if filename:
+        display_name = _workbook_display_name(filename)
+        first_break = text.find("\n")
+        for prefix in re.finditer(rf"(?:\A{_WORKBOOK_TITLE}|/)\s*", text):
+            start = prefix.end()
+            if text.startswith(filename, start):
+                end = start + len(filename)
+            elif start < first_break and text.startswith(display_name, start):
+                end = start + len(display_name)
+            else:
+                continue
+            boundary = _WORKBOOK_TITLE_END.match(text, end)
+            if boundary:
+                return text[boundary.end() :]
+
+    # Without a matching name an unescaped title can mimic a row.
+    row = re.search(rf"\n\n{_WORKBOOK_ROW_PREFIX}(?: |$)", text)
+    return text[row.start() + 2 :] if row else ""
+
+
+def document_body(
+    text: str, mimetype: str | None, *, filename: str | None = None
+) -> str:
+    """Exclude the workbook's leading filename paragraph, including on stored uploads."""
+    if is_workbook_mimetype(mimetype) and text.startswith(_WORKBOOK_TITLE):
+        body = _workbook_rows(text, filename)
+        return body if _workbook_has_text(body) else ""
+    return text
+
 
 TextExtractionWarning = Literal["pdf_text_likely_reversed"]
 PDF_TEXT_LIKELY_REVERSED_WARNING: Final[TextExtractionWarning] = (
@@ -795,70 +917,62 @@ class TextExtractor:
     def extract_from_xlsx(filepath: Path, filename: str | None = None) -> str:
         import pandas as pd
 
-        display_name = filename or filepath.name
+        display_name = _workbook_display_name(filename or filepath.name)
         try:
-            # pandas-stubs miss the context-manager protocol on ExcelFile, so
-            # close() explicitly to avoid leaking the underlying file handle.
-            xls = pd.ExcelFile(filepath, engine="calamine")
-            try:
-                parts: list[str] = []
-
-                # Global file context (helpful for first chunk and direct chat)
-                parts.append(f"File: {display_name}")
-
+            parts = [f"{_WORKBOOK_TITLE}{display_name}"]
+            with closing(pd.ExcelFile(filepath, engine="calamine")) as xls:
                 for sheet_name in xls.sheet_names:
-                    df: pd.DataFrame = pd.read_excel(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-                        xls, sheet_name=sheet_name, engine="calamine"
+                    # Read the header as cells. Inferred labels such as "Unnamed: 0"
+                    # or the suffix on a repeated blank must not count as text.
+                    sheet = pd.read_excel(
+                        xls,
+                        sheet_name=sheet_name,
+                        engine="calamine",
+                        header=None,
+                        dtype=str,
+                        keep_default_na=False,
+                        na_values=[""],
                     )
-
-                    # Clean column names (ensure strings, remove newlines)
-                    df.columns = (  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                        df.columns.astype(str).str.replace("\n", " ")  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                    )
-
-                    if df.empty:  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                        # The first row is the header; a sheet holding only
-                        # that row (a list of names, say) is still text.
-                        column_names = [
-                            str(name)
-                            for name in cast(
-                                Iterable[object],
-                                df.columns,  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                            )
+                    first = next(sheet.itertuples(index=False, name=None), ())
+                    headers = [
+                        str(cell).replace("\n", " ").strip() if pd.notna(cell) else ""
+                        for cell in first
+                    ]
+                    labels = headers
+                    # Number ambiguous labels, including data columns that
+                    # would look like a header-only record in stored text.
+                    if (
+                        "" in headers
+                        or len(set(headers)) != len(headers)
+                        or any(
+                            f"{name}:".startswith(_WORKBOOK_HEADERS) for name in headers
+                        )
+                    ):
+                        labels = [
+                            f"[{i}] {name}".rstrip()
+                            for i, name in enumerate(headers, 1)
                         ]
-                        headers = [
-                            name
-                            for name in column_names
-                            if not name.startswith("Unnamed: ")
-                        ]
-                        if headers:
-                            parts.append(
-                                f"Sheet: {sheet_name} | headers: " + " | ".join(headers)
-                            )
-                        continue
 
-                    # Handle merged cells - forward fill values
-                    df = df.ffill()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-
-                    # Serialize each row as self-contained key-value pairs
-                    # This ensures every chunk has full context, even if split
-                    def serialize_row(row: pd.Series) -> str:  # type: ignore[type-arg]  # pd.Series generic param unavailable at runtime
-                        # Filter out NaN to save tokens
+                    # Keep merged cells readable in each chunk without filling
+                    # missing data from the header itself.
+                    lines: list[str] = []
+                    data = sheet.tail(-1).ffill()
+                    for row in data.itertuples(index=False, name=None):
                         pairs = [
-                            f"{col}: {val}"
-                            for col, val in row.items()
-                            if pd.notna(val)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]  # pandas stubs are incomplete
+                            f"{label}: {value}"
+                            for label, value in zip(labels, row, strict=True)
+                            if pd.notna(value) and str(value).strip()
                         ]
-                        return f"Sheet: {sheet_name} | " + " | ".join(pairs)
-
-                    # pandas apply/str.cat return types are unknown due to incomplete stubs
-                    raw_sheet_text = df.apply(serialize_row, axis=1).str.cat(sep="\n")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-                    sheet_text: str = str(raw_sheet_text)  # pyright: ignore[reportUnknownArgumentType]  # pandas stubs are incomplete
-                    parts.append(sheet_text)
-
-                return "\n\n".join(parts)
-            finally:
-                xls.close()  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]  # pandas-stubs miss ExcelFile.close
+                        if pairs:
+                            lines.append(f"Sheet: {sheet_name} | " + " | ".join(pairs))
+                    if lines:
+                        parts.append("\n".join(lines))
+                    elif any(headers):
+                        parts.append(
+                            f"Sheet: {sheet_name} | {_WORKBOOK_HEADERS} "
+                            + " | ".join(filter(None, headers))
+                        )
+            return "\n\n".join(parts)
         except ValueError:
             raise CorruptFileError("Cannot parse Excel format") from None
         except Exception as e:
@@ -946,7 +1060,7 @@ class TextExtractor:
                 extracted_text = self.extract_from_docx(filepath)
             case TextMimeTypes.PPTX:
                 extracted_text = self.extract_from_pptx(filepath)
-            case TextMimeTypes.XLSX | TextMimeTypes.XLS:
+            case _ if mimetype in _WORKBOOK_TYPES:
                 # The workbook's name heads its text, as context for its chunks.
                 extracted_text = self.extract_from_xlsx(
                     filepath, filename or filepath.name

@@ -21,7 +21,12 @@ from eneo.files.image_processing import (
     extract_images_from_office,
     extract_images_from_pdf,
 )
-from eneo.files.text import PdfExtractionLimits, TextExtractor, TextMimeTypes
+from eneo.files.text import (
+    PdfExtractionLimits,
+    TextExtractor,
+    TextMimeTypes,
+    document_body,
+)
 from eneo.main.bounded_executor import BoundedExecutor
 from eneo.main.config import get_settings
 from eneo.main.exceptions import FileTooLargeException
@@ -71,6 +76,7 @@ class PreparedFileUpload:
     derivatives: tuple["PreparedFileUpload", ...] = ()
     # Audio measured at upload: its decoded length, or None.
     audio_seconds: float | None = None
+    has_text: bool | None = None
 
 
 async def _path_chunks(filepath: Path) -> AsyncGenerator[bytes]:
@@ -288,31 +294,27 @@ class FileProtocol:
                 return
 
             if media_type == TextMimeTypes.PDF.value and pdf_limits is not None:
-                extracted_text = (
-                    (
-                        await self.text_extractor.extract_from_pdf_async(
-                            filepath, limits=pdf_limits
-                        )
+                text = (
+                    await self.text_extractor.extract_from_pdf_async(
+                        filepath, limits=pdf_limits
                     )
-                    .strip()
-                    .encode("utf-8")
-                )
+                ).strip()
             else:
                 # Parsing runs in a resource-limited child: a large or hostile
                 # document must not stall the event loop or exhaust this process.
-                extracted_text = (
-                    await self.text_extractor.extract_bounded(
-                        filepath,
-                        media_type,
-                        upload_file.filename,
-                    )
-                ).encode("utf-8")
+                text = await self.text_extractor.extract_bounded(
+                    filepath,
+                    media_type,
+                    display_name,
+                )
+            has_text = bool(document_body(text, media_type).strip())
             extracted = PendingFileContent(
                 variant=FileContentVariant.EXTRACTED_TEXT,
-                chunks=_bytes_chunks(extracted_text),
+                chunks=_bytes_chunks(text.encode("utf-8")),
                 declared_media_type="text/plain",
                 verified_media_type="text/plain",
             )
+            del text
 
             derivatives: list[PreparedFileUpload] = []
             settings = get_settings()
@@ -378,6 +380,7 @@ class FileProtocol:
                 display_media_type=media_type,
                 contents=(original, extracted),
                 derivatives=tuple(derivatives),
+                has_text=has_text,
             )
         finally:
             with contextlib.suppress(FileNotFoundError):

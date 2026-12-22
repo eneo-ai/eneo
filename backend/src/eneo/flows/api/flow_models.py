@@ -2523,6 +2523,15 @@ class FlowRunStepInputFilePublic(BaseModel):
     mimetype: str | None = Field(
         description="The file's MIME type, or null when none was recorded.",
     )
+    has_text: bool | None = Field(
+        default=None,
+        description=(
+            "Whether this attempt found any non-blank text in this document. "
+            "True does not imply every page was readable. Null for other input "
+            "formats or when the result is unknown, including older workbooks "
+            "where the filename alone could count as text."
+        ),
+    )
 
 
 class FlowRunStepPublic(BaseModel):
@@ -2540,6 +2549,14 @@ class FlowRunStepPublic(BaseModel):
     assistant_id: UUID | None = None
     status: FlowStepResultStatus
     input_payload_json: dict[str, Any] | None = None
+    document_text_missing: bool = Field(
+        default=False,
+        description=(
+            "True only when this attempt failed because the step required text "
+            "from each uploaded document and at least one had none. The failure "
+            "remains recorded even after files are removed."
+        ),
+    )
     runtime_input_file_ids: list[UUID] = Field(
         default_factory=_empty_runtime_input_file_ids,
         description=(
@@ -2549,10 +2566,13 @@ class FlowRunStepPublic(BaseModel):
     runtime_input_files: list[FlowRunStepInputFilePublic] | None = Field(
         default=None,
         description=(
-            "Name and MIME type of each file in `runtime_input_file_ids`, in the "
+            "Name, MIME type and available text evidence for each file in "
+            "`runtime_input_file_ids`, in the "
             "same order, for files in the run's tenant. Read by the step outputs "
-            "endpoint; null in evidence reads, which carry the same names in "
-            "`input_payload_json.runtime_input.files`."
+            "endpoint. Null in evidence reads, where the original metadata may "
+            "be available in `input_payload_json.runtime_input.files`. The legacy "
+            "`runtime_input.extracted_text_length` can include source headings, "
+            "file names and placeholders."
         ),
     )
     runtime_input_files_removed_at: datetime | None = Field(

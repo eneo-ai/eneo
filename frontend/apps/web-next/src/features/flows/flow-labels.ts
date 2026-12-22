@@ -1,5 +1,5 @@
 import type { Schema } from "@/lib/api/models";
-import { FILE_INPUT_TYPES, readRuntimeInput } from "./editor/step-configs";
+import { FILE_INPUT_TYPES, readStepUpload } from "./editor/step-configs";
 import type { FlowSparse, FlowStep } from "./flows-api";
 import { stepName, type StepRead } from "./flow-steps";
 
@@ -59,7 +59,7 @@ export function inputTypeLabel(value: string, t: Translate): string {
 
 export function stepInputLabels(step: Pick<FlowStep, "input_type" | "input_config">, t: Translate) {
   const type = inputTypeLabel(step.input_type, t);
-  const uploads = readRuntimeInput(step.input_config);
+  const uploads = readStepUpload(step);
   if (!uploads.enabled) return { input: type };
   if (FILE_INPUT_TYPES.has(step.input_type)) {
     return { input: uploads.required ? t("flows_step_takes_required", { type }) : type };

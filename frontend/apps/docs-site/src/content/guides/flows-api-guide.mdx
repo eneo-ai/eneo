@@ -518,6 +518,10 @@ This endpoint is the canonical published runtime contract. It includes:
 - `final_output` so clients know whether the terminal result is a payload or generated artifact
 - `form_fields` describes the answers to collect. The published `role` is `run_label`, `run_date` or `null`. A separate `run_label` on the request overrides a field that names the run. Each field can include `used_by_steps` for steps that reference it directly. The subset `request_steps` marks direct references in a configured HTTP request or fixed tool call.
 - `steps_requiring_input` for runtime step uploads
+- `steps_requiring_input[].requires_text_per_document` when each supplied
+  document must have text. This includes steps that read one file at a time
+  (`per_source`). Use `required` to decide whether the user can omit the upload.
+  A `per_source` step that reads only uploaded files always requires at least one.
 - `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. A fixed question can replace the default run input. Use `form_fields` to decide which answers to collect.
 - `requires_text_input` means a step explicitly reads text, for example through `indata_text`. When true, supply nonblank `text` in `input_payload_json`. When false, omit `text` if a newly published flow combines JSON input with named form fields or step uploads. Such a flow rejects extra `text` even if a step reads the entire input.
 - `requires_json_input` means a step explicitly reads structured data from `input_payload_json`. For `indata_json`, send an object or array under `json` or `structured`. For a direct reference such as `flow_input.json.case_id`, use the exact key (`json`). Pasting JSON into a plain text field cannot supply that value.
@@ -688,6 +692,17 @@ The returned file id belongs under `step_inputs[step_id].file_ids` when starting
 You may reuse the same file id under multiple compatible step ids when several steps should
 process the same uploaded binary.
 
+For documents, check `has_text` on the upload response before binding the
+file. A value of `false` means extraction found no readable text. A value
+of `true` means some text was found, even if other pages were unreadable.
+Treat a missing or null value as unknown or inapplicable. Audio uploads
+do not report document text.
+
+Check each binding against the receiving step. If `requires_text_per_document`
+is true and `has_text` is false, ask for a replacement or remove the file
+before starting. Otherwise, a warning can help the user decide whether to
+continue. A successful upload alone does not guarantee a successful run.
+
 Use `runtime_upload_policy.response_timeout_seconds` for the wait after sending
 the last byte. A `413` calls for a smaller file. For `415`, check the file contents
 and the declared media type against the step. On `503 flow_run_audio_measurement_busy`,
@@ -701,7 +716,16 @@ Two size checks can reject the start even after every upload succeeds.
 - For `flow_run_input_exceeds_limit`, compare `context.measured` with
   `context.ceiling` in bytes. The `inline_text` budget includes answers and
   extracted text. Audio and other binary files have separate budgets, both
-  reported as `context.kind` of `binary`. A file bound to two steps counts twice.
+  reported as `context.kind` of `binary`. When available, `context.file_group`
+  identifies the group that exceeded its limit, either `audio` or `other`.
+  When present, `context.counted_file_ids` lists the distinct uploaded files
+  that contributed bytes to that limit. Match them to your submitted
+  `step_inputs`. A file bound to two steps counts twice but appears once in
+  the list. Removing a plain text file, for example, cannot fix a binary
+  limit exceeded by two PDFs. An empty list means no upload contributed
+  to the measured total. For an inline text error, check the answers.
+  If the list is absent, show the overall limit and avoid guessing which
+  files contributed.
 
 Upload response shape:
 
@@ -710,6 +734,7 @@ Upload response shape:
   "id": "00000000-0000-0000-0000-000000000701",
   "name": "review-audio.mp3",
   "mimetype": "audio/mpeg",
+  "has_text": null,
   "size": 1843200,
   "created_at": "2026-03-17T10:04:00Z",
   "updated_at": "2026-03-17T10:04:00Z"

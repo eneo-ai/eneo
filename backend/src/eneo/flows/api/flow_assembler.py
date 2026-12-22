@@ -65,14 +65,21 @@ from eneo.flows.domain.step_output import (
     interpret_step_text,
 )
 from eneo.flows.domain.transcript_source import TranscriptSourceReference
-from eneo.flows.enums import FlowOutputDelivery, FlowOutputType, FlowRunStatus
+from eneo.flows.enums import (
+    FlowOutputDelivery,
+    FlowOutputType,
+    FlowRunStatus,
+)
 from eneo.flows.flow_run_contract_service import project_run_deliverables
 from eneo.flows.flow_run_input_envelope import (
     read_max_speakers,
     read_semantic_flow_input_payload,
     read_speaker_labels_choice,
 )
-from eneo.flows.flow_run_step_input_file import FlowRunStepInputFileRef
+from eneo.flows.flow_run_step_input_file import (
+    FlowRunStepInputFileRef,
+    document_text_evidence,
+)
 from eneo.flows.flow_run_step_result_file import (
     FlowRunStepResultFile,
     text_overflow_files,
@@ -334,6 +341,10 @@ class FlowAssembler:
                 },
             }
         step = FlowRunStepPublic.model_validate(result)
+        text_by_id, document_text_missing = document_text_evidence(
+            result, runtime_input_files or ()
+        )
+        retained_ids = set(runtime_input_file_ids)
         # Until the transcript is written, the decision the current attempt
         # stored before transcribing says why the live text was not used.
         fallback = (
@@ -348,6 +359,7 @@ class FlowAssembler:
             update={
                 **fallback,
                 "input_payload_json": input_payload,
+                "document_text_missing": document_text_missing,
                 "diagnostics": _project_step_diagnostics(result),
                 "runtime_input_file_ids": list(runtime_input_file_ids),
                 "runtime_input_files": (
@@ -356,9 +368,10 @@ class FlowAssembler:
                             file_id=file.file_id,
                             name=file.name,
                             mimetype=file.mimetype,
+                            has_text=text_by_id.get(file.file_id),
                         )
                         for file in runtime_input_files
-                        if file.name is not None
+                        if file.name is not None and file.file_id in retained_ids
                     ]
                     if runtime_input_files is not None
                     else None

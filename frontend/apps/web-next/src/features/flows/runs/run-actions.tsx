@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@/lib/navigation";
@@ -6,7 +5,9 @@ import { useTranslations } from "use-intl";
 import { useRef, useState } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EneoApiError } from "@/lib/api/errors";
+import { RunActionButton } from "./run-action-button";
 import { refusalText } from "./run-messages";
+import { runStepViews, type RunStepView } from "./run-progress";
 import { runHref } from "./run-routes";
 import { startedByUser } from "./run-starter";
 import { isCancellable, runStatusView } from "./run-status";
@@ -15,7 +16,11 @@ import {
   newIdempotencyKey,
   retryRun,
   runKeys,
+  type RunDetail,
+  type RunError,
+  type RunGraph,
   type RunRetry,
+  type RunStep,
   type RunSummary
 } from "./runs-api";
 
@@ -40,6 +45,44 @@ export type RunActionNotice = {
 /** Why an ended run cannot be run again (retried, or started anew) by this person now. */
 export type RunHeldBack = "unpublished" | "version_changed" | "starter_only";
 
+const EMPTY_EXTRACTION = "typed_io_empty_extraction";
+
+/** Use only current reads. An extraction failure needs both to identify a missing document. */
+export function runRetryFacts(
+  graph: RunGraph,
+  detail: Pick<RunDetail, "error"> | undefined,
+  steps: readonly RunStepView[] | undefined
+) {
+  if (detail && steps) return { steps, error: detail.error };
+  if (!steps) {
+    const error = detail?.error;
+    if (!error?.code || error.code === EMPTY_EXTRACTION) return null;
+    const statuses = runStepViews(graph, null);
+    return statuses.find((step) => step.order === 1)?.status ? { steps: statuses, error } : null;
+  }
+
+  // Later steps can inherit the same failure without running. Check the first
+  // step after the completed prefix, where the server would resume.
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  for (const [index, { order, result }] of steps.entries()) {
+    if (!result || order !== index + 1) return null;
+    const node = nodes.get(result.step_id);
+    if (node?.step_order !== order || node.run_status !== result.status) return null;
+    if (result.status === "completed") continue;
+    if (
+      index === 0 ||
+      result.status !== "failed" ||
+      !result.started_at ||
+      !result.error_code ||
+      result.error_code === EMPTY_EXTRACTION ||
+      result.document_text_missing
+    )
+      return null;
+    return { steps };
+  }
+  return null;
+}
+
 /**
  * Which actions a run offers the person. Retry needs the right to run
  * flows, a failed run of the version published now whose first step
@@ -50,21 +93,26 @@ export type RunHeldBack = "unpublished" | "version_changed" | "starter_only";
  * The error's `retryable` does not demote it: the core sets it only for
  * the few codes after which a new run repeats no provider work, so false
  * says nothing about whether the same error comes back (a 503, a timeout).
- * Cancel follows the core's status table.
+ * A confirmed document text failure is different: retry reuses the same
+ * files. Only a new run lets the starter replace them.
  */
 export function runActions(
   run: Pick<RunSummary, "status" | "flow_version" | "started_by">,
   person: { canRun: boolean; userId: string; publishedVersion: number | null | undefined },
-  facts: { steps: readonly { order: number; status: string | null }[] } | null
+  facts: {
+    steps: readonly { order: number; status: string | null; result?: RunStep | null }[];
+    error?: RunError | null;
+  } | null
 ): {
   retry: boolean;
   newRun: boolean;
+  documentTextMissing: boolean;
   heldBack: RunHeldBack | null;
   primary: "retry" | "new_run" | null;
   cancel: boolean;
 } {
-  const failed = person.canRun && run.status === "failed";
-  const ended = failed || (person.canRun && run.status === "cancelled");
+  const failed = run.status === "failed";
+  const ended = person.canRun && (failed || run.status === "cancelled");
   const reusable = facts?.steps.find((step) => step.order === 1)?.status === "completed";
   const heldBack: RunHeldBack | null = !ended
     ? null
@@ -77,11 +125,22 @@ export function runActions(
           : reusable && startedByUser(run, person.userId) === false
             ? "starter_only"
             : null;
-  const retry = failed && reusable && heldBack === null;
+  const error = facts?.error;
+  const failedStep = facts?.steps.find((step) => step.order === error?.step_order);
+  const documentTextMissing =
+    failed &&
+    error?.code === EMPTY_EXTRACTION &&
+    failedStep?.status === "failed" &&
+    failedStep.result?.status === "failed" &&
+    failedStep.result.error_code === error.code &&
+    (error.step_id == null || error.step_id === failedStep.result.step_id) &&
+    failedStep.result.document_text_missing === true;
+  const retry = person.canRun && failed && reusable && heldBack === null && !documentTextMissing;
   const newRun = ended && heldBack !== "unpublished";
   return {
     retry,
     newRun,
+    documentTextMissing,
     heldBack,
     primary: retry ? "retry" : newRun ? "new_run" : null,
     cancel: isCancellable(run.status)
@@ -157,7 +216,7 @@ export function RetryRunButton({
   const t = useTranslations();
   const retry = useRetryRun({ spaceRouteId, flowId, runId }, report);
   return (
-    <Button
+    <RunActionButton
       label={t("flow_runs_retry")}
       size={size}
       variant={variant}
@@ -234,7 +293,7 @@ export function CancelRunButton({
   });
   return (
     <>
-      <Button
+      <RunActionButton
         label={t("flow_runs_cancel")}
         variant={variant}
         size={size}

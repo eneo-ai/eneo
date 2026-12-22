@@ -147,6 +147,8 @@ class FileBaseWithContent(FileBase):
 
 
 class FileInfo(InDB, FileBase):
+    # Only known at extraction. A stored size may describe a fallback variant.
+    has_text: bool | None = Field(default=None, exclude=True)
     owner_type: PrincipalType | None = None
     owner_user_id: UUID | None = None
     owner_service_id: UUID | None = None

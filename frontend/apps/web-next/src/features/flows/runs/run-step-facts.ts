@@ -1,3 +1,4 @@
+import { stepInputFiles, type StepInputFile } from "./run-format";
 import type { RunStep } from "./runs-api";
 
 /**
@@ -108,22 +109,36 @@ export type RuntimeInputSummary = {
   fileCount: number;
   extractedTextLength: number | null;
   inputFormat: string | null;
+  files: StepInputFile[];
+  documentsWithText: number | null;
 };
 
-/** What was sent in to a step at run time: how many files, the text read out of them and its format. */
-export function runtimeInputSummary(
-  result: Pick<RunStep, "input_payload_json" | "runtime_input_file_ids">
-): RuntimeInputSummary | null {
+/** Count only evidence tied to visible files in this attempt. The assembled
+ * text includes source headings and placeholders even for empty documents. */
+export function runtimeInputSummary(result: Partial<RunStep>): RuntimeInputSummary | null {
   const runtimeInput = asObject(asObject(result.input_payload_json)?.runtime_input);
   const typedIds = result.runtime_input_file_ids ?? [];
   if (!runtimeInput && typedIds.length === 0) return null;
   const payloadIds = Array.isArray(runtimeInput?.file_ids) ? runtimeInput.file_ids : [];
-  const length = runtimeInput?.extracted_text_length;
   const format = runtimeInput?.input_format;
+  const removed =
+    result.runtime_input_files_removed_at ||
+    (result.runtime_input_file_removal_status ?? "none") !== "none";
+  // Retained IDs still identify individual documents, but no longer describe
+  // the whole input. Never recover removed files from the original payload.
+  const files =
+    result.runtime_input_file_removal_status === "complete"
+      ? []
+      : stepInputFiles(result, format == null || format === "document" || format === "file");
   return {
-    fileCount: typedIds.length > 0 ? typedIds.length : payloadIds.length,
-    extractedTextLength: typeof length === "number" && length >= 0 ? length : null,
-    inputFormat: typeof format === "string" && format ? format : null
+    fileCount: files.length || (removed ? 0 : payloadIds.length),
+    extractedTextLength: format === "audio" ? count(runtimeInput?.extracted_text_length) : null,
+    inputFormat: word(format),
+    files,
+    documentsWithText:
+      !removed && files.length > 0 && files.every((file) => file.hasText !== undefined)
+        ? files.filter((file) => file.hasText).length
+        : null
   };
 }
 

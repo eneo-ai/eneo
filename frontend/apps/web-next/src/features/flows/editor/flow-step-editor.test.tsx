@@ -239,7 +239,7 @@ describe("FlowStepEditor", () => {
       steps: [
         makeStep({
           input_type: "document",
-          input_config: { runtime_input: { enabled: true, required: true, max_files: 4 } },
+          input_config: { runtime_input: { enabled: true, required: false, max_files: 4 } },
           output_type: "json"
         })
       ]
@@ -248,7 +248,11 @@ describe("FlowStepEditor", () => {
     const { container } = renderEditor(flow);
     await screen.findByText(messages.flow_step_editor_documents_create_hint);
     fireEvent.click(screen.getByRole("radio", { name: /^Ett resultat per dokument/ }));
+    const name = messages.flow_runtime_input_required;
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    expect(screen.getByText(messages.flow_step_editor_uploads_per_file_required)).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /^Alla dokument tillsammans/ }));
+    expect(screen.getByRole("switch", { name, checked: false })).toBeTruthy();
     expect(screen.getByText(messages.flow_step_editor_documents_create_hint)).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /^Ett resultat per dokument/ }));
     await expectNoAxeViolations(container);

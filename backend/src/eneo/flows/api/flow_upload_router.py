@@ -13,6 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from pydantic import Field
 
 from eneo.audit.application.audit_metadata import AuditMetadata
 from eneo.audit.domain.action_types import ActionType
@@ -51,6 +52,16 @@ from eneo.server.dependencies.container import (
 )
 
 router = APIRouter()
+
+
+class FlowRuntimeFilePublic(FilePublic):
+    has_text: bool | None = Field(
+        default=None,
+        description=(
+            "True if extraction found nonblank document text, false if it found "
+            "none. Null when unknown or inapplicable, including audio."
+        ),
+    )
 
 
 def _upload_file_multipart_openapi_extra() -> dict[str, object]:
@@ -352,7 +363,7 @@ async def check_published_json(
 
 @router.post(
     UPLOAD_STEP_RUNTIME_FILE_PATH,
-    response_model=FilePublic,
+    response_model=FlowRuntimeFilePublic,
     status_code=status.HTTP_201_CREATED,
     operation_id="upload_flow_runtime_file",
     openapi_extra=_upload_file_multipart_openapi_extra(),

@@ -34,6 +34,7 @@ import {
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
+  readStepUpload,
   uploadConflict,
   readTextProcessingMode,
   readToolConfig,
@@ -204,7 +205,7 @@ function Uploads({
   problem?: string;
 }) {
   const t = useTranslations();
-  const runtime = readRuntimeInput(draft.input_config);
+  const runtime = readStepUpload(draft);
   const uploadIssue = uploadConflict(draft);
   const reason =
     uploadIssue === "item_map"
@@ -221,6 +222,12 @@ function Uploads({
   const offerContract = !perSource && issue === "contract" && onToggleDocumentContract;
   const perSourceError =
     showUploadOptions && perSource && issue ? t(`flow_step_editor_per_source_${issue}`) : null;
+  const uploadHint =
+    reason && !runtime.enabled
+      ? reason
+      : fileType && !runtime.requiredByMode
+        ? t("flow_step_editor_uploads_always", { type: inputTypeLabel(draft.input_type, t) })
+        : null;
   const change = (patch: RuntimeInputChange) =>
     onChange({
       ...draft,
@@ -228,15 +235,12 @@ function Uploads({
     });
   return (
     <Anchor formId={formId} anchor="input_config.runtime_input">
-      {reason && !runtime.enabled ? (
+      {uploadHint && (
         <Text type="supporting" size="sm" as="p" display="block" className="m-0">
-          {reason}
+          {uploadHint}
         </Text>
-      ) : fileType ? (
-        <Text type="supporting" size="sm" as="p" display="block" className="m-0">
-          {t("flow_step_editor_uploads_always", { type: inputTypeLabel(draft.input_type, t) })}
-        </Text>
-      ) : (
+      )}
+      {!fileType && !uploadHint && (
         <Switch
           label={t("flow_step_editor_uploads_enabled")}
           description={reason ? undefined : t("flow_step_editor_uploads_enabled_description")}
@@ -247,7 +251,7 @@ function Uploads({
           status={problemStatus(reason ?? (problem === perSourceError ? null : problem))}
         />
       )}
-      {showUploadOptions && perSource && (
+      {showUploadOptions && perSource && !runtime.requiredByMode && (
         <Text type="supporting" size="sm" as="p" display="block" className="m-0 max-w-prose">
           {t("flow_step_editor_uploads_per_file_description")}
         </Text>
@@ -272,23 +276,34 @@ function Uploads({
               width="100%"
             />
           )}
-          <Switch
-            label={t("flow_runtime_input_required")}
-            description={
-              uploadAdvice === "check_draft"
-                ? t("flow_runtime_input_check_draft")
-                : uploadAdvice === "only"
-                  ? undefined
-                  : t("flow_runtime_input_required_desc")
-            }
-            status={
-              uploadAdvice === "only"
-                ? { type: "warning", message: t("flow_runtime_input_only_upload") }
-                : undefined
-            }
-            value={runtime.required}
-            onChange={(required) => change({ required })}
-          />
+          {runtime.requiredByMode ? (
+            <VStack gap={1}>
+              <Text type="label" as="p" className="m-0">
+                {t("flow_step_editor_uploads_per_file_required")}
+              </Text>
+              <Text type="supporting" size="sm" as="p" className="m-0">
+                {t("flow_step_editor_uploads_per_file_only")}
+              </Text>
+            </VStack>
+          ) : (
+            <Switch
+              label={t("flow_runtime_input_required")}
+              description={
+                uploadAdvice === "check_draft"
+                  ? t("flow_runtime_input_check_draft")
+                  : uploadAdvice === "only"
+                    ? undefined
+                    : t("flow_runtime_input_required_desc")
+              }
+              status={
+                uploadAdvice === "only"
+                  ? { type: "warning", message: t("flow_runtime_input_only_upload") }
+                  : undefined
+              }
+              value={runtime.required}
+              onChange={(required) => change({ required })}
+            />
+          )}
           <StepNumberInput
             label={t("flow_step_editor_uploads_max_files")}
             description={t("flow_step_editor_uploads_max_files_hint")}

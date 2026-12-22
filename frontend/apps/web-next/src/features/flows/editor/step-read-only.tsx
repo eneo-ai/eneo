@@ -22,7 +22,7 @@ import {
   readHttpConfig,
   readInputBindings,
   readLongMaterial,
-  readRuntimeInput,
+  readStepUpload,
   readsOneFileAtATime,
   readTemplateFill,
   readToolConfig,
@@ -127,7 +127,7 @@ export function StepReadOnly({
   const label = useFlowReadLabel(rootRef);
   const listing = useQuery(securityClassificationsQueryOptions());
   const classifications = knownClassifications(listing.data?.items, space);
-  const runtime = readRuntimeInput(step.input_config);
+  const runtime = readStepUpload(step);
   const bindings = readInputBindings(step.input_bindings);
   const tool = readToolConfig(step.input_config);
   const template = readTemplateFill(step.output_config);

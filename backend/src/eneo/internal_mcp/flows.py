@@ -834,7 +834,7 @@ def _step_overview(step: Any) -> dict[str, Any]:
     """A step in short, as the overview gives it: what it reads and gives,
     the fields its result declares and whether a person reviews it."""
     from eneo.flows.application.flow_authoring_reads import output_fields
-    from eneo.flows.domain.runtime_input import parse_runtime_input_config
+    from eneo.flows.domain.runtime_input import runtime_input_for_step
 
     item = {
         key: value
@@ -842,7 +842,7 @@ def _step_overview(step: Any) -> dict[str, Any]:
         if key in _OVERVIEW_STEP_FIELDS
     }
     try:
-        upload = parse_runtime_input_config(step.input_config)
+        upload = runtime_input_for_step(step)
     except BadRequestException:
         item["upload_unreadable"] = True
     else:

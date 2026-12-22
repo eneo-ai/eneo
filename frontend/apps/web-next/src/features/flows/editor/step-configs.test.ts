@@ -12,6 +12,7 @@ import {
   readInputBindings,
   readLongMaterial,
   readRuntimeInput,
+  readStepUpload,
   readDeliverable,
   readTemplateFill,
   runResultHost,
@@ -61,6 +62,16 @@ describe("underlag", () => {
 });
 
 describe("uploads", () => {
+  it.each([
+    ["document", true],
+    ["file", true],
+    ["text", false],
+    ["any", false]
+  ] as const)("shows the effective per-file requirement for %s", (input_type, required) => {
+    const input_config = { runtime_input: { enabled: true, execution_mode: "per_source" } };
+    expect(readStepUpload({ input_type, input_config }).required).toBe(required);
+  });
+
   it("keeps a legacy audio restriction when editing the field label", () => {
     const input = { runtime_input: { enabled: true, accepted_mimetypes_override: ["audio/wav"] } };
     const renamed = withRuntimeInput(input, "audio", { label: "Samråd" });

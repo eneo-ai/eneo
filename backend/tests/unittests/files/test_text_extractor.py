@@ -527,6 +527,113 @@ class TestTextExtractorXLSX:
         result = TextExtractor.extract_from_xlsx(xlsx_path)
         assert isinstance(result, str)
         assert "File: empty.xlsx" in result
+        assert (
+            TextExtractor.extract_from_xlsx(xlsx_path, "empty\n\nSheet: other.xlsx")
+            == "File: empty  Sheet: other.xlsx"
+        )
+
+    def test_workbook_with_only_whitespace_has_no_document_body(self, tmp_path):
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        workbook.active.append(["   ", "   "])
+        workbook.active.append(["  ", "\t"])
+        path = tmp_path / "spaces.xlsx"
+        workbook.save(path)
+        text = TextExtractor.extract_from_xlsx(path)
+        assert text_module.document_body(text, TextMimeTypes.XLSX.value) == ""
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "Sheet: A |",
+            "Sheet: A | \nSheet: A |",
+            "Sheet: A |    :  \n |    .1:",
+            "Sheet: A |    :  |    .1: \nSheet: A |    :  |    .1:",
+            "Sheet: A |   :  \n\nSheet: Q1 |",
+            "Sheet: A |  : \n\nSheet: A |  :",
+            "Sheet: A | headers:",
+            "Sheet: A | headers:     |  \t",
+            "Sheet: A | headers:     |",
+            "Sheet: A | headers:     |    .1",
+            "Sheet: Q1 | 2024 |    :  ",
+            "Sheet: Q1\nNorth | headers:    |",
+            "Sheet: A |   :  \n\nSheet: Q1 | 2024\nNorth |   :",
+            "Sheet: Q1\nNorth |",
+            "Sheet: A |    :  \nSheet: A |   :   |    :",
+            "Sheet: A | Unnamed: 0:  \nSheet: A | Unnamed: 0:   |   :   |   .1:",
+        ],
+    )
+    def test_retained_workbook_markers_alone_are_not_text(self, row):
+        stored = f"File: report.xls\n\n{row}"
+        assert text_module.document_body(stored, TextMimeTypes.XLS.value) == ""
+        assert text_module.document_body(stored, "text/plain") == stored
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "headers: :",
+            "headers: Unnamed: 0",
+            "headers:  |",
+            "headers:  .1",
+            "Code:",
+            "   : :",
+            "Unnamed: 0: 0",
+            "Unnamed: 0: \nSheet: B",
+            "   : \ncontinued",
+            "   : \nSheet: Q1 |",
+            "   : \nSheet: A |",
+            " : \n\nSheet: A | Unnamed: 0:",
+            "   :  \nSheet: A |   : \t |   :",
+            "Unnamed: 0: \nSheet: A |   :   |   .1:",
+            "   :   |  : \nSheet: A |  :   |    :",
+            "   : \nSheet: A | headers:",
+            "   :   |    .1: \nSheet: A |    :",
+            "   : \nSheet: Q1 | 2024 |",
+            "   : \nSheet: Q1 |    :",
+        ],
+    )
+    def test_retained_workbook_preserves_real_headers_and_values(self, row):
+        body = f"Sheet: A | {row}"
+        assert (
+            text_module.document_body(
+                f"File: report.xlsx\n\n{body}", TextMimeTypes.XLSX.value
+            )
+            == body
+        )
+
+    def test_retained_workbook_without_matching_name_starts_at_a_serialized_row(self):
+        stored = "File: report\n\nSheet: Archive\n2025.xlsx"
+        assert text_module.document_body(stored, TextMimeTypes.XLSX) == ""
+        row = "Sheet: Q1\nNorth | ID: 0"
+        assert (
+            text_module.document_body(f"{stored}\n\n{row}", TextMimeTypes.XLSX) == row
+        )
+
+    def test_retained_workbook_name_disambiguates_a_path_that_looks_like_a_row(self):
+        row = "Sheet: A | Link: https://example.org/new.xlsx"
+        stored = f"File: old.xlsx\n\n{row}"
+        # A legacy upload stored its full path in the title and its basename
+        # in metadata. Without escaping, a renamed file can look identical.
+        assert (
+            text_module.document_body(stored, TextMimeTypes.XLSX, filename="old.xlsx")
+            == row
+        )
+        assert (
+            text_module.document_body(stored, TextMimeTypes.XLSX, filename="new.xlsx")
+            == ""
+        )
+
+    def test_flattened_filename_in_a_cell_cannot_end_a_legacy_title(self):
+        row = "Sheet: A | Path: dir/sales report.xlsx"
+        assert (
+            text_module.document_body(
+                f"File: old.xlsx\n\n{row}",
+                TextMimeTypes.XLSX,
+                filename="sales\nreport.xlsx",
+            )
+            == row
+        )
 
     def test_extract_from_xlsx_header_only_sheet(self, tmp_path):
         """A sheet holding only its first row is text; a blank sheet adds nothing."""
@@ -537,6 +644,7 @@ class TestTextExtractorXLSX:
         ws = wb.active
         ws.title = "Members"
         ws["A1"] = "Name"
+        ws["B1"] = "   "
         ws["C1"] = "Role\nin board"
         wb.create_sheet("Blank")
         wb.save(xlsx_path)
@@ -545,6 +653,21 @@ class TestTextExtractorXLSX:
 
         assert result == (
             "File: names.xlsx\n\nSheet: Members | headers: Name | Role in board"
+        )
+
+    def test_extract_from_xlsx_distinguishes_repeated_and_missing_headers(
+        self, tmp_path
+    ):
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        workbook.active.append(["Key", "Key", "Key [1]", None])
+        workbook.active.append(["001", "002", "003", "NA"])
+        path = tmp_path / "keys.xlsx"
+        workbook.save(path)
+        text = TextExtractor.extract_from_xlsx(path)
+        assert text_module.document_body(text, TextMimeTypes.XLSX.value) == (
+            "Sheet: Sheet | [1] Key: 001 | [2] Key: 002 | [3] Key [1]: 003 | [4]: NA"
         )
 
     def test_extract_from_xlsx_with_special_characters(self, tmp_path):

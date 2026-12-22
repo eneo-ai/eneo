@@ -3648,6 +3648,34 @@ def test_openapi_runtime_file_upload_explains_declared_mime_contract(
     assert "multipart file part's `Content-Type`" in description
 
 
+def test_openapi_document_readiness_preserves_unknown_extraction(
+    openapi_spec: dict,
+) -> None:
+    upload = openapi_spec["paths"]["/api/v1/flows/{id}/steps/{step_id}/runtime-files/"][
+        "post"
+    ]
+    response = upload["responses"]["201"]["content"]["application/json"]["schema"]
+    schemas = openapi_spec["components"]["schemas"]
+    for model in (
+        _resolve_component_ref(openapi_spec, response),
+        schemas["FlowRunStepInputFilePublic"],
+    ):
+        assert "has_text" not in model.get("required", [])
+        assert {item["type"] for item in model["properties"]["has_text"]["anyOf"]} == {
+            "boolean",
+            "null",
+        }
+    assert "has_text" not in schemas["FilePublic"]["properties"]
+    for model, name in (
+        ("FlowRuntimeInputContractPublic", "requires_text_per_document"),
+        ("FlowRunStepPublic", "document_text_missing"),
+    ):
+        assert name not in schemas[model].get("required", [])
+        field = schemas[model]["properties"][name]
+        assert field["type"] == "boolean"
+        assert field["default"] is False
+
+
 def test_openapi_flow_consumer_request_response_schemas(openapi_spec: dict) -> None:
     run_post = (
         openapi_spec.get("paths", {})

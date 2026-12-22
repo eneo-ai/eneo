@@ -4,6 +4,7 @@ import path from "node:path";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import { DateRangeInput } from "@astryxdesign/core/DateRangeInput";
 import { DateTimeInput } from "@astryxdesign/core/DateTimeInput";
+import { FileInput } from "@astryxdesign/core/FileInput";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -30,10 +31,12 @@ const appDir = path.resolve(import.meta.dirname, "../../..");
 const astryxDist = path.join(appDir, "node_modules/@astryxdesign/core/dist");
 
 const rings: Rule[] = [];
+const fileRings: Rule[] = [];
 postcss
   .parse(readFileSync(path.join(appDir, "src/styles/globals.css"), "utf8"))
   .walkRules((rule) => {
     if (rule.selector.includes("[data-status]:focus-within")) rings.push(rule);
+    if (rule.selector === ".astryx-file-input:focus-within") fileRings.push(rule);
   });
 const ring = rings[0];
 const selector = ring?.selector.replace(/\s+/g, " ") ?? "";
@@ -188,6 +191,17 @@ function focusIn(field: (typeof FIELDS)[number], status: Status) {
 }
 
 describe("the focus ring of a field with a status", () => {
+  it.each(["input", "dropzone"] as const)("outlines the FileInput frame in %s mode", (mode) => {
+    const { container } = renderInApp(
+      <FileInput label="Underlag" mode={mode} value={null} onChange={() => {}} status={ERROR} />
+    );
+    const trigger = container.querySelector("button")!;
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.closest(".astryx-file-input")).toBeTruthy();
+    expect(fileRings[0]?.toString()).toContain("outline: 2px solid var(--color-accent)");
+  });
+
   it("is one rule over Astryx's own, drawn inside the status border", () => {
     expect(rings).toHaveLength(1);
     const layer = ring?.parent as AtRule | undefined;

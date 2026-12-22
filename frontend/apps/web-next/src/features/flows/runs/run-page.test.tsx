@@ -69,9 +69,10 @@ const firstStepFailed = makeRunGraph([
 function failedWith(
   code: string,
   retryable: boolean,
-  extra: Partial<RunDetail["error"] & object> = {}
+  extra: Partial<RunDetail["error"] & object> = {},
+  flowVersion = 3
 ) {
-  const failed = makeRunSummary({ status: "failed" });
+  const failed = makeRunSummary({ status: "failed", flow_version: flowVersion });
   answerRun(
     failed,
     makeRunDetail({
@@ -5154,6 +5155,283 @@ describe("FlowRunPage on a phone", () => {
 
     fireEvent.click(again);
     expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
+  function answerDocumentFailure(flowVersion = 3, format: "document" | "file" = "document") {
+    failedWith(
+      "typed_io_empty_extraction",
+      false,
+      { step_order: 2, details: { tool_call_possible: true } },
+      flowVersion
+    );
+    state.routes[GRAPH] = () => ({
+      body: makeRunGraph([
+        { order: 1, label: "Hämta", status: "completed" },
+        { order: 2, label: "Läs", status: "failed" }
+      ])
+    });
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, {
+          status: "failed",
+          error_code: "typed_io_empty_extraction",
+          document_text_missing: true,
+          input_payload_json: {
+            runtime_input: {
+              input_format: format,
+              document_text_missing: true,
+              files: [{ id: "scan", has_text: false }]
+            }
+          },
+          runtime_input_file_ids: ["letter", "scan"],
+          runtime_input_files: [
+            { file_id: "letter", name: "brev.pdf", mimetype: "application/pdf", has_text: null },
+            { file_id: "scan", name: "kopia.pdf", mimetype: "application/pdf", has_text: false }
+          ]
+        })
+      ]
+    });
+  }
+
+  async function showRunningReader() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = makeRunSummary({ status: "running", finished_at: null, revision: 2 });
+    answerRun(running, makeRunDetail({ ...running, result: null }));
+    state.routes[GRAPH] = () => ({
+      body: makeRunGraph([
+        { order: 1, label: "Hämta", status: "completed" },
+        { order: 2, label: "Läs", status: "running" }
+      ])
+    });
+    state.routes[STEPS] = () => ({ body: [makeRunStep(1), makeRunStep(2, { status: "running" })] });
+    renderRun();
+    await screen.findByText(messages.flow_runs_result_pending);
+  }
+
+  it("waits for the failed attempt before offering to retry the previous inputs", async () => {
+    await showRunningReader();
+    answerDocumentFailure();
+    const release = holdAnswers(STEPS);
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.flow_error_typed_io_empty_extraction);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
+    release();
+    await screen.findByText(messages.flow_run_change_document);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
+  });
+
+  it("keeps a new run available while a failed read waits to try again", async () => {
+    answerDocumentFailure();
+    state.routes[DETAIL] = () => ({ status: 503, body: { message: "Busy" } });
+    renderRun(undefined, undefined, { retry: 3, retryDelay: 60_000 });
+    await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(calls(DETAIL)).toHaveLength(1);
+  });
+
+  it.each([STEPS, DETAIL])(
+    "keeps retry unavailable when the previous %s is still shown after a failed refresh",
+    async (route) => {
+      await showRunningReader();
+      answerDocumentFailure();
+      state.routes[route] = () => ({ status: 503, body: { message: "Busy" } });
+      await act(() => vi.advanceTimersByTimeAsync(2_100));
+      await screen.findByText(messages.query_error_refresh_title);
+      expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+      expect(screen.queryByText(messages.flow_runs_result_pending)).toBeNull();
+      if (route === DETAIL) {
+        expect(screen.getByText(messages.flow_runs_detail_failed)).toBeTruthy();
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: messages.flow_run_show_failed_step }));
+        expect(document.activeElement).toBe(screen.getByRole("article", { name: "Steg 2: Läs" }));
+      }
+      expect(
+        screen
+          .getByRole("button", { name: messages.flow_runs_new_run })
+          .getAttribute("data-variant")
+      ).toBe("primary");
+
+      answerDocumentFailure();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await screen.findByText(messages.flow_run_change_document);
+      expect(screen.queryByText(messages.query_error_refresh_title)).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    }
+  );
+
+  it("offers a new run to change the document on a verified failure and keeps the tool warning", async () => {
+    setViewport("phone");
+    answerDocumentFailure();
+    const { container } = renderRun();
+    const again = await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(again.getAttribute("data-variant")).toBe("primary");
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    expect(screen.getByText(messages.flow_run_document_text_failure)).toBeTruthy();
+    expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
+    expect(screen.getByText(messages.flow_run_earlier_steps_repeat)).toBeTruthy();
+    expect(screen.getByText(messages.flow_run_extras_failure_tool_may_have_acted)).toBeTruthy();
+    await expectNoAxeViolations(container);
+    fireEvent.click(again);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(calls("POST /api/v1/flows/{id}/runs/{run_id}/retry/")).toHaveLength(0);
+  });
+
+  it("keeps the document diagnosis after republication and offers the current version", async () => {
+    answerDocumentFailure(2);
+    renderRun();
+    await screen.findByText(messages.flow_runs_retry_version_changed);
+    await screen.findByText(messages.flow_run_document_text_failure);
+    expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
+    expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  it("names the failed file in a per-source run without guessing about other files", async () => {
+    answerDocumentFailure(3, "file");
+    renderRun();
+    await screen.findByText(messages.flow_run_document_text_failure);
+    expect(screen.getByText(messages.flow_run_change_document)).toBeTruthy();
+    expect(screen.getByRole("button", { name: messages.flow_runs_new_run })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+    const scan = await screen.findByText("kopia.pdf");
+    expect(scan.closest("li")?.textContent).toContain(messages.flow_run_document_text_missing);
+    expect(screen.getByText("brev.pdf").closest("li")?.textContent).not.toContain(
+      messages.flow_run_document_text_missing
+    );
+    expect(screen.queryByText(messages.flow_run_document_text_found)).toBeNull();
+  });
+
+  it("explains the document failure without suggesting an action to a viewer", async () => {
+    answerDocumentFailure();
+    renderRun(["flows_view"]);
+    await screen.findByText(messages.flow_run_document_text_failure);
+    expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
+    expect(screen.queryByText(messages.flow_run_earlier_steps_repeat)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  function failHttp(firstStatus: "completed" | null) {
+    failedWith("typed_io_http_non_success", false, { step_order: 2 });
+    state.routes[GRAPH] = () => ({
+      body: makeRunGraph([
+        { order: 1, label: "Hämta", status: firstStatus },
+        { order: 2, label: "Läs", status: "failed" }
+      ])
+    });
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, { status: "failed", error_code: "typed_io_http_non_success" })
+      ]
+    });
+  }
+
+  it.each([STEPS, DETAIL])(
+    "can retry a later HTTP failure when %s cannot refresh",
+    async (unavailable) => {
+      await showRunningReader();
+      failHttp("completed");
+      state.routes[unavailable] = () => ({ status: 503, body: { message: "Busy" } });
+      const release = holdAnswers(unavailable === DETAIL ? STEPS : DETAIL);
+      const retryRoute = "POST /api/v1/flows/{id}/runs/{run_id}/retry/";
+      state.routes[retryRoute] = () => ({
+        status: 201,
+        body: { created: true, first_executed_step_order: 2, run: makeRunSummary({ id: "run-2" }) }
+      });
+      await act(() => vi.advanceTimersByTimeAsync(2_100));
+      await screen.findByText(messages.query_error_refresh_title);
+      expect(screen.queryByRole("button", { name: messages.flow_runs_new_run })).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+
+      release();
+      const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
+      expect(retry.getAttribute("data-variant")).toBe("primary");
+      fireEvent.click(retry);
+      await waitFor(() => expect(calls(retryRoute)).toHaveLength(1));
+    }
+  );
+
+  it("keeps the retry button in place while rechecking unavailable details", async () => {
+    await showRunningReader();
+    failHttp("completed");
+    state.routes[DETAIL] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
+
+    const release = holdAnswers(DETAIL);
+    const reads = calls(DETAIL).length;
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+    await waitFor(() => expect(calls(DETAIL).length).toBeGreaterThan(reads));
+    expect(retry.isConnected).toBe(true);
+    release();
+  });
+
+  it("does not infer retry from the graph alone when both reads fail", async () => {
+    await showRunningReader();
+    failHttp("completed");
+    for (const route of [DETAIL, STEPS]) {
+      state.routes[route] = () => ({ status: 503, body: { message: "Busy" } });
+    }
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  it("does not infer a reusable first step from a previous result when the graph lacks a status", async () => {
+    await showRunningReader();
+    failHttp(null);
+    state.routes[STEPS] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.query_error_refresh_title);
+    await screen.findByRole("button", { name: messages.flow_runs_new_run });
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+  });
+
+  it("restores retry after a successful refresh for the same error without document evidence", async () => {
+    await showRunningReader();
+    failedWith("typed_io_empty_extraction", false, { step_order: 2 });
+    state.routes[STEPS] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_100));
+    await screen.findByText(messages.query_error_refresh_title);
+    expect(screen.queryByRole("button", { name: messages.flow_runs_retry })).toBeNull();
+
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, { status: "failed", error_code: "typed_io_empty_extraction" })
+      ]
+    });
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+    const retry = await screen.findByRole("button", { name: messages.flow_runs_retry });
+    expect(retry.getAttribute("data-variant")).toBe("primary");
+    expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
+  });
+
+  it("suggests checking a document when an older run has no text marker", async () => {
+    failedWith("typed_io_empty_extraction", false, {
+      step_order: 2,
+      user_action: "Check the input."
+    });
+    state.routes[STEPS] = () => ({
+      body: [
+        makeRunStep(1),
+        makeRunStep(2, {
+          status: "failed",
+          error_code: "typed_io_empty_extraction",
+          input_payload_json: { runtime_input: { input_format: "document" } }
+        })
+      ]
+    });
+    renderRun();
+
+    await screen.findByRole("button", { name: messages.flow_runs_retry });
+    expect(screen.getByText(/markera och kopiera texten/)).toBeTruthy();
+    expect(screen.queryByText(messages.flow_run_document_text_failure)).toBeNull();
+    expect(screen.queryByText(messages.flow_run_change_document)).toBeNull();
   });
 
   it("leads with the retry when the error's code is not retryable: that says nothing about the same error", async () => {

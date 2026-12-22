@@ -25,6 +25,7 @@ from eneo.flows.flow_metadata import FlowFormFieldType
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_run_contract_service import (
     FlowRunContractService,
+    _runtime_input_contracts,
     build_run_output_contract,
     max_speakers_option,
     settle_max_speakers,
@@ -33,6 +34,7 @@ from eneo.flows.flow_run_contract_service import (
     speaker_service_gap_in_space,
     speakers_identifiable,
 )
+from eneo.flows.flow_run_step_inputs import build_runtime_step_input_specs
 from eneo.flows.published_definition import (
     FLOW_DEFINITION_SCHEMA_VERSION,
     FLOW_PUBLISHED_FORM_SCHEMA_INVALID,
@@ -737,6 +739,7 @@ async def test_an_audio_input_states_the_longest_file_and_recording_eneo_transcr
     ).get_run_contract(flow_id=flow.id, space=_SPACE)
 
     step = contract.steps_requiring_input[0]
+    assert step.requires_text_per_document is False
     assert step.max_duration_seconds == longest
     # The parts of one recording together (single_recording) take the same.
     assert step.max_recording_seconds == longest
@@ -1228,6 +1231,59 @@ async def test_get_run_contract_rejects_published_snapshot_without_executable_st
     settings_service.get_flow_input_limits_resolved.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("question", "required", "strict"),
+    [
+        ("{{ step_input.text }}", True, False),
+        ("Prefix {{ step_input.document_text }}", True, True),
+        ("Prefix {{step_input.document_text}}", False, True),
+        ("step_input.document_text {{step_input.text}}", False, False),
+    ],
+)
+async def test_published_document_contract_distinguishes_optional_and_strict_uploads(
+    question: str, required: bool, strict: bool
+) -> None:
+    step = _step(step_order=1, input_type="text")
+    flow = _flow(step=step).model_copy(update={"published_version": 1})
+    flow_service = AsyncMock()
+    flow_service.get_flow.return_value = flow
+    settings_service = AsyncMock()
+    settings_service.get_flow_input_limits_resolved.return_value = _limits()
+    versions = AsyncMock()
+    versions.get.return_value = _published_version(
+        version=1,
+        definition_json={
+            "schema_version": FLOW_DEFINITION_SCHEMA_VERSION,
+            "flow_id": str(flow.id),
+            "steps": [
+                {
+                    "step_id": str(step.id),
+                    "step_order": 1,
+                    "assistant_id": str(step.assistant_id),
+                    "assistant_snapshot": assistant_snapshot(step.assistant_id),
+                    "input_source": "flow_input",
+                    "input_type": "text",
+                    "input_config": {
+                        "runtime_input": {"enabled": True, "required": required}
+                    },
+                    "input_bindings": {"question": question},
+                    "output_mode": "compose_text",
+                    "output_type": "text",
+                }
+            ],
+        },
+    )
+    contract = await _service(
+        flow_service=flow_service,
+        settings_service=settings_service,
+        flow_version_repo=versions,
+    ).get_run_contract(flow_id=flow.id, space=_SPACE)
+
+    (upload,) = contract.steps_requiring_input
+    assert upload.required is required
+    assert upload.requires_text_per_document is strict
+
+
 @pytest.mark.asyncio
 async def test_get_run_contract_caps_step_file_count_by_tenant_limit() -> None:
     flow_service = AsyncMock()
@@ -1597,6 +1653,32 @@ def _runtime_step(*, step_order: int, output_type: str) -> RuntimeStep:
         output_config=None,
         output_type=output_type,
     )
+
+
+@pytest.mark.parametrize("input_format", ["document", "file"])
+@pytest.mark.parametrize("step_order", [1, 2])
+def test_per_source_contract_distinguishes_file_and_text_requirements(
+    input_format, step_order
+):
+    step = replace(
+        _runtime_step(step_order=step_order, output_type="json"),
+        input_type=input_format if step_order == 1 else "text",
+        input_config={
+            "runtime_input": {
+                "enabled": True,
+                "required": False,
+                "execution_mode": "per_source",
+                "input_format": input_format,
+                "max_files": 2,
+            }
+        },
+    )
+    specs = build_runtime_step_input_specs(steps=[step], limits=_limits())
+    [upload] = _runtime_input_contracts(
+        specs, step_refs={}, audio_max_duration_seconds=60
+    )
+    assert upload.required is (step_order == 1)
+    assert upload.requires_text_per_document is True
 
 
 def test_final_step_output_type_returns_none_for_no_steps() -> None:

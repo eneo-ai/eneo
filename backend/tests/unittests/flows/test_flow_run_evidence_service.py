@@ -22,6 +22,8 @@ from test_flow_run_service import (
 
 from eneo.database.tables.flow_tables import FlowOutboxDeliveryStatus
 from eneo.files.file_models import FileContentVariant, FileType
+from eneo.flows.api.flow_assembler import FlowAssembler
+from eneo.flows.api.flow_models import FlowRunStepPublic
 from eneo.flows.application import flow_run_evidence_service
 from eneo.flows.application.flow_run_access_policy import FlowRunAccessPolicy
 from eneo.flows.application.flow_run_evidence_service import (
@@ -48,6 +50,7 @@ from eneo.flows.domain.rag_evidence import (
     mapped_aggregate_payload,
 )
 from eneo.flows.domain.rag_evidence_policy import FlowRagEvidencePolicy
+from eneo.flows.enums import FlowStepResultStatus
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_evidence_policy import (
     FlowHistoryAccessContext,
@@ -703,6 +706,67 @@ async def test_get_evidence_preserves_corrupt_snapshot_with_integrity_status(use
         version=run.flow_version,
         tenant_id=user.tenant_id,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removed", [False, True])
+@pytest.mark.parametrize("marked", [False, True])
+async def test_document_failure_matches_step_outputs_in_evidence(user, removed, marked):
+    service, run = _service_for_empty_run(
+        user=user, provider_call_repo=_provider_call_repo()
+    )
+    file_id = uuid4()
+    runtime = {
+        "input_format": "document",
+        "files": [{"id": str(file_id), "has_text": False}],
+    }
+    if marked:
+        runtime["document_text_missing"] = True
+    result = _step_result_record(
+        run, step_order=1, input_payload_json={"runtime_input": runtime}
+    )
+    result.status = FlowStepResultStatus.FAILED
+    result.error_code = FlowApiErrorCode.TYPED_IO_EMPTY_EXTRACTION.value
+    if removed:
+        result.runtime_input_files_removed_at = result.updated_at
+    files = (
+        ()
+        if removed
+        else (
+            FlowRunStepInputFileMetadata(
+                file_id=file_id,
+                name="scan.pdf",
+                checksum="checksum",
+                size=256,
+                mimetype="application/pdf",
+                file_type=FileType.DOCUMENT,
+                text_size_bytes=0,
+                has_text=False,
+                has_transcription=False,
+            ),
+        )
+    )
+    repo = service.flow_run_repo
+    repo.list_step_results.return_value = [result]
+    repo.list_current_step_input_file_metadata_by_step_result_id.return_value = {
+        result.id: files
+    }
+
+    step = FlowAssembler().to_step_public(
+        result, runtime_input_file_ids=[file.file_id for file in files]
+    )
+    evidence = await service.get_redacted_evidence_bundle(run_id=run.id)
+    (record,) = evidence.step_results
+    view = FlowRunStepPublic.model_validate(record)
+    assert view.document_text_missing is step.document_text_missing is marked
+    assert view.runtime_input_files is None
+    assert view.runtime_input_file_ids == step.runtime_input_file_ids
+    if removed:
+        assert record["input_payload_json"]["runtime_input"]["files"] == []
+    export = await service._get_redacted_evidence_bundle(
+        run_id=run.id, access_kind="evidence_export_redacted"
+    )
+    assert "document_text_missing" not in export.step_results[0]
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,7 @@ import {
   type FlowRuntimeUploadTimeoutEvent
 } from "@eneo/eneo-js/flows/runtime-upload-policy";
 import { useLocale, useTranslations } from "use-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { API_BASE, onBrowserApiRequest, onRawRefusal } from "@/lib/api/base";
 import { apiErrorFromResponse, EneoApiError } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
@@ -13,6 +13,7 @@ import { measureAudioSeconds } from "./audio-length";
 import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
+  documentTextIssue,
   excludedRecordingParts,
   matchesUpload,
   stays,
@@ -175,6 +176,7 @@ export function reusableFiles(
         !entry.fileId ||
         entry.recording ||
         !matchesUpload(entry, source) ||
+        documentTextIssue(target, entry) === "error" ||
         seen.has(entry.fileId) ||
         !acceptsType(target.accepted_mimetypes ?? [], entry.mimetype) ||
         (target.max_file_size_bytes != null && entry.size > target.max_file_size_bytes)
@@ -289,6 +291,7 @@ export function useRuntimeUploads(
   const files = useRef(new Map<string, LocalFile>());
   const claimed = useRef(new Set<string>());
   const mounted = useRef(true);
+  const latestInputs = useRef(inputs);
   // Created once; an automatic attempt sends through the latest render's `send`.
   const latestSend = useRef<(stepId: string, key: string) => void>(() => undefined);
   const [retries] = useState(
@@ -347,22 +350,44 @@ export function useRuntimeUploads(
         abort
       );
       retries.reset(entry.key);
+      // Publication can tighten the limits while the replacement is in flight.
+      // Check the current step before discarding the previous file.
+      const target = latestInputs.current?.find((step) => step.step_id === input.step_id) ?? input;
+      const problem = entry.replaces && target !== input ? refusalOf(target, file) : null;
+      const hasText = problem ? undefined : stored.has_text;
+      const issue = documentTextIssue(target, { state: "done", hasText });
+      const refused =
+        problem !== null ||
+        (issue === "error" &&
+          entry.replaces !== undefined &&
+          current.current[input.step_id]?.some(
+            (row) => row.key === entry.replaces && documentTextIssue(target, row) !== "error"
+          ));
       if (
         update(input.step_id, entry.key, {
-          state: "done",
+          state: refused ? "failed" : "done",
+          refused,
           replaces: undefined,
-          fileId: stored.id,
+          fileId: refused ? undefined : stored.id,
+          hasText,
           progress: 1,
-          problem: undefined,
+          problem: problem ?? undefined,
           retryable: undefined,
           nextRetryAt: undefined
         })
       ) {
-        if (entry.replaces) remove(input.step_id, entry.replaces);
+        if (refused) forget(stored.id);
+        else if (entry.replaces) remove(input.step_id, entry.replaces);
         // Stored: nothing will send it again. A recording's part stays, so it
         // can still be saved as a file: it exists nowhere else on the device.
         if (!entry.recording) files.current.delete(entry.key);
-        announce(t("flow_runs_upload_finished", { name: entry.name }));
+        announce(
+          problem
+            ? `${entry.name}. ${problem}`
+            : t(issue ? "flow_runs_upload_text_missing" : "flow_runs_upload_finished", {
+                name: entry.name
+              })
+        );
       } else {
         // Removed while it was uploading: the stored file is not wanted.
         forget(stored.id);
@@ -580,7 +605,12 @@ export function useRuntimeUploads(
       ...current.current,
       [input.step_id]: [...rows, { ...entry, selectedFor: input, key: crypto.randomUUID() }]
     });
-    announce(t("flow_runs_reused_file", { name: entry.name, step: input.step_order }));
+    const reused = t("flow_runs_reused_file", { name: entry.name, step: input.step_order });
+    announce(
+      documentTextIssue(input, entry)
+        ? `${reused} ${t("flow_runs_document_text_missing_still_included")}`
+        : reused
+    );
   }
 
   function move(stepId: string, key: string, delta: number) {
@@ -624,7 +654,8 @@ export function useRuntimeUploads(
     void upload(input, { ...entry, state: "uploading" }, kept.file);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    latestInputs.current = inputs;
     latestSend.current = send;
   });
 

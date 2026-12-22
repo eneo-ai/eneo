@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from eneo.flows.domain.canonical_json_hash import canonical_json_hash
 from eneo.flows.domain.flow import FlowPersistedJsonObject
 from eneo.flows.domain.runtime import RuntimeStep
-from eneo.flows.domain.runtime_input import build_runtime_input_config
+from eneo.flows.domain.runtime_input import runtime_input_for_step
 from eneo.flows.domain.runtime_invariant_exceptions import (
     FlowPublishedDefinitionWithoutExecutableStepsError,
     FlowRuntimeInvariantError,
@@ -354,7 +354,7 @@ def _parse_published_runtime_steps(
 
 def _has_required_runtime_input(runtime_steps: Iterable[RuntimeStep]) -> bool:
     for step in runtime_steps:
-        runtime_input = build_runtime_input_config(step.input_config)
+        runtime_input = runtime_input_for_step(step)
         if runtime_input.enabled and runtime_input.required:
             return True
     return False

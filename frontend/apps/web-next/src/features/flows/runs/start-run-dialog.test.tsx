@@ -63,7 +63,12 @@ const NO_INPUT = messages.flow_runs_start_no_input_title;
 
 /** Answers runtime uploads as the core does, at once. */
 class FakeUpload {
-  static sent: { url: string; body: FormData; finish: () => void; fail: () => void }[] = [];
+  static sent: {
+    url: string;
+    body: FormData;
+    finish: (hasText?: boolean) => void;
+    fail: () => void;
+  }[] = [];
   /** Holds every upload unanswered, as a connection that has stopped. */
   static hold = false;
   status = 0;
@@ -82,14 +87,15 @@ class FakeUpload {
   }
   abort() {}
   send(body: FormData) {
-    const finish = () => {
+    const finish = (hasText?: boolean) => {
       this.status = 201;
       const file = body.get("upload_file") as File;
       this.responseText = JSON.stringify({
         id: `file-${sequence}`,
         name: file.name,
         mimetype: file.type,
-        size: file.size
+        size: file.size,
+        has_text: hasText
       });
       this.onload?.();
     };
@@ -217,7 +223,7 @@ describe("StartRunDialog", () => {
     const { dialog } = await openDialog();
     expect(within(dialog).getByLabelText(/^Ärende/)).toBeTruthy();
     expect(within(dialog).getByText(/^Brevet/)).toBeTruthy();
-    expect(within(dialog).getByText(/PDF · högst 10 MB per fil · högst 3 filer/)).toBeTruthy();
+    expect(within(dialog).getByText(/Högst 3 filer · Max 10 MB per fil · PDF/)).toBeTruthy();
     await expectNoAxeViolations(document.body);
   });
 
@@ -255,6 +261,7 @@ describe("StartRunDialog", () => {
         steps_requiring_input: [
           makeInput({
             input_format: "audio",
+            max_files: null,
             accepted_mimetypes: ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"]
           })
         ]
@@ -264,9 +271,238 @@ describe("StartRunDialog", () => {
 
       expect(await within(dialog).findByText(/Uppladdad/)).toBeTruthy();
       expect(FakeUpload.sent[0]?.body.get("upload_file")).toBe(file);
-      expect(within(dialog).getByText(/^WAV · högst/)).toBeTruthy();
+      expect(within(dialog).getByText(/Max 10 MB per fil · WAV/)).toBeTruthy();
     }
   );
+
+  it("keeps a pending upload neutral after a required-file error and leaves focus at review", async () => {
+    const { dialog } = await openDialog(makeContract({ steps_requiring_input: [makeInput()] }));
+    const next = button(dialog, messages.flow_runs_summary_next);
+    fireEvent.click(next);
+    await within(dialog).findByText(/Lägg till en fil/);
+    FakeUpload.hold = true;
+    pickFile(dialog, new File(["scan"], "scan.pdf", { type: "application/pdf" }));
+    await within(dialog).findByText(/Laddar upp/);
+    next.focus();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(next);
+    expect(within(dialog).getByText(/vänta tills uppladdningen är klar/i)).toBeTruthy();
+    expect(dialog.querySelector('[aria-invalid="true"]')).toBeNull();
+    expect(within(dialog).queryByText(/Lägg till en fil/)).toBeNull();
+    expect(
+      within(dialog).queryByRole("button", { name: messages.flow_runs_start_submit })
+    ).toBeNull();
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    act(() => FakeUpload.sent[0]!.finish(true));
+    await within(dialog).findByText(/Uppladdad/);
+    expect(within(dialog).queryByText(/vänta tills uppladdningen är klar/i)).toBeNull();
+    expect(document.activeElement).toBe(next);
+  });
+
+  async function singleDocument(requiresText = true) {
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({ max_files: 1, requires_text_per_document: requiresText })
+        ]
+      })
+    );
+    FakeUpload.hold = true;
+    const pick = async (name: string, contents = "pdf") => {
+      const index = FakeUpload.sent.length;
+      pickFile(dialog, new File([contents], name, { type: "application/pdf" }));
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(index + 1));
+      return FakeUpload.sent[index]!;
+    };
+    return { dialog, onStarted, view: within(dialog), pick };
+  }
+
+  async function refusedReplacement(name: string) {
+    const { dialog, view, pick, onStarted } = await singleDocument();
+    const original = await pick("brev.pdf");
+    act(() => original.finish(true));
+    await view.findByText(/Uppladdad/);
+    const replacement = await pick(name);
+    act(() => replacement.finish(false));
+    await view.findByText(messages.flow_runs_document_replacement_refused);
+    return { dialog, view, onStarted };
+  }
+
+  it("starts with the original after dismissing a replacement without readable text", async () => {
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, view, onStarted } = await refusedReplacement("scan.pdf");
+    expect(view.getByText(messages.flow_runs_document_kept)).toBeTruthy();
+    expect(button(dialog, "Ladda ner brev.pdf")).toBeTruthy();
+    expect(view.queryByRole("button", { name: "Ladda ner scan.pdf" })).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
+    expect(document.activeElement).toBe(view.getByText("scan.pdf").closest("li"));
+    await expectNoAxeViolations(document.body);
+
+    fireEvent.click(
+      view.getByRole("button", {
+        name: messages.flow_runs_document_remove_refused,
+        description: "scan.pdf"
+      })
+    );
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+    expect(start?.init.body).toMatchObject({ step_inputs: { "step-1": { file_ids: ["file-1"] } } });
+    const deleted = api.stub.calls.filter((call) => call.method === "DELETE");
+    expect(deleted.map((call) => call.init.params?.path?.file_id)).toEqual(["file-2"]);
+  });
+
+  it.each(["text", "size"])(
+    "keeps the original when a refresh tightens the %s requirement during replacement",
+    async (rule) => {
+      const { dialog, view, pick, onStarted } = await singleDocument(false);
+      const original = await pick("brev.pdf");
+      act(() => original.finish(true));
+      await view.findByText(/Uppladdad/);
+      api.routes[START] = () => ({
+        status: 400,
+        body: { code: "flow_run_stale_version", message: "Republished" }
+      });
+      api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await view.findByText(messages.query_error_refresh_title);
+
+      const replacement = await pick("scan.pdf", "longer");
+      api.routes[CONTRACT] = () => ({
+        body: makeContract({
+          published_flow_version: 5,
+          steps_requiring_input: [
+            makeInput({
+              max_files: 1,
+              requires_text_per_document: true,
+              max_file_size_bytes: rule === "size" ? 5 : 1000
+            })
+          ]
+        })
+      });
+      fireEvent.click(view.getByRole("button", { name: /^Försök igen/ }));
+      await view.findByText(messages.flow_runs_document_required_hint, { exact: false });
+      act(() => replacement.finish(rule === "size"));
+      await view.findByText(
+        rule === "size" ? /Filen är större än/ : messages.flow_runs_document_replacement_refused
+      );
+
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      expect(view.getByText(messages.flow_runs_document_kept)).toBeTruthy();
+      fireEvent.click(button(dialog, messages.flow_runs_document_remove_refused));
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      const starts = api.stub.calls.filter((call) => `${call.method} ${call.path}` === START);
+      expect(starts[1]?.init.body).toMatchObject({
+        expected_flow_version: 5,
+        step_inputs: { "step-1": { file_ids: ["file-1"] } }
+      });
+      const deleted = api.stub.calls.filter((call) => call.method === "DELETE");
+      expect(deleted.map((call) => call.init.params?.path?.file_id)).toEqual(["file-2"]);
+    }
+  );
+
+  it("does not select a refused namesake when the original is removed", async () => {
+    const { dialog, view } = await refusedReplacement("brev.pdf");
+    fireEvent.click(button(dialog, "Ta bort brev.pdf"));
+    expect(view.queryByText(messages.flow_runs_document_kept)).toBeNull();
+    expect(view.getByText(messages.flow_runs_document_replace)).toBeTruthy();
+    expect(view.queryByRole("button", { name: "Ladda ner brev.pdf" })).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(document.activeElement).toBe(view.getByText("brev.pdf").closest("li"));
+    expect(view.queryByText(messages.flow_runs_document_remove_refused)).toBeNull();
+    expect(view.getByText(messages.flow_runs_document_needs_text)).toBeTruthy();
+    fireEvent.click(button(dialog, "Ta bort brev.pdf"));
+    await view.findByText(/Lägg till en fil/);
+    expect(view.queryByRole("button", { name: messages.flow_runs_start_submit })).toBeNull();
+  });
+
+  it("ignores a late upload and accepts a new choice after a retried replacement lacks text", async () => {
+    const { dialog, view, pick } = await singleDocument();
+    const original = await pick("brev.pdf");
+    const stale = await pick("gammal.pdf");
+    const replacement = await pick("scan.pdf");
+    act(() => replacement.fail());
+    const retry = messages.flow_transcript_upload_retry.replace("{name}", "scan.pdf");
+    fireEvent.click(await view.findByRole("button", { name: retry }));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(4));
+    act(() => FakeUpload.sent[3]!.finish(false));
+    await view.findByText(messages.flow_runs_document_replacement_refused);
+    act(() => {
+      stale.finish(true);
+      original.finish(true);
+    });
+    await view.findByRole("button", { name: "Ladda ner brev.pdf" });
+    expect(view.queryByText("gammal.pdf")).toBeNull();
+    expect(view.queryByRole("button", { name: retry })).toBeNull();
+
+    const next = await pick("ny.pdf");
+    act(() => next.finish(true));
+    await view.findByRole("button", { name: "Ladda ner ny.pdf" });
+    expect(view.queryByText("brev.pdf")).toBeNull();
+    expect(view.queryByText("scan.pdf")).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+  });
+
+  it("checks a shared file against each receiving step and keeps the warning at review", async () => {
+    const { dialog } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({ label: "Bilagor", input_format: "file", requires_text_per_document: true }),
+          makeInput({
+            step_id: "step-2",
+            step_order: 2,
+            label: "Beslut"
+          })
+        ]
+      })
+    );
+    FakeUpload.hold = true;
+    pickFile(dialog, new File(["scan"], "scan.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(1));
+    act(() => FakeUpload.sent[0]!.finish(false));
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: messages.flow_runs_reuse_upload })
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /scan.pdf/ }));
+    await within(dialog).findByText(messages.flow_runs_document_needs_text);
+    expect(
+      within(dialog).getByText(
+        "Ta bort den markerade filen och välj en annan fil för att fortsätta."
+      )
+    ).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expect(
+      within(dialog).queryByRole("button", { name: messages.flow_runs_start_submit })
+    ).toBeNull();
+    expect(api.stub.calls.some(({ method }) => method === "POST")).toBe(false);
+    const first = within(within(dialog).getByRole("group", { name: /Bilagor/ }));
+    expect(document.activeElement).toBe(first.getByText("scan.pdf").closest("li"));
+    await expectNoAxeViolations(document.body);
+    fireEvent.click(first.getByRole("button", { name: "Ta bort scan.pdf" }));
+    expect(first.queryByRole("button", { name: messages.flow_runs_reuse_upload })).toBeNull();
+    pickFile(dialog, new File(["text"], "text.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+    act(() => FakeUpload.sent[1]!.finish(true));
+    await first.findByText(/Uppladdad/);
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = within(
+      await within(dialog).findByRole("region", { name: messages.flow_runs_summary_title })
+    );
+    expect(summary.getByText("scan.pdf").closest("li")?.textContent).toContain(
+      messages.flow_runs_document_text_missing_still_included
+    );
+    expect(summary.getByText("text.pdf").closest("li")?.textContent).not.toContain(
+      messages.flow_runs_document_text_missing_still_included
+    );
+    await expectNoAxeViolations(document.body);
+  });
 
   it("keeps a shared upload until its last field is cleared", async () => {
     const { dialog } = await openDialog(
@@ -294,7 +530,7 @@ describe("StartRunDialog", () => {
     );
     expect(summary.getByText("Steg 1 · Bilagor")).toBeTruthy();
     expect(summary.getByText("Steg 2 · Bilagor")).toBeTruthy();
-    expect(summary.getByText("Samma fil som i steg 1")).toBeTruthy();
+    expect(summary.getByText("Samma fil som i steg 1. Storleken räknas per steg.")).toBeTruthy();
     expect(summary.getByText("Verktygsanrop i steg 3")).toBeTruthy();
     fireEvent.click(button(dialog, "Tillbaka"));
     fireEvent.click(remove()[0]!);
@@ -3173,6 +3409,115 @@ describe("StartRunDialog", () => {
     );
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
     expect(starts()[1]?.init.body).toMatchObject({ expected_flow_version: 5 });
+  });
+
+  it.each(["inline_text", "binary"])(
+    "keeps the previous %s total when the server omits the counted files",
+    async (kind) => {
+      api.routes[START] = () => ({
+        status: 400,
+        body: {
+          message: "Too large",
+          code: "flow_run_input_exceeds_limit",
+          context: { kind, measured: 9769900, ceiling: 8388608 }
+        }
+      });
+      const audio = makeInput({
+        step_id: "step-2",
+        step_order: 2,
+        input_format: "audio",
+        required: false,
+        accepted_mimetypes: ["audio/wav"]
+      });
+      const { dialog } = await openDialog(
+        makeContract({ steps_requiring_input: [makeInput(), audio] })
+      );
+      FakeUpload.hold = true;
+      pickFile(
+        dialog,
+        new File(["text"], "brev.pdf", { type: "application/pdf" }),
+        new File(["scan"], "scan.pdf", { type: "application/pdf" })
+      );
+      await waitFor(() => expect(FakeUpload.sent).toHaveLength(2));
+      act(() => {
+        FakeUpload.sent[0]!.finish(true);
+        FakeUpload.sent[1]!.finish(false);
+      });
+      FakeUpload.hold = false;
+      await within(dialog).findByText(messages.flow_runs_document_text_missing_still_included);
+      fireEvent.change(dialog.querySelectorAll('input[type="file"]')[1]!, {
+        target: { files: [new File(["RIFF"], "ljud.wav", { type: "audio/wav" })] }
+      });
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(3));
+      fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+      fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+      const error = await within(dialog).findByText(/9,3\s*MB.*8\s*MB/);
+      expect(error.textContent).not.toContain("svaren");
+      fireEvent.change(within(dialog).getByLabelText(RUN_LABEL), { target: { value: "Besök" } });
+      expect(dialog.contains(error)).toBe(true);
+      fireEvent.click(button(dialog, "Ta bort ljud.wav"));
+      expect(dialog.contains(error)).toBe(true);
+      fireEvent.click(button(dialog, "Ta bort scan.pdf"));
+      expect(dialog.contains(error)).toBe(true);
+      pickFile(dialog, new File(["more"], "extra.pdf", { type: "application/pdf" }));
+      await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+      expect(dialog.contains(error)).toBe(true);
+      fireEvent.click(button(dialog, "Ta bort extra.pdf"));
+      expect(dialog.contains(error)).toBe(true);
+      fireEvent.click(button(dialog, "Ta bort brev.pdf"));
+      expect(dialog.contains(error)).toBe(true);
+      expect(within(dialog).getByDisplayValue("Besök")).toBeTruthy();
+      expect(api.stub.calls.filter((call) => call.method === "POST")).toHaveLength(1);
+    }
+  );
+
+  it("keeps a size refusal until a replacement is actually stored", async () => {
+    api.routes[START] = () => ({
+      status: 400,
+      body: {
+        message: "Too large",
+        code: "flow_run_input_exceeds_limit",
+        context: {
+          kind: "binary",
+          file_group: "other",
+          measured: 12000000,
+          ceiling: 10485760,
+          counted_file_ids: ["file-1"]
+        }
+      }
+    });
+    const { dialog } = await openDialog(
+      makeContract({
+        steps_requiring_input: [
+          makeInput({ max_files: 1 }),
+          makeInput({
+            step_id: "step-2",
+            step_order: 2,
+            required: false,
+            accepted_mimetypes: ["text/plain"]
+          })
+        ]
+      })
+    );
+    pickFile(dialog, new File(["old"], "brev.pdf", { type: "application/pdf" }));
+    await within(dialog).findByText(/Uppladdad/);
+    fireEvent.change(dialog.querySelectorAll('input[type="file"]')[1]!, {
+      target: { files: [new File(["note"], "text.txt", { type: "text/plain" })] }
+    });
+    await waitFor(() => expect(within(dialog).getAllByText(/Uppladdad/)).toHaveLength(2));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    const error = await within(dialog).findByText(messages.flow_runs_input_too_large);
+    fireEvent.click(button(dialog, "Ta bort text.txt"));
+    expect(dialog.contains(error)).toBe(true);
+    FakeUpload.hold = true;
+    pickFile(dialog, new File(["new"], "ny.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(3));
+    expect(dialog.contains(error)).toBe(true);
+    act(() => FakeUpload.sent[2]!.finish());
+    await waitFor(() => expect(dialog.contains(error)).toBe(false));
+    expect(within(dialog).queryByText("brev.pdf")).toBeNull();
+    expect(within(dialog).getByText("ny.pdf")).toBeTruthy();
   });
 
   it("shows the core's refusal at the field it names", async () => {

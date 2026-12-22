@@ -602,7 +602,7 @@ class FlowRunEvidenceService:
             provider_call_limit=provider_call_limit,
             history=history,
         )
-        return redact_evidence_bundle(bundle)
+        return redact_evidence_bundle(bundle, for_view=access_kind == "evidence_view")
 
     async def _get_evidence_bundle(
         self,

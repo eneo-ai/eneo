@@ -229,8 +229,22 @@ class FlowRuntimeInputContractPublic(BaseModel):
         ),
     )
     description: str | None = None
-    required: bool
+    required: bool = Field(
+        description=(
+            "True when the run needs at least one file for this step. This includes "
+            "steps that read one file at a time and have no other input."
+        ),
+    )
     input_format: FlowRuntimeInputFormat
+    requires_text_per_document: bool = Field(
+        default=False,
+        description=(
+            "True when this step needs text from every submitted document, "
+            "including when it reads each file separately. Check required to "
+            "decide whether the upload can be omitted. False "
+            "does not guarantee that another kind of step can use an empty file."
+        ),
+    )
     max_files: int | None = None
     max_file_size_bytes: int | None = None
     max_duration_seconds: int | None = Field(

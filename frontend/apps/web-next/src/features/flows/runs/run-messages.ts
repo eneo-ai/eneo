@@ -1,5 +1,6 @@
 import { EneoApiError, getErrorMessage } from "@/lib/api/errors";
-import type { RunError } from "./runs-api";
+import { formatBytes } from "@/lib/format";
+import type { RunCreateRequest, RunError } from "./runs-api";
 
 /** next-intl's translator, as far as these messages use it. */
 export type Translator = {
@@ -133,6 +134,65 @@ export function refusalText(error: unknown, t: Translator): string {
     flowErrorText(error.reason, t) ??
     getErrorMessage(error, t)
   );
+}
+
+function byteCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export type InputLimit = {
+  budget: "answers" | "inline_text" | "audio" | "other" | "binary";
+  countedFileIds?: ReadonlySet<string>;
+};
+
+/** Only the server knows the size of the extracted text and the stored files. */
+export function inputSizeRefusal(
+  error: EneoApiError,
+  t: Translator,
+  locale: string,
+  answers?: RunCreateRequest["input_payload_json"]
+): ({ message: string } & InputLimit) | null {
+  const { kind, file_group, measured, ceiling, max_inline_text_bytes, counted_file_ids } =
+    error.context ?? {};
+  if (error.reason === "flow_run_input_payload_too_large" && byteCount(max_inline_text_bytes)) {
+    return {
+      budget: "answers",
+      message: t("flow_runs_limit_answers", { limit: formatBytes(max_inline_text_bytes, locale) })
+    };
+  }
+  if (
+    error.reason !== "flow_run_input_exceeds_limit" ||
+    (kind !== "binary" && kind !== "inline_text") ||
+    !byteCount(measured) ||
+    !byteCount(ceiling) ||
+    measured <= ceiling
+  )
+    return null;
+
+  const budget =
+    kind === "binary" && (file_group === "audio" || file_group === "other") ? file_group : kind;
+  const size = formatBytes(measured, locale);
+  const limit = formatBytes(ceiling, locale);
+  const countedFileIds =
+    Array.isArray(counted_file_ids) && counted_file_ids.every((id) => typeof id === "string")
+      ? new Set(counted_file_ids)
+      : undefined;
+  if (budget === "inline_text" && countedFileIds?.size === 0)
+    return { budget: "answers", message: t("flow_runs_limit_answers", { limit }) };
+  // Two rounded values can look identical when the upload is just over the limit.
+  const amounts =
+    size === limit
+      ? {
+          measured: measured.toLocaleString(locale) + " B",
+          limit: ceiling.toLocaleString(locale) + " B"
+        }
+      : { measured: size, limit };
+  const filesOnly = budget === "inline_text" && Object.keys(answers ?? {}).length === 0;
+  const message = t(
+    filesOnly ? "flow_runs_limit_document_text" : `flow_runs_limit_${budget}`,
+    amounts
+  );
+  return { budget, message, countedFileIds };
 }
 
 /** Whether a refusal was about a revision someone else moved on (reload and try again). */
