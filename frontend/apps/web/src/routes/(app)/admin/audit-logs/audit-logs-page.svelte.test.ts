@@ -11,11 +11,12 @@ const audit = vi.hoisted(() => ({
   exportStatus: vi.fn(),
   createAccessSession: vi.fn()
 }));
+const users = vi.hoisted(() => ({ list: vi.fn() }));
 const goto = vi.hoisted(() => vi.fn());
 const opened = vi.hoisted(() => ({ search: "" }));
 
 vi.mock("$lib/core/Eneo", () => ({
-  getEneo: () => ({ audit, client: { baseUrl: "https://eneo.test" } })
+  getEneo: () => ({ audit, users, client: { baseUrl: "https://eneo.test" } })
 }));
 vi.mock("$app/navigation", () => ({
   goto,
@@ -145,6 +146,23 @@ describe("the filters in use", () => {
       ...onlyUser,
       search: "faktura"
     });
+  });
+
+  test("the chip names the user of the list, not one who is only chosen in the toolbar", async () => {
+    users.list.mockResolvedValue({ items: [{ id: "user-2", email: "bo@example.com" }] });
+    opened.search = "?actor_id=user-1";
+    openPage({ ...noFilters, actor_id: "user-1" }, []);
+    await press(m.audit_search_scope_aria({ scope: m.audit_search_scope_entity() }));
+    await page.getByRole("option", { name: m.audit_search_scope_user() }).click();
+    await userEvent.fill(
+      page.getByRole("textbox", { name: m.audit_search_placeholder_user() }),
+      "bo@"
+    );
+    await page.getByRole("option", { name: "bo@example.com" }).click();
+    await expect.element(chip("user-1")).toBeVisible();
+
+    await press(m.audit_apply_filters());
+    await expect.element(chip("bo@example.com")).toBeVisible();
   });
 
   test("the latest of two quick changes decides, also when it is answered first", async () => {
