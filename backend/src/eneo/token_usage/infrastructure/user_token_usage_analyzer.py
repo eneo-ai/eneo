@@ -251,7 +251,7 @@ class UserTokenUsageAnalyzer:
 
         # Add sorting to the query
         sort_column = self._get_sort_column(sort_by)
-        logger.info(f"Sorting by column: {sort_column}")
+        logger.debug(f"Sorting by column: {sort_column}")
         if sort_order == "desc":
             sorted_query = base_query.order_by(
                 desc(sort_column), desc(base_query.selected_columns.user_id)
@@ -264,7 +264,7 @@ class UserTokenUsageAnalyzer:
         # Add pagination to the query
         paginated_query = sorted_query.limit(per_page).offset((page - 1) * per_page)
 
-        logger.info(f"Executing query: {paginated_query}")
+        logger.debug(f"Executing query: {paginated_query}")
         # Execute the paginated query
         result = await self.session.execute(paginated_query)
         rows = result.all()
