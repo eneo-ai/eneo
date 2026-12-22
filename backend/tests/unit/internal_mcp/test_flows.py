@@ -2603,6 +2603,15 @@ async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purp
     assert "sketch_flow" not in {tool.name for tool in off.tools}
 
 
+async def test_sketch_trims_spaces_before_returning_labels(monkeypatch):
+    _reading_chat(monkeypatch)
+    step = {"name": " Läs  ", "sources": [0], "purpose": " Läs dokumentet. "}
+    result = await flows.sketch_flow(None, [step])
+    assert result.structuredContent == {
+        "steps": [{"name": "Läs", "sources": [0], "purpose": "Läs dokumentet."}]
+    }
+
+
 @pytest.mark.parametrize(
     "name",
     ["Step-by-step check", "Model-based test", "Flow-based test", "Tool-assisted edit"],
@@ -2619,6 +2628,9 @@ async def test_sketch_keeps_hyphenated_names_and_purposes(monkeypatch, name):
     "change",
     [
         {"name": "Läs"},
+        {"name": " Läs "},
+        {"name": "  "},
+        {"purpose": "  "},
         {"sources": [2]},
         {"sources": [-1]},
         {"sources": [1, 1]},

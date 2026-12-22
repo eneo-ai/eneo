@@ -36,8 +36,8 @@ import {
 import { stepTitle } from "../runs/run-steps";
 import { RunText } from "../runs/run-text";
 import { runProgressQueryOptions, type RunProgress } from "../runs/run-progress-read";
-import { runDetailQueryOptions, type RunDetail } from "../runs/runs-api";
-import { useRunRead, useShownRead } from "../runs/use-shown-read";
+import { runDetailQueryOptions, runKeys, type RunDetail } from "../runs/runs-api";
+import { useRunRead, useRunRefusal, useShownRead } from "../runs/use-shown-read";
 
 /** The tools of the flow chat that start a run: a new one, or a failed one again. */
 const RUN_STARTING_TOOLS = new Set(["run_flow", "retry_run"]);
@@ -135,8 +135,10 @@ export function FlowRunCard({
       enabled: signature !== null && settled
     })
   );
-  // Either read can withdraw access to the whole card, including the other read's data.
-  const unavailable = [progress, detail].find((read) => isFinalError(read.error))?.error;
+  // Only the run page reads the steps. Its refusal also covers this cached result.
+  const stepsRefusal = useRunRefusal(runKeys.steps(flowId, runId, signature ?? ""));
+  const unavailable =
+    [progress, detail].find((read) => isFinalError(read.error))?.error ?? stepsRefusal;
   const steps = progress.data ? runStepViews(progress.data.graph, null) : [];
   // A transient error alone does not make a retry possible. Use the same
   // version, starter and completed-prefix checks as the run page.
