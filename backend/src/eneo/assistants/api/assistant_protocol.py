@@ -395,16 +395,15 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
 
 
 def _failed_turn(chunk: Completion) -> Exception:
-    """The stream's error event, for a client that does not stream.
+    """The stream's error event, with its status, for a client that does not stream.
 
-    A refusal keeps its status, so that only a failure worth trying again looks
-    like one.
+    Only a provider outage is reported as one: a client may try that again.
     """
     message = chunk.error or "The assistant execution failed."
     code = chunk.error_reason or "assistant_execution_failed"
-    if chunk.error_code is not None and 400 <= chunk.error_code < 500:
-        return HTTPException(chunk.error_code, {"code": code, "message": message})
-    return OpenAIException(message, code=code)
+    if chunk.error_code in (None, 503):
+        return OpenAIException(message, code=code)
+    return HTTPException(chunk.error_code, {"code": code, "message": message})
 
 
 async def _drain_answer(
