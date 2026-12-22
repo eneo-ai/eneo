@@ -18,6 +18,7 @@ describe("the actions in the address", () => {
   // The list allows spaces and empty names, the export does not.
   test.each([
     ["?actions=user_created,%20user_deleted,", ["user_created", "user_deleted"]],
+    ["?actions=user_created,%20user_created", ["user_created"]],
     ["?actions=,", undefined],
     ["?action=user_created", ["user_created"]],
     ["?action=all", undefined],

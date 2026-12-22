@@ -113,6 +113,7 @@ export class ChatService {
   missingConversation = $state(false);
   hasMoreConversations = $derived(this.loadedConversations.length < this.totalConversations);
   #nextCursor = $state<string | null>(null);
+  #historyVersion = 0; // a new list makes the answers to earlier requests out of date
 
   debugPanelOpen = $state(false);
   #pendingDiagnosticsMessageIds = $state<string[]>([]);
@@ -390,6 +391,7 @@ export class ChatService {
       this.#resetConversationDiagnostics();
       this.#chatPartner = data.chatPartner;
 
+      this.#historyVersion++;
       this.loadedConversations = data.initialHistory?.items ?? [];
       this.totalConversations = data.initialHistory?.total_count ?? 0;
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
@@ -695,6 +697,8 @@ export class ChatService {
   }
 
   async loadConversations(args?: { limit?: number; reset?: boolean }) {
+    if (args?.reset) this.#historyVersion++;
+    const version = this.#historyVersion;
     try {
       if (args?.reset) {
         this.#nextCursor = null;
@@ -706,6 +710,7 @@ export class ChatService {
           cursor: this.#nextCursor ?? undefined
         }
       });
+      if (version !== this.#historyVersion) return;
 
       if (args?.reset) {
         this.loadedConversations = response.items;

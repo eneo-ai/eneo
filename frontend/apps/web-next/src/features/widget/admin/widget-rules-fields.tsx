@@ -32,7 +32,8 @@ function RuleNumber({
   problem,
   disabledMessage,
   onCommit,
-  onRange
+  onRange,
+  onTyping
 }: {
   ref?: Ref<HTMLInputElement>;
   label: string;
@@ -48,6 +49,8 @@ function RuleNumber({
   onCommit: (value: number) => void;
   /** Told whether the field holds a value it cannot send. */
   onRange: (held: boolean) => void;
+  /** Told the text as it is typed, and null when the field is left. */
+  onTyping?: (text: string | null) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -82,6 +85,8 @@ function RuleNumber({
       isDisabled={disabledMessage !== undefined}
       disabledMessage={disabledMessage}
       onEntryErrorChange={(error) => setIsRejected(error !== null)}
+      onInput={(event) => onTyping?.((event.target as HTMLInputElement).value)}
+      onBlur={() => onTyping?.(null)}
       onChange={(next) => {
         if (next === null || !Number.isInteger(next) || next < min || next > max) {
           setRangeError(
@@ -131,6 +136,7 @@ export function WidgetRulesFields({
   // holds the value until that is confirmed. A draft has had no visitors.
   const [shorterRetention, setShorterRetention] = useState<number | null>(null);
   const [retentionHeld, setRetentionHeld] = useState(false);
+  const [typedRetention, setTypedRetention] = useState<string | null>(null);
   const retentionField = useRef<HTMLInputElement>(null);
   const rescueFocus = useFocusRescue();
   const savedRetention = widget.privacy.retention_days ?? 0;
@@ -138,6 +144,7 @@ export function WidgetRulesFields({
     const kept = Math.min(savedRetention, review?.retention_days ?? Infinity);
     const shorter = widget.status !== "draft" && days < kept;
     setShorterRetention(shorter ? days : null);
+    setTypedRetention(null);
     if (!shorter && days !== savedRetention) privacy({ retention_days: days });
   }
   function settleRetention(save: boolean) {
@@ -145,7 +152,11 @@ export function WidgetRulesFields({
     setShorterRetention(null);
   }
   const holdsRetention = shorterRetention !== null;
-  const asksRetention = holdsRetention && !retentionHeld;
+  // Going to its buttons leaves the field, which commits another period typed there.
+  const asksRetention =
+    holdsRetention &&
+    !retentionHeld &&
+    (typedRetention === null || typedRetention === String(shorterRetention));
   // The question can go while focus is on one of its buttons, or on the way there.
   useEffect(() => {
     const field = retentionField.current;
@@ -374,6 +385,7 @@ export function WidgetRulesFields({
             range("retention")(held);
             setRetentionHeld(held);
           }}
+          onTyping={setTypedRetention}
         />
         {asksRetention && (
           <Banner
