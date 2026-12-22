@@ -37,7 +37,6 @@ import {
   rejectReasonProblem,
   reviewOptions,
   type DraftField,
-  type DraftProblem,
   type DraftSpeaker,
   type EditedValue,
   type ReviewDraft
@@ -54,14 +53,18 @@ import {
 import { recordRunRefusal } from "./use-shown-read";
 import { ReviewHistory } from "./review-history";
 import { ReviewCopies, type ReviewCopy } from "./review-copies";
-import { ChangedMarker, StructuredReviewEditor } from "./review-structured-editor";
+import {
+  ChangedMarker,
+  draftProblemText,
+  StructuredReviewEditor
+} from "./review-structured-editor";
 import { isReviewObject, isReviewValue } from "./review-structured";
 import { rememberReview, runKeys, type ReviewCheckpoint } from "./runs-api";
 
 /** Keep incomplete JSON and even invalid numbers available to copy. */
 function draftText(draft: ReviewDraft): string {
   if (draft.kind === "text" || draft.kind === "json") return draft.text;
-  if (draft.kind === "structured" && draft.jsonText !== undefined) return draft.jsonText;
+  if (draft.kind === "structured") return draft.jsonText ?? copyText(draft.value);
   const edited = editedValueOf(draft);
   if (edited.ok) return copyText(edited.value);
   if (draft.kind === "fields") {
@@ -71,17 +74,6 @@ function draftText(draft: ReviewDraft): string {
 }
 
 type Problem = { field: string | null; message: string };
-
-function draftProblemText(problem: DraftProblem, t: ReturnType<typeof useTranslations>) {
-  switch (problem.reason) {
-    case "number":
-      return t("flow_runs_review_field_number", { field: problem.field ?? "" });
-    case "json":
-      return t("flow_runs_review_json_invalid");
-    case "json_kind":
-      return t("flow_runs_review_json_kind");
-  }
-}
 
 /** The id of a structured field's wrapper, for moving focus to its problem. */
 function fieldAnchor(baseId: string, name: string) {
@@ -479,6 +471,18 @@ function ReviewEditor({
 
   function showProblem(next: Problem) {
     flushSync(() => setProblem(next));
+    if (draft.kind === "structured") {
+      const editor = document.getElementById(`${baseId}-editor`);
+      const invalid = editor?.querySelector<HTMLElement>('input[aria-invalid="true"]');
+      const target =
+        invalid && invalid.checkVisibility?.() !== false
+          ? invalid
+          : editor?.querySelector<HTMLElement>("p[tabindex]");
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
     if (next.field && focusFirstControl(fieldAnchor(baseId, next.field))) return;
     if (!next.field && draft.kind !== "file" && focusFirstControl(`${baseId}-editor`)) return;
     summaryRef.current?.focus();
