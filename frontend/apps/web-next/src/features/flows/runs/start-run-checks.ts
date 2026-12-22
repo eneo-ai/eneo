@@ -250,11 +250,10 @@ export function startSummary(
   const payload = request.input_payload_json;
   const fields = orderedFields(contract).flatMap((field) => {
     const answer = payload && formEntry(payload, field.name);
-    const value = Array.isArray(answer) ? answer.map(String) : String(answer ?? "").trim();
+    const value = Array.isArray(answer) ? answer.map(String) : String(answer ?? "");
     return value.length ? [{ field, value }] : [];
   });
-  const freeText =
-    takesFreeText(contract) && typeof payload?.text === "string" ? payload.text.trim() : "";
+  const freeText = takesFreeText(contract) && typeof payload?.text === "string" ? payload.text : "";
   const firstStep = new Map<string, number>();
   const inputs = orderedInputs(contract);
   const files = inputs.flatMap((input) => {

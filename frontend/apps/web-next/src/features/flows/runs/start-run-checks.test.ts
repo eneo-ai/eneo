@@ -226,7 +226,7 @@ describe("startSummary", () => {
     });
     expect(summary.runLabel).toBe("Ärende 12");
     expect(summary.fields.map(({ field, value }) => [field.name, value])).toEqual([
-      ["arende", "Bygglov"],
+      ["arende", " Bygglov "],
       ["taggar", ["a", "b"]]
     ]);
     expect(summary.freeText).toBeNull();
@@ -280,9 +280,9 @@ describe("startSummary", () => {
     const choices = { runLabel: " ", values: {}, uploads: {} };
     expect(
       startSummary(free, { ...audioChoices, ...choices, freeText: " Hej\nhej " }).freeText
-    ).toBe("Hej\nhej");
-    expect(
-      summaryIsEmpty(startSummary(free, { ...audioChoices, ...choices, freeText: "  " }))
-    ).toBe(true);
+    ).toBe(" Hej\nhej ");
+    expect(summaryIsEmpty(startSummary(free, { ...audioChoices, ...choices, freeText: "" }))).toBe(
+      true
+    );
   });
 });

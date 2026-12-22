@@ -218,7 +218,7 @@ export function RunInputDetails({
       )}
       {summary.freeText ? (
         <MetadataListItem label={t("flow_runs_free_text")}>
-          <span className="break-words whitespace-pre-wrap">{summary.freeText}</span>
+          <RunAnswer field={null} value={summary.freeText} />
         </MetadataListItem>
       ) : null}
       {filesFirst ? null : files}
