@@ -169,6 +169,7 @@ flowchart TB
 | The date and year Eneo fills into a Word template are those of the new setting `DEFAULT_TIMEZONE` (an IANA name, default `Europe/Stockholm`) instead of UTC, so a document created just after midnight is no longer dated the day before. The backend refuses to start with a name it cannot resolve | Installations outside Swedish time | Set `DEFAULT_TIMEZONE`; others nothing |
 | [SharePoint](#sharepoint) | SharePoint installations and custom admin clients | Upgrade workers and clients with the backend, then review Problems and re-import personal sources of deactivated owners |
 | [Web widgets](#widgets) | Operators | Check session ownership before upgrading |
+| [PowerPoint templates](#powerpoint-templates) have a library, default and assistant choice of their own | Administrators; operators who downgrade the database | Nothing before the upgrade; delete the PowerPoint rows before a schema downgrade |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |
 | [Every model request states today's date](#date-and-time-stated), and a chat message also the time | Everyone; installations with an MCP server for date and time | Set `DEFAULT_TIMEZONE` outside Swedish time; remove a time server used only for date and time |
 
@@ -477,6 +478,28 @@ A downgrade cannot restore the removed origins.
 
 Downgrading to 2.3 removes widget tables and widget conversations. Back up
 the database first. See [Web widgets](/guides/embed-widget) for setup.
+
+### PowerPoint templates [#powerpoint-templates]
+
+Migration `202612181100` adds `family` to `document_templates` and `assistant_document_templates`. Existing templates and choices become `word` and work as before. Deploy the backend, the web app and the tool runtime together.
+
+**Rollback:** `alembic downgrade` stops at this migration, before it changes anything, while PowerPoint rows are stored. Removing a template under **Admin → Tools** is not enough: its row stays, marked as deleted. Restoring the backup taken before the upgrade needs none of this. To downgrade the schema of a database in use instead:
+
+1. Stop the application and every worker, and take a `pg_dump` backup. Download the templates you want to keep; the deletion cannot be undone.
+2. Delete the rows. The first query lists what goes, including templates already removed in Eneo.
+
+```sql
+BEGIN;
+SELECT id, tenant_id, name, filename, deleted_at
+  FROM document_templates WHERE family = 'powerpoint';
+DELETE FROM assistant_document_templates WHERE family = 'powerpoint';
+DELETE FROM document_templates WHERE family = 'powerpoint';
+COMMIT;
+```
+
+3. Run the downgrade again.
+
+Assistants lose their choice of PowerPoint template. Presentations already created are stored in the conversations and are not affected. Word templates are not touched.
 
 ### Every model request states today's date [#date-and-time-stated]
 

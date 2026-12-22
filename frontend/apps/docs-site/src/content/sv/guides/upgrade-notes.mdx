@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@9e7a581d24d0
+translationSource: guides/upgrade-notes.mdx@01828cd517ad
 ---
 
 import { Callout } from "nextra/components";
@@ -174,6 +174,7 @@ flowchart TB
 | Datum och år som Eneo fyller i en Word-mall följer den nya inställningen `DEFAULT_TIMEZONE` (ett IANA-namn, standard `Europe/Stockholm`) i stället för UTC, så ett dokument som skapas strax efter midnatt får inte längre gårdagens datum. Backend startar inte med ett namn som inte går att slå upp | Installationer utanför svensk tid | Sätt `DEFAULT_TIMEZONE`; övriga inget |
 | [SharePoint](#sharepoint) | Installationer med SharePoint och egna administrationsklienter | Uppgradera workers och klienter tillsammans med backend. Gå igenom Problem och importera om personliga källor för inaktiverade ägare. |
 | [Webbwidgetar](#widgets) | Driftansvariga | Kontrollera vem som äger varje session före uppgraderingen |
+| [PowerPoint-mallar](#powerpoint-templates) har ett eget bibliotek, en egen standardmall och ett eget val per assistent | Administratörer; driftansvariga som nedgraderar databasen | Inget före uppgraderingen; ta bort PowerPoint-raderna före en nedgradering av schemat |
 | Ny behörighet Egna Skills (`personal_skills`) för Ägarroller | Administratörer | Inget; ge den till andra roller vid behov |
 | [Varje modellanrop anger dagens datum](#date-and-time-stated), och ett chattmeddelande också klockslaget | Alla; installationer med en MCP-server för datum och tid | Sätt `DEFAULT_TIMEZONE` utanför svensk tid; ta bort en tidsserver som bara används för datum och tid |
 
@@ -487,6 +488,28 @@ ursprung.
 Vid nedgradering till 2.3 försvinner widgettabeller och widgetsamtal.
 Säkerhetskopiera databasen först. Se [Webbwidgetar](/guides/embed-widget)
 för att komma igång.
+
+### PowerPoint-mallar [#powerpoint-templates]
+
+Migreringen `202612181100` lägger till `family` i `document_templates` och `assistant_document_templates`. Befintliga mallar och val blir `word` och fungerar som förut. Driftsätt backend, webbappen och verktygskörningen tillsammans.
+
+**Återställning:** `alembic downgrade` stannar vid den här migreringen, innan den ändrar något, så länge det finns PowerPoint-rader. Det räcker inte att ta bort en mall under **Admin → Verktyg**: raden ligger kvar, markerad som borttagen. Läser du tillbaka säkerhetskopian från före uppgraderingen behövs inget av detta. Så här nedgraderar du i stället schemat i en databas som används:
+
+1. Stoppa applikationen och alla workers och ta en säkerhetskopia med `pg_dump`. Ladda ner de mallar du vill behålla; borttagningen går inte att ångra.
+2. Ta bort raderna. Den första frågan listar vad som försvinner, även mallar som redan är borttagna i Eneo.
+
+```sql
+BEGIN;
+SELECT id, tenant_id, name, filename, deleted_at
+  FROM document_templates WHERE family = 'powerpoint';
+DELETE FROM assistant_document_templates WHERE family = 'powerpoint';
+DELETE FROM document_templates WHERE family = 'powerpoint';
+COMMIT;
+```
+
+3. Kör nedgraderingen igen.
+
+Assistenter förlorar sitt val av PowerPoint-mall. Presentationer som redan har skapats ligger i konversationerna och påverkas inte. Word-mallar berörs inte.
 
 ### Varje modellanrop anger dagens datum [#date-and-time-stated]
 
