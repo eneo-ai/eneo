@@ -89,8 +89,8 @@ test("persists the assistant's three document-template modes through the actual 
   const options: Schema<"DocumentTemplateOptions"> = await optionsResponse.json();
   expect(options.items).toEqual(
     expect.arrayContaining([
-      { id: standard.id, name: standard.name, is_default: true },
-      { id: alternative.id, name: alternative.name, is_default: false }
+      { id: standard.id, name: standard.name, is_default: true, family: "word" },
+      { id: alternative.id, name: alternative.name, is_default: false, family: "word" }
     ])
   );
   const picker = page.locator("#assistant-document-template");
