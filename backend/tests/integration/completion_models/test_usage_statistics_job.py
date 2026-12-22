@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 import sqlalchemy as sa
 
@@ -10,7 +12,7 @@ from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_the_nightly_job_counts_a_tenant_whose_system_account_comes_first(
+async def test_the_nightly_job_counts_a_tenant_whose_oldest_account_is_the_system_account(
     db_container,
     completion_model_factory,
     space_factory,
@@ -23,14 +25,19 @@ async def test_the_nightly_job_counts_a_tenant_whose_system_account_comes_first(
         model_id = model.id
         space = await space_factory(session, "Space")
         await assistant_factory(session, "Assistant", model_id, space_id=space.id)
-        await container.user_repo().get_or_create_system_user_id_for_tenant(
-            admin_user.tenant_id
+        system_user_id = (
+            await container.user_repo().get_or_create_system_user_id_for_tenant(
+                admin_user.tenant_id
+            )
         )
-        # A rewritten row moves last, in the table and in the tenant's index, as
-        # every account did when the upgrade to 2.4 rewrote them.
-        await session.execute(
-            sa.update(Users).where(Users.id == admin_user.id).values(username="moved")
-        )
+        # The admin's row is written last: an account taken without an order is
+        # the system account too, as after an upgrade that rewrote every row.
+        for year, user_id in ((2021, system_user_id), (2022, admin_user.id)):
+            await session.execute(
+                sa.update(Users)
+                .where(Users.id == user_id)
+                .values(created_at=datetime(year, 1, 1, tzinfo=timezone.utc))
+            )
 
     await recalculate_all_tenants_usage_stats(Container())
 
