@@ -41,7 +41,7 @@ from eneo.completion_models.domain.execution_budget import (
 from eneo.completion_models.infrastructure.static_prompts import (
     CITATION_PLACEMENT_INSTRUCTION,
 )
-from eneo.files.attachment_budget import AttachmentsTooLargeException
+from eneo.files.attachment_budget import ContextTooLargeException
 from eneo.main.exceptions import (
     BadRequestException,
     KnowledgeModelUnavailableException,
@@ -591,15 +591,16 @@ class AssistantDelegation:
                                 )
                                 else "incomplete"
                             )
-            except AttachmentsTooLargeException as exc:
+            except ContextTooLargeException as exc:
                 # A bad request like the refusals below, but the specialist is
-                # still the user's to ask: its model has no room for the files.
+                # still the user's to ask: its model has no room for the prompt
+                # and the files together.
                 consultation.status = "failed"
-                failure_reason = "attachments_too_large_for_specialist"
+                failure_reason = "context_too_large_for_specialist"
                 log_error(
                     logger,
                     logging.INFO,
-                    "Attachments do not fit the specialist's model",
+                    "Prompt and files do not fit the specialist's model",
                     error=exc,
                     extra={"consultation_id": str(consultation.id)},
                 )

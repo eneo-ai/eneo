@@ -76,6 +76,10 @@ describe("formatted text pasted into the composer", () => {
         '<p><span style="white-space:pre;white-space:pre-wrap;font-weight:700">Viktigt</span></p>'
       )
     ).toBe("**Viktigt**");
+    // An editor marks lines and words, never links or lists.
+    expect(htmlToMarkdown(html('Se <a href="https://example.org/policy">policyn</a>'))).toBe(
+      "Se [policyn](https://example.org/policy)"
+    );
   });
 
   it("keeps the lines and the indentation of a code block", () => {

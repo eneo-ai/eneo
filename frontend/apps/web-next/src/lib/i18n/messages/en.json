@@ -7486,6 +7486,7 @@
   "chat_error_invalid": "The message could not be sent.",
   "chat_error_server": "The service could not answer right now. Try again in a moment.",
   "chat_error_connection_lost": "The connection was lost before the answer finished. Check your connection and try again.",
+  "chat_error_show_details": "Show details",
   "chat_error_details_label": "Technical details",
   "chat_error_detail_status": "HTTP status {status}",
   "chat_error_detail_code": "Error code {code}",
