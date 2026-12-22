@@ -211,8 +211,9 @@ Core Maintainer looks at the change again before queueing it.
 - **Test what you change.** Run the relevant tests locally; CI runs the full set.
 - **Document with the change.** Update the docs page and the **User-facing**
   section in the same pull request.
-- **Follow the design system.** Use existing components and patterns. UI in the
-  React beta must meet WCAG 2.2 AA.
+- **Build new frontend features in React.** Use Astryx in `frontend/apps/web-next`
+  and meet WCAG 2.2 AA. SvelteKit in `frontend/apps/web` is being phased out.
+  Keep Svelte changes to critical bug fixes, security updates and compatibility.
 - **Never commit secrets or personal data.** Keep credentials in `.env` files,
   which are not committed.
 - **Keep your fork in sync.** Start each new branch from

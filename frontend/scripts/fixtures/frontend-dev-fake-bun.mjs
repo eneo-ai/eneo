@@ -33,6 +33,8 @@ if (command === "run --cwd packages/ui build:dev") {
   runWorker("ui");
 } else if (command === "run --cwd apps/web dev") {
   runWorker("web");
+} else if (command === "run --cwd apps/web-next dev") {
+  runWorker("react");
 } else {
   const delegated = spawnSync(process.execPath, args, {
     cwd: process.cwd(),
