@@ -381,6 +381,20 @@
           }
         },
         {
+          "id": "system-model-migration-history",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "See which model migrations a system administrator starts",
+            "sv": "Se vilka modellbyten en systemadministratör startar"
+          },
+          "body": {
+            "en": "In the model migration history, you now see “System” for new migrations started by a system administrator. Previously, a user in your organisation could appear to have started the migration.",
+            "sv": "I migreringshistoriken för modeller ser du nu ”System” när en systemadministratör startar ett nytt modellbyte. Tidigare kunde en användare i din organisation stå som ansvarig för bytet."
+          }
+        },
+        {
           "id": "retention-runs-in-audit-log",
           "type": "improved",
           "area": "admin",
