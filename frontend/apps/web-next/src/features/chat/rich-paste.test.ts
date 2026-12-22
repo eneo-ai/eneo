@@ -59,14 +59,17 @@ describe("formatted text pasted into the composer", () => {
 
   it("leaves code from an editor to the plain-text paste, whatever its theme marks", () => {
     const line = (html: string) => `<div>${html}</div>`;
-    const html = (content: string) =>
-      `<div style="font-family: Menlo, monospace;font-weight: normal;white-space: pre;">${content}</div>`;
+    const word = (text: string, style = "") =>
+      `<span style="color: #abb2bf;${style}">${text}</span>`;
+    const block = (content: string, font = "Menlo, monospace") =>
+      `<div style="color: #abb2bf;background-color: #282c34;font-family: ${font};font-weight: normal;white-space: pre;">${content}</div>`;
 
     expect(
       htmlToMarkdown(
-        `<!--StartFragment-->${html(
-          line('<span style="color: #c678dd;font-style: italic;">def</span><span> f(x):</span>') +
-            line('<span>    </span><span style="font-weight: bold;">return</span><span> x</span>')
+        `<!--StartFragment-->${block(
+          line(word("def", "font-style: italic;") + word(" f(x):")) +
+            "<br>" +
+            line(word("    ") + word("return", "font-weight: bold;") + word(" x"))
         )}<!--EndFragment-->`
       )
     ).toBeNull();
@@ -77,16 +80,27 @@ describe("formatted text pasted into the composer", () => {
       )
     ).toBe("**Viktigt**");
     // An editor marks lines and words, never links or lists.
-    expect(htmlToMarkdown(html('Se <a href="https://example.org/policy">policyn</a>'))).toBe(
+    expect(htmlToMarkdown(block('Se <a href="https://example.org/policy">policyn</a>'))).toBe(
       "Se [policyn](https://example.org/policy)"
     );
-    // Bold is the sender's own unless both the letters and the lines are an editor's.
-    const prose = '<span style="font-weight: bold">Dela inte</span> detta.';
-    expect(
-      htmlToMarkdown(`<div style="font-family: Arial;white-space: pre;">${line(prose)}</div>`)
-    ).toBe("**Dela inte** detta.");
-    expect(htmlToMarkdown(html(prose))).toBe("**Dela inte** detta.");
-    expect(htmlToMarkdown(html(line(prose)))).toBe("**Dela inte** detta.");
+  });
+
+  it("keeps the emphasis of prose in a block that resembles an editor's", () => {
+    const pre = (content: string, font: string) =>
+      `<div style="font-family: ${font}; white-space: pre">${content}</div>`;
+    const bold = '<span style="font-weight: bold">Dela inte</span>';
+
+    for (const html of [
+      pre(`${bold} detta.`, "Arial, monospace"),
+      pre(`<div>${bold} detta.</div>`, "Arial, monospace"),
+      pre(`<div>${bold}<span> detta.</span></div>`, "Arial, monospace"),
+      pre(
+        `<div>${bold.replace("bold", "bold; color: red")}<span style="color: red"> detta.</span></div>`,
+        "Arial"
+      )
+    ]) {
+      expect(htmlToMarkdown(html)).toBe("**Dela inte** detta.");
+    }
   });
 
   it("keeps the lines and the indentation of a code block", () => {
