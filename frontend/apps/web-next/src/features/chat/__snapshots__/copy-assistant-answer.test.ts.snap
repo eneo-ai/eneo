@@ -20,7 +20,8 @@ A --> B
 <pre><code class="language-mermaid">graph LR
 A --> B
 </code></pre>",
-  "plainText": "År	Belopp1	100
+  "plainText": "År	Belopp
+1	100
 graph LR
 A --> B",
 }
