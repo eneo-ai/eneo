@@ -494,9 +494,9 @@ class UsersRepository:
         )
 
     async def get_oldest_user_in_tenant(self, tenant_id: UUID) -> UserInDB | None:
-        """The account a tenant-wide job runs as when nobody asked for it.
+        """Person context for the user-bound model repository during migration.
 
-        Never the system account: ``UserInDB`` rejects its address.
+        The operator's migration is attributed separately to the system account.
         """
         query = (
             sa.select(Users)
