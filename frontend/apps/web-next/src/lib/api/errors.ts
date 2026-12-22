@@ -162,6 +162,11 @@ export function isFinalError(error: unknown): boolean {
   return error instanceof EneoApiError && FINAL_STATUSES.has(error.status);
 }
 
+/** The user may not see or do this (403): nothing is broken, so it needs its own words. */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof EneoApiError && error.status === 403;
+}
+
 /**
  * Unwraps an openapi-fetch result, throwing an EneoApiError on failure. Use as
  * the body of every queryFn/mutationFn:

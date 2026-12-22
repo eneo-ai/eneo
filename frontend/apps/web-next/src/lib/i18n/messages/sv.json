@@ -6371,6 +6371,8 @@
   "shell_collapse_nav": "Fäll ihop sidomenyn",
   "shell_expand_nav": "Fäll ut sidomenyn",
   "shell_spaces": "Ytor",
+  "shell_no_access_title": "Du har inte åtkomst till sidan",
+  "shell_no_access_description": "Be den som ansvarar för ytan om åtkomst, eller kontakta din administratör.",
   "shell_spaces_load_failed": "Ytorna kunde inte laddas.",
   "shell_spaces_retry": "Försök ladda ytorna igen",
   "shell_recent": "Senaste",

@@ -6371,6 +6371,8 @@
   "shell_collapse_nav": "Collapse the side menu",
   "shell_expand_nav": "Expand the side menu",
   "shell_spaces": "Spaces",
+  "shell_no_access_title": "You do not have access to this page",
+  "shell_no_access_description": "Ask the person responsible for the space for access, or contact your administrator.",
   "shell_spaces_load_failed": "Spaces could not be loaded.",
   "shell_spaces_retry": "Try loading spaces again",
   "shell_recent": "Recent",
