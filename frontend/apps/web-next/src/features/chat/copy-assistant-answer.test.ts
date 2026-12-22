@@ -133,13 +133,32 @@ describe("assistantRichTextClipboardPayload", () => {
     expect(payload.plainText).toContain("A --> B");
   });
 
-  it("copies table cells as tab-separated text without padding", async () => {
-    const { plainText } = await assistantRichTextClipboardPayload(
-      "| År | Belopp |\n| --- | ---: |\n| 1 | 100 |\n| 2 | 200 |"
-    );
-    expect(plainText).toContain("År\tBelopp");
-    expect(plainText).toContain("1\t100\n2\t200");
-  });
+  it.each([
+    [
+      "a table between paragraphs",
+      "Före\n\n| År | Belopp |\n| --- | ---: |\n| 1 | 100 |\n| 2 | 200 |\n\nEfter",
+      "Före\n\nÅr\tBelopp\n1\t100\n2\t200\n\nEfter"
+    ],
+    [
+      "empty cells",
+      "| a | b | c |\n| --- | --- | --- |\n| 1 | | 3 |\n| | 5 | |",
+      "a\tb\tc\n1\t\t3\n\t5"
+    ],
+    ["a column with an empty row", "| a |\n| --- |\n| 1 |\n| |\n| 3 |", "a\n1\n\n3"],
+    ["two tables in a row", "| a |\n| --- |\n| 1 |\n\n| b |\n| --- |\n| 2 |", "a\n1\nb\n2"],
+    [
+      "an HTML table with a caption and a footer",
+      "<table>\n<caption>Rubrik <b>ett</b></caption>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n" +
+        "<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n" +
+        "<tfoot>\n<tr>\n<td>Summa</td>\n<td>3</td>\n</tr>\n</tfoot>\n</table>",
+      "Rubrik ett\na\tb\n1\t2\nSumma\t3"
+    ]
+  ])(
+    "copies %s as text with a line per row and a tab between cells",
+    async (_name, answer, text) => {
+      expect((await assistantRichTextClipboardPayload(answer)).plainText).toBe(text);
+    }
+  );
 
   it("keeps fragment links paired with isolated heading IDs in copied HTML", async () => {
     const payload = await assistantRichTextClipboardPayload(

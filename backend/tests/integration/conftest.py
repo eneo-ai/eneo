@@ -3,6 +3,7 @@ Integration test fixtures using testcontainers for PostgreSQL and Redis.
 """
 
 import asyncio
+import gc
 import json
 import os
 import socket
@@ -162,13 +163,14 @@ from testcontainers.redis import RedisContainer
 from alembic import command
 from alembic.config import Config
 from eneo.database.database import sessionmanager
-from eneo.main.config import Settings, reset_settings, set_settings
+from eneo.main.config import Settings, get_settings, reset_settings, set_settings
 from eneo.main.container.container import Container
 from eneo.server.main import get_application
 from init_db import add_tenant_user, create_salt_and_hashed_password
 from tests.database_reset import reset_populated_tables
 from tests.fixtures import mint_v2_api_key
 from tests.integration import safe_method_tripwire
+from tests.integration.shared_application import BuiltApplication, SharedApplications
 
 # Detect if we're in a devcontainer environment
 # If POSTGRES_HOST is set to 'db', we're likely in the devcontainer
@@ -359,9 +361,6 @@ async def _force_gc_before_loop_closes():
     """
     yield
 
-    import asyncio
-    import gc
-
     # Give pending callbacks a chance to run
     await asyncio.sleep(0)
 
@@ -382,8 +381,6 @@ def settings_singleton_restored(override_settings_for_session):
     migration modules override that fixture with a no-op that yields nothing,
     so the check does not apply to them.
     """
-    from eneo.main.config import get_settings
-
     installed = override_settings_for_session
     yield
     if installed is not None:
@@ -400,8 +397,6 @@ def sharepoint_webhook_configured():
     Test settings carry neither; without them the subscription service skips
     every subscription, which a local ``backend/.env`` would otherwise hide.
     """
-    from eneo.main.config import get_settings
-
     original = get_settings()
     set_settings(
         original.model_copy(
@@ -675,18 +670,54 @@ async def cleanup_database(
     conn.close()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def default_application(override_settings_for_session):
+    """Build the default app before any test can replace the installed settings."""
+    if override_settings_for_session is None:
+        # Isolated migration modules opt out of the integration settings.
+        yield None
+        return
+
+    default = BuiltApplication()
+    # Freeze once, before function fixtures run. Freezing on a cache miss
+    # would also keep test-created cycles and evicted apps alive indefinitely.
+    # Leave an existing permanent generation under its original owner's control.
+    freeze = gc.get_freeze_count() == 0
+    if freeze:
+        gc.collect()
+        gc.freeze()
+    try:
+        yield default
+    finally:
+        if freeze:
+            gc.unfreeze()
+
+
+@pytest.fixture(scope="module")
+def shared_applications(default_application: BuiltApplication) -> SharedApplications:
+    # Settings overrides tend to be local to a file. Release its variants
+    # here so future tests' gc.collect() need only traverse their own objects.
+    return SharedApplications(default_application)
+
+
 @pytest.fixture
-async def app(setup_database):
-    """
-    Create a FastAPI application instance with test settings.
-    Note: sessionmanager is already initialized by setup_database,
-    so the app lifespan will use the same connection.
-    """
-    # The app's lifespan will call sessionmanager.init() again, but since
-    # sessionmanager is a singleton, it should use the same instance.
-    # We DON'T use lifespan_context because it would close the sessionmanager
-    # on exit, which we need for cleanup_database fixture.
+async def app(setup_database, shared_applications: SharedApplications):
+    """Reuse the application for the installed settings, running startup each time."""
+    with shared_applications.borrow() as application:
+        async with _started_application(application):
+            yield application
+
+
+@pytest.fixture
+async def fresh_app(setup_database):
+    """Use for tests that mutate existing routes or other app internals."""
     application = get_application()
+    async with _started_application(application):
+        yield application
+
+
+@contextlib.asynccontextmanager
+async def _started_application(application):
     # Every GET the tests send must be side-effect free or declare its effect.
     get_violations: list[str] = []
     application.add_middleware(
@@ -714,7 +745,7 @@ async def app(setup_database):
     finally:
         # Full shutdown closes the session manager needed by cleanup_database.
         # Release the new process-owned byte-plane clients independently so
-        # every function-scoped application gets a fresh runtime without leaks.
+        # every test gets a fresh runtime without leaks.
         stop_recording()
         await object_content_runtime.stop()
     if get_violations:
