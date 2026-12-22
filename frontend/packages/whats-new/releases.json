@@ -273,6 +273,19 @@
           }
         },
         {
+          "id": "no-access-page-explained",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "See when you lack access to a page",
+            "sv": "Se när du saknar åtkomst till en sida"
+          },
+          "body": {
+            "en": "The error page you get when you lack access now says so and links to the start page. It used to ask you to wait or to delete your cookies, which did not help.",
+            "sv": "Felsidan du får när du saknar åtkomst säger nu just det och länkar till startsidan. Tidigare blev du ombedd att vänta eller radera cookies, vilket inte hjälpte."
+          }
+        },
+        {
           "id": "chat-send-files-without-text",
           "type": "fixed",
           "area": "chat",
