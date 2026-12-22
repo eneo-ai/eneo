@@ -89,7 +89,7 @@ retention setting):
 - **Svelte app:** **Spaces**, the space, **Settings**, **Security & Privacy**,
   **Conversation History Retention**. Switch on **Override policy**, enter the
   days (1 to 2555), **Save changes**.
-- **React app (beta):** **Spaces**, the space, **Settings**, **Security and
+- **React app:** **Spaces**, the space, **Settings**, **Security and
   privacy**, **Conversation History Retention**. Empty means **No limit**. It
   saves when you leave the field.
 - **API:** `PATCH /api/v1/spaces/{space_id}/` with
@@ -102,7 +102,7 @@ or app does not by itself include its retention time):
 - **Svelte app:** the space, **Assistants** (or **Apps**), the row's
   **Actions** menu, **Edit**, **Security & Privacy**, **Conversation History
   Retention**. Switch on **Override policy**, enter the days, **Save changes**.
-- **React app (beta):** the space, **Assistants** (or **Apps**), **Edit**,
+- **React app:** the space, **Assistants** (or **Apps**), **Edit**,
   **Security and privacy**, **Conversation History Retention**. Empty follows
   the space.
 - **API:** `POST /api/v1/assistants/{assistant_id}/` or
@@ -121,7 +121,7 @@ answer. See
 **The audit log** (1 to 2555 days): in the Svelte app, **Admin → Audit Logs**,
 give the reason for access, then on the **Logs** tab open **Retention Policy**
 and click **Edit**; **Admin → Settings → Retention Policy → Change** in the
-React app (beta); or `PUT /api/v1/audit/retention-policy` with
+React app; or `PUT /api/v1/audit/retention-policy` with
 `{"retention_days": 365}`.
 
 A removal cannot be undone, so check a shorter time before you save it.

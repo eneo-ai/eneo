@@ -18,10 +18,14 @@ from dependency_injector import providers
 from opentelemetry import trace
 
 from eneo.database.database import AsyncSession, sessionmanager
-from eneo.jobs.job_models import JobFailureCode, failure_code_for_exception
+from eneo.jobs.job_models import (
+    SHAREPOINT_SYNC_QUEUE_TIMEOUT,
+    JobFailureCode,
+    failure_code_for_exception,
+)
 from eneo.jobs.job_repo import JobRepository
 from eneo.jobs.job_serialization import deserialize_job, serialize_job
-from eneo.jobs.task_models import ResourceTaskParams
+from eneo.jobs.task_models import ResourceTaskParams, SharePointImport
 from eneo.main.config import Settings, get_settings
 from eneo.main.container.container import Container, SessionProxy
 from eneo.main.container.container_overrides import override_user
@@ -488,6 +492,7 @@ class Worker:
 
                 task_manager: TaskManager | None = None
                 claim_pending = claim_before_run is not None
+                initial_import = isinstance(params, SharePointImport)
                 try:
                     if claim_before_run is not None:
                         async with sessionmanager.session() as start, start.begin():
@@ -521,6 +526,11 @@ class Worker:
                         repo = container.job_repo()
                         if claim_before_run is not None:
                             started = await repo.touch_job(job_id)
+                        elif initial_import:
+                            # Do not let a late delivery beat the next cleanup run.
+                            started = await repo.mark_job_started(
+                                job_id, durable_queue_age=SHAREPOINT_SYNC_QUEUE_TIMEOUT
+                            )
                         else:
                             started = await repo.mark_job_started(job_id)
                         if not started:
@@ -562,6 +572,12 @@ class Worker:
 
                         success = task_manager.successful()
                 except (Exception, asyncio.CancelledError) as exc:
+                    if initial_import and isinstance(exc, asyncio.CancelledError):
+                        # The first import claims the job and saves the sync in one
+                        # transaction. Rollback restores the queued job, its delivery
+                        # instructions and deadline. A separate failure write would
+                        # discard them. Let ARQ observe the cancellation.
+                        raise
                     if (
                         isinstance(exc, JobStartDeferred)
                         and claim_before_run is None

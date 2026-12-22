@@ -2,6 +2,7 @@
 import { createRoute } from "@tanstack/react-router";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
 import { testQueryClient } from "@/test/render";
 import { renderWithRouter } from "@/test/router";
 import { SkillBindingsEditor } from "./skill-bindings-section";
@@ -29,15 +30,17 @@ it.each(["app", "assistant"] as const)(
     });
     const save = vi.fn();
     const { router } = await renderWithRouter(
-      <SkillBindingsEditor
-        resource={resource}
-        resourceId="resource"
-        spaceId="space"
-        organizationSpace={false}
-        canEdit
-        canCreate={false}
-        save={save}
-      />,
+      <ResourceEditor save={save}>
+        <SkillBindingsEditor
+          resource={resource}
+          resourceId="resource"
+          spaceId="space"
+          organizationSpace={false}
+          canEdit
+          canCreate={false}
+        />
+        <EditorSaveBar />
+      </ResourceEditor>,
       {
         queryClient,
         route: "/edit",

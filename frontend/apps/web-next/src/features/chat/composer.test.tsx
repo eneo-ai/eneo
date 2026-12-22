@@ -22,6 +22,7 @@ const partner: ChatPartner = {
 };
 
 function Harness({
+  chatPartner = partner,
   busy = false,
   onSubmit = vi.fn(),
   onStop = vi.fn(),
@@ -31,6 +32,7 @@ function Harness({
   knowledgeMode,
   beforeAnswer = false
 }: {
+  chatPartner?: ChatPartner;
   busy?: boolean;
   onSubmit?: () => void;
   onStop?: () => void;
@@ -41,7 +43,7 @@ function Harness({
   beforeAnswer?: boolean;
 }) {
   const [value, setValue] = useState(initial);
-  const attachments = useAttachments(partner);
+  const attachments = useAttachments(chatPartner);
   return (
     <Composer
       value={value}
@@ -142,18 +144,29 @@ describe("Composer", () => {
 
   it("says what is missing at the field when Return sends an empty draft, and sends nothing while answering", () => {
     const onSubmit = vi.fn();
-    const { unmount } = renderComposer({ onSubmit });
+    const { unmount } = renderComposer({ onSubmit, initial: "  " });
     const textarea = screen.getByRole("textbox");
     textarea.focus();
     expect(fireEvent.keyDown(textarea, { key: "Enter" })).toBe(false);
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(descriptionOf(textarea)).toContain("Skriv en fråga först.");
+    expect(descriptionOf(textarea)).toContain("Skriv ett meddelande eller bifoga en fil.");
     expect(document.activeElement).toBe(textarea);
     unmount();
 
     renderComposer({ onSubmit, busy: true, initial: "Nästa fråga" });
     expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })).toBe(false);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("only suggests typing when the assistant does not accept files", () => {
+    renderComposer({
+      chatPartner: {
+        ...partner,
+        allowedAttachments: { accepted_file_types: [], limit: { max_files: 0, max_size: 0 } }
+      }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+    expect(descriptionOf(screen.getByRole("textbox"))).toContain("Skriv en fråga först.");
   });
 
   it("keeps Send enabled and says at the field what is missing, with focus in it (decision 44)", async () => {
@@ -168,12 +181,13 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(textarea);
     expect(textarea.getAttribute("aria-invalid")).toBe("true");
-    expect(descriptionOf(textarea)).toContain("Skriv en fråga först.");
+    const missing = "Skriv ett meddelande eller bifoga en fil.";
+    expect(descriptionOf(textarea)).toContain(missing);
     // Announced too: the text appears where the user is not looking.
     await waitFor(() =>
       expect(
         [...document.querySelectorAll("[aria-live]")].some((region) =>
-          region.textContent?.includes("Skriv en fråga först.")
+          region.textContent?.includes(missing)
         )
       ).toBe(true)
     );
@@ -181,7 +195,7 @@ describe("Composer", () => {
     // Typing clears it.
     fireEvent.change(textarea, { target: { value: "H" } });
     expect(textarea.getAttribute("aria-invalid")).toBeNull();
-    expect(descriptionOf(textarea)).not.toContain("Skriv en fråga först.");
+    expect(descriptionOf(textarea)).not.toContain(missing);
   });
 
   it("says why it cannot send when the caller blocks it, and keeps the draft", () => {
@@ -245,20 +259,17 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("shows the knowledge and attach pills and the data-sovereignty note", () => {
+  it("shows the knowledge and attach pills and only the reminder to check sources", () => {
     renderComposer();
     expect(screen.getByRole("button", { name: /Kunskap: Upphandling/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bifoga filer" })).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Data behandlas inom er infrastruktur. Kontrollera viktiga uppgifter mot källorna."
-      )
-    ).toBeTruthy();
+    expect(screen.getByText("Kontrollera viktiga uppgifter mot källorna.")).toBeTruthy();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
   });
 
   it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    const note = screen.getByText(/Data behandlas inom er infrastruktur/);
+    const note = screen.getByText(/Kontrollera viktiga uppgifter/);
     expect(note.className).toContain("invisible");
     expect(note.getAttribute("aria-hidden")).toBe("true");
   });

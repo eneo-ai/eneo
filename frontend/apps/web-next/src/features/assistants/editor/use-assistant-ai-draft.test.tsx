@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderInApp, testQueryClient } from "@/test/render";
-import { assistantQueryOptions, type Assistant } from "./use-assistant";
+import { useUpdateAssistant, assistantQueryOptions, type Assistant } from "./use-assistant";
 import { useAssistantAiDraft } from "./use-assistant-ai-draft";
 import { AssistantContextMeter } from "./assistant-context-meter";
 
@@ -47,8 +49,6 @@ function show(assistant = initial, meter = false) {
           {draft.effectiveModel?.token_limit}
         </output>
         <button onClick={() => draft.changeModel("b")}>B</button>
-        <button onClick={() => void draft.persist(draft.modelId, draft.kwargs)}>Retry model</button>
-        {draft.isError && <p>Model save failed</p>}
         {meter && (
           <AssistantContextMeter
             assistantId={data.id}
@@ -61,7 +61,16 @@ function show(assistant = initial, meter = false) {
       </>
     );
   }
-  renderInApp(<Page />, { queryClient });
+  function Editor() {
+    const update = useUpdateAssistant("assistant");
+    return (
+      <ResourceEditor save={update.mutateAsync}>
+        <Page />
+        <EditorSaveBar />
+      </ResourceEditor>
+    );
+  }
+  renderInApp(<Editor />, { queryClient });
   return queryClient;
 }
 it("cancels an in-flight preflight during model change, keeps a failed draft and confirms after retry", async () => {
@@ -94,7 +103,9 @@ it("cancels an in-flight preflight during model change, keeps a failed draft and
   const oldSignal = api.POST.mock.calls[0]![1].signal as AbortSignal;
   fireEvent.click(screen.getByRole("button", { name: "B" }));
   expect(await screen.findByText("b:1:false:b")).toBeTruthy();
-  await screen.findByText("Model save failed");
+  expect(saves).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await screen.findByText("Kunde inte spara ändringarna");
   expect(oldSignal.aborted).toBe(true);
   await act(async () =>
     resolveOld({
@@ -103,7 +114,7 @@ it("cancels an in-flight preflight during model change, keeps a failed draft and
     })
   );
   expect(screen.queryByRole("button", { name: /Kontextbudget:/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Retry model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   expect(await screen.findByText("b:1:true:b")).toBeTruthy();
   expect(api.POST).toHaveBeenCalledWith(
     "/api/v1/assistants/{id}/",

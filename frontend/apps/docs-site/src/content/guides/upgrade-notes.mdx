@@ -2,21 +2,21 @@ import { Callout } from "nextra/components";
 
 # Upgrade notes
 
-This page is for operators, administrators and API consumers who upgrade from 2.3 to the next release. Work through the checklist first, then scan the table for your area: "Nothing" in the Do column asks nothing of you, and a linked change has a detail section below.
+This page is for operators, administrators and API consumers who upgrade from 2.3 to 2.4. Start with the checklist, then find your area in the tables. Follow the links for details. “Nothing” in the Do column means no action is needed.
 
-The general update procedure is in [Updating Eneo](/guides/deployment#updating-eneo). The changes in 2.3.0 to 2.3.2 are in their [release notes](https://github.com/eneo-ai/eneo/releases); changes up to 2.2 are in [Upgrading to 2.2.0](/guides/upgrade-2-2-0) and [Upgrading to 1.7.0](/guides/upgrade-1-7-0).
+The general update procedure is in [Updating Eneo](/guides/deployment#updating-eneo). For changes in the 2.3 series see the [release notes](https://github.com/eneo-ai/eneo/releases). Changes up to 2.2 are in [Upgrading to 2.2.0](/guides/upgrade-2-2-0) and [Upgrading to 1.7.0](/guides/upgrade-1-7-0).
 
 Before rolling back a deployment that supports specialist draft tests, stop the application and workers. A previous backend may list saved tests as ordinary conversations. The session migration refuses to downgrade while draft tests exist. Restore the matching pre-upgrade backup before starting the previous backend, or use a database verified to contain no draft tests.
 
 ## Do this before you upgrade [#before-you-upgrade]
 
 <Callout type="warning">
-  This release empties the stored content of every existing question log and deletes the logs that no question refers to. That cannot be undone. Take a database backup and stop every backend and worker of the earlier version before running the migrations.
+  This release empties the stored content of every existing question log and deletes the logs that no question refers to. That cannot be undone. Stop all writers, then back up the data and verify the restore before running migrations.
 </Callout>
 
-Each item can stop the backend from starting, stop sign-in or lose data:
+Check these items to prevent startup failures, interrupted sign-ins and data loss.
 
-1. Take a `pg_dump` backup and stop every old backend and worker. See [Question logs are emptied](#question-logs-emptied).
+1. Pause new work, drain the queues and stop all writers. Keep them stopped while you take and verify the backup. See [Question logs are emptied](#question-logs-emptied).
 2. Object storage grants the three bucket permissions, has never had versioning (not even suspended), and Object Lock is off. See [Object storage](#object-storage-versioning).
 3. `UPLOAD_TMP_DIR` is on a local filesystem. See [`UPLOAD_TMP_DIR`](#upload-tmp-dir-local).
 4. `BROWSER_SESSION_MAX_AGE`, if set, is at least `JWT_EXPIRY_TIME`; unset, the React app keeps people signed in for up to 30 days. See [Sessions](#server-side-sessions).
@@ -24,7 +24,7 @@ Each item can stop the backend from starting, stop sign-in or lose data:
 6. Go through the [OIDC checklist](#oidc-checklist).
 7. `TRUSTED_PROXY_COUNT` matches the number of proxies. See [`TRUSTED_PROXY_COUNT`](#trusted-proxy-count).
 8. [Choose Svelte, both apps or React](#react-web-app-main-host) before replacing the Compose file. Before routing React traffic to the backend, [check that your public proxy excludes `/internal-mcp` and all its subpaths](/guides/deployment#check-internal-mcp) on the main and beta hosts.
-9. Tell users that names and feedback comments of conversations older than their retention period are removed on the first night. See [Names and feedback text](#names-and-feedback-follow-retention).
+9. Warn users that the first retention runs can remove even recently edited names and comments on older conversations. See [Names and feedback text](#names-and-feedback-follow-retention).
 10. Plan downtime for `db-init`: migration `202611091200` locks `sessions` while it rewrites every row, and several migrations build indexes concurrently. If `db-init` is interrupted, run it again. See [Migration `202611091200`](#sessions-migration).
 11. Export the audit log first if you need file names: the upgrade removes them for good. See [Exporting audit logs](/guides/audit-logging#exporting-audit-logs).
 12. Run the sessions check against the 2.3 database: a session with both or neither of a user and an API key stops `db-init`. See [Web widgets](#widgets).
@@ -148,7 +148,7 @@ flowchart TB
 | [One retention engine](#retention-engine) | Scripts and alerts on the old jobs | Update them |
 | A new Prompt Guide no longer sets 30 days; existing guides keep their period | Administrators who want a period | [Set it](/guides/data-retention#change-the-rules) explicitly |
 | Copies of removed conversations answer `410`. Nothing produces copies yet, so no `410` appears today. On PostgreSQL 13 conversation reads cost more | API consumers; PostgreSQL 13 installations | Treat `410` as gone. Before a downgrade, drain the job queue. On PostgreSQL 13, plan a move to 16 |
-| [Question logs are emptied](#question-logs-emptied) | Everyone | Back up, stop old writers |
+| [Question logs are emptied](#question-logs-emptied) | Everyone | Stop all writers, then back up and verify the restore |
 | [File names leave the audit log](#audit-names-removed) | Audit log kept as evidence | Export first if you need names |
 | [Object storage must not keep old versions](#object-storage-versioning) | Object storage installations | Grant permissions; no versioning |
 | Bundled SeaweedFS image is `4.40-eneo.8` | Bundled SeaweedFS | Set `ENEO_SEAWEEDFS_IMAGE` to the digest in `IMAGE-DIGESTS.txt` ([Pin the release image](/guides/object-content-storage#pin-the-release-image)) |
@@ -339,9 +339,9 @@ Outside development, every `/api/` response gets HSTS for one year, unless the e
 
 ### Password lifecycle [#password-lifecycle]
 
-Passwords set by an administrator must be changed at first sign-in (`403` code 9070 until then). When db-init creates the default user, it fails if `DEFAULT_USER_PASSWORD` is shorter than 12 characters or longer than 72 bytes.
+By default, users must replace an administrator-set password at their next password sign-in (`403`, code 9070 until then). See the [exceptions for service and seed accounts](/docs/authentication-architecture#local-password-lifecycle). When db-init creates the default user, it fails if `DEFAULT_USER_PASSWORD` is shorter than 12 characters or longer than 72 bytes.
 
-**Do:** check `DEFAULT_USER_PASSWORD`; integrations handle 9070 or use API keys.
+Check `DEFAULT_USER_PASSWORD`. Integrations that use passwords must handle code 9070 or switch to API keys.
 
 ## Details: API contract [#details-api-contract]
 
@@ -384,7 +384,7 @@ Migration `202611241000` creates `service_principals` and gives each existing se
 
 **Do:** stop every backend and worker before `db-init`, and plan downtime in proportion to the size of `files` and `sessions`. SQL of your own that reads `files.user_id` must read `files.owner_user_id`; SQL that inserts a service key into `api_keys_v2` must set `service_principal_id`; SQL that finds a service key's conversations must use `sessions.service_principal_id`.
 
-**Rollback:** `alembic downgrade 202612181000`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first. Revoke or remove every key of a disabled service principal before downgrading. Older versions cannot enforce the disabled state.
+**Rollback:** `alembic downgrade 202612201200`. It is refused while a service principal owns a file, or owns a conversation whose key has been deleted; delete those files and conversations first. Revoke or remove every key of a disabled service principal before downgrading. Older versions cannot enforce the disabled state.
 
 ### Resources and scheduled work no longer need a person [#creator-optional]
 
@@ -429,7 +429,7 @@ Migration `202611251050` changes `assistants`, `services`, `apps`, `input_fields
 
 Migration `202611090600` empties every question log. This cannot be undone.
 
-**Do:** take a `pg_dump` backup. Stop every old backend and worker on every host: `docker compose --env-file .env --env-file release.env stop backend worker`, then check that `docker compose --env-file .env --env-file release.env ps --status running backend worker` lists nothing. On large tables, plan room for the write-ahead log: the migration rewrites every stored log in batches of 5000.
+**Before migration**, follow [Drain work and stop old writers](/guides/deployment#drain-work-and-stop-old-writers) on every host. Check that `backend`, `worker` and `crawler-worker` have all stopped. With writes still paused, [take a backup and test the restore](/guides/deployment#take-the-stopped-writer-recovery-point). Include a matching snapshot if you use object storage. Only run `db-init` once the restore has been verified. Allow space for the write-ahead log. The migration rewrites stored logs in batches of 5,000.
 
 **Rollback:** restore the backup. See [Drain work and stop old writers](/guides/deployment#drain-work-and-stop-old-writers).
 
@@ -477,7 +477,7 @@ Upload limits are set in **Admin > File storage**. A file stored in PostgreSQL c
 
 ### Names and feedback text follow the retention period [#names-and-feedback-follow-retention]
 
-The first nightly run empties the name and feedback text of every conversation older than its period, including long-running ones whose name someone chose recently. The conversation and session endpoints then return `name: ""` and feedback `text: null`. See [Names and feedback text](/docs/audit-logging#names-and-feedback-text).
+For existing conversations the migration uses the conversation’s creation time for both fields. Even a recently edited name or comment can therefore disappear when retention first runs. After the upgrade, a new name or comment you enter has its own timestamp. A generated title uses the time of the oldest question it could quote. The conversation and session endpoints then return `name: ""` and feedback `text: null`. See [Names and feedback text](/docs/audit-logging#names-and-feedback-text).
 
 **Do:** tell users before the upgrade.
 

@@ -301,8 +301,8 @@ async def test_redis_redelivery_keeps_the_original_import_identity(
         await manager.close()
 
 
-@pytest.mark.parametrize("failure", ["lease", "markers"])
-async def test_failed_redis_start_can_be_delivered_again_with_the_same_id(
+@pytest.mark.parametrize("failure", ["lease", "markers", "cancel", "timeout"])
+async def test_interrupted_import_can_be_delivered_again_with_the_same_id(
     db_container, redis_client, lost_import, monkeypatch, failure
 ):
     """Run ARQ itself. A cached result would block redelivery of this id."""
@@ -313,7 +313,9 @@ async def test_failed_redis_start_can_be_delivered_again_with_the_same_id(
         SharePointContentService, "_graph_client", MagicMock(return_value=graph)
     )
     marker = sync_pending_full_key(str(sid))
-    await redis_client.set(marker, "1", ex=300)
+    interrupted = failure in {"cancel", "timeout"}
+    if not interrupted:
+        await redis_client.set(marker, "1", ex=300)
     manager = JobManager()
     await manager.init()
     try:
@@ -334,7 +336,20 @@ async def test_failed_redis_start_can_be_delivered_again_with_the_same_id(
             patch.setattr(
                 integration_task, "_open_redis", AsyncMock(return_value=client)
             )
-            if failure == "lease":
+            if interrupted:
+                # Interrupt the actual ARQ task after the source and user checks.
+                reached_graph = asyncio.Event()
+                if failure == "timeout":
+                    patch.setattr(worker, "job_timeout_s", 2)
+
+                async def interrupt_sync(drive_id):
+                    reached_graph.set()
+                    if failure == "cancel":
+                        worker.job_tasks[str(job_id)].cancel()
+                    await asyncio.Event().wait()
+
+                patch.setattr(graph, "initialize_delta_token", interrupt_sync)
+            elif failure == "lease":
                 patch.setattr(
                     client, "set", AsyncMock(side_effect=RedisConnectionError())
                 )
@@ -352,12 +367,18 @@ async def test_failed_redis_start_can_be_delivered_again_with_the_same_id(
             while await redis_client.exists(sync_lock_key(str(sid))):
                 await asyncio.sleep(0.01)
         assert await job.status() == JobStatus.not_found
-        assert await redis_client.exists(marker)
+        if interrupted:
+            # ARQ saw the cancellation, but the database still owns delivery.
+            assert reached_graph.is_set()
+            assert worker.jobs_failed == 1
+        else:
+            assert await redis_client.exists(marker)
         graph.initialize_delta_token.assert_not_awaited()
         async with db_container() as c:
             stored = await c.session().get(Jobs, job_id)
             source = await c.session().get(IntegrationKnowledge, sid)
             assert stored.status == "queued" and stored.updated_at == original
+            assert stored.failure_code is None and stored.finished_at is None
             assert stored.dispatch_envelope is not None
             assert (
                 source.last_sync_attempted_at is None
@@ -382,8 +403,66 @@ async def test_failed_redis_start_can_be_delivered_again_with_the_same_id(
         await manager.close()
 
 
+async def test_redelivery_skips_a_live_import_until_rollback(
+    db_container, lost_import, retry_graph
+):
+    job_id, params = lost_import
+    entered = asyncio.Event()
+
+    async def hold_sync(drive_id):
+        entered.set()
+        await asyncio.Event().wait()
+
+    retry_graph.initialize_delta_token.side_effect = hold_sync
+    due = datetime.now(timezone.utc) + DISPATCH_STALE_AFTER
+    enqueue = AsyncMock()
+    running = asyncio.create_task(
+        pull_sharepoint_content({"job_id": str(job_id)}, params)
+    )
+    try:
+        async with asyncio.timeout(5):
+            await entered.wait()
+            async with db_container() as c:
+                result = await redispatch_stale_jobs(
+                    c.session(), enqueue=enqueue, now=due
+                )
+                assert result.claimed == 0
+    finally:
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    async with db_container() as c:
+        result = await redispatch_stale_jobs(c.session(), enqueue=enqueue, now=due)
+        assert result.enqueued == 1
+    enqueue.assert_awaited_once_with(Task.PULL_SHAREPOINT_CONTENT, job_id, params)
+
+
+async def test_cancelled_manual_sync_does_not_inherit_initial_import_recovery(
+    db_container, import_spaces, lost_import, retry_graph, monkeypatch
+):
+    original_id, original = lost_import
+    deliveries = catch_up._Dispatches()
+    monkeypatch.setattr(job_manager, "enqueue", deliveries.record)
+    async with db_container() as c:
+        await c.integration_knowledge_service().trigger_full_sync(
+            import_spaces.personal_space, original.integration_knowledge_id
+        )
+    await deliveries.wait_for(1)
+    manual_id, params = deliveries.deliveries[0]
+    retry_graph.initialize_delta_token.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await pull_sharepoint_content({"job_id": str(manual_id)}, params)
+
+    async with db_container() as c:
+        manual = await c.session().get(Jobs, manual_id)
+        assert manual.status == "failed" and manual.failure_code == "cancelled"
+        initial = await c.session().get(Jobs, original_id)
+        assert initial.status == "queued" and initial.dispatch_envelope is not None
+
+
 async def test_repeated_delivery_does_not_extend_the_job_deadline(
-    db_container, lost_import
+    db_container, lost_import, retry_graph
 ):
     job_id, params = lost_import
     expired = datetime.now(timezone.utc) - timedelta(hours=3)
@@ -398,6 +477,9 @@ async def test_repeated_delivery_does_not_extend_the_job_deadline(
             session, enqueue=AsyncMock(return_value=None)
         )
         assert result.claimed == 1
+    # A late delivery can beat the next scheduled cleanup after an interruption.
+    assert not await pull_sharepoint_content({"job_id": str(job_id)}, params)
+    retry_graph.initialize_delta_token.assert_not_awaited()
     assert (await fail_stale_sharepoint_sync_jobs({}))["failed_stale_jobs"] == 1
     assert not await pull_sharepoint_content({"job_id": str(job_id)}, params)
     async with db_container() as c:

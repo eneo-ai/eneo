@@ -29,7 +29,7 @@ from eneo.integration.infrastructure.sharepoint_webhook_service import (
     LIFECYCLE_SUBSCRIPTION_REMOVED,
     SubscriptionMaintenance,
 )
-from eneo.jobs.job_models import JobFailureCode
+from eneo.jobs.job_models import SHAREPOINT_SYNC_QUEUE_TIMEOUT, JobFailureCode
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.logging import get_logger
@@ -507,7 +507,6 @@ async def cleanup_orphaned_subscriptions(container: Container):
 # never failed and never blocks the reaper; the timeout only has to exceed a
 # normal queue wait.
 SHAREPOINT_SYNC_TASKS = ["pull_sharepoint_content", "sync_sharepoint_delta"]
-SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES = 120
 
 
 _REAPER_PAGE_SIZE = 100
@@ -523,9 +522,7 @@ async def fail_stale_sharepoint_sync_jobs(container: Container):
     a crashed job reverts to QUEUED, so the reaper covers both states. Mirrors the
     crawl lease reconciler so stuck syncs surface as failures instead of hanging.
     """
-    stale_before = datetime.now(timezone.utc) - timedelta(
-        minutes=SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES
-    )
+    stale_before = datetime.now(timezone.utc) - SHAREPOINT_SYNC_QUEUE_TIMEOUT
     job_repo = container.job_repo()
     session = cast("AsyncSession", container.session())
     failed = 0

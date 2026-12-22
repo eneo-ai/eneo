@@ -112,7 +112,7 @@ export function ConversationLayout({
  * (decision 5).
  * At most two thirds of the height (a phone on its side, a keyboard up, a
  * long draft with attachments): the rest stays the page's, and the dock
- * scrolls what does not fit, its sovereignty note first. pt-1.5 keeps the
+ * scrolls what does not fit, its reminder to check sources first. pt-1.5 keeps the
  * composer's focus ring (5 px out) inside the clip.
  */
 export function ComposerDock({ children, hidden }: { children: ReactNode; hidden?: boolean }) {

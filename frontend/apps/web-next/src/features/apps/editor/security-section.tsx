@@ -2,12 +2,11 @@ import { useTranslations } from "use-intl";
 import { useId, useState } from "react";
 import { FieldProblem, fieldProblemProps } from "@/components/composites/field-problem";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosaveField } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { Input } from "@/components/ui/input";
 import { parseRetentionDays } from "@/features/spaces/retention-days";
 import { useSpace } from "@/features/spaces/use-space";
 import type { App } from "../apps";
-import { useUpdateApp } from "./use-app";
 
 /** Conversation retention; empty inherits the space policy. */
 export function SecuritySection({ app }: { app: App }) {
@@ -15,15 +14,18 @@ export function SecuritySection({ app }: { app: App }) {
   const { space, can } = useSpace();
   const canEditRetention = space.personal || can("edit", "space");
   const readOnlyHintId = useId();
-  const update = useUpdateApp(app.id);
   const [daysVisited, setDaysVisited] = useState(false);
 
-  const days = useAutosaveField({
+  const days = useEditorField({
     key: "app-retention-days",
     value: app.data_retention_days?.toString() ?? "",
-    save: (value) => update.mutateAsync({ data_retention_days: parseRetentionDays(value) }),
-    // Empty inherits the space policy.
-    validate: (value) => canEditRetention && parseRetentionDays(value) !== undefined
+    patch: (value) => ({ data_retention_days: parseRetentionDays(value) }),
+    problem: (value) =>
+      !canEditRetention
+        ? t("conversation_retention_space_admin_only")
+        : parseRetentionDays(value) === undefined
+          ? t("conversation_retention_invalid")
+          : undefined
   });
   const daysProblem =
     daysVisited && parseRetentionDays(days.value) === undefined
@@ -52,7 +54,6 @@ export function SecuritySection({ app }: { app: App }) {
             onChange={(event) => days.setValue(event.target.value)}
             onBlur={() => {
               setDaysVisited(true);
-              void days.commit();
             }}
             disabled={!canEditRetention}
             {...fieldProblemProps(

@@ -7,9 +7,9 @@ import { Callout, Tabs, Steps } from 'nextra/components'
 **In short**
 
 - Sign-in uses the OAuth 2.0 Authorization Code Flow through `/api/v1/auth/initiate` and `/api/v1/auth/callback`. The `state` is a JWT that the server signs (HS256) and that expires after 600 seconds (`oidc_state_ttl_seconds`).
-- An Eneo session needs `token_version` `2`, and Eneo finds the account by both `user_id` and `tenant_id`. After this upgrade every user signs in again; update all API instances and workers together.
+- An Eneo session needs `token_version` `2`, and Eneo finds the account by both `user_id` and `tenant_id`. Upgrade all API instances and workers together. A 2.3 token without a browser session retains its original lifetime.
 - A password set for another account normally has to be replaced at the account's next password sign-in ([exceptions](#local-password-lifecycle)). Password expiry (`max_age_days`) is off by default.
-- No account is created at sign-in by default (`tenant.provisioning: false`). When it is on, the tenant needs a domain allowlist, the email domain must match and the identity provider must send `email_verified: true`.
+- No account is created at sign-in by default (`tenant.provisioning: false`). When it is on, the tenant needs a domain allowlist, the email domain must match and the provider must verify the address using a [configured claim](#claims-validated). The defaults are `email_verified` followed by `xms_edov` for the standard email claim.
 - `ENCRYPTION_KEY` is required when `FEDERATION_ENABLED=true`. Back it up: without it, every tenant's identity provider must be registered again.
 
 <Callout type="info">
@@ -204,14 +204,13 @@ must still be completed before enabling the backend-served app in production.
 
 #### Deploying the identity contract
 
-The transition requires users to sign in again. Pre-upgrade Eneo and module
-tokens, and pending module login tickets, are rejected; there is no fallback to
-username or email authentication. Module applications must restart the login
+Eneo 2.3 already uses token version 2. The following sign-in requirement applies to installations moving from the older username-based contract.
+
+During that transition, everyone must sign in again. Eneo rejects tokens and pending module login tickets from the old contract. Module applications must restart the login
 handoff on an authentication failure.
 
 Update all API instances and workers together, draining old instances before
-serving traffic with the new deployment. Old instances still resolve sessions
-by username and must not remain in a rolling deployment. No account rename,
+serving traffic with the new deployment. Instances using the old contract still resolve sessions by username and must be drained before the switch. No account rename,
 account merge or database migration is needed for this change. A recovery build
 must retain the identity validation; rolling back to username-based
 authentication reintroduces the vulnerability.
