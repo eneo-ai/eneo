@@ -2715,6 +2715,7 @@
   "audit_retention_warning_desc": "Logs older than {date} will be deleted during the next purge (tomorrow at 02:00 UTC). Previously deleted logs cannot be recovered.",
   "audit_retention_info_title": "Increasing retention period",
   "audit_retention_info_desc": "More logs will be preserved going forward. Note: Previously deleted logs cannot be recovered.",
+  "audit_retention_unavailable": "The retention period could not be loaded. Reload the page to try again.",
   "audit_just_now": "Just now",
   "audit_minutes_ago": "{count}m ago",
   "audit_hours_ago": "{count}h ago",
