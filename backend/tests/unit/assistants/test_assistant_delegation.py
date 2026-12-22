@@ -2398,6 +2398,77 @@ async def test_attachments_that_do_not_fit_are_not_a_refused_access(
     assert logged.__dict__["consultation_id"] == str(events[0].consultations[0].id)
 
 
+async def test_a_file_too_large_for_the_specialist_is_explained_to_the_parent(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
+):
+    """The parent's model has room for the file, the specialist's does not."""
+    from eneo.assistants.api.assistant_protocol import to_conversation_response
+
+    child = copy.deepcopy(turn.assistant)
+    child.id = uuid4()
+    child.completion_model.id = uuid4()
+    child.completion_model.max_input_tokens = 2500
+    assert child.prompt is not None
+    child.prompt.text = "Use the IT evidence."
+    turn.space.completion_models.append(child.completion_model)
+    upload = File(
+        id=uuid4(),
+        user_id=turn.user.id,
+        tenant_id=turn.user.tenant_id,
+        name="plan.txt",
+        mimetype="text/plain",
+        file_type=FileType.TEXT,
+        checksum="test",
+        size=5000,
+        text="plan " * 1000,
+    )
+    turn.service.file_service.get_files_by_ids.side_effect = lambda file_ids: [
+        file for file in [upload] if file.id in file_ids
+    ]
+    plan = specialist_plan(turn, monkeypatch, child)
+    requests: list[list[dict[str, object]]] = []
+
+    async def provider(**kwargs):
+        requests.append(kwargs["messages"])
+        if kwargs["messages"][-1]["role"] != "tool":
+            return response(
+                tool=CONSULT_ASSISTANT_TOOL,
+                arguments=json.dumps(
+                    {
+                        "assistant_id": str(child.id),
+                        "question": "Review the plan",
+                        "attachment_ids": [str(upload.id)],
+                    }
+                ),
+                stream=True,
+            )
+        return response("The plan is too long for the IT specialist.", stream=True)
+
+    monkeypatch.setattr(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        provider,
+    )
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Review",
+            assistant_id=turn.assistant.id,
+            delegation_plan=plan,
+            file_ids=[upload.id],
+            version=2,
+        )
+    public = await to_conversation_response(reply, stream=False)
+
+    assert public.answer == "The plan is too long for the IT specialist."
+    asked, answered = requests
+    assert "plan plan" in str(asked)
+    assert "Use the IT evidence." not in str(requests)
+    told = json.loads(str(answered[-1]["content"]))
+    assert told["outcome"] == "failed"
+    assert told["reason"] == "attachments_too_large_for_specialist"
+    saved = turn.history.complete_question_with_answer.call_args.kwargs["consultations"]
+    assert [consultation.status for consultation in saved] == ["failed"]
+
+
 async def test_specialist_answering_after_an_approval_timeout_completes():
     parent, child = uuid4(), uuid4()
 
