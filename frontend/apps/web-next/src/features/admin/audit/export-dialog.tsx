@@ -45,11 +45,14 @@ const RUNNING = new Set(["pending", "processing"]);
 export function ExportDialog({
   open,
   onOpenChange,
-  filters
+  filters,
+  isListLoading = false
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   filters: AuditFilters;
+  /** The list still shows other filters than these: a new export waits for it. */
+  isListLoading?: boolean;
 }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
@@ -83,7 +86,7 @@ export function ExportDialog({
     refetch: refetchStatus
   } = useQuery({
     queryKey: ["audit-export", jobId],
-    enabled: jobId !== null,
+    enabled: open && jobId !== null,
     refetchInterval: pollWhile((job) => RUNNING.has(job?.status ?? ""), POLL_MS),
     queryFn: () =>
       unwrap(
@@ -253,7 +256,10 @@ export function ExportDialog({
               <Button variant="outline" onClick={reset}>
                 {t("cancel")}
               </Button>
-              <Button aria-busy={start.isPending || undefined} onClick={() => start.mutate()}>
+              <Button
+                aria-busy={start.isPending || isListLoading || undefined}
+                onClick={() => start.mutate()}
+              >
                 {t("export")}
               </Button>
             </>

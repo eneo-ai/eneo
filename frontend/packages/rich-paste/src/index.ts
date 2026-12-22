@@ -166,12 +166,14 @@ function styleOf(element: Element): string {
 }
 
 /**
- * Code as an editor copies it: one <div> that keeps its spaces. Bold and italic
- * in it are the colour theme's, and only the plain text has the indentation.
+ * Code as an editor copies it: one <div> that keeps its spaces, with nothing but
+ * lines and coloured words in it. Bold and italic are the colour theme's, and
+ * only the plain text has the indentation.
  */
 function isEditorCopy(body: HTMLElement): boolean {
   const block = body.children.length === 1 ? body.children[0] : undefined;
   if (block?.tagName !== "DIV") return false;
+  if (block.querySelector(":not(div, span, br)")) return false;
   if (block.textContent?.trim() !== body.textContent?.trim()) return false;
   const values = [...styleOf(block).matchAll(/white-space:\s*([a-z-]+)/gi)];
   return values.at(-1)?.[1]?.toLowerCase() === "pre";

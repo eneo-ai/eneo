@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EneoApiError } from "@/lib/api/errors";
 import { renderInApp } from "@/test/render";
 import { replaceUrl } from "@/test/navigation";
@@ -9,23 +9,35 @@ const state = vi.hoisted(() => ({
   failLogs: false,
   logsStatus: 500,
   exportStarts: false,
+  exports: [] as unknown[],
+  exportStatus: null as object | null,
+  heldList: null as Promise<void> | null,
   requested: [] as string[],
   searches: [] as unknown[]
 }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/api/browser", () => ({
   browserApi: {
-    POST: () =>
-      state.exportStarts
+    POST: (path: string, options: { body: unknown }) => {
+      if (path.endsWith("/access-session")) {
+        state.failLogs = false;
+        return Promise.resolve({ data: {}, response: new Response() });
+      }
+      state.exports.push(options.body);
+      return state.exportStarts
         ? Promise.resolve({ data: { job_id: "job-1" }, response: new Response() })
-        : Promise.reject(new EneoApiError("Session ended", { status: 401 })),
-    GET: (path: string, options?: { params?: { query?: { search?: string } } }) => {
+        : Promise.reject(new EneoApiError("Session ended", { status: 401 }));
+    },
+    GET: async (path: string, options?: { params?: { query?: { search?: string } } }) => {
       state.requested.push(path);
       if (path.endsWith("/status")) {
+        if (state.exportStatus && !state.failLogs)
+          return { data: state.exportStatus, response: new Response("{}") };
         return Promise.reject(new EneoApiError("Session ended", { status: 401 }));
       }
       if (path === "/api/v1/audit/logs") {
         state.searches.push(options?.params?.query?.search);
+        await state.heldList;
         if (state.failLogs) {
           return Promise.reject(
             new EneoApiError("boom", {
@@ -73,10 +85,17 @@ vi.mock("@/lib/api/browser", () => ({
 
 import { AuditPage } from "./audit-page";
 
+// Radix Select scrolls its selected option into view; jsdom has no layout.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {};
+});
 beforeEach(() => {
   state.failLogs = false;
   state.logsStatus = 500;
   state.exportStarts = false;
+  state.exports = [];
+  state.exportStatus = null;
+  state.heldList = null;
   state.requested = [];
   state.searches = [];
   window.history.replaceState(null, "", "/admin/audit");
@@ -168,6 +187,50 @@ describe("AuditPage", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it("returns to the export that was running once a new reason is given", async () => {
+    state.exportStarts = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    state.failLogs = true;
+    state.logsStatus = 401;
+    fireEvent.click(await screen.findByRole("button", { name: "Exportera" }));
+
+    const reason = await screen.findByRole("combobox", { name: "Åtkomstskäl" });
+    state.exportStatus = { job_id: "job-1", status: "completed", progress: 100 };
+    fireEvent.keyDown(reason, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Säkerhetsutredning" }));
+    fireEvent.change(screen.getByLabelText("Detaljerad motivering"), {
+      target: { value: "Undersöker en testhändelse" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Få åtkomst till loggar" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("button", { name: "Ladda ner" })).toBeTruthy();
+    expect(state.exports).toHaveLength(1);
+  });
+
+  it("starts an export only once the list shows the filters it is made with", async () => {
+    state.exportStarts = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    let answer = () => {};
+    state.heldList = new Promise((resolve) => (answer = resolve));
+    act(() => replaceUrl("/admin/audit?search=faktura"));
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    const start = await screen.findByRole("button", { name: "Exportera" });
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(start);
+    expect(state.exports).toEqual([]);
+
+    await act(async () => answer());
+    await waitFor(() => expect(start.getAttribute("aria-busy")).toBeNull());
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(state.exports).toEqual([expect.objectContaining({ search: "faktura" })])
+    );
   });
 
   it("opens config from the URL, preserves filters when switching and follows history", async () => {
