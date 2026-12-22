@@ -790,8 +790,9 @@ describe("WidgetAdminPage", () => {
     const { container } = showPage([widget()]);
     fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
     const help = /Används för chattknappen.*Kontrast/;
+    // The panel is in the page but hidden until its tab has been chosen.
+    const code = await screen.findByRole("textbox", { name: "Primärfärg", description: help });
     const picker = screen.getByLabelText("Primärfärg: Välj färg");
-    const code = screen.getByRole("textbox", { name: "Primärfärg", description: help });
     expect(picker.getAttribute("aria-describedby")).toBe(code.getAttribute("aria-describedby"));
     await act(async () => {
       await expectNoAxeViolations(container);
