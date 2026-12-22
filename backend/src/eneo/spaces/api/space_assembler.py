@@ -542,6 +542,7 @@ class SpaceAssembler:
         assistant: AssistantApplicationsProjection,
         permissions: list[ResourcePermission],
         consultable_assistant_ids: frozenset[UUID],
+        configuration_ids: frozenset[UUID] | None,
     ) -> AssistantSparse:
         return AssistantSparse(
             created_at=assistant.created_at,
@@ -563,6 +564,15 @@ class SpaceAssembler:
                 for specialist_id in assistant.specialist_ids
                 if specialist_id in consultable_assistant_ids
             ],
+            configured_specialist_ids=(
+                [
+                    specialist_id
+                    for specialist_id in assistant.specialist_ids
+                    if specialist_id in configuration_ids
+                ]
+                if configuration_ids is not None
+                else None
+            ),
         )
 
     def _get_group_chat_model(
@@ -617,6 +627,13 @@ class SpaceAssembler:
             for assistant in listed_assistants
             if actor.can_consult_specialist(assistant)
         )
+        # Editing uses the same session and permission boundary as draft tests.
+        # Neither list may reveal a link to an assistant omitted from this response.
+        configuration_ids = (
+            frozenset(assistant.id for assistant in listed_assistants)
+            if not only_published and actor.can_test_draft_specialists()
+            else None
+        )
         return Applications(
             assistants=PaginatedPermissions[AssistantSparse](
                 items=[
@@ -624,6 +641,7 @@ class SpaceAssembler:
                         assistant,
                         actor.get_assistant_permissions(assistant),
                         consultable_assistant_ids,
+                        configuration_ids,
                     )
                     for assistant in listed_assistants
                 ],

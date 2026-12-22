@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { browserApi } from "@/lib/api/browser";
 import { assistantWidgetStatusQueryOptions } from "@/features/widget/admin/queries";
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosave } from "@/components/composites/use-autosave";
+import { useEditorField, useEditorChanges } from "@/features/spaces/resource-editor";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -27,7 +27,7 @@ import {
   type AssistantMcpServer,
   type AssistantMcpToolSetting
 } from "./mcp-tool-selection";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import type { Assistant } from "./use-assistant";
 
 const sortedKey = (ids: Iterable<string>) => JSON.stringify([...ids].sort());
 const sortedToolKey = (settings: AssistantMcpToolSetting[]) =>
@@ -43,8 +43,6 @@ export function McpSection({ assistant }: { assistant: Assistant }) {
   const t = useTranslations();
   const { space, routeId, can } = useSpace();
   const widgetStatus = useQuery(assistantWidgetStatusQueryOptions(browserApi, assistant.id));
-  const update = useUpdateAssistant(assistant.id);
-  const autosave = useAutosave("mcp");
 
   const mcpEnforced = isMcpEnforced(assistant.effective_config);
   const policyServers = policyMcpServers(assistant.effective_config);
@@ -52,13 +50,24 @@ export function McpSection({ assistant }: { assistant: Assistant }) {
     assistantMcpServersFromApi(mcpEnforced ? policyServers : (space.mcp_servers ?? [])),
     assistantMcpServersFromApi(assistant.mcp_servers ?? [])
   );
-  const savedIds = useMemo(
-    () => (assistant.mcp_servers ?? []).map((server) => server.id),
-    [assistant.mcp_servers]
-  );
-  const savedToolSettings = useMemo(() => assistant.mcp_tools ?? [], [assistant.mcp_tools]);
-  const [selected, setSelected] = useState<Set<string>>(new Set(savedIds));
-  const [toolSettings, setToolSettings] = useState<AssistantMcpToolSetting[]>(savedToolSettings);
+  const changes = useEditorChanges();
+  const {
+    value: { selected, toolSettings },
+    setValue
+  } = useEditorField({
+    key: "mcp",
+    value: {
+      selected: new Set((assistant.mcp_servers ?? []).map((server) => server.id)),
+      toolSettings: assistant.mcp_tools ?? []
+    },
+    equals: (a, b) =>
+      sortedKey(a.selected) === sortedKey(b.selected) &&
+      sortedToolKey(a.toolSettings) === sortedToolKey(b.toolSettings),
+    patch: ({ selected, toolSettings }) => ({
+      mcp_servers: [...selected].map((id) => ({ id })),
+      mcp_tools: toolSettings
+    })
+  });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // A picked model without tool calling never receives any server: rows stay
   // saved but read as unavailable, and only already-selected ones can be
@@ -66,64 +75,19 @@ export function McpSection({ assistant }: { assistant: Assistant }) {
   const toolModel = assistantToolModel(space.completion_models, assistant);
   const modelBlocksTools = toolModel !== null && !modelSupportsToolCalling(toolModel);
 
-  // Adopt server changes (e.g. our own save landing) unless the user diverged.
-  const savedKey = JSON.stringify([sortedKey(savedIds), sortedToolKey(savedToolSettings)]);
-  const savedRef = useRef(savedKey);
-  useEffect(() => {
-    if (savedRef.current === savedKey) return;
-    const previous = savedRef.current;
-    savedRef.current = savedKey;
-    const currentKey = JSON.stringify([sortedKey(selected), sortedToolKey(toolSettings)]);
-    if (currentKey === previous) {
-      setSelected(new Set(savedIds));
-      setToolSettings(savedToolSettings);
-    }
-  }, [savedKey, savedIds, savedToolSettings, selected, toolSettings]);
-
   const hasKnowledge =
-    assistant.groups.length +
-      assistant.websites.length +
-      assistant.integration_knowledge_list.length >
+    (changes.groups ?? assistant.groups).length +
+      (changes.websites ?? assistant.websites).length +
+      (changes.integration_knowledge_list ?? assistant.integration_knowledge_list).length >
     0;
   const disabledByKnowledge = hasKnowledge && selected.size === 0;
-
-  function persist(
-    nextSelected: Set<string>,
-    nextToolSettings: AssistantMcpToolSetting[],
-    previousSelected = selected,
-    previousToolSettings = toolSettings
-  ) {
-    const attemptedSelectedKey = sortedKey(nextSelected);
-    const attemptedToolKey = sortedToolKey(nextToolSettings);
-    void autosave(() =>
-      update.mutateAsync({
-        mcp_servers: [...nextSelected].map((serverId) => ({ id: serverId })),
-        mcp_tools: nextToolSettings
-      })
-    ).then((result) => {
-      if (result !== undefined) return;
-      setSelected((current) =>
-        sortedKey(current) === attemptedSelectedKey ? previousSelected : current
-      );
-      setToolSettings((current) =>
-        sortedToolKey(current) === attemptedToolKey ? previousToolSettings : current
-      );
-    });
-  }
-
   function toggleServer(server: AssistantMcpServer) {
-    const previousSelected = selected;
-    const previousToolSettings = toolSettings;
     const next = toggleMcpServerSelection(selected, toolSettings, server, available);
-    setSelected(next.selectedIds);
-    setToolSettings(next.settings);
-    persist(next.selectedIds, next.settings, previousSelected, previousToolSettings);
+    setValue({ selected: next.selectedIds, toolSettings: next.settings });
   }
 
-  function updateToolSettings(nextToolSettings: AssistantMcpToolSetting[]) {
-    const previousToolSettings = toolSettings;
-    setToolSettings(nextToolSettings);
-    persist(selected, nextToolSettings, selected, previousToolSettings);
+  function updateToolSettings(next: AssistantMcpToolSetting[]) {
+    setValue({ selected, toolSettings: next });
   }
 
   const selectedServers = selectedMcpServers(available, selected);
@@ -134,7 +98,7 @@ export function McpSection({ assistant }: { assistant: Assistant }) {
         <Banner
           status="warning"
           title={t("widget_admin_assistant_notice_title")}
-          description={t("widget_admin_assistant_notice_body")}
+          description={`${t("widget_admin_assistant_notice_body")} ${t("editor_mcp_save")}`}
         />
       ) : widgetStatus.data?.widget_exposure === "unavailable" ? (
         <p className="text-ax-text-secondary text-sm">{t("widget_link_unavailable")}</p>

@@ -9,6 +9,7 @@ function event(permissions: string[]) {
     policy,
     event: {
       params: { spaceId: "space-1", assistantId: "assistant-1" },
+      url: new URL("https://app.example/widget"),
       data: { release: null },
       parent: vi.fn().mockResolvedValue({
         user: { roles: [{ permissions }], predefined_roles: [] },
@@ -20,6 +21,7 @@ function event(permissions: string[]) {
         },
         eneo: {
           widgets: {
+            get: vi.fn(),
             list: vi.fn().mockResolvedValue([]),
             policy: { get },
             templates: { list: vi.fn().mockResolvedValue([]) }
@@ -31,6 +33,42 @@ function event(permissions: string[]) {
 }
 
 describe("assistant widget loader", () => {
+  test("opens only the requested widget and rejects mismatched routes", async () => {
+    const { event: visit } = event(["widgets"]);
+    const { widgets } = (await visit.parent()).eneo;
+    const active = { id: "live", target_id: "assistant-1", space_id: "space-1", status: "active" };
+    const draft = { ...active, id: "draft", status: "draft" };
+    widgets.list.mockResolvedValue([draft, active]);
+    expect(await load(visit as never)).toMatchObject({ widget: null, choices: [draft, active] });
+    visit.url.searchParams.set("widget", "live");
+    widgets.get.mockResolvedValue(active);
+    expect(await load(visit as never)).toMatchObject({ widget: active, choices: [] });
+    expect(widgets.get).toHaveBeenCalledWith({ id: "live" });
+    expect(widgets.list).toHaveBeenCalledTimes(1);
+    for (const override of [
+      { id: "other" },
+      { target_id: "other" },
+      { space_id: "other" },
+      { status: "archived" }
+    ]) {
+      widgets.get.mockResolvedValue({ ...active, ...override });
+      expect(await load(visit as never)).toMatchObject({
+        widget: null,
+        choices: [],
+        selectedWidgetId: "live"
+      });
+    }
+  });
+  test("a malformed selection cannot fall through to a different widget", async () => {
+    const { event: visit } = event(["widgets"]);
+    visit.url.searchParams.set("widget", "../");
+    expect(await load(visit as never)).toMatchObject({
+      widget: null,
+      choices: [],
+      selectedWidgetId: "../"
+    });
+    expect((await visit.parent()).eneo.widgets.get).not.toHaveBeenCalled();
+  });
   test("an editor with the widgets permission gets the organisation's policy too", async () => {
     const { event: loadEvent, get, policy } = event(["widgets"]);
     const result = await load(loadEvent as never);

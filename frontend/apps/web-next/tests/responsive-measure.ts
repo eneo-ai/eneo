@@ -1,5 +1,20 @@
 import type { JSHandle, Page } from "@playwright/test";
 
+const SPACING = `
+  * { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }
+  p { margin-block-end: 2em !important; }
+`;
+
+/** Apply WCAG 1.4.12 spacing without relaxing the app's content security policy. */
+export async function applyTextSpacing(page: Page) {
+  // A constructed stylesheet, which the page's CSP allows (an inline <style> it forbids).
+  await page.evaluate((css) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }, SPACING);
+}
+
 /**
  * What a phone user would trip over on the screen that is open, measured in the
  * page itself. Names are normalised (digits and case dropped, cut at a comma, 28

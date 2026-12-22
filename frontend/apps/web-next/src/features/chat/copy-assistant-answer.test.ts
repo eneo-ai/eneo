@@ -133,6 +133,26 @@ describe("assistantRichTextClipboardPayload", () => {
     expect(payload.plainText).toContain("A --> B");
   });
 
+  it("copies table cells as tab-separated text without padding", async () => {
+    const { plainText } = await assistantRichTextClipboardPayload(
+      "| År | Belopp |\n| --- | ---: |\n| 1 | 100 |\n| 2 | 200 |"
+    );
+    expect(plainText).toContain("År\tBelopp");
+    expect(plainText).toContain("1\t100\n2\t200");
+  });
+
+  it("keeps fragment links paired with isolated heading IDs in copied HTML", async () => {
+    const payload = await assistantRichTextClipboardPayload(
+      '<h3 id="main-content">Avsnitt</h3>\n\n[Hoppa](#main-content)'
+    );
+    const html = document.createElement("div");
+    html.innerHTML = await payload.html();
+    const heading = html.querySelector("h3");
+    expect(heading?.id).toBeTruthy();
+    expect(heading?.id).not.toBe("main-content");
+    expect(html.querySelector("a")?.getAttribute("href")).toBe(`#${heading?.id}`);
+  });
+
   it("uses the same sanitization for event handlers and unsafe links as answers", async () => {
     const payload = await assistantRichTextClipboardPayload(
       '<img src="x" onerror="alert(1)"><iframe src="https://example.com"></iframe>' +

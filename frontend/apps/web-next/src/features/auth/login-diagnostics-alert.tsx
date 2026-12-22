@@ -8,7 +8,7 @@ import { loginDiagnosticMessageKey, type LoginDiagnostics } from "@/lib/auth/log
 import { useCopy } from "@/lib/hooks/use-copy";
 
 /** The reference support asks for after a failed sign-in, with a button that copies it. */
-function CorrelationReference({ id }: { id: string }) {
+export function CorrelationReference({ id }: { id: string }) {
   const t = useTranslations();
   const { copy } = useCopy();
   const [copies, setCopies] = useState(0);

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
 import type { WidgetClient, WidgetPublicConfig } from "@eneo/eneo-js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -30,8 +31,10 @@ function config(overrides: Partial<WidgetPublicConfig> = {}): WidgetPublicConfig
     bot_protection: "none",
     max_question_chars: 1000,
     token_generation: 1,
+    token_grace_seconds: 900,
     show_sources: true,
     show_tool_activity: true,
+    show_specialist_answers: false,
     collects_feedback_text: true,
     single_turn: false,
     frame_ancestors: [],
@@ -141,15 +144,17 @@ function shownAlerts(): string[] {
     .filter(Boolean);
 }
 
-function renderChat(widget: WidgetPublicConfig, client: WidgetClient) {
+function renderChat(widget: WidgetPublicConfig, client: WidgetClient, onSession = () => {}) {
   return renderInApp(
-    <WidgetChat
-      config={widget}
-      client={client}
-      hostOrigin={null}
-      onSession={() => {}}
-      persona={personaView(widget)}
-    />
+    <StrictMode>
+      <WidgetChat
+        config={widget}
+        client={client}
+        hostOrigin={null}
+        onSession={onSession}
+        persona={personaView(widget)}
+      />
+    </StrictMode>
   );
 }
 
@@ -237,7 +242,10 @@ describe("WidgetChat", () => {
         feedback: { value: 1 }
       })
     );
-    await screen.findByText("Tack för din återkoppling på konversationen");
+    const thanks = "Tack för din återkoppling på konversationen";
+    // The visible acknowledgement and the polite live region can coexist.
+    await within(screen.getByRole("main", { name: "Kaffehjälpen" })).findByText(thanks);
+    await waitFor(() => expect(announced()).toContain(thanks));
     expect(screen.getByRole("button", { name: "Ändra omdöme" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Hjälpsam konversation" })).toBeNull();
   });
@@ -292,8 +300,7 @@ describe("WidgetChat", () => {
     expect(reopened.readOnly).toBe(false);
   });
 
-  it("keeps sending unavailable while a remembered conversation renews its token", async () => {
-    const { client, ask } = fakeClient();
+  function rememberVisitor() {
     const visitor = "22222222-2222-4333-8444-555555555555";
     localStorage.setItem(
       `eneo-widget:${PUBLIC_ID}`,
@@ -305,6 +312,80 @@ describe("WidgetChat", () => {
         session_id: SESSION
       })
     );
+    return visitor;
+  }
+
+  it("forgets an expired conversation without renewing when the grace period is zero", async () => {
+    const { client } = fakeClient();
+    rememberVisitor();
+    renderChat(config({ token_grace_seconds: 0 }), client);
+    await waitFor(() => expect(rememberedSession()).toBeNull());
+    expect(client.createVisitorSession).not.toHaveBeenCalled();
+    expect(client.conversations.get).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("accepts a new question if the restore window closes while mounting", async () => {
+    const { client, ask } = fakeClient();
+    rememberVisitor();
+    const now = Date.now;
+    const clock = vi.spyOn(Date, "now");
+    try {
+      // The token is still renewable during render, but no longer at mount.
+      renderChat(config(), client, () => {
+        clock.mockImplementation(() => now() + 15 * 60 * 1000);
+      });
+      await act(async () => {});
+      expect(rememberedSession()).toBeNull();
+      expect(client.conversations.get).not.toHaveBeenCalled();
+      typeQuestion("Ny fråga");
+      await screen.findByText("Pour over: 15 g kaffe på 250 g vatten.");
+      expect(ask).toHaveBeenCalledWith(
+        expect.objectContaining({ question: "Ny fråga", conversation: { id: null } })
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("retries a saved conversation after a network failure", async () => {
+    const { client } = fakeClient();
+    rememberVisitor();
+    vi.mocked(client.conversations.get)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({
+        id: SESSION,
+        messages: [{ ...firstChunk("Tidigare fråga"), answer: "Tidigare svar" }],
+        feedback: null
+      } as never);
+    renderChat(config(), client);
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    expect(client.conversations.get).toHaveBeenCalledTimes(1);
+    expect(rememberedSession()).toBe(SESSION);
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(retry);
+    await screen.findByText("Tidigare svar");
+    expect(client.conversations.get).toHaveBeenCalledTimes(2);
+    expect(client.conversations.get).toHaveBeenLastCalledWith({ id: SESSION });
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("can deliberately start over after a failed restore", async () => {
+    const { client } = fakeClient();
+    rememberVisitor();
+    vi.mocked(client.conversations.get).mockRejectedValueOnce(new TypeError("offline"));
+    renderChat(config(), client);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta ny" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(rememberedSession()).toBe(SESSION);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Starta ny" }));
+    await waitFor(() => expect(rememberedSession()).toBeNull());
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("keeps sending unavailable while a remembered conversation renews its token", async () => {
+    const { client, ask } = fakeClient();
+    const visitor = rememberVisitor();
     let finishRenewal!: (value: unknown) => void;
     vi.mocked(client.createVisitorSession).mockImplementationOnce(
       () => new Promise((resolve) => (finishRenewal = resolve)) as never

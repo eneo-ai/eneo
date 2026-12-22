@@ -25,6 +25,8 @@ CRAWL_SCHEDULER_RUN_KEY = "crawler:scheduler:last_run"
 CRAWL_SCHEDULER_RUN_TTL_SECONDS = 7 * 24 * 3600
 _SCHEDULER_RUN_VERSION = 1
 
+WORKER_HEALTH_UNREADABLE = "Worker health could not be read"
+
 
 def _get_redis_connection() -> aioredis.Redis:
     """Lazy initialization of Redis connection using current settings.
@@ -187,11 +189,14 @@ async def get_worker_health(queue_name: str = DEFAULT_QUEUE_NAME) -> WorkerHealt
                 details="Worker health check key not found or expired",
             )
 
-    except Exception as e:
+    except Exception:
+        # The health endpoint is public. The error names the host and port
+        # Redis is reached at, so it goes to the server log only.
+        logger.warning("Redis error in worker health check", exc_info=True)
         return WorkerHealth(
             status="UNKNOWN",
             last_heartbeat=None,
-            details=f"Redis connection error: {str(e)}",
+            details=WORKER_HEALTH_UNREADABLE,
         )
 
 

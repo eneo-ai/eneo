@@ -2,7 +2,7 @@ import type { DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownToLine, ArrowUpToLine, Pencil, Trash2 } from "lucide-react";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import type { ReactNode, RefObject } from "react";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { createResourceActions } from "@/components/composites/resource-action-scope";
@@ -12,6 +12,7 @@ import { toastApiError } from "@/lib/api/toast";
 import { useRemovalMutation } from "@/features/spaces/removal";
 import { useSpace } from "@/features/spaces/use-space";
 import type { ChatAppItem } from "./assistants";
+import { specialistNotices, specialistSpace } from "./specialist-publication";
 import { PublishDialog } from "./publish-dialog";
 import { invalidateExpiringApiKeys } from "@/features/api-keys/api-keys";
 
@@ -107,6 +108,8 @@ function ChatAppActionDialog({
   onClose: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const { space } = useSpace();
   const invalidate = useSpaceInvalidation();
   const queryClient = useQueryClient();
   const isGroupChat = item.type === "group-chat";
@@ -131,12 +134,22 @@ function ChatAppActionDialog({
     if (!open) onClose();
   };
 
+  const notices = isGroupChat
+    ? undefined
+    : specialistNotices(
+        item,
+        kind === "delete" ? "delete" : item.published ? "unpublish" : "publish",
+        specialistSpace(space),
+        t,
+        locale
+      );
   if (kind === "publish") {
     return (
       <PublishDialog
         open
         onOpenChange={onOpenChange}
         name={item.name}
+        notices={notices}
         assistantId={isGroupChat ? undefined : item.id}
         published={item.published ?? false}
         pending={publish.isPending}
@@ -155,6 +168,7 @@ function ChatAppActionDialog({
           ? t("confirm_delete_group_chat", { groupChatName: item.name })
           : t("confirm_delete_assistant", { name: item.name })
       }
+      notices={notices}
       confirmLabel={remove.isPending ? t("deleting") : t("delete")}
       pending={remove.isPending}
       onConfirm={() => remove.mutate()}

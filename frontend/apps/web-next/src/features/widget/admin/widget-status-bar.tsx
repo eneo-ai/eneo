@@ -1,26 +1,31 @@
 "use client";
 
+import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
+
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
-import { AlertDialog } from "@/components/astryx/alert-dialog";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { toastApiError } from "@/lib/api/toast";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
 import { blockerLabel } from "./blockers";
-import { toastWidgetError, widgetErrorMessage } from "./errors";
+import { widgetApi } from "./queries";
+import { WidgetActivation } from "./widget-activation";
+import { widgetErrorMessage } from "./errors";
 
 /**
  * Lifecycle of one widget: status, save state, why it cannot be activated
  * yet (or, once active, what keeps it from serving properly), and the
- * activate / pause / archive actions. Tenant admins can activate and archive widgets.
+ * publication actions. Only admins can archive widgets.
  * Any editor can pause a widget.
  */
 export function WidgetStatusBar({
   autosave,
   state,
   isAdmin,
+  canPublish,
   onActivate,
   onPause,
   onArchive,
@@ -29,7 +34,8 @@ export function WidgetStatusBar({
   autosave: WidgetAutosave;
   state: AutosaveSnapshot<Widget>;
   isAdmin: boolean;
-  onActivate: () => Promise<void>;
+  canPublish: boolean;
+  onActivate: (reviewed: Widget) => Promise<void>;
   onPause: () => Promise<void>;
   onArchive: () => Promise<void>;
   onReload: () => Promise<void>;
@@ -37,28 +43,22 @@ export function WidgetStatusBar({
   const t = useTranslations();
   const ids = useId();
   const widget = state.widget;
-  const blockers = widget.activation_blockers ?? [];
+  const blockers = widget.activation_blockers;
   const refusals = [...new Set(Object.values(state.refusals))];
-  const canActivate = isAdmin && blockers.length === 0 && !state.hasPending;
+  const canActivate = canPublish && !state.unsaved && blockers.length === 0;
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
-  const [busy, setBusy] = useState<"activate" | "pause" | null>(null);
+  const [busy, setBusy] = useState<"pause" | null>(null);
+  const [review, setReview] = useState<Widget | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const rescueFocus = useFocusRescue();
 
   async function activate() {
-    if (busy) return;
-    setBusy("activate");
-    try {
-      await autosave.flush();
-      if (autosave.hasPending) return;
-      await onActivate();
-      rescueFocus(heading.current);
-    } catch (error) {
-      toastWidgetError(error, t);
-    } finally {
-      setBusy(null);
-    }
+    await autosave.flush();
+    if (!review || !canPublish || autosave.unsaved || autosave.widget.activation_blockers.length)
+      return;
+    await onActivate(review);
+    rescueFocus(heading.current);
   }
 
   async function pause() {
@@ -74,6 +74,7 @@ export function WidgetStatusBar({
     }
   }
   async function archive() {
+    if (archiving) return;
     setArchiving(true);
     try {
       await onArchive();
@@ -88,11 +89,13 @@ export function WidgetStatusBar({
   const statusLabel =
     widget.status === "active"
       ? t("widget_admin_status_active")
-      : widget.status === "paused"
-        ? t("widget_admin_status_paused")
-        : widget.status === "archived"
-          ? t("widget_admin_status_archived")
-          : t("widget_admin_status_draft");
+      : widget.status === "paused_by_admin"
+        ? t("widget_admin_status_paused_by_admin")
+        : isWidgetPaused(widget.status)
+          ? t("widget_admin_status_paused")
+          : widget.status === "archived"
+            ? t("widget_admin_status_archived")
+            : t("widget_admin_status_draft");
 
   const saveLabel =
     state.status === "saving"
@@ -109,27 +112,32 @@ export function WidgetStatusBar({
                 (widgetErrorMessage(state.error, t) ?? t("widget_admin_save_conflict"))
               : "";
 
-  const activateTooltip = !isAdmin
+  const activateTooltip = !canPublish
     ? t("widget_admin_activate_admin_only")
     : blockers.length > 0
       ? t("widget_admin_activate_blocked")
       : null;
   // The tooltip never opens on touch, so the reason is also written out below.
   const adminOnlyNote =
-    isAdmin || blockers.length > 0
+    state.unsaved || canPublish || blockers.length > 0
       ? null
       : widget.status === "draft"
         ? t("widget_admin_ready_for_admin")
-        : widget.status === "paused"
+        : isWidgetPaused(widget.status)
           ? t("widget_admin_resume_admin_only")
           : null;
   const externalToolsNote =
-    isAdmin && blockers.length === 0 && (widget.status === "draft" || widget.status === "paused")
-      ? `${t("widget_admin_visitor_access_specialists")} ${t("widget_admin_external_tools_note")}`
+    canPublish &&
+    blockers.length === 0 &&
+    (widget.status === "draft" || isWidgetPaused(widget.status))
+      ? widget.access_review?.approval_required
+        ? t("widget_admin_external_tools_note")
+        : `${t("widget_admin_visitor_access_specialists")} ${t("widget_admin_external_tools_note")}`
       : null;
   const externalToolsNoteId = `${ids}-external-tools-note`;
-  const activateLabel =
-    widget.status === "paused" ? t("widget_admin_resume") : t("widget_admin_activate");
+  const activateLabel = isWidgetPaused(widget.status)
+    ? t("widget_admin_resume")
+    : t("widget_admin_activate");
 
   return (
     <section
@@ -150,7 +158,7 @@ export function WidgetStatusBar({
             variant={
               widget.status === "active"
                 ? "success"
-                : widget.status === "paused"
+                : isWidgetPaused(widget.status)
                   ? "warning"
                   : "neutral"
             }
@@ -192,6 +200,7 @@ export function WidgetStatusBar({
           {widget.status === "active" ? (
             <Button
               key="pause"
+              aria-describedby={isAdmin ? `${ids}-admin-pause-note` : undefined}
               label={t("widget_admin_pause")}
               isLoading={busy === "pause"}
               isInterruptible
@@ -203,11 +212,19 @@ export function WidgetStatusBar({
               variant="primary"
               label={activateLabel}
               isDisabled={!canActivate}
-              isLoading={busy === "activate"}
-              isInterruptible
               tooltip={activateTooltip ?? undefined}
-              aria-describedby={externalToolsNote ? externalToolsNoteId : undefined}
-              onClick={() => void activate()}
+              aria-describedby={
+                blockers.length
+                  ? "widget-status-blockers"
+                  : state.unsaved
+                    ? "widget-status-edits"
+                    : adminOnlyNote
+                      ? "widget-status-admin-only"
+                      : externalToolsNote
+                        ? externalToolsNoteId
+                        : undefined
+              }
+              onClick={() => setReview(widget)}
             />
           ) : null}
           {isAdmin && widget.status !== "archived" && (
@@ -230,6 +247,11 @@ export function WidgetStatusBar({
           </ul>
         </div>
       )}
+      {isAdmin && widget.status === "active" && (
+        <p id={`${ids}-admin-pause-note`} className="text-ax-text-secondary text-sm">
+          {t("widget_admin_pause_restriction")}
+        </p>
+      )}
       {blockers.length > 0 ? (
         <div
           id="widget-status-blockers"
@@ -246,6 +268,10 @@ export function WidgetStatusBar({
             ))}
           </ul>
         </div>
+      ) : state.unsaved && (widget.status === "draft" || isWidgetPaused(widget.status)) ? (
+        <p id="widget-status-edits" className="text-ax-text-secondary text-sm">
+          {t("widget_admin_finish_edits")}
+        </p>
       ) : adminOnlyNote ? (
         <p id="widget-status-admin-only" className="text-ax-text-secondary text-sm">
           {adminOnlyNote}
@@ -256,17 +282,25 @@ export function WidgetStatusBar({
         </p>
       ) : null}
 
-      <AlertDialog
-        isOpen={archiveOpen}
+      {review && (
+        <WidgetActivation
+          widget={review}
+          latest={() => widgetApi.get(review.id)}
+          confirm={activate}
+          close={() => setReview(null)}
+          reload={onReload}
+        />
+      )}
+      <ConfirmDialogControlled
+        open={archiveOpen}
         onOpenChange={(open) => {
           if (!archiving) setArchiveOpen(open);
         }}
         title={t("widget_admin_archive_title")}
         description={t("widget_admin_archive_description")}
-        actionLabel={t("widget_admin_archive")}
-        cancelLabel={t("cancel")}
-        isActionLoading={archiving}
-        onAction={() => void archive()}
+        confirmLabel={t("widget_admin_archive")}
+        pending={archiving}
+        onConfirm={() => void archive()}
       />
     </section>
   );

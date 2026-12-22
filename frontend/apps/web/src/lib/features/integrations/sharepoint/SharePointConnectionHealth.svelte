@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { EneoError } from "@eneo/eneo-js";
   import { onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import Circle from "@lucide/svelte/icons/circle";
@@ -65,10 +66,17 @@
   const reauth = createAsyncState(async () => {
     try {
       followServiceAccountSignIn(
-        await eneo.integrations.admin.sharepoint.restartServiceAccountAuth()
+        await eneo.integrations.admin.sharepoint.restartServiceAccountAuth(
+          config.configuration_revision
+        )
       );
     } catch (error) {
-      toastError(error);
+      if (error instanceof EneoError && error.status === 409) {
+        toast.error(m.sharepoint_configuration_changed());
+        await onConfigChanged();
+      } else {
+        toastError(error);
+      }
     }
   });
 

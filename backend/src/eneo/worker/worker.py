@@ -18,10 +18,14 @@ from dependency_injector import providers
 from opentelemetry import trace
 
 from eneo.database.database import AsyncSession, sessionmanager
-from eneo.jobs.job_models import failure_code_for_exception
+from eneo.jobs.job_models import (
+    SHAREPOINT_SYNC_QUEUE_TIMEOUT,
+    JobFailureCode,
+    failure_code_for_exception,
+)
 from eneo.jobs.job_repo import JobRepository
 from eneo.jobs.job_serialization import deserialize_job, serialize_job
-from eneo.jobs.task_models import ResourceTaskParams
+from eneo.jobs.task_models import ResourceTaskParams, SharePointImport
 from eneo.main.config import Settings, get_settings
 from eneo.main.container.container import Container, SessionProxy
 from eneo.main.container.container_overrides import override_user
@@ -32,6 +36,7 @@ from eneo.redis.connection import build_arq_redis_settings
 from eneo.server.dependencies import lifespan
 from eneo.worker.task_manager import (
     JobCheckpointError,
+    JobStartDeferred,
     TaskManager,
     WorkerConfig,
     publish_task_status,
@@ -40,6 +45,10 @@ from eneo.worker.task_manager import (
 logger = get_logger(__name__)
 
 ARQContext = dict[str, object]
+
+
+class _JobUserMissing(Exception):
+    """The job outlived its user. No task may run under that identity."""
 
 
 def _job_id_from_ctx(ctx: ARQContext) -> UUID | None:
@@ -239,7 +248,8 @@ class Worker:
     async def _override_user(self, container: Container, user_id: UUID):
         user_repo = container.user_repo()
         user = await user_repo.get_user_by_id(id=user_id)
-        assert user is not None
+        if user is None:
+            raise _JobUserMissing()
         override_user(container=container, user=user)
 
     def _get_kwargs(
@@ -424,6 +434,8 @@ class Worker:
         claim_before_run: Callable[[JobRepository, UUID], Awaitable[bool]]
         | None = None,
         function_alias: str | None = None,
+        on_missing_user: Callable[[Container, ResourceTaskParams], Awaitable[None]]
+        | None = None,
     ):
         def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             if (
@@ -447,6 +459,7 @@ class Worker:
 
                 task_manager: TaskManager | None = None
                 claim_pending = claim_before_run is not None
+                initial_import = isinstance(params, SharePointImport)
                 try:
                     if claim_before_run is not None:
                         async with sessionmanager.session() as start, start.begin():
@@ -460,13 +473,31 @@ class Worker:
                         AsyncExitStack() as transactions,
                     ):
                         await transactions.enter_async_context(session.begin())
-                        container = await self._create_container(
-                            session, user_id=user_id
-                        )
+                        try:
+                            container = await self._create_container(
+                                session, user_id=user_id
+                            )
+                        except _JobUserMissing:
+                            # Only the delivery that settled this job may
+                            # recover its work, without an acting user.
+                            container = await self._create_container(session)
+                            failed = await container.job_repo().fail_job(
+                                job_id,
+                                failure_code=JobFailureCode.RESOURCES_MISSING,
+                                only_if_queued=claim_before_run is None,
+                            )
+                            if failed is not None and on_missing_user is not None:
+                                await on_missing_user(container, params)
+                            return False
                         # Hold the row through completion so recovery skips live work.
                         repo = container.job_repo()
                         if claim_before_run is not None:
                             started = await repo.touch_job(job_id)
+                        elif initial_import:
+                            # Do not let a late delivery beat the next cleanup run.
+                            started = await repo.mark_job_started(
+                                job_id, durable_queue_age=SHAREPOINT_SYNC_QUEUE_TIMEOUT
+                            )
                         else:
                             started = await repo.mark_job_started(job_id)
                         if not started:
@@ -508,8 +539,29 @@ class Worker:
 
                         success = task_manager.successful()
                 except (Exception, asyncio.CancelledError) as exc:
+                    if initial_import and isinstance(exc, asyncio.CancelledError):
+                        # The first import claims the job and saves the sync in one
+                        # transaction. Rollback restores the queued job, its delivery
+                        # instructions and deadline. A separate failure write would
+                        # discard them. Let ARQ observe the cancellation.
+                        raise
+                    if (
+                        isinstance(exc, JobStartDeferred)
+                        and claim_before_run is None
+                        and keep_result == 0
+                    ):
+                        # The transaction rolled back the QUEUED -> IN_PROGRESS
+                        # claim, including its timestamp. A retained ARQ result
+                        # would block redelivery under this same job id.
+                        logger.warning(
+                            "Job %s deferred before start for durable redelivery",
+                            job_id,
+                        )
+                        if task_manager is not None:
+                            await task_manager.publish_status(Status.QUEUED)
+                        return False
                     if await self._record_job_failure(
-                        job_id, user_id, exc, only_if_queued=claim_pending
+                        job_id, exc, only_if_queued=claim_pending
                     ):
                         if task_manager is not None:
                             await task_manager.publish_status(Status.FAILED)
@@ -548,7 +600,6 @@ class Worker:
     async def _record_job_failure(
         self,
         job_id: UUID,
-        user_id: UUID | None,
         exc: BaseException,
         *,
         only_if_queued: bool = False,
@@ -562,8 +613,8 @@ class Worker:
         code = failure_code_for_exception(exc)
         try:
             async with sessionmanager.session() as session, session.begin():
-                container = await self._create_container(session, user_id=user_id)
-                failed = await container.job_service().fail_job(
+                container = await self._create_container(session)
+                failed = await container.job_repo().fail_job(
                     job_id, failure_code=code, only_if_queued=only_if_queued
                 )
             return failed is not None

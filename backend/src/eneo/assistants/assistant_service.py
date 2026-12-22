@@ -41,6 +41,7 @@ from eneo.assistants.delegation import (
 from eneo.assistants.reference_tags import (
     INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
+    is_display_only_mime,
 )
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
@@ -416,7 +417,22 @@ class _ResolvedDelegation:
 
     plan: AssistantDelegationPlan
     policies: dict[UUID, tuple[object, ...]]
+    specialist_versions: dict[UUID, tuple[datetime | None, bool]]
     unavailable_candidates: int
+
+    def unchanged_specialists(
+        self, space: "Space", orchestrator: "Assistant"
+    ) -> frozenset[UUID]:
+        """Only narrow a handoff using the Space already read for the parent."""
+        linked = orchestrator.specialist_ids
+        return frozenset(
+            member.id
+            for member in (space.default_assistant, *space.assistants)
+            if member is not None
+            and member.id in linked
+            and self.specialist_versions.get(member.id)
+            == (member.updated_at, member.published)
+        )
 
 
 @dataclass(frozen=True)
@@ -497,12 +513,6 @@ def get_references(
     blobs = [_get_blob(blob_id) for blob_id in info_blob_ids]
 
     return [blob for blob in blobs if blob is not None]
-
-
-def is_display_only_mime(mime_type: str | None) -> bool:
-    """Display-only references never carry a ``source_id`` line, so they can
-    never be cited: image thumbnails."""
-    return (mime_type or "").startswith("image/")
 
 
 def filter_mcp_tool_references(
@@ -640,11 +650,36 @@ class AssistantService:
         authenticated.tools = await with_live_builtin_tools(server)
         return authenticated
 
+    async def widget_web_search(self, space: "Space") -> "MCPServer | None":
+        """Resolve the anonymous provider for publication, never the editor's groups."""
+        resolution = await resolve_capability_servers(
+            self.repo.session,
+            self.user.tenant_id,
+            [],
+            requested_capabilities=["web_search"],
+            supports_tool_calling=True,
+            user_group_ids=set(),
+            allowed_purposes=set(VISITOR_CAPABILITY_PURPOSES),
+            space_security_classification=space.security_classification,
+        )
+        return next(
+            (
+                server
+                for server in resolution.capability_servers
+                if not is_builtin_provider(server.http_auth_type)
+            ),
+            None,
+        )
+
     def _allowed_capability_purposes(self) -> set[str]:
         # A widget visitor holds no permissions: the assistant's own
         # configuration decides, less what a visitor cannot run.
         if self.user.active_widget is not None:
-            return set(VISITOR_CAPABILITY_PURPOSES)
+            return (
+                set(VISITOR_CAPABILITY_PURPOSES)
+                if self.user.active_widget.allow_web_search
+                else set()
+            )
         return allowed_capability_purposes(self.user.permissions)
 
     @staticmethod
@@ -2654,6 +2689,8 @@ class AssistantService:
             assistant=assistant
         )
 
+        if self.user.active_widget is not None:
+            assistant = assistant.for_widget_visitor(self.user.active_widget.access)
         return assistant, permissions  # type: ignore[return-value]
 
     async def get_assistant_with_effective_config(
@@ -3420,7 +3457,8 @@ class AssistantService:
                     final_answer = answer
                 else:
                     reasoning_token_count = getattr(answer, "reasoning_token_count", 0)
-                    final_answer = getattr(answer, "text", "")
+                    # A completion can have no visible text. References and stored answers require a string.
+                    final_answer = answer.text or ""
                     non_streaming_mcp_refs = (
                         getattr(answer, "mcp_tool_references", None) or []
                     )
@@ -3683,7 +3721,6 @@ class AssistantService:
             return await self.space_repo.get_widget_package_space(
                 widget.space_id,
                 widget.target_id,
-                include_specialists=widget.allow_specialists,
             )
         return await self.space_repo.get_space_by_assistant(
             assistant_id=assistant_id, tool_assistant_id=tool_assistant_id
@@ -3768,6 +3805,15 @@ class AssistantService:
             assistant_to_ask = tool_assistant
         else:
             assistant_to_ask = active_assistant
+
+        visitor = self.user.active_widget
+        if visitor is not None:
+            if assistant_id != visitor.target_id and not visitor.access.permits(
+                assistant_id, "specialist", assistant_id
+            ):
+                raise UnauthorizedException("Specialist is unavailable.")
+            assistant_to_ask = assistant_to_ask.for_widget_visitor(visitor.access)
+            active_assistant = assistant_to_ask
 
         # A package snapshot carries metadata for its siblings' files. Materialize
         # only this authorized specialist while checking its context window.
@@ -3958,7 +4004,10 @@ class AssistantService:
         if self.user.active_widget is not None:
             # Use the assistant’s current tools within the organisation’s widget policy.
             mcp_servers_override = self.user.active_widget.reachable_servers(
-                mcp_servers_override
+                mcp_servers_override, assistant_id=assistant_id
+            )
+            capability_mcp_servers = self.user.active_widget.reachable_servers(
+                capability_mcp_servers, assistant_id=assistant_id, web_search=True
             )
             widget_prompt_tokens = await self._inline_attachments_for_visitor(
                 assistant_to_ask,
@@ -4253,6 +4302,7 @@ class AssistantService:
             raise BadRequestException("Invalid orchestration configuration.")
 
         policies = {plan.orchestrator_id: prepared.provider_policy()}
+        specialist_versions: dict[UUID, tuple[datetime | None, bool]] = {}
         candidates: list[AssistantCandidate] = []
         unavailable = 0
         question_tokens = current_widget_question_tokens()
@@ -4292,6 +4342,10 @@ class AssistantService:
             if child.space.id != plan.space_id:
                 raise UnauthorizedException("Specialist is outside this space.")
             policies[candidate.id] = child.provider_policy()
+            specialist_versions[candidate.id] = (
+                child.active_assistant.updated_at,
+                child.active_assistant.published,
+            )
             candidates.append(candidate)
         if not candidates:
             raise BadRequestException(
@@ -4301,6 +4355,7 @@ class AssistantService:
         return _ResolvedDelegation(
             plan=replace(plan, candidates=tuple(candidates)),
             policies=policies,
+            specialist_versions=specialist_versions,
             unavailable_candidates=unavailable,
         )
 
@@ -4316,9 +4371,11 @@ class AssistantService:
                 raise UnauthorizedException("Widget is no longer available.") from exc
             if (
                 visitor.active_widget is None
-                or not visitor.active_widget.allow_specialists
                 or visitor.active_widget.allow_external_tools
                 != self.user.active_widget.allow_external_tools
+                or visitor.active_widget.allow_web_search
+                != self.user.active_widget.allow_web_search
+                or visitor.active_widget.access != self.user.active_widget.access
                 or visitor.tenant.security_enabled != self.user.tenant.security_enabled
             ):
                 raise UnauthorizedException("The widget policy has changed.")
@@ -4360,7 +4417,7 @@ class AssistantService:
         plan = resolved.plan
         policies = resolved.policies
 
-        async def authorize(assistant_id: UUID) -> None:
+        async def authorize(assistant_id: UUID) -> frozenset[UUID]:
             if assistant_id not in policies:
                 raise UnauthorizedException("Specialist is unavailable.")
             # Widget requests may own an outer transaction for zero retention.
@@ -4415,6 +4472,9 @@ class AssistantService:
                     raise UnauthorizedException(
                         "Assistant configuration changed; start a new turn."
                     )
+                if assistant_id != plan.orchestrator_id:
+                    return frozenset()
+                return resolved.unchanged_specialists(current_space, orchestrator)
 
         parent_may_contain_uploads = bool(
             prepared.files
@@ -4591,26 +4651,11 @@ class AssistantService:
                 )
 
         if (
-            visitor is not None
-            and not visitor.allow_specialists
-            and assistant_to_ask.specialists
-        ):
-            logger.info(
-                "Answered a widget visitor without consulting specialists",
-                extra={
-                    "widget_id": str(visitor.widget_id),
-                    "assistant_id": str(assistant_to_ask.id),
-                    "specialist_count": len(assistant_to_ask.specialists),
-                },
-            )
-        # Existing active widgets gain specialist access at their next activation.
-        if (
             delegation_plan is None
             and group_chat_id is None
             and tool_assistant_id is None
             and assistant_to_ask.specialists
             and effective_completion_model.supports_tool_calling
-            and (visitor is None or visitor.allow_specialists)
         ):
             assert prepared.space.id is not None
             delegation_plan = AssistantDelegationPlan(

@@ -116,7 +116,7 @@ required-version = ">=0.13.7"
 exclude-newer = "7 days"
 # LiteLLM's <4 cap excludes the fixes for UnixFileLock and SoftFileLock used
 # by huggingface-hub. Remove this override when LiteLLM permits patched 4.x.
-override-dependencies = ["filelock==4.2.4"]
+override-dependencies = ["filelock==4.3.3"]
 # orjson has unfixed memory-safety and key-cache advisories (PYSEC-2026-4403,
 # -4405, -4406; no fixed release as of 3.13.0). Eneo does not import it, and
 # langsmith, which requires it, falls back to the standard library's json when

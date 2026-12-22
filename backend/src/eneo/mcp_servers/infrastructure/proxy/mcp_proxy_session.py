@@ -57,6 +57,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     MCPServer,
     MCPServerTool,
     generated_filename,
+    is_callable_tool,
     is_capability_purpose,
 )
 from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
@@ -374,34 +375,13 @@ class MCPProxySession:
         )
         return prefixed_name
 
-    @staticmethod
-    def _is_db_tool_enabled(tool: MCPServerTool) -> bool:
-        """Whether a DB-stored tool definition is exposed to the model.
-
-        Admins disable tools per server; we also hide brand-new tools that have
-        not been synced with active values yet. Shared by the initial build and
-        the live refresh so an admin-disabled tool is never re-exposed when a
-        server's tool list is re-listed.
-        """
-        if not tool.is_enabled:
-            return False
-        if tool.removed_from_remote:
-            return False
-        if (
-            tool.requires_approval
-            and tool.description is None
-            and tool.input_schema is None
-        ):
-            return False
-        return True
-
     def _is_offered(self, tool: Any) -> bool:
         """Whether an enabled tool is offered to this session's caller.
 
         A server may keep a tool for its views only, or for the model only
         (MCP Apps ``_meta.ui.visibility``); the other caller never gets it.
         """
-        if not self._is_db_tool_enabled(tool):
+        if not is_callable_tool(tool):
             return False
         meta = getattr(tool, "meta", None)
         return is_app_visible(meta) if self._for_view else is_model_visible(meta)

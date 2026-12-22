@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
 import type { Schema } from "@/lib/api/models";
 import { ColorField } from "./color-field";
+import { WidgetFieldGrid } from "./widget-field-grid";
 
 type WidgetTheme = Schema<"WidgetTheme">;
 
@@ -121,7 +122,7 @@ export function WidgetThemeFields({
 
       <hr className="border-ax-border" />
 
-      <div className="grid gap-6 sm:grid-cols-2">
+      <WidgetFieldGrid>
         <Selector
           label={t("widget_admin_color_scheme")}
           description={t("widget_admin_color_scheme_description")}
@@ -170,7 +171,7 @@ export function WidgetThemeFields({
             }
           }}
         />
-      </div>
+      </WidgetFieldGrid>
     </div>
   );
 }
