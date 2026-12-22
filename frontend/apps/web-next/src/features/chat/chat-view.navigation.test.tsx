@@ -102,9 +102,9 @@ it("keeps a document after a failed save and cancelled navigation, then leaves a
   await act(async () => replaceInstructionText(editor, "Changed document."));
   const save = await screen.findByRole("button", { name: "Spara" });
   fireEvent.click(save);
-  await waitFor(() =>
-    expect(toastError).toHaveBeenCalledWith("Ändringarna kunde inte sparas. Försök igen.")
-  );
+  // The panel says so where the document is, not in a toast.
+  expect(await screen.findByText("Det gick inte att spara just nu")).toBeTruthy();
+  expect(toastError).not.toHaveBeenCalled();
   await act(async () => {
     fireEvent.click(screen.getByRole("link", { name: "Leave conversation" }));
   });

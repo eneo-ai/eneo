@@ -20,7 +20,7 @@ from eneo.authentication.endpoint_access import (
 )
 from eneo.authentication.signed_urls import verify_document_template_download_token
 from eneo.document_templates import runtime_client
-from eneo.document_templates.domain import DocumentTemplate
+from eneo.document_templates.domain import DocumentTemplate, template_family
 from eneo.document_templates.models import (
     DocumentTemplateList,
     DocumentTemplateOptionPublic,
@@ -37,7 +37,11 @@ from eneo.main.exceptions import (
     NotFoundException,
     UnauthorizedException,
 )
-from eneo.mcp_servers.domain.entities.mcp_server import DOCX_MIME_TYPE
+from eneo.mcp_servers.domain.entities.mcp_server import (
+    DOCX_MIME_TYPE,
+    POTX_MIME_TYPE,
+    PPTX_MIME_TYPE,
+)
 from eneo.roles.permissions import Permission
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
@@ -45,6 +49,13 @@ from eneo.server.protocol.downloads import content_disposition_header
 
 router = APIRouter()
 download_router = APIRouter()
+
+
+def _media_type(filename: str) -> str:
+    return {"potx": POTX_MIME_TYPE, "pptx": PPTX_MIME_TYPE}.get(
+        filename.lower().rsplit(".", 1)[-1], DOCX_MIME_TYPE
+    )
+
 
 _ADMIN_REASON = "Document templates are organisation-wide configuration."
 _WITH_USER = Depends(get_container(with_user=True))
@@ -117,7 +128,12 @@ async def list_available_document_templates(container: Container = _WITH_USER):
     repo = DocumentTemplateRepository(cast(AsyncSession, container.session()))
     return DocumentTemplateOptions(
         items=[
-            DocumentTemplateOptionPublic(id=t.id, name=t.name, is_default=t.is_default)
+            DocumentTemplateOptionPublic(
+                family=template_family(t.filename),
+                id=t.id,
+                name=t.name,
+                is_default=t.is_default,
+            )
             for t in await repo.list(user.tenant_id)
         ]
     )
@@ -129,8 +145,8 @@ async def list_available_document_templates(container: Container = _WITH_USER):
     status_code=201,
     responses=responses.get_responses([400, 403, 413, 415]),
     description=(
-        "Upload a Word (.docx) template. The tool runtime reads its fields and "
-        "styles; the result is stored with the template."
+        "Upload a Word (.docx) or PowerPoint (.pptx, .potx) template. Eneo stores the "
+        "layout or field checks from the tool runtime."
     ),
 )
 @endpoint_access(
@@ -250,7 +266,7 @@ async def update_document_template(
     "/{id}/content/",
     response_model=DocumentTemplatePublic,
     responses=responses.get_responses([400, 403, 404, 413, 415]),
-    description="Replace the template's Word file; the template keeps its id.",
+    description="Replace the file with a template of the same family and keep its id.",
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -283,7 +299,7 @@ async def replace_document_template_content(
     response_class=Response,
     response_model=None,
     responses=responses.get_responses([403, 404]),
-    description="Download the template's Word file.",
+    description="Download the Word or PowerPoint template.",
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -295,7 +311,7 @@ async def download_document_template(id: UUID, container: Container = _WITH_USER
     template, content = await service.content(id)
     return Response(
         content=content,
-        media_type=DOCX_MIME_TYPE,
+        media_type=_media_type(template.filename),
         headers={
             "Content-Disposition": content_disposition_header(
                 "attachment", template.filename
@@ -376,7 +392,7 @@ async def download_document_template_signed(
     etag = f'"{template.sha256}"'
     return Response(
         content=content,
-        media_type=DOCX_MIME_TYPE,
+        media_type=_media_type(template.filename),
         headers={
             "Content-Disposition": content_disposition_header(
                 "attachment", template.filename

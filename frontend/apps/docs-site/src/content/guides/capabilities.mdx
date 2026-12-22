@@ -27,7 +27,7 @@ import { Callout } from 'nextra/components'
 | **Web search** | Lets the assistant search the web and cite live pages | An external MCP search server (for example Tavily or Exa behind an MCP endpoint) |
 | **Image generation** | Lets the assistant create images from a description, and edit or vary images | Either a catalog **image model** called by Eneo itself, or an external MCP image server |
 | **Ask a file** (*Fråga fil*) | Inspects, queries and joins CSV and Excel data, exports results and extracts pictures from PDF, Word and PowerPoint attachments with the built-in provider | The provider **built into Eneo** (the bundled tool runtime), or an external MCP server |
-| **Create a file** (_Skapa fil_) | Lets the assistant draft and revise Markdown documents in Eneo, export Word (DOCX) and PDF, fill templates, and create Excel (XLSX) workbooks                                 | The provider **built into Eneo**, or an external MCP server                             |
+| **Create a file** (_Skapa fil_) | Lets the assistant draft and revise Markdown documents in Eneo, export Word (DOCX) and PDF, fill templates, create PowerPoint (PPTX) presentations and create Excel (XLSX) workbooks                                 | The provider **built into Eneo**, or an external MCP server                             |
 | **Charts** (_Diagram_)          | Lets the assistant compare values and show trends with interactive bar, line, pie and scatter charts, or export PNG images when requested                                     | The provider **built into Eneo**, or an external MCP server                             |
 | **Compute** (_Beräkning_)       | Lets the assistant run exact arithmetic, statistics, date and text calculations in an isolated JavaScript sandbox, show the result as a table and export it as CSV           | The provider **built into Eneo**, or an external MCP server                             |
 
@@ -675,7 +675,8 @@ panel, filename links download instead.
 The workspace supports selecting and quoting text into the next message,
 viewing earlier and later versions, returning to the latest version, and
 expanding the document to use the available width. Supported file previews
-include Markdown, Word, PDF, Excel, CSV, TSV and text. PDF uses the browser's
+include Markdown, Word, PDF, Excel, CSV, TSV and text. The beta web app also
+opens PowerPoint presentations created in Eneo. PDF uses the browser's
 viewer, so Eneo's selection-to-quote action is not available inside it.
 
 ### Ask about spreadsheet cells or selected rows
@@ -765,6 +766,44 @@ Document versions are saved files. An app's current filter and paging state
 are live browser state; preserving them during expansion does not make them
 saved document versions or guarantee restoration after a page reload.
 
+### Create and revise a PowerPoint presentation
+
+In the beta web app, with **Create a file** enabled, ask the assistant to turn a report into a
+presentation. For example, ask for five slides comparing budget and actual
+spending, with sources and details in the speaker notes. The assistant inspects
+the available layouts and fills their placeholders. It can shorten text,
+split a table or ask which constraint to relax when all the material cannot fit.
+Charts and pictures are embedded as images. Text, lists and tables remain
+editable in PowerPoint.
+
+Open the latest presentation in the conversation and browse its slides. Click
+a title, paragraph, list or table on the slide to edit it under the slide, or
+select **Show as list** to see every field of the slide at once. Speaker notes
+are edited under the slide. Each line in a list becomes a bullet. Your changes are saved automatically as a new version,
+without calling the assistant, and the panel shows when they are saved.
+Downloading the presentation, or asking the assistant about it, saves them
+first. If a text no longer fits its box, the panel names the slide and the
+field and keeps your text until you shorten it.
+To change a slide's layout, pick one of the template's layouts from the
+**Slide layout** menu: the request is placed in the question field with the
+slide attached, and the assistant moves the content when you send it. Select
+**Ask for a change** on a slide or a field to attach it to your next question
+in the same way. Ask the assistant to reorder, add or remove slides.
+The preview shows the last saved slide, including its layout and graphics,
+and updates when your changes are saved. Fonts and spacing may differ in
+PowerPoint. Existing presentations keep the original template even if the
+library changes.
+Only presentations created in the conversation support these edits.
+
+Administrators upload a `.pptx` or `.potx` file of up to 5 MiB under
+**Admin → Tools → Create a file**. Put reusable artwork on the slide master
+and define content areas as layout placeholders. Example slides are discarded.
+PowerPoint has its own organisation default and assistant selection.
+An assistant can use a template attached to its instructions on request.
+Otherwise, the selected library template or the organisation default applies.
+A chat attachment can supply a template when no library template applies.
+Without a template, Eneo uses its built-in widescreen layouts.
+
 ### Word templates
 
 Every Word and PDF file from **Create a file** is rendered into a Word
@@ -772,7 +811,7 @@ template: the organisation's letterhead, a *tjänsteskrivelse* layout, a report
 shell. There are three ways a template reaches the tool:
 
 - **The organisation's library.** Administrators keep templates under
-  **Admin → Tools → Create a file**, with one default per organisation. An
+  **Admin → Tools → Create a file**, with one Word default per organisation. An
   assistant inherits the default, selects another template, or uses Eneo's
   built-in template (Swedish or English), which administrators can download
   and adapt. Eneo hands the selected template to `create_document` itself

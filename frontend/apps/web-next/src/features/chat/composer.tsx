@@ -11,6 +11,7 @@ import {
   Folder,
   Globe,
   Paperclip,
+  Presentation,
   Square,
   TextQuote,
   TriangleAlert,
@@ -271,6 +272,13 @@ export type ComposerQuote = {
   text: string;
   /** Where the text is from: the file, or what the view shows. */
   source: string;
+  /**
+   * For a slide of a presentation, or a part of one: which slide and which
+   * part, as it stands now. It heads the card.
+   */
+  place?: string;
+  /** Shows the quote where it stands in its file. */
+  onShow?: (opener: HTMLElement) => void;
   onRemove: () => void;
 };
 
@@ -285,9 +293,29 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
       aria-label={t("chat_quote_label")}
       className="border-ax-accent bg-ax-surface rounded-ax-element flex items-start gap-2.5 border-s-2 py-2 ps-3 pe-1"
     >
-      <TextQuote aria-hidden="true" className="text-ax-text-secondary mt-0.5 size-4 shrink-0" />
+      {quote.place ? (
+        <Presentation
+          aria-hidden="true"
+          className="text-ax-text-secondary mt-0.5 size-4 shrink-0"
+        />
+      ) : (
+        <TextQuote aria-hidden="true" className="text-ax-text-secondary mt-0.5 size-4 shrink-0" />
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        {table ? (
+        {quote.place &&
+          (quote.onShow ? (
+            <button
+              type="button"
+              aria-label={t("chat_quote_show_place", { place: quote.place })}
+              onClick={(event) => quote.onShow?.(event.currentTarget)}
+              className="focus-visible:outline-ring rounded-ax-inner min-h-6 truncate text-start text-[13.5px] leading-snug font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+            >
+              {quote.place}
+            </button>
+          ) : (
+            <p className="truncate text-[13.5px] leading-snug font-medium">{quote.place}</p>
+          ))}
+        {quote.place && !quote.text ? null : table ? (
           <>
             <p className="truncate text-[13.5px] leading-snug">{table.columns.join(" · ")}</p>
             <p className="text-ax-text-secondary text-xs">
@@ -297,7 +325,12 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
             </p>
           </>
         ) : (
-          <p className="line-clamp-3 text-[13.5px] leading-snug whitespace-pre-wrap">
+          <p
+            className={cn(
+              "text-[13.5px] leading-snug whitespace-pre-wrap",
+              quote.place ? "text-ax-text-secondary line-clamp-2" : "line-clamp-3"
+            )}
+          >
             {quote.text}
           </p>
         )}

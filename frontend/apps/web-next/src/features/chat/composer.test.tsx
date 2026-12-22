@@ -7,7 +7,7 @@ import type { ChatPartner } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { PHONE_VIEWPORT, setViewport } from "@/test/setup-dom";
-import { Composer } from "./composer";
+import { Composer, type ComposerQuote } from "./composer";
 import { ChatTools } from "./mcp-controls";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
 import { useAttachments } from "./use-attachments";
@@ -30,7 +30,8 @@ function Harness({
   sendBlocked = null,
   unavailable = null,
   knowledgeMode,
-  beforeAnswer = false
+  beforeAnswer = false,
+  quote = null
 }: {
   chatPartner?: ChatPartner;
   busy?: boolean;
@@ -41,6 +42,7 @@ function Harness({
   unavailable?: string | null;
   knowledgeMode?: "tool" | "inject";
   beforeAnswer?: boolean;
+  quote?: ComposerQuote | null;
 }) {
   const [value, setValue] = useState(initial);
   const attachments = useAttachments(chatPartner);
@@ -60,6 +62,7 @@ function Harness({
       knowledge={partner.knowledge}
       knowledgeMode={knowledgeMode}
       beforeAnswer={beforeAnswer}
+      quote={quote}
     />
   );
 }
@@ -385,4 +388,28 @@ describe("Composer panels", () => {
     press(lou);
     expect(document.activeElement).toBe(lou);
   });
+});
+
+it("heads a slide's quote with which slide and part it is, and shows it there when asked", async () => {
+  const onShow = vi.fn();
+  const onRemove = vi.fn();
+  const place = "Bild 4 · Uppskattningsrunda · Punktlista";
+  const { container } = renderComposer({
+    initial: "Korta ner",
+    quote: { text: "Första\nAndra", source: "Demo.pptx", place, onShow, onRemove }
+  });
+  const card = screen.getByRole("group", { name: "Citat" });
+  expect(within(card).getByText("Demo.pptx")).toBeTruthy();
+  await expectNoAxeViolations(container);
+
+  fireEvent.click(within(card).getByRole("button", { name: `Visa ${place} i presentationen` }));
+  expect(onShow).toHaveBeenCalledOnce();
+
+  // Taking the slide out of the question leaves the draft as it was.
+  fireEvent.click(within(card).getByRole("button", { name: "Ta bort citatet" }));
+  expect(onRemove).toHaveBeenCalledOnce();
+  expect(
+    (screen.getByRole("textbox", { name: "Fråga Upphandlingsassistenten" }) as HTMLTextAreaElement)
+      .value
+  ).toBe("Korta ner");
 });

@@ -56,23 +56,25 @@ class _Report(BaseModel):
 
 def configured() -> bool:
     """Whether a tool runtime is configured to inspect templates."""
-    return _runtime() is not None
+    return runtime_connection() is not None
 
 
-def _runtime() -> tuple[str, str] | None:
+def runtime_connection() -> tuple[str, str] | None:
     settings = get_settings()
     base = str(settings.tool_runtime_url or "").rstrip("/")
     token = settings.tool_runtime_token or ""
     return (base, token) if base and token else None
 
 
-async def inspect_template(template: bytes) -> TemplateInspection | None:
+async def inspect_template(
+    template: bytes, *, presentation: bool = False
+) -> TemplateInspection | None:
     """The runtime's reading of a template, or None when no runtime is configured.
 
     A template the runtime refuses (not a Word file, macros) raises a
     BadRequestException with the runtime's message.
     """
-    runtime = _runtime()
+    runtime = runtime_connection()
     if runtime is None:
         return None
     base, token = runtime
@@ -82,7 +84,9 @@ async def inspect_template(template: bytes) -> TemplateInspection | None:
                 timeout=_TIMEOUT_SECONDS, trust_env=False, follow_redirects=False
             ) as client:
                 response = await client.post(
-                    f"{base}/templates/inspect",
+                    f"{base}/presentations/inspect"
+                    if presentation
+                    else f"{base}/templates/inspect",
                     content=template,
                     headers={
                         "Authorization": f"Bearer {token}",
@@ -106,6 +110,17 @@ async def inspect_template(template: bytes) -> TemplateInspection | None:
         )
         raise RuntimeUnavailable()
     try:
+        if presentation:
+            layouts = response.json()["layouts"]
+            return TemplateInspection(
+                syntax="none",
+                checks={
+                    "layouts": {
+                        "ok": True,
+                        "detail": ", ".join(l["name"] for l in layouts)[:500],
+                    }
+                },
+            )
         report = _Report.model_validate(response.json())
     except (ValidationError, ValueError) as exc:
         logger.warning("Template inspection returned an unreadable report: %s", exc)
@@ -125,7 +140,7 @@ async def inspect_template(template: bytes) -> TemplateInspection | None:
 
 async def builtin_template(language: str) -> bytes:
     """Eneo's built-in template as the runtime builds it."""
-    runtime = _runtime()
+    runtime = runtime_connection()
     if runtime is None:
         raise RuntimeUnavailable()
     base, token = runtime

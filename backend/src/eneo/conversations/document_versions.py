@@ -52,12 +52,35 @@ async def save_document_version(
     file_service: "FileService",
     question_repo: "QuestionRepository",
 ) -> SavedDocumentVersion:
-    """Save ``content`` as the next version of a Markdown document of the conversation.
+    """Save a Markdown or PowerPoint revision in the authorised conversation.
 
-    ``file_id`` is the version the reader edited; it must be a Markdown
+    ``file_id`` is the version the reader edited; it must be a generated
     document one of the conversation's turns holds. Saving the same text the
     version already has makes nothing and hands that version back.
     """
+    from eneo.conversations.presentation_versions import render_edit
+    from eneo.mcp_servers.domain.entities.mcp_server import PPTX_MIME_TYPE
+
+    for turn in conversation.questions or []:
+        for deck in turn.generated_files or []:
+            if deck.id != file_id or deck.mimetype != PPTX_MIME_TYPE:
+                continue
+            original = await file_service.presentation_original(deck.id)
+            rendered = await render_edit(original, content)
+            if rendered is None:
+                return SavedDocumentVersion(
+                    file=deck, created=False, question_id=turn.id
+                )
+            revision = await file_service.save_generated_document(
+                rendered,
+                name=deck.name,
+                mimetype=PPTX_MIME_TYPE,
+                revises_file_id=deck.id,
+            )
+            await question_repo.add_generated_file(question_id=turn.id, file=revision)
+            return SavedDocumentVersion(
+                file=revision, created=True, question_id=turn.id
+            )
     found = conversation_document_turn(conversation, file_id)
     if found is None:
         raise NotFoundException(_NOT_FOUND)

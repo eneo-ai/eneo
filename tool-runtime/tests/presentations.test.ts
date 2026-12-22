@@ -1,0 +1,263 @@
+import { expect, test } from "bun:test";
+import JSZip from "jszip";
+import { runIsolated } from "../src/sandbox";
+import { pdfAvailable } from "../src/tools/documents/engine/pdf";
+import { presentations } from "../src/tools/presentations/tool";
+import { RichResult } from "../src/tools/types";
+
+const ctx = { tenantId: "", userId: "", fileOrigin: "https://eneo.test" };
+const ref = {
+  filename: "deck.pptx",
+  url: "https://eneo.test/api/v1/files/" + crypto.randomUUID() + "/original/download/?token=test",
+};
+const slide = {
+  id: "one",
+  layout: "1.4",
+  fields: [
+    { slot: 0, text: "Årsöversikt" },
+    { slot: 1, bullets: ["Öka", "Minska"] },
+    {
+      slot: 2,
+      table: [
+        ["A", "B"],
+        ["1", "2"],
+      ],
+    },
+  ],
+  notes: "Talaranteckningar",
+};
+const title = { id: "two", layout: "1.1", fields: [{ slot: 0, text: "Nästa steg" }] };
+const builtin = { filename: "deck", template_version: "eneo-v1", slides: [slide, title] };
+/** `bytes` answers every file reference, but `image` the ones whose link has the token "image". */
+function runtime(bytes = Buffer.alloc(0) as Buffer, image = bytes) {
+  const { tools, control } = presentations(
+    (job) => runIsolated({ job }, 15000),
+    {
+      allowedFileOrigins: [],
+      maxBytes: 10000000,
+      timeoutMs: 1000,
+      download: async (url) => ({
+        bytes: url.endsWith("token=image") ? image : bytes,
+        name: "deck.pptx",
+        contentType: "application/octet-stream",
+      }),
+    },
+    10000000,
+  );
+  return {
+    inspect: (input = {}) => tools[0]!.execute(input, ctx),
+    async create(input: unknown) {
+      const response = await tools[1]!.execute(input, ctx);
+      if (!(response instanceof RichResult)) throw Error("Expected PPTX");
+      return Buffer.from(response.files[0]!.blob, "base64");
+    },
+    control,
+  };
+}
+const run = test.skipIf(!(await pdfAvailable()));
+run(
+  "PowerPoint: assistant → content edit → assistant preserves the saved slides, master and notes",
+  async () => {
+    const v1 = runtime();
+    const inspection = (await v1.inspect()) as { layouts: { id: string; name: string }[] };
+    const layouts = inspection.layouts.map((layout): [string, string] => [
+      layout.id,
+      layout.name,
+    ]);
+    expect(inspection).toMatchObject({
+      template_version: "eneo-v1",
+      layouts: expect.any(Array),
+    });
+    const output = await v1.create(builtin);
+    const zip = await JSZip.loadAsync(output);
+    // The model names every layout of the template, in the template's order,
+    // so a reader sees what a slide could be changed to.
+    const xml = await zip.file("customXml/eneo.xml")!.async("string");
+    const model = JSON.parse(
+      xml
+        .replace(/^[\s\S]*?<[^?][^>]*>/, "")
+        .replace(/<\/[^>]+>\s*$/, "")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&amp;", "&"),
+    ) as { layout_names: Record<string, string> };
+    expect(Object.entries(model.layout_names)).toEqual(layouts);
+    expect(layouts.length).toBeGreaterThan(2);
+    expect(await zip.file("ppt/slides/slide1.xml")!.async("string")).toContain("<a:tbl>");
+    expect(await zip.file("ppt/notesSlides/notesSlide1.xml")!.async("string")).toContain(
+      slide.notes,
+    );
+    const revised = { ...title, fields: [{ slot: 0, text: "Manuell rättelse" }] };
+    const edit = await v1.control(
+      Buffer.from(
+        JSON.stringify({
+          source: output.toString("base64"),
+          changes: { template_version: "eneo-v1", slides: [slide, revised] },
+        }),
+      ),
+      true,
+    );
+    const v2 = runtime(Buffer.from(await edit.arrayBuffer()));
+    expect(await v2.inspect({ revises: ref })).toMatchObject({ slides: [slide, revised] });
+    const replacement = { ...slide, notes: "Ny anteckning" };
+    const v3 = await v2.create({ ...builtin, revises: ref, slides: [replacement] });
+    expect(await runtime(v3).inspect({ revises: ref })).toMatchObject({
+      slides: [replacement, revised],
+    });
+  },
+);
+run(
+  "PowerPoint: POTX is converted and example slides, notes and earlier models are removed",
+  async () => {
+    const zip = await JSZip.loadAsync(await runtime().create(builtin));
+    const types = await zip.file("[Content_Types].xml")!.async("string");
+    zip.file(
+      "[Content_Types].xml",
+      types.replace("presentationml.presentation.main", "presentationml.template.main"),
+    );
+    const template = { ...ref, filename: "brand.potx" };
+    const r = runtime(await zip.generateAsync({ type: "nodebuffer" }));
+    const inspection = (await r.inspect({ template })) as { template_version: string };
+    expect(inspection.template_version).toHaveLength(64);
+    await expect(r.create({ ...builtin, template })).rejects.toThrow("Template changed");
+    const bytes = await r.create({
+      ...builtin,
+      template,
+      template_version: inspection.template_version,
+      slides: [title],
+    });
+    const output = await JSZip.loadAsync(bytes);
+    for (const file of Object.values(output.files)) {
+      if (!file.name.endsWith(".xml")) continue;
+      expect(await file.async("string")).not.toMatch(
+        /Talaranteckningar|Årsöversikt|presentationml\.template\.main/,
+      );
+    }
+    expect(await runtime(bytes).inspect({ revises: ref })).toMatchObject({
+      template_version: inspection.template_version,
+      slides: [title],
+    });
+  },
+);
+run(
+  "PowerPoint: invalid slots, overflow and unsafe template parts fail before delivery",
+  async () => {
+    const r = runtime();
+    const overflow = r.create({
+      ...builtin,
+      slides: [
+        {
+          ...title,
+          fields: [
+            { slot: 0, text: "Hej ".repeat(600) },
+            { slot: 42, text: "bad" },
+          ],
+        },
+      ],
+    });
+    await expect(overflow).rejects.toThrow(/Slide 1, slot 0.*\nSlide 1, slot 42/);
+    // Content that does not fit is also named as data, for an editor to point at.
+    await expect(overflow).rejects.toMatchObject({
+      details: [{ slide: 1, slot: 0, kind: "text_too_long" }],
+    });
+    const zip = await JSZip.loadAsync(await r.create(builtin));
+    zip.file("ppt/vbaProject.bin", "reject");
+    await expect(
+      runtime(await zip.generateAsync({ type: "nodebuffer" })).inspect({ template: ref }),
+    ).rejects.toThrow("active");
+  },
+);
+
+run("PowerPoint: images survive revision, reordering and removal", async () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const photo = { id: "photo", layout: "1.9", fields: [{ slot: 1, image: "picture" }] };
+  const output = await runtime(png).create({
+    ...builtin,
+    slides: [slide, title, photo],
+    images: [{ ...ref, id: "picture", filename: "chart.png" }],
+  });
+  // An image that no slot holds is refused, with the layouts that could hold it.
+  await expect(
+    runtime(png).create({
+      ...builtin,
+      slides: [title],
+      images: [{ ...ref, id: "picture", filename: "chart.png" }],
+    }),
+  ).rejects.toThrow(/not placed in any slot: picture[\s\S]*1\.9 \(Image with caption\)/);
+  const result = await runtime(output).create({
+    ...builtin,
+    revises: ref,
+    slides: [],
+    remove: ["one"],
+    order: ["photo", "two"],
+  });
+  const zip = await JSZip.loadAsync(result);
+  expect(await zip.file("ppt/media/image1.png")!.async("nodebuffer")).toEqual(png);
+  expect(await runtime(result).inspect({ revises: ref })).toMatchObject({
+    slides: [
+      { id: "photo", fields: [{ slot: 1, image: expect.stringMatching(/^[0-9a-f]{64}$/) }] },
+      title,
+    ],
+  });
+});
+
+run("PowerPoint: an image in a full-page slot fills the slide behind its text", async () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const zip = await JSZip.loadAsync(await runtime().create(builtin));
+  const path = "ppt/slideLayouts/slideLayout9.xml";
+  const xml = await zip.file(path)!.async("string");
+  // The first content slot of "Image with caption", made as large as the slide.
+  const at = xml.indexOf('name="Content 1"');
+  const [width, height] = (await zip.file("ppt/presentation.xml")!.async("string"))
+    .match(/<p:sldSz cx="(\d+)" cy="(\d+)"/)!
+    .slice(1);
+  zip.file(
+    path,
+    xml.slice(0, at) +
+      xml
+        .slice(at)
+        .replace(/<a:off [^>]*>/, '<a:off x="0" y="0"/>')
+        .replace(/<a:ext c[^>]*>/, `<a:ext cx="${width}" cy="${height}"/>`),
+  );
+  const template = { ...ref, filename: "brand.pptx" };
+  const r = runtime(await zip.generateAsync({ type: "nodebuffer" }), png);
+  const { template_version } = (await r.inspect({ template })) as { template_version: string };
+  const output = await JSZip.loadAsync(
+    await r.create({
+      filename: "deck",
+      template,
+      template_version,
+      slides: [
+        {
+          id: "cover",
+          layout: "1.9",
+          fields: [
+            { slot: 0, text: "God jul" },
+            { slot: 2, text: "Tack för i år" },
+            { slot: 1, image: "picture" },
+          ],
+        },
+      ],
+      images: [
+        {
+          id: "picture",
+          filename: "photo.png",
+          url: ref.url.replace("token=test", "token=image"),
+        },
+      ],
+    }),
+  );
+  const slideXml = await output.file("ppt/slides/slide1.xml")!.async("string");
+  // The text of the slot after the picture's own is drawn on top of it, and
+  // the square picture is cropped to the slide's shape, not letterboxed.
+  expect(slideXml.indexOf("<p:pic>")).toBeGreaterThan(-1);
+  expect(slideXml.indexOf("<p:pic>")).toBeLessThan(slideXml.indexOf("Tack för i år"));
+  expect(slideXml).toMatch(/<a:srcRect [^>]*t="\d+"/);
+  expect(slideXml).toContain(`<a:ext cx="${width}" cy="${height}"/>`);
+});

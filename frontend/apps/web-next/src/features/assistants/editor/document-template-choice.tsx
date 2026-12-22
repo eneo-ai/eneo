@@ -15,39 +15,51 @@ import type { Assistant } from "./use-assistant";
 
 type Choice = Schema<"DocumentTemplateChoicePublic">;
 
-/** The template followed by this assistant's Word and PDF output. */
+/** The template followed by this assistant's output for one file family. */
 export function AssistantDocumentTemplateChoice({
   assistant,
-  enabled = true
+  enabled = true,
+  family = "word"
 }: {
   assistant: Assistant;
   enabled?: boolean;
+  family?: "word" | "powerpoint";
 }) {
   const t = useTranslations();
+  const slides = family === "powerpoint";
+  const id = slides ? "assistant-presentation-template" : "assistant-document-template";
   const statusTarget = useRef<HTMLParagraphElement>(null);
   const rescue = useFocusRescue();
   const templates = useQuery({ ...availableDocumentTemplatesQueryOptions(browserApi), enabled });
   const editable = assistant.permissions?.includes("edit") ?? false;
   const { value: choice, setValue } = useEditorField({
-    key: "assistant-document-template",
+    key: id,
     enabled,
-    value: assistant.document_template,
+    value: slides ? assistant.presentation_template : assistant.document_template,
     equals: (a, b) => a?.mode === b?.mode && a?.template_id === b?.template_id,
-    patch: (document_template) => ({ document_template })
+    patch: (template) =>
+      slides ? { presentation_template: template } : { document_template: template }
   });
   if (!enabled) return null;
-  const options = templates.data?.items;
+  const options = templates.data?.items.filter((item) => (item.family ?? "word") === family);
   const selected = options?.find((template) => template.id === choice?.template_id);
   const defaultName =
     options?.find((template) => template.is_default)?.name ?? t("document_template_builtin_name");
   const status =
     choice?.mode === "builtin"
-      ? t("document_template_status", { name: t("document_template_builtin_name") })
+      ? t(slides ? "presentation_template_status" : "document_template_status", {
+          name: t("document_template_builtin_name")
+        })
       : choice?.mode === "selected" && selected
-        ? t("document_template_status", { name: selected.name })
+        ? t(slides ? "presentation_template_status" : "document_template_status", {
+            name: selected.name
+          })
         : options
-          ? t("document_template_status_default", { name: defaultName })
-          : t("document_template_status", {
+          ? t(
+              slides ? "presentation_template_status_default" : "document_template_status_default",
+              { name: defaultName }
+            )
+          : t(slides ? "presentation_template_status" : "document_template_status", {
               name: t(
                 choice?.mode === "selected"
                   ? "document_template_choice_selected"
@@ -70,11 +82,11 @@ export function AssistantDocumentTemplateChoice({
     } else if (mode === "default" || mode === "builtin") choose({ mode, template_id: null });
   }
   return (
-    <div id="assistant-document-template" className="ms-8 mt-2">
+    <div id={id} className="ms-8 mt-2">
       <p ref={statusTarget} tabIndex={-1} className="text-ax-text-secondary text-sm">
         {status}
       </p>
-      {blockingError(templates) ? (
+      {slides ? null : blockingError(templates) ? (
         <ListError
           error={templates.error}
           isRetrying={templates.isFetching}
@@ -86,29 +98,53 @@ export function AssistantDocumentTemplateChoice({
         <RefreshError queries={[{ ...templates, refetch: retryTemplates }]} />
       )}
       {editable ? (
-        <Collapsible trigger={t("document_template_change")} defaultIsOpen={false}>
+        <Collapsible
+          trigger={t(slides ? "presentation_template_change" : "document_template_change")}
+          defaultIsOpen={false}
+        >
           <div className="bg-ax-sunken rounded-ax-inner p-3">
             <RadioList
-              label={t("document_template_choice_label")}
+              label={t(
+                slides ? "presentation_template_choice_label" : "document_template_choice_label"
+              )}
               value={choice?.mode ?? "default"}
               onChange={setMode}
               size="sm"
             >
               <RadioListItem
                 value="default"
-                label={t("document_template_choice_default")}
+                label={t(
+                  slides
+                    ? "presentation_template_choice_default"
+                    : "document_template_choice_default"
+                )}
                 description={options ? defaultName : undefined}
               />
               <RadioListItem
                 value="selected"
-                label={t("document_template_choice_selected")}
+                label={t(
+                  slides
+                    ? "presentation_template_choice_selected"
+                    : "document_template_choice_selected"
+                )}
                 isDisabled={!options?.length}
               />
-              <RadioListItem value="builtin" label={t("document_template_choice_builtin")} />
+              <RadioListItem
+                value="builtin"
+                label={t(
+                  slides
+                    ? "presentation_template_choice_builtin"
+                    : "document_template_choice_builtin"
+                )}
+              />
             </RadioList>
             {choice?.mode === "selected" && options && options.length > 0 && (
               <Selector
-                label={t("document_template_choice_selected")}
+                label={t(
+                  slides
+                    ? "presentation_template_choice_selected"
+                    : "document_template_choice_selected"
+                )}
                 value={choice.template_id ?? ""}
                 options={options.map((template) => ({ value: template.id, label: template.name }))}
                 onChange={(template_id) => choose({ mode: "selected", template_id })}
@@ -122,7 +158,7 @@ export function AssistantDocumentTemplateChoice({
               </p>
             )}
             <p className="text-ax-text-secondary mt-2 text-sm">
-              {t("document_template_choice_help")}
+              {t(slides ? "presentation_template_choice_help" : "document_template_choice_help")}
             </p>
           </div>
         </Collapsible>

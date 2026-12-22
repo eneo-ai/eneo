@@ -47,3 +47,47 @@ describe("a version the reader saved", () => {
     expect(addGeneratedFile(messages, { ...plan2, revises_file_id: plan1.id })).toBe(messages);
   });
 });
+
+describe("a version the assistant made", () => {
+  const revised = { ...plan2, revises_file_id: plan1.id };
+  const readers = {
+    ...plan2,
+    id: "33333333-3333-3333-3333-333333333333",
+    revises_file_id: plan2.id
+  };
+
+  it("is not taken for the reader's edit, from history or live", () => {
+    const history: EneoUIMessage = {
+      ...answer("a1", [revised, readers]),
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolCallId: "c1",
+          toolName: "create_presentation",
+          state: "output-available",
+          input: {},
+          output: "",
+          callProviderMetadata: { eneo: { generated_file_ids: [revised.id] } }
+        }
+      ]
+    };
+    expect(messageGeneratedFiles(history).map((file) => file.revises_file_id)).toEqual([
+      null,
+      plan2.id
+    ]);
+
+    const live: EneoUIMessage = {
+      id: "a2",
+      role: "assistant",
+      parts: [
+        {
+          type: "file",
+          mediaType: md,
+          url: "",
+          providerMetadata: { eneo: { ...revised, tool_call_id: "c1" } }
+        }
+      ]
+    };
+    expect(messageGeneratedFiles(live)[0]!.revises_file_id).toBeNull();
+  });
+});

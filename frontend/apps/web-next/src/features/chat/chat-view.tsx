@@ -33,6 +33,7 @@ import { createChatTransport, type ChatSendOptions } from "@/lib/chat/transport"
 import type { AnswerRating, ChatPartner, EneoDataParts, EneoUIMessage } from "@/lib/chat/types";
 import { deriveContextUsage, usePreflight } from "@/lib/chat/use-preflight";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { toast } from "@/lib/toast";
 import {
   LeaveConfirmation,
   type LeaveConfirmationHandle
@@ -56,11 +57,16 @@ import {
 } from "./side-panel/panel-contents";
 import type { PreviewQuote } from "./side-panel/side-panel-store";
 import { composeQuotedQuestion } from "./side-panel/question-quote";
+import { slidePlaceLabel } from "./side-panel/slide-place-label";
 import { SidePanel, type SidePanelLayout } from "./side-panel/side-panel";
 import { SidePanelProvider, useSidePanel } from "./side-panel/use-side-panel";
 import { GroupChatDeprecationLine } from "@/features/group-chats/deprecation-notice";
 import { appViewSubject, appViewTitle, messageAppViewCalls } from "@/features/mcp-apps/mcp-apps";
-import { previewKindOf, type PreviewFile } from "@/features/workspace/preview/preview-kind";
+import {
+  generatedPreviewKind,
+  previewKindOf,
+  type PreviewFile
+} from "@/features/workspace/preview/preview-kind";
 import { useAnswerFeedback } from "./answer-feedback";
 import { disabledCapabilitiesForRequest } from "./chat-capabilities";
 import { matchesUpload } from "./chat-attachment-plan";
@@ -328,7 +334,8 @@ function ConversationView({
     attachments.attachments.length > 0 ||
     queuedQuestion !== null ||
     pendingQuestion !== null;
-  useBeforeUnloadWarning(unsent);
+  // Edits of a presentation are saved by themselves, a moment after they are made.
+  useBeforeUnloadWarning(unsent || panel.unsaved);
   // Ends the wait of a question not yet sent, for its uploads or a partner
   // save (a stop while it waits).
   const pendingAbort = useRef<AbortController | null>(null);
@@ -571,10 +578,12 @@ function ConversationView({
   // joins the answer that holds the version it was edited from, as the
   // backend has stored it, so the documents update without a reload.
   const saverOf = (file: PreviewFile): DocumentSaver | null =>
-    sessionId && isExportableDocument(file) && documents.versionsOf(file.id).length > 0
+    sessionId &&
+    (isExportableDocument(file) || generatedPreviewKind(file) === "pptx") &&
+    documents.versionsOf(file.id).length > 0
       ? {
-          save: async (content) => {
-            const version = await saveDocumentVersion(sessionId, file.id, content);
+          save: async (content, from = file.id) => {
+            const version = await saveDocumentVersion(sessionId, from, content);
             setMessages((current) => addGeneratedFile(current, version));
             return version;
           }
@@ -631,7 +640,7 @@ function ConversationView({
       // replace the reader's preview: only a document the model wrote opens.
       arrivedFiles.current.add(file.id);
       const call = liveCalls.find((candidate) => candidate.toolCallId === file.toolCallId);
-      if (call?.purpose !== "file_creation" || !panel.canPreview(file)) continue;
+      if (call?.purpose !== "file_creation" || !generatedPreviewKind(file)) continue;
       // A call for a Word or PDF file leaves its text as a Markdown document
       // too. That document is what the panel shows; the file is its download.
       const text = liveFiles.find(
@@ -646,13 +655,19 @@ function ConversationView({
     }
   }, [liveFiles, liveCalls, panel]);
 
-  // A message an interactive view offered lands in the composer.
+  // A message an interactive view or the panel offered lands in the composer.
+  const lastSuggestion = useRef<string | null>(null);
   useEffect(
     () =>
       panel.subscribe(() => {
-        const text = panel.takeSuggestion();
-        if (text === null) return;
-        setInput((current) => (current.trim() ? `${current}\n${text}` : text));
+        const offer = panel.takeSuggestion();
+        if (offer === null) return;
+        const { text } = offer;
+        const last = lastSuggestion.current;
+        lastSuggestion.current = text;
+        setInput((current) =>
+          !current.trim() || (offer.replacesLast && current === last) ? text : `${current}\n${text}`
+        );
         dockTextareaRef.current?.focus();
       }),
     [panel, setInput]
@@ -828,12 +843,15 @@ function ConversationView({
    * whether that takes the view back to the start state.
    */
   function issue(
-    text: string,
+    composed: string,
     files: SentFiles,
     request: SendRequest,
     draft: QuestionDraft,
     first: boolean
   ) {
+    // The text as it goes: a slide the question is about is named again once
+    // the reader's edits of its presentation are saved.
+    let text = composed;
     clearError();
     setStreamError(null);
     streamErrorRef.current = null;
@@ -869,8 +887,10 @@ function ConversationView({
     };
     // A model or reasoning switch made in the composer is saved on the
     // assistant; the backend answers with what is stored, so that save lands first.
+    // So do edits of a presentation not saved yet: the assistant works on the
+    // version the reader sees.
     // The question waits in the conversation meanwhile: a stop takes it back, files included.
-    if (hasPendingPartnerUpdates()) {
+    if (hasPendingPartnerUpdates() || panel.unsaved) {
       const controller = new AbortController();
       pendingAbort.current = controller;
       controller.signal.addEventListener("abort", () => {
@@ -883,12 +903,28 @@ function ConversationView({
         withdrawQuestion(draft, first);
       });
       setQueuedQuestion({ text, files });
-      void awaitPartnerUpdates().then(() => {
+      void Promise.all([awaitPartnerUpdates(), panel.flush()]).then(([, saved]) => {
         if (controller.signal.aborted) return;
         // A view that has gone sends nothing, as for a question waiting for its uploads.
         if (!mounted.current) {
           controller.abort();
           return;
+        }
+        // The edits could not be saved: the assistant would work on an older
+        // presentation than the reader sees. The question goes back to the
+        // composer, and the panel says why the save failed.
+        if (!saved && panel.unsaved) {
+          controller.abort();
+          toast.error(t("presentation_question_not_sent"));
+          return;
+        }
+        // The slide a question is about is the same slide in the version just
+        // saved: the question names that version, with the text it holds now.
+        const quote = panel.carried(draft.quote);
+        if (quote !== draft.quote) {
+          text = composeQuotedQuestion(quote, draft.question);
+          if (pendingSendRef.current) pendingSendRef.current.text = text;
+          setLastQuestion({ text, files });
         }
         pendingAbort.current = null;
         // Sent from here on: the request itself outlasts the answer, not the wait.
@@ -947,8 +983,22 @@ function ConversationView({
       ? t("context_usage_will_exceed_estimate")
       : null;
   const quote = panel.quote;
+  const quotedPlace = panel.quotedPlace;
   const composerQuote = quote
-    ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
+    ? {
+        text: quote.text,
+        source: quote.fileName,
+        onRemove: () => panel.clearQuote(),
+        // A slide of a presentation is named as it stands now, whichever
+        // slide the panel shows, and shown again when asked.
+        ...(quotedPlace
+          ? {
+              place: slidePlaceLabel(quotedPlace, t),
+              onShow: (opener: HTMLElement) =>
+                panel.showQuote((id) => allFiles.find((file) => file.id === id), opener)
+            }
+          : {})
+      }
     : null;
 
   const activityMessage = activity

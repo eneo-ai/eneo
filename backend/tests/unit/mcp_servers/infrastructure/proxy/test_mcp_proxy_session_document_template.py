@@ -200,3 +200,29 @@ def test_other_tools_servers_schemas_and_the_builtin_template_change_nothing(
         proxy._with_document_template(without, "create_document", arguments)
         == unchanged
     )
+
+
+@pytest.mark.parametrize(
+    "tool", ["inspect_presentation_template", "create_presentation"]
+)
+def test_powerpoint_uses_its_own_template_with_word_precedence(monkeypatch, tool):
+    from dataclasses import replace
+
+    server = _server()
+    server.tools[0].name = tool
+    proxy = _proxy(monkeypatch, server)
+    presentation = replace(REFERENCE, filename="brand.potx", template_id=uuid4())
+    proxy.set_document_template(replace(REFERENCE, presentation=presentation))
+    assert proxy._with_document_template(server, tool, {}) == (
+        {"template": presentation.argument},
+        None,
+    )
+    named = {"template": _file(ATTACHED, "local.pptx")}
+    assert (
+        proxy._with_document_template(server, tool, named)[0]["template"]
+        == presentation.argument
+    )
+    proxy.note_assistant_attachments([ATTACHED])
+    assert proxy._with_document_template(server, tool, named) == (named, None)
+    revision = {"revises": _file(OWN, "old.pptx")}
+    assert proxy._with_document_template(server, tool, revision) == (revision, None)

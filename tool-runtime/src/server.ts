@@ -43,6 +43,8 @@ export type ServerOptions = {
   builtinTemplate?: (language: "sv" | "en") => Promise<Buffer>;
   /** Largest request body accepted; defaults to 256 KiB. */
   maxBodyBytes?: number;
+  /** Read PowerPoint layouts or render a reader's edits to an Eneo deck. */
+  presentation?: (body: Buffer, edit: boolean) => Promise<Response>;
   /** Reads a Word template's fields and checks, at POST /templates/inspect (a .docx body). */
   inspectTemplate?: (template: Buffer) => Promise<unknown>;
 };
@@ -116,7 +118,10 @@ export function createHandler(options: ServerOptions) {
     const diagnostics = url.pathname === "/diagnostics";
     const template = url.pathname === "/templates/builtin.docx" && !!options.builtinTemplate;
     const inspect = url.pathname === "/templates/inspect" && !!options.inspectTemplate;
-    if (!endpoint && !diagnostics && !template && !inspect)
+    const edit = url.pathname === "/presentations/edit";
+    const presentation =
+      (edit || url.pathname === "/presentations/inspect") && !!options.presentation;
+    if (!endpoint && !diagnostics && !template && !inspect && !presentation)
       return new Response("Not found", { status: 404 });
     if (request.headers.has("origin")) return new Response("Forbidden origin", { status: 403 });
     const header = request.headers.get("authorization") ?? "";
@@ -125,14 +130,15 @@ export function createHandler(options: ServerOptions) {
         status: 401,
         headers: { "www-authenticate": "Bearer" },
       });
-    if (inspect) {
+    if (inspect || presentation) {
       if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
       if (controlActive >= 4) return new Response("Busy", { status: 429 });
       controlActive++;
       try {
         const bytes = Buffer.from(await request.arrayBuffer());
-        if (bytes.length > MAX_TEMPLATE_BYTES)
+        if (bytes.length > (edit ? MAX_FILE_BYTES * 1.5 : MAX_TEMPLATE_BYTES))
           return new Response("Template too large", { status: 413 });
+        if (presentation) return await options.presentation!(bytes, edit);
         return Response.json(await options.inspectTemplate!(bytes));
       } catch (error) {
         const failure = publicError(error);

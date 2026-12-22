@@ -1,4 +1,4 @@
-"""Word templates an organisation's generated documents are rendered into.
+"""Word and PowerPoint templates for an organisation's generated files.
 
 A template belongs to the tenant (a nullable ``space_id`` is reserved for
 space-owned templates later). Its bytes live in the row: templates are small,
@@ -75,6 +75,7 @@ class DocumentTemplates(BasePublic):
         Index(
             "ix_document_templates_tenant_default",
             "tenant_id",
+            "family",
             unique=True,
             postgresql_where=text("is_default AND deleted_at IS NULL"),
         ),
@@ -87,6 +88,7 @@ class DocumentTemplates(BasePublic):
         ),
     )
 
+    family: Mapped[str] = mapped_column(String, nullable=False, server_default="word")
     tenant_id: Mapped[UUID] = mapped_column(
         ForeignKey(Tenants.id, ondelete="CASCADE"), nullable=False, index=True
     )
@@ -158,6 +160,7 @@ class AssistantDocumentTemplates(BaseCrossReference):
         if assistant_id is not None:
             self.assistant_id = assistant_id
 
+    family: Mapped[str] = mapped_column(String, primary_key=True, server_default="word")
     assistant_id: Mapped[UUID] = mapped_column(
         ForeignKey("assistants.id", ondelete="CASCADE"), primary_key=True
     )

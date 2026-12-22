@@ -158,6 +158,9 @@ class AssistantFactory:
         assert assistant_in_db.space_id is not None, "Assistants must belong to a space"
         return Assistant(
             enabled_capabilities=[c.purpose for c in assistant_in_db.capabilities],
+            presentation_template=_document_template_choice(
+                getattr(assistant_in_db, "presentation_template_choice", None)
+            ),
             document_template=_document_template_choice(
                 getattr(assistant_in_db, "document_template_choice", None)
             ),
@@ -286,6 +289,9 @@ class AssistantFactory:
         assert assistant_in_db.space_id is not None, "Assistants must belong to a space"
         return Assistant(
             enabled_capabilities=[c.purpose for c in assistant_in_db.capabilities],
+            presentation_template=_document_template_choice(
+                getattr(assistant_in_db, "presentation_template_choice", None)
+            ),
             document_template=_document_template_choice(
                 getattr(assistant_in_db, "document_template_choice", None)
             ),

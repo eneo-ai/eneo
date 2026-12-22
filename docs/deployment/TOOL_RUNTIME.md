@@ -8,7 +8,7 @@ its own process and network, never from the backend:
 | --- | --- | --- |
 | `/mcp/compute` | **Compute** (`compute`, "Beräkning") | `run_javascript` |
 | `/mcp/file-analysis` | **Ask a file** (`file_analysis`, "Fråga fil") | `inspect_table`, `query_table`, `assert_table` |
-| `/mcp/file-creation` | **Create a file** (`file_creation`, "Skapa fil") | `create_document`, `edit_document`, `fill_template`, `create_spreadsheet` |
+| `/mcp/file-creation` | **Create a file** (`file_creation`, "Skapa fil") | `create_document`, `edit_document`, `fill_template`, `create_spreadsheet`, `inspect_presentation_template`, `create_presentation` |
 | `/mcp/charts` | **Charts** (`charts`, "Diagram") | `create_chart` |
 
 This guide covers deploying, configuring, upgrading, diagnosing and omitting

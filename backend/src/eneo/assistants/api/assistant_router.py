@@ -364,6 +364,11 @@ def _build_assistant_update_changes(
             "new": updated_assistant.document_template.as_dict(),
         }
 
+    if old_assistant.presentation_template != updated_assistant.presentation_template:
+        changes["presentation_template"] = {
+            "old": old_assistant.presentation_template.as_dict(),
+            "new": updated_assistant.presentation_template.as_dict(),
+        }
     # Name change
     if assistant.name and assistant.name != old_assistant.name:
         changes["name"] = {"old": old_assistant.name, "new": assistant.name}
@@ -759,6 +764,16 @@ async def update_assistant(
             (tool.tool_id, tool.is_enabled) for tool in assistant.mcp_tools
         ]
 
+    presentation_template = None
+    if assistant.presentation_template is not None:
+        try:
+            presentation_template = DocumentTemplateChoice(
+                mode=assistant.presentation_template.mode,
+                template_id=assistant.presentation_template.template_id,
+            )
+        except ValueError as exc:
+            raise BadRequestException(str(exc)) from exc
+
     document_template = None
     if assistant.document_template is not None:
         try:
@@ -840,6 +855,7 @@ async def update_assistant(
         icon_id=icon_id,
         rerank_model_id=rerank_model_id,
         skill_binding_intents=skill_binding_intents,
+        presentation_template=presentation_template,
         document_template=document_template,
     )
 

@@ -92,9 +92,11 @@ it("keeps the focus in a panel that opened by itself when the reader focused its
 it("keeps the focus in the panel when the reader used a control of the loading frame by keyboard", async () => {
   await openedByItself();
   const maximise = screen.getByRole("button", { name: "Maximera" });
+  expect(screen.getByRole("separator")).toBeTruthy();
   maximise.focus();
   fireEvent.keyDown(maximise, { key: "Enter" });
   fireEvent.click(maximise);
+  expect(screen.queryByRole("separator")).toBeNull();
   // The control stays focused, now offering to restore the size.
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Återställ storlek" }));
 

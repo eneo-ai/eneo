@@ -31,6 +31,31 @@ describe("question quotes", () => {
     });
   });
 
+  it("carries a slide of a presentation by the version and the slide's own ids", () => {
+    const sent = composeQuotedQuestion(
+      { text: "Första\nAndra", fileName: "Demo.pptx", fileId, locator: "slide s4, slot 1" },
+      "Korta ner listan"
+    );
+    expect(sent).toBe(
+      `> Första\n> Andra\n> (Demo.pptx, file ${fileId}; slide s4, slot 1)\n\nKorta ner listan`
+    );
+    expect(parseQuotedQuestion(sent).quote).toEqual({
+      text: "Första\nAndra",
+      fileName: "Demo.pptx",
+      fileId,
+      locator: "slide s4, slot 1"
+    });
+    // A picture, or an empty field, has no text to quote: the place alone travels.
+    const empty = composeQuotedQuestion(
+      { text: "", fileName: "Demo.pptx", fileId, locator: "slide s4, slot 3" },
+      "Byt bild"
+    );
+    expect(parseQuotedQuestion(empty)).toEqual({
+      quote: { text: "", fileName: "Demo.pptx", fileId, locator: "slide s4, slot 3" },
+      text: "Byt bild"
+    });
+  });
+
   it("reads a quote typed by hand, without a file", () => {
     expect(parseQuotedQuestion("> Just this\n\nOk?")).toEqual({
       quote: { text: "Just this", fileName: null, locator: null },

@@ -1,11 +1,13 @@
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Diff, Download, FileText, History, RotateCcw } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ClientTime } from "@/components/composites/client-time";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { FileKindIcon } from "@/features/chat/attachments";
@@ -17,16 +19,18 @@ import {
 } from "@/features/workspace/preview/file-preview-content";
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { browserApi } from "@/lib/api/browser";
+import { errorReferenceLines, getErrorMessage } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { DocumentExport } from "./document-export";
-import type { DocumentSaver } from "./document-saver";
+import { saveFailureKindOf, type DocumentSaver, type SaveFailure } from "./document-saver";
 import { DraftPreview } from "./draft-preview";
 import { ExportMenu } from "./export-menu";
 import { displayFileName } from "./panel-contents-list";
 import { PanelFrame, type PanelMaximise, type PanelSwitcher } from "./panel-frame";
 import type { SidePanelStore } from "./side-panel-store";
+import { slidePlaceLabel } from "./slide-place-label";
 
 const extensionOf = (name: string) => {
   const dot = name.lastIndexOf(".");
@@ -67,12 +71,17 @@ export function FilePanel({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const announce = useAnnounce();
   const [downloading, setDownloading] = useState(false);
   // Shared through the panel, so a save in flight keeps its document
   // read-only across a remount of the panel.
   const saving = panel.saving;
   // The content components by file, for the document text the reader has edited.
   const [contents] = useState(() => new Map<string, FilePreviewContentHandle>());
+  // Stay on the same slide when the saved version replaces the one being edited.
+  const [positionInDeck, setPositionInDeck] = useState<{ fileId: string; slide: string } | null>(
+    null
+  );
 
   // Keep the existing renderer mounted while its replacement is prepared.
   const keepingFile = !!panel.file && !!panel.content && panel.status === "ready";
@@ -112,7 +121,25 @@ export function FilePanel({
   // Only the whole document can be edited: a preview cut short would be saved
   // as the whole document, and the part beyond the cut lost.
   const whole = content?.kind === "markdown" && !content.truncated;
-  const editable = !!saver && !!file && whole && !draft && !later && !saving;
+  // A presentation saves its edits by itself, a moment after they are made,
+  // and stays editable meanwhile: the save takes the content as it stood, and
+  // what is typed during it is saved next.
+  const autosaved = content?.kind === "pptx";
+  const editable =
+    !!saver && !!file && (whole || autosaved) && !draft && !later && (autosaved || !saving);
+  const autosaves = editable && autosaved;
+  const latestSaver = useRef(saver);
+  useLayoutEffect(() => {
+    latestSaver.current = saver;
+  });
+  useEffect(() => {
+    if (!autosaves) return;
+    panel.autosaveWith((text, from) => {
+      const current = latestSaver.current;
+      return current ? current.save(text, from) : Promise.reject(new Error("No saver"));
+    });
+    return () => panel.autosaveWith(null);
+  }, [panel, autosaves]);
   // What this version changed against the one before it, when asked for.
   const comparable = !!earlier && content?.kind === "markdown" && !draft;
   const comparing = comparable && panel.showChanges;
@@ -125,28 +152,30 @@ export function FilePanel({
   });
   const previousMarkdown = comparing ? (previous.data ?? null) : null;
 
-  /** Saves `markdown` as the document's next version; whether it was saved. */
-  async function saveAs(target: DocumentSaver, markdown: string) {
+  /** Saves `serialized` as the document's next version; whether it was saved. */
+  async function saveAs(target: DocumentSaver, serialized: string) {
     // The save belongs to the editing session it started in: a response that
     // comes after the panel closed or another file opened applies to nothing.
     const request = panel.beginSave();
+    // Why it did not happen stays in the panel, beside the edits it is about.
+    let failure: SaveFailure | null = null;
     try {
-      const version = await target.save(markdown);
-      request.apply(version, markdown);
+      const version = await target.save(serialized);
+      request.apply(version, serialized);
       return true;
-    } catch {
-      toast.error(t("file_preview_save_failed"));
+    } catch (error) {
+      failure = { ...saveFailureKindOf(error), error, content: serialized };
       return false;
     } finally {
-      request.finish();
+      request.finish(failure);
     }
   }
 
   async function saveEdits() {
     const current = file;
     if (!current || !saver || !panel.dirty || saving) return;
-    const markdown = contents.get(current.id)?.getMarkdown();
-    if (markdown !== null && markdown !== undefined) await saveAs(saver, markdown);
+    const serialized = contents.get(current.id)?.getContent();
+    if (serialized != null) await saveAs(saver, serialized);
   }
 
   // An older version is read, not edited; its text can be brought forward as
@@ -169,6 +198,51 @@ export function FilePanel({
     if (panel.pendingDiscard) panel.pendingDiscard.proceed();
     else panel.dropEdits();
   }
+
+  const failure = file ? panel.saveFailure : null;
+  const saveNotice = (() => {
+    if (!failure) return null;
+    if (failure.kind === "content_too_long") {
+      const slides = [...new Set(failure.problems.map((problem) => problem.slide))].sort(
+        (a, b) => a - b
+      );
+      const first = slides[0]!;
+      return {
+        title: t("presentation_save_too_long_title", {
+          count: slides.length,
+          slides: new Intl.ListFormat(locale, { type: "conjunction" }).format(slides.map(String))
+        }),
+        description: t("presentation_save_too_long_description"),
+        action: {
+          label: t("presentation_show_slide", { number: first }),
+          run: () => file && contents.get(file.id)?.showSlide?.(first)
+        }
+      };
+    }
+    if (failure.kind === "newer_version")
+      return {
+        title: t("presentation_save_newer_version_title"),
+        description: t("presentation_save_newer_version_description"),
+        action: null
+      };
+    if (failure.kind === "unavailable")
+      return {
+        title: t("file_preview_save_unavailable_title"),
+        description: t("file_preview_save_unavailable_description"),
+        // Restoring an older version has its own button to press again.
+        action: panel.dirty
+          ? { label: t("retry"), run: () => void (autosaves ? panel.flush() : saveEdits()) }
+          : null
+      };
+    return {
+      title: t("file_preview_save_refused_title"),
+      description: [
+        getErrorMessage(failure.error, t),
+        ...errorReferenceLines(failure.error, t)
+      ].join(" · "),
+      action: null
+    };
+  })();
   const namesImages =
     content?.kind === "markdown" && /!\[[^\]\n]*\]\(eneo-file:[0-9a-f]{32}/.test(content.text);
 
@@ -176,7 +250,13 @@ export function FilePanel({
     if (!file) return;
     setDownloading(true);
     try {
-      saveUrl(await signedOriginalUrl(browserApi, file.id), file.name);
+      // The download holds the edits made a moment ago: they are saved first,
+      // and it is the version they became that is fetched. Edits that cannot
+      // be saved say so in the panel, and nothing older is handed over as current.
+      if (panel.unsaved && !(await panel.flush())) return;
+      const current = panel.unsaved ? null : panel.file;
+      if (!current) return;
+      saveUrl(await signedOriginalUrl(browserApi, current.id), current.name);
     } catch (error) {
       toastDownloadError(error, t);
     } finally {
@@ -248,7 +328,7 @@ export function FilePanel({
 
   // The document row shows for a loaded file: its versions, its export, or
   // the save bar while edits are unsaved. A draft has none of these yet.
-  const toolbar = !file ? undefined : panel.dirty ? (
+  const toolbar = !file ? undefined : panel.dirty && !autosaved ? (
     <div
       role="status"
       className="border-ax-border bg-ax-muted flex shrink-0 items-center justify-between gap-2 border-b py-1.5 ps-4 pe-3"
@@ -348,6 +428,21 @@ export function FilePanel({
             <span aria-hidden="true" className="bg-ax-accent size-1.5 shrink-0 rounded-full" />
             {t("file_preview_writing")}
           </p>
+        ) : autosaves && panel.saveState ? (
+          <p
+            className={cn(
+              "flex items-center gap-1.5 text-xs",
+              panel.saveState === "failed" ? "text-ax-error" : "text-ax-text-secondary"
+            )}
+          >
+            {t(
+              panel.saveState === "failed"
+                ? "file_preview_not_saved"
+                : panel.saveState === "saving"
+                  ? "file_preview_saving"
+                  : "save_status_saved_short"
+            )}
+          </p>
         ) : latest ? (
           <p className="text-ax-text-secondary flex min-w-0 items-center gap-1.5 text-xs">
             <span className="truncate">
@@ -370,6 +465,29 @@ export function FilePanel({
       maximise={maximise}
       onClose={() => panel.close()}
     >
+      {saveNotice && (
+        <div className="border-ax-border shrink-0 border-b">
+          <Banner
+            role="alert"
+            status="error"
+            container="section"
+            title={saveNotice.title}
+            description={saveNotice.description}
+            endContent={
+              saveNotice.action && (
+                <Button
+                  label={saveNotice.action.label}
+                  variant="secondary"
+                  size="sm"
+                  onClick={saveNotice.action.run}
+                />
+              )
+            }
+            isDismissable
+            onDismiss={() => panel.dismissSaveFailure()}
+          />
+        </div>
+      )}
       {updating && (
         <div className="border-ax-border shrink-0 border-b px-4 py-2 text-sm">
           {panel.replacementError ? (
@@ -427,7 +545,7 @@ export function FilePanel({
         ) : (
           views.map((view) => (
             <div
-              key={view.file.id}
+              key={panel.viewKey(view.file)}
               className={cn("absolute inset-0 flex min-h-0 flex-col", view.pending && "invisible")}
               inert={view.pending || undefined}
               aria-hidden={view.pending ? "true" : undefined}
@@ -440,8 +558,46 @@ export function FilePanel({
                   };
                 }}
                 content={view.content}
+                initialSlide={
+                  positionInDeck &&
+                  versionsOf(view.file).some((v) => v.id === positionInDeck.fileId)
+                    ? positionInDeck.slide
+                    : undefined
+                }
+                onSlideChange={(slide) => setPositionInDeck({ fileId: view.file.id, slide })}
                 title={view.file.name}
-                highlight={view.pending ? null : highlight}
+                // A presentation goes to a slide asked to be shown; the slide
+                // of the waiting question is marked, never gone to by itself.
+                highlight={
+                  view.pending ? null : view.content.kind === "pptx" ? panel.highlight : highlight
+                }
+                slideContext={view.pending ? null : panel.quotedSlide}
+                onAskSlide={
+                  !view.pending && editable
+                    ? (reference) => {
+                        panel.quoteSlide(reference);
+                        const place = panel.quotedPlace;
+                        if (place) {
+                          announce(
+                            t("presentation_context_added", { place: slidePlaceLabel(place, t) })
+                          );
+                        }
+                      }
+                    : undefined
+                }
+                onAskSlideLayout={
+                  !view.pending && editable
+                    ? (slide, layout) => {
+                        // The slide becomes what the question is about, and the
+                        // request waits in the composer for the reader to send.
+                        panel.quoteSlide({ slide, slot: null });
+                        panel.suggestMessage(
+                          t("presentation_layout_request", { name: layout.name }),
+                          true
+                        );
+                      }
+                    : undefined
+                }
                 editable={!view.pending && editable}
                 edits={view.pending ? null : panel.editsOf(view.file)}
                 previousMarkdown={view.pending ? null : previousMarkdown}
@@ -449,7 +605,14 @@ export function FilePanel({
                 onError={() => panel.failReplacement(view.file.id)}
                 onQuote={(text, locator) => panel.quoteSelection(text, locator)}
                 onChange={(text) => panel.setEdits(view.file.id, text)}
-                onSave={() => void saveEdits()}
+                onSave={() => void (autosaves ? panel.flush() : saveEdits())}
+                behind={!view.pending && (panel.dirty || saving || panel.previewBehind)}
+                saved={view.pending ? null : panel.savedContentOf(view.file)}
+                rejected={
+                  !view.pending && failure?.kind === "content_too_long"
+                    ? { content: failure.content, problems: failure.problems }
+                    : null
+                }
               />
             </div>
           ))

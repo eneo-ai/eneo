@@ -12,6 +12,7 @@ export type PreviewSheet = {
 };
 
 export type PreviewContent =
+  | { kind: "pptx"; bytes: ArrayBuffer; text: string; images: Record<string, string> }
   | { kind: "docx"; bytes: ArrayBuffer }
   | { kind: "pdf"; blob: Blob }
   | { kind: "table"; sheets: PreviewSheet[] }
@@ -24,6 +25,7 @@ const MEGABYTE = 1024 * 1024;
 // Formats that must be read whole are refused above these sizes; parsing a
 // larger file would stall the page for a preview nobody scrolls through.
 const WHOLE_FILE_LIMIT: Partial<Record<PreviewKind, number>> = {
+  pptx: 25 * MEGABYTE,
   docx: 25 * MEGABYTE,
   pdf: 50 * MEGABYTE,
   xlsx: 8 * MEGABYTE
@@ -132,6 +134,10 @@ export async function loadPreview(
   if (!response.ok || !response.body) throw new Error(`Preview download failed`);
 
   switch (kind) {
+    case "pptx": {
+      const { presentationPreview } = await import("./presentation");
+      return presentationPreview(await response.arrayBuffer());
+    }
     case "docx":
       return { kind, bytes: await response.arrayBuffer() };
     case "pdf":

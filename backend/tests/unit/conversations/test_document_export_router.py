@@ -247,16 +247,38 @@ async def test_saving_unchanged_text_answers_200_with_the_version_and_no_audit()
     audit.log_async.assert_not_awaited()
 
 
-async def test_rejected_document_text_is_a_bad_request_without_audit():
+_DOES_NOT_FIT = [{"slide": 2, "slot": 1, "kind": "text_too_long"}]
+
+
+@pytest.mark.parametrize(
+    ("rejection", "detail"),
+    [
+        (
+            router.GeneratedDocumentRejected("NUL bytes"),
+            {"code": "document_version_rejected", "message": "NUL bytes"},
+        ),
+        # A refusal with a reason says it, with its facts, beside the message.
+        (
+            router.GeneratedDocumentRejected(
+                "Slide 2, slot 1: Text too long",
+                reason="presentation_content_too_long",
+                context={"problems": _DOES_NOT_FIT},
+            ),
+            {
+                "code": "document_version_rejected",
+                "message": "Slide 2, slot 1: Text too long",
+                "reason": "presentation_content_too_long",
+                "problems": _DOES_NOT_FIT,
+            },
+        ),
+    ],
+)
+async def test_rejected_document_text_is_a_bad_request_without_audit(rejection, detail):
     container, conversation, audit, request = _saving_context()
     with (
         patch.object(router, "_validate_conversation_scope", new_callable=AsyncMock),
         patch.object(router, "_authorize_session_access", new_callable=AsyncMock),
-        patch.object(
-            router,
-            "save_document_version",
-            AsyncMock(side_effect=router.GeneratedDocumentRejected("NUL bytes")),
-        ),
+        patch.object(router, "save_document_version", AsyncMock(side_effect=rejection)),
     ):
         with pytest.raises(HTTPException) as error:
             await router.save_conversation_document_version(
@@ -269,5 +291,5 @@ async def test_rejected_document_text_is_a_bad_request_without_audit():
             )
 
     assert error.value.status_code == 400
-    assert error.value.detail["code"] == "document_version_rejected"
+    assert error.value.detail == detail
     audit.log_async.assert_not_awaited()

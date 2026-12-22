@@ -1,0 +1,177 @@
+import io
+import json
+import zipfile
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+from xml.etree import ElementTree
+
+import httpx
+import pytest
+from pptx import Presentation as PowerPoint
+
+from eneo.conversations import presentation_versions
+from eneo.conversations.document_versions import save_document_version
+from eneo.conversations.presentation_versions import render_edit, validate_edit
+from eneo.files.generated_documents import (
+    GeneratedDocumentRejected,
+    validate_generated_document,
+    validate_presentation,
+)
+from eneo.main.exceptions import BadRequestException, NotFoundException
+from eneo.mcp_servers.domain.entities.mcp_server import PPTX_MIME_TYPE
+
+MODEL = {
+    "schema": 1,
+    "template_version": "A",
+    "slides": [
+        {
+            "id": "s1",
+            "layout": "1.4",
+            "fields": [
+                {"slot": 0, "text": "Årsöversikt"},
+                {"slot": 1, "table": [["A"], ["1"]]},
+                {"slot": 2, "image": "abc"},
+            ],
+            "notes": "Viktigt",
+        }
+    ],
+}
+
+
+def pptx():
+    output = io.BytesIO()
+    PowerPoint().save(output)
+    root = ElementTree.Element("{urn:eneo:presentation:1}presentation")
+    root.text = json.dumps(MODEL)
+    with zipfile.ZipFile(output, "a") as package:
+        package.writestr("customXml/eneo.xml", ElementTree.tostring(root))
+    return output.getvalue()
+
+
+def test_presentation_content_type_must_match():
+    data = pptx()
+    validate_generated_document(data, PPTX_MIME_TYPE)
+    validate_presentation(data, template=False)
+    with pytest.raises(BadRequestException):
+        validate_presentation(data, template=True)
+
+
+def test_editor_retains_template_fields_and_notes():
+    data = pptx()
+    assert validate_edit(data, json.dumps(MODEL)) is None
+    changed = deepcopy(MODEL)
+    changed["slides"][0]["fields"][1]["table"][1][0] = "55"
+    assert validate_edit(data, json.dumps(changed)).slides[0].notes == "Viktigt"
+
+
+@pytest.mark.parametrize(
+    "change", ["template", "layout", "image", "id", "columns", "slot", "extra"]
+)
+def test_editor_rejects_structural_edits(change):
+    changed = deepcopy(MODEL)
+    slide = changed["slides"][0]
+    if change == "template":
+        changed["template_version"] = "B"
+    elif change == "image":
+        slide["fields"][2]["image"] = "other"
+    elif change == "columns":
+        slide["fields"][1]["table"][1].append("hidden")
+    elif change == "slot":
+        slide["fields"][0]["slot"] = 1
+    else:
+        slide[change] = "other"
+    with pytest.raises(GeneratedDocumentRejected):
+        validate_edit(pptx(), json.dumps(changed))
+
+
+_DOES_NOT_FIT = [{"slide": 1, "slot": 0, "kind": "text_too_long"}]
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason", "context"),
+    [
+        # Slots that do not fit are kept as data for the reader's editor.
+        (
+            httpx.Response(
+                422,
+                json={
+                    "code": "INVALID_PRESENTATION",
+                    "message": "Slide 1, slot 0: Text too long",
+                    "details": _DOES_NOT_FIT,
+                },
+            ),
+            "presentation_content_too_long",
+            {"problems": _DOES_NOT_FIT},
+        ),
+        # Any other refusal, or one whose details are not slots, is its message alone.
+        (
+            httpx.Response(422, json={"code": "INVALID_INPUT", "message": "Invalid"}),
+            None,
+            {},
+        ),
+        (
+            httpx.Response(
+                422,
+                json={"message": "Invalid", "details": [{"slide": 0, "kind": "other"}]},
+            ),
+            None,
+            {},
+        ),
+        (httpx.Response(422, text="not json"), None, {}),
+        # A runtime that is busy or failing is no fault of the content.
+        (httpx.Response(429, text="Busy"), "presentation_rendering_unavailable", {}),
+    ],
+)
+async def test_runtime_refusals_keep_their_reason(monkeypatch, answer, reason, context):
+    monkeypatch.setattr(
+        presentation_versions, "runtime_connection", lambda: ("http://runtime", "token")
+    )
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **_: client(transport=httpx.MockTransport(lambda _: answer)),
+    )
+    changed = deepcopy(MODEL)
+    changed["slides"][0]["notes"] = "Nytt"
+
+    with pytest.raises(GeneratedDocumentRejected) as refusal:
+        await render_edit(pptx(), json.dumps(changed))
+
+    assert (refusal.value.reason, refusal.value.context) == (reason, context)
+
+
+@pytest.mark.asyncio
+async def test_manual_versions_only_from_generated_files(monkeypatch):
+    deck = SimpleNamespace(id=uuid4(), mimetype=PPTX_MIME_TYPE, name="report.pptx")
+    turn = SimpleNamespace(id=uuid4(), generated_files=[], files=[deck])
+    service, repo = AsyncMock(), AsyncMock()
+    args = dict(
+        conversation=SimpleNamespace(questions=[turn]),
+        file_id=deck.id,
+        content=json.dumps(MODEL),
+        user_id=uuid4(),
+        file_service=service,
+        question_repo=repo,
+    )
+    with pytest.raises(NotFoundException):
+        await save_document_version(**args)
+    service.presentation_original.assert_not_called()
+    turn.generated_files = [deck]
+    service.presentation_original.return_value = pptx()
+    assert not (await save_document_version(**args)).created
+    service.save_generated_document.assert_not_called()
+    monkeypatch.setattr(
+        "eneo.conversations.presentation_versions.render_edit",
+        AsyncMock(return_value=b"v2"),
+    )
+    result = await save_document_version(**args)
+    assert result.created
+    service.save_generated_document.assert_awaited_once_with(
+        b"v2", name=deck.name, mimetype=PPTX_MIME_TYPE, revises_file_id=deck.id
+    )
+    repo.add_generated_file.assert_awaited_once_with(
+        question_id=turn.id, file=result.file
+    )

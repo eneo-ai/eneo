@@ -588,6 +588,28 @@ class FileRepository:
             raise NotFoundException()
         return FileMetadata.model_validate(row)
 
+    async def lock_current_presentation(self, file_id: UUID, tenant_id: UUID) -> bool:
+        """Serialise edits of the same version, including assistant revisions."""
+        from eneo.mcp_servers.domain.entities.mcp_server import PPTX_MIME_TYPE
+
+        base = await self.session.scalar(
+            sa.select(Files.id)
+            .where(
+                Files.tenant_id == tenant_id,
+                Files.id == file_id,
+                Files.mimetype == PPTX_MIME_TYPE,
+            )
+            .with_for_update()
+        )
+        if base is None:
+            return False
+        successor = await self.session.scalar(
+            sa.select(Files.id)
+            .where(Files.tenant_id == tenant_id, Files.revises_file_id == file_id)
+            .limit(1)
+        )
+        return successor is None
+
     async def get_by_id_for_update(self, file_id: UUID) -> FileMetadata:
         row = await self.session.scalar(
             sa.select(Files)

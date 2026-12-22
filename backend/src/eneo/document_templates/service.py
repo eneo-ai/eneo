@@ -14,6 +14,7 @@ from eneo.document_templates.domain import (
     DocumentTemplateChoice,
     DocumentTemplateReference,
     TemplateInspection,
+    template_family,
 )
 from eneo.document_templates.repo import DocumentTemplateRepository
 from eneo.document_templates.validation import (
@@ -79,6 +80,16 @@ class DocumentTemplateService:
         self, filename: str, content: bytes
     ) -> tuple[str, TemplateInspection | None]:
         name = validate_template_filename(filename)
+        if template_family(name) == "powerpoint":
+            from eneo.files.generated_documents import validate_presentation
+
+            validate_presentation(content, template=name.lower().endswith(".potx"))
+            try:
+                return name, await runtime_client.inspect_template(
+                    content, presentation=True
+                )
+            except runtime_client.RuntimeUnavailable:
+                return name, None
         validate_template_archive(content)
         try:
             inspection = await runtime_client.inspect_template(content)
@@ -118,7 +129,9 @@ class DocumentTemplateService:
     async def replace_content(
         self, template_id: UUID, *, filename: str, content: bytes
     ) -> DocumentTemplate:
-        await self.get(template_id)
+        current = await self.get(template_id)
+        if template_family(current.filename) != template_family(filename):
+            raise BadRequestException("Replacement must use the same template family.")
         stored_name, inspection = await self._check(filename, content)
         updated = await self.repo.update(
             self.user.tenant_id,
@@ -170,12 +183,15 @@ class DocumentTemplateService:
                 "The tool runtime is not available, so the built-in template cannot be fetched."
             ) from None
 
-    async def validate_choice(self, choice: DocumentTemplateChoice) -> None:
+    async def validate_choice(
+        self, choice: DocumentTemplateChoice, family: str = "word"
+    ) -> None:
         """An assistant may select only a live template of its tenant."""
         if choice.mode != "selected":
             return
         assert choice.template_id is not None
-        if await self.repo.get(self.user.tenant_id, choice.template_id) is None:
+        record = await self.repo.get(self.user.tenant_id, choice.template_id)
+        if record is None or template_family(record.filename) != family:
             raise BadRequestException("The selected document template does not exist.")
 
 
@@ -198,6 +214,7 @@ async def resolve_document_template(
     tenant_id: UUID,
     assistant_id: UUID | None,
     choice: DocumentTemplateChoice | None = None,
+    family: str = "word",
 ) -> DocumentTemplateReference:
     """The template an assistant's documents render with, as a signed reference.
 
@@ -208,7 +225,7 @@ async def resolve_document_template(
     repo = DocumentTemplateRepository(session)
     if choice is None:
         choice = (
-            await repo.choice_for_assistant(assistant_id)
+            await repo.choice_for_assistant(assistant_id, family)
             if assistant_id is not None
             else DocumentTemplateChoice()
         )
@@ -218,9 +235,11 @@ async def resolve_document_template(
     source: str = "tenant"
     if choice.mode == "selected" and choice.template_id is not None:
         template = await repo.get(tenant_id, choice.template_id)
+        if template and template_family(template.filename) != family:
+            template = None
         source = "assistant"
     if template is None:
-        template = await repo.get_default(tenant_id)
+        template = await repo.get_default(tenant_id, family)
         source = "tenant"
     if template is None:
         return BUILTIN_REFERENCE

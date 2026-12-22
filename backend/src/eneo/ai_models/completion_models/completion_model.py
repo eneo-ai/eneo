@@ -236,6 +236,7 @@ class GeneratedFile:
     tool_call_id: Optional[str] = None
     mcp_tool_name: Optional[str] = None
     filename: Optional[str] = None
+    revises_file_id: UUID | None = None
 
 
 @dataclass

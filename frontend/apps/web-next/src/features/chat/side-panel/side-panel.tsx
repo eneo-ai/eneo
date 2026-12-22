@@ -514,6 +514,7 @@ export function SidePanel({
         <>
           <div
             {...separatorProps}
+            hidden={maximised}
             aria-label={t("file_preview_resize_handle")}
             style={{ width: HANDLE_WIDTH }}
             className="hover:bg-ax-border-strong focus-visible:outline-ring bg-ax-border relative z-10 shrink-0 cursor-col-resize touch-none after:absolute after:-inset-x-2.5 after:inset-y-0 after:content-[''] focus-visible:outline-2 pointer-coarse:after:-inset-x-5"

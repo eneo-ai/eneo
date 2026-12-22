@@ -272,6 +272,10 @@ class AssistantAssembler:
                 for tool_id, is_enabled in assistant.mcp_tools
             ],
             enabled_capabilities=assistant.enabled_capabilities,
+            presentation_template=DocumentTemplateChoicePublic(
+                mode=assistant.presentation_template.mode,
+                template_id=assistant.presentation_template.template_id,
+            ),
             document_template=DocumentTemplateChoicePublic(
                 mode=assistant.document_template.mode,
                 template_id=assistant.document_template.template_id,

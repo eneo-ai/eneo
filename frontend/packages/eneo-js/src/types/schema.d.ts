@@ -1766,7 +1766,7 @@ export interface paths {
     put?: never;
     /**
      * Save Conversation Document Version
-     * @description Save the reader's edited Markdown of a conversation document as its next version.
+     * @description Save the reader's edited Markdown or PowerPoint content as its next version.
      */
     post: operations["save_conversation_document_version_api_v1_conversations__session_id__documents__file_id__versions__post"];
     delete?: never;
@@ -7478,7 +7478,7 @@ export interface paths {
     put?: never;
     /**
      * Upload Document Template
-     * @description Upload a Word (.docx) template. The tool runtime reads its fields and styles; the result is stored with the template.
+     * @description Upload a Word (.docx) or PowerPoint (.pptx, .potx) template. Eneo stores the layout or field checks from the tool runtime.
      */
     post: operations["upload_document_template_api_v1_document_templates__post"];
     delete?: never;
@@ -7561,12 +7561,12 @@ export interface paths {
     };
     /**
      * Download Document Template
-     * @description Download the template's Word file.
+     * @description Download the Word or PowerPoint template.
      */
     get: operations["download_document_template_api_v1_document_templates__id__content__get"];
     /**
      * Replace Document Template Content
-     * @description Replace the template's Word file; the template keeps its id.
+     * @description Replace the file with a template of the same family and keep its id.
      */
     put: operations["replace_document_template_content_api_v1_document_templates__id__content__put"];
     post?: never;
@@ -12126,6 +12126,7 @@ export interface components {
       enabled_capabilities?: (
         "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
       )[];
+      presentation_template?: components["schemas"]["DocumentTemplateChoicePublic"];
       document_template?: components["schemas"]["DocumentTemplateChoicePublic"];
       /** Available Capabilities */
       available_capabilities?: components["schemas"]["CapabilityAvailability"][];
@@ -14717,6 +14718,7 @@ export interface components {
       enabled_capabilities?: (
         "web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute"
       )[];
+      presentation_template?: components["schemas"]["DocumentTemplateChoicePublic"];
       document_template?: components["schemas"]["DocumentTemplateChoicePublic"];
       /** Available Capabilities */
       available_capabilities?: components["schemas"]["CapabilityAvailability"][];
@@ -14992,9 +14994,14 @@ export interface components {
     };
     /**
      * DocumentTemplateOptionPublic
-     * @description A template as an assistant editor picks it: name and default only.
+     * @description A template as an assistant editor picks it.
      */
     DocumentTemplateOptionPublic: {
+      /**
+       * Family
+       * @default word
+       */
+      family?: string;
       /**
        * Id
        * Format: uuid
@@ -15087,12 +15094,12 @@ export interface components {
     };
     /**
      * DocumentVersionCreate
-     * @description A reader's edited Markdown of a conversation document, saved as its next version.
+     * @description A reader's edited Markdown or PowerPoint content, saved as a new version.
      */
     DocumentVersionCreate: {
       /**
        * Content
-       * @description The whole document as Markdown, as the reader left it.
+       * @description The full Markdown or the edited PowerPoint content model as JSON.
        */
       content: string;
     };
@@ -20283,6 +20290,7 @@ export interface components {
        */
       guardrail?: components["schemas"]["AssistantGuard"] | null;
       completion_model?: components["schemas"]["ModelId"] | null;
+      presentation_template?: components["schemas"]["DocumentTemplateChoicePublic"] | null;
       /** @description Which document template the file-creation capability renders with: the organisation's default, a selected template, or Eneo's built-in. */
       document_template?: components["schemas"]["DocumentTemplateChoicePublic"] | null;
       /** Attachments */
@@ -36475,7 +36483,7 @@ export interface operations {
       path: {
         /** @description The UUID of the conversation/session */
         session_id: string;
-        /** @description The version of a Markdown document the edit was made from */
+        /** @description The generated document version the edit was made from */
         file_id: string;
       };
       cookie?: never;

@@ -285,6 +285,7 @@ def _build_tool_result_with_references(
                     tool_call_id=tool_call_id,
                     mcp_tool_name=mcp_tool_name,
                     filename=filename,
+                    revises_file_id=ci.get("revises_file_id"),
                 )
             )
             documents += 1

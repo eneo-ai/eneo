@@ -630,6 +630,7 @@ class AssistantRepository:
                     for specialist in assistant.specialists
                 },
                 prompt=assistant.prompt,
+                presentation_template=assistant.presentation_template,
                 document_template=assistant.document_template,
             ),
         )
@@ -975,6 +976,7 @@ class AssistantRepository:
                 change.mcp_tools,
                 change.specialists,
                 change.prompt,
+                change.presentation_template,
                 change.document_template,
             )
         ):
@@ -1059,18 +1061,23 @@ class AssistantRepository:
             )
         if change.prompt is not None:
             await self._add_prompt(assistant_id, change.prompt)
-        if change.document_template is not None:
-            choice = change.document_template
+        for family, choice in (
+            ("word", change.document_template),
+            ("powerpoint", change.presentation_template),
+        ):
+            if choice is None:
+                continue
             selection = AssistantDocumentTemplates
+            selected = sa.and_(
+                selection.assistant_id == assistant_id, selection.family == family
+            )
             if choice.mode == "default":
-                await self.session.execute(
-                    sa.delete(selection).where(selection.assistant_id == assistant_id)
-                )
+                await self.session.execute(sa.delete(selection).where(selected))
             else:
                 stored = (
                     await self.session.execute(
                         sa.select(selection.mode, selection.document_template_id).where(
-                            selection.assistant_id == assistant_id
+                            selected
                         )
                     )
                 ).one_or_none()
@@ -1078,6 +1085,7 @@ class AssistantRepository:
                     await self.session.execute(
                         sa.insert(selection).values(
                             assistant_id=assistant_id,
+                            family=family,
                             mode=choice.mode,
                             document_template_id=choice.template_id,
                         )
@@ -1088,7 +1096,7 @@ class AssistantRepository:
                 ):
                     await self.session.execute(
                         sa.update(selection)
-                        .where(selection.assistant_id == assistant_id)
+                        .where(selected)
                         .values(
                             mode=choice.mode,
                             document_template_id=choice.template_id,

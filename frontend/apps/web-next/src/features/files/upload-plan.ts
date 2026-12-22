@@ -30,12 +30,34 @@ export type UploadRejection<FileLike extends UploadPlanFile> = {
   limit?: number;
 };
 
+type UploadFormat = { mimetype: string; extensions?: string[] };
+
+export function fileAcceptString(formats: UploadFormat[]) {
+  return formats
+    .flatMap(({ mimetype, extensions }) => [
+      mimetype,
+      ...(extensions ?? []).filter((ext) => /^\.(pptx|potx)$/i.test(ext))
+    ])
+    .join(",");
+}
+
+// Browsers without a registered Office type can report an empty type or ZIP.
+export function matchesFileType(format: UploadFormat, mimetype: string, name: string) {
+  return (
+    format.mimetype === mimetype ||
+    ((!mimetype || mimetype === "application/zip" || mimetype === "application/octet-stream") &&
+      format.extensions?.some(
+        (ext) => /^\.(pptx|potx)$/i.test(ext) && name.toLowerCase().endsWith(ext.toLowerCase())
+      ))
+  );
+}
+
 function fileUploadRules(
   restrictions: FileRestrictionsLike,
   options: { zeroMeansUnbounded: boolean }
 ): FileUploadRules {
   return {
-    acceptString: restrictions.accepted_file_types.map((type) => type.mimetype).join(","),
+    acceptString: fileAcceptString(restrictions.accepted_file_types),
     maxFiles:
       options.zeroMeansUnbounded && restrictions.limit.max_files === 0
         ? Infinity
@@ -74,7 +96,6 @@ export function planFileUploads<FileLike extends UploadPlanFile>(
   currentFiles: { size: number }[],
   rules: FileUploadRules
 ): { accepted: FileLike[]; rejected: UploadRejection<FileLike>[] } {
-  const acceptedTypes = new Set(rules.perTypeLimits.map((limit) => limit.mimetype));
   const accepted: FileLike[] = [];
   const rejected: UploadRejection<FileLike>[] = [];
   let plannedCount = currentFiles.length;
@@ -82,12 +103,14 @@ export function planFileUploads<FileLike extends UploadPlanFile>(
 
   for (const file of incoming) {
     const mimetype = file.type ?? file.mimetype ?? "";
-    if (acceptedTypes.size > 0 && !acceptedTypes.has(mimetype)) {
+    const perTypeLimit = rules.perTypeLimits.find((limit) =>
+      matchesFileType(limit, mimetype, file.name)
+    );
+    if (rules.perTypeLimits.length > 0 && !perTypeLimit) {
       rejected.push({ file, reason: "unsupported-type" });
       continue;
     }
 
-    const perTypeLimit = rules.perTypeLimits.find((limit) => limit.mimetype === mimetype);
     if (
       perTypeLimit &&
       Number.isFinite(perTypeLimit.sizeLimit) &&

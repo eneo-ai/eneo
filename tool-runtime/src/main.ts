@@ -4,6 +4,7 @@ import { FileCache, installFileCache } from "./tools/files/cache";
 import { Scheduler } from "./scheduler";
 import { loadConfig } from "./config";
 import type { SandboxJob } from "./child";
+import { presentations } from "./tools/presentations/tool";
 import { runIsolated } from "./sandbox";
 import { createHandler, type Endpoint } from "./server";
 import type { ComputeOutcome } from "./tools/compute/ports";
@@ -147,6 +148,14 @@ const inspector = fileInspector((job) =>
 const builtinTemplate = builtinTemplateProvider((job) =>
   slot(async () => (await isolate({ job }, renderTimeoutMs)) as RenderResult),
 );
+const decks = presentations(
+  (job) =>
+    pdfScheduler.run(
+      async () => (await isolate({ job }, renderTimeoutMs)) as Record<string, unknown>,
+    ),
+  fileAccess,
+  config.documents.max_export_bytes,
+);
 // One endpoint creates every kind of file, so one Eneo provider serves the capability.
 endpoints.push(
   {
@@ -154,6 +163,7 @@ endpoints.push(
     toolTimeoutMs: renderTimeoutMs + 5_000,
     tools: [
       ...documentTools(config.documents, render, fileAccess, inspector),
+      ...decks.tools,
       ...spreadsheetTools(config.documents, render, fileAccess),
     ],
   },
@@ -184,6 +194,7 @@ const fetch = createHandler({
   endpoints,
   builtinTemplate,
   inspectTemplate: inspector,
+  presentation: decks.control,
   maxBodyBytes: config.maxBodyBytes,
 });
 

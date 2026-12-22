@@ -27,6 +27,7 @@ class AssistantUpdate:
     icon_id: UUID | None | NotProvided = NOT_PROVIDED
     rerank_model_id: UUID | None | NotProvided = NOT_PROVIDED
     prompt: Prompt | None = None
+    presentation_template: DocumentTemplateChoice | None = None
     document_template: DocumentTemplateChoice | None = None
     collection_ids: list[UUID] | None = None
     website_ids: list[UUID] | None = None

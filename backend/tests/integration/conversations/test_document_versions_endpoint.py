@@ -48,12 +48,18 @@ async def _assistant(client: AsyncClient, token: str) -> UUID:
 
 
 async def _conversation_with_document(
-    db_container, owner: UserInDB, assistant_id: UUID
+    db_container,
+    owner: UserInDB,
+    assistant_id: UUID,
+    *,
+    data: bytes = MARKDOWN.encode(),
+    name: str = "Plan.md",
+    mime: str = "text/markdown",
 ) -> tuple[UUID, UUID]:
     """A conversation whose one turn made a document; returns (session, file)."""
     async with db_container() as container:
         document = await container.file_service().save_generated_document(
-            MARKDOWN.encode(), name="Plan.md", mimetype="text/markdown"
+            data, name=name, mimetype=mime
         )
         session = await container.session_service().create_session(
             name="plan", assistant_id=assistant_id
@@ -80,6 +86,89 @@ def _url(session_id: UUID, file_id: UUID) -> str:
 async def _file_count() -> int:
     async with sessionmanager.session() as session, session.begin():
         return await session.scalar(sa.select(sa.func.count()).select_from(Files))
+
+
+async def test_powerpoint_edit_persists_the_new_original_and_survives_reload(
+    client, db_container, admin_user, patch_auth_service_jwt, monkeypatch
+):
+    import io
+    import json
+    import zipfile
+    from xml.etree import ElementTree
+
+    from pptx import Presentation
+
+    from eneo.conversations.presentation_versions import validate_edit
+    from eneo.mcp_servers.domain.entities.mcp_server import PPTX_MIME_TYPE
+
+    def model(title):
+        return json.dumps(
+            {
+                "schema": 1,
+                "template_version": "eneo-v1",
+                "slides": [
+                    {
+                        "id": "intro",
+                        "layout": "1.1",
+                        "fields": [{"slot": 0, "text": title}],
+                    }
+                ],
+            }
+        )
+
+    def deck(title):
+        document = Presentation()
+        document.slides.add_slide(document.slide_layouts[0]).shapes.title.text = title
+        data = io.BytesIO()
+        document.save(data)
+        root = ElementTree.Element("{urn:eneo:presentation:1}presentation")
+        root.text = model(title)
+        with zipfile.ZipFile(data, "a") as package:
+            package.writestr("customXml/eneo.xml", ElementTree.tostring(root))
+        return data.getvalue()
+
+    original = deck("Plan")
+    edited = deck("Ny plan")
+
+    async def render(data, content):
+        return edited if validate_edit(data, content) else None
+
+    monkeypatch.setattr("eneo.conversations.presentation_versions.render_edit", render)
+    token = await _token(db_container, patch_auth_service_jwt, admin_user)
+    assistant_id = await _assistant(client, token)
+    session_id, base = await _conversation_with_document(
+        db_container,
+        admin_user,
+        assistant_id,
+        data=original,
+        name="Plan.pptx",
+        mime=PPTX_MIME_TYPE,
+    )
+    response = await client.post(
+        _url(session_id, base), json={"content": model("Ny plan")}, headers=_auth(token)
+    )
+    assert response.status_code == 201, response.text
+    version = response.json()
+    assert version["revises_file_id"] == str(base)
+    assert version["mimetype"] == PPTX_MIME_TYPE
+    conversation = await client.get(
+        f"/api/v1/conversations/{session_id}/", headers=_auth(token)
+    )
+    generated = conversation.json()["messages"][0]["generated_files"]
+    assert {file["id"] for file in generated} == {str(base), version["id"]}
+    async with db_container() as container:
+        service = container.file_service()
+        assert await service.presentation_original(base) == original
+        saved = await service.presentation_original(UUID(version["id"]))
+        assert validate_edit(saved, model("Ny plan")) is None
+        assert Presentation(io.BytesIO(saved)).slides[0].shapes.title.text == "Ny plan"
+    stale = await client.post(
+        _url(session_id, base),
+        json={"content": model("Annan plan")},
+        headers=_auth(token),
+    )
+    assert stale.status_code == 400
+    assert stale.json()["detail"]["code"] == "document_version_rejected"
 
 
 async def test_saved_edit_is_a_new_version_on_the_documents_turn(

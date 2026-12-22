@@ -47,7 +47,7 @@ The runtime treats all its input as untrusted:
 | ---------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------- |
 | JavaScript for `run_javascript`                      | The model                       | A program with a fixed budget of memory, time and output, and no I/O                   |
 | SQL for `query_table` and `assert_table`             | The model                       | One read-only statement over the loaded sheets, in an engine with nothing else enabled |
-| CSV, XLSX and DOCX files                             | Users, or tools acting for them | Bounded packages parsed in a separate process, with saved values only                  |
+| CSV, XLSX, DOCX, PPTX and POTX files                             | Users, or tools acting for them | Bounded packages parsed in a separate process, with saved values only                  |
 | Document content, templates and chart specifications | The model and users             | Validated specifications rendered by engines that are kept out of the backend          |
 
 The runtime protects four things:
@@ -246,7 +246,14 @@ most 20 sheets and 64 MiB of CSV; formulas are read as their saved values and
 external references are ignored. Column types are read from the whole file so
 a stray value cannot drop rows silently.
 
-**Rendering** (`create_document`, `fill_template`, `create_spreadsheet`) writes
+**PowerPoint** uses the confined Python worker for inspection and rendering.
+PPTX and POTX packages are limited to 10,000 parts and 64 MiB after expansion.
+The worker rejects macros, embedded objects and linked resources. Each generated
+PPTX includes a custom XML copy of its slide content and speaker notes so Eneo
+can revise it. Edits made outside Eneo may leave this copy unchanged. Before
+sharing a redacted file, remove custom XML data with PowerPoint's Document Inspector.
+
+**Rendering** (`create_presentation`, `create_document`, `fill_template`, `create_spreadsheet`) writes
 at most 10 MiB per output, with mode 0600. Word templates are refused if their
 content-types part declares macros or a VBA project. Spreadsheet cells are
 always written as text, so a value starting with `=` is never a formula. PDF
@@ -334,7 +341,7 @@ The backend then applies the same admission rules it applies to every server:
 
 1. A binary resource becomes a generated file only when the producing server
    serves a function that delivers that type (`file_creation`: Markdown, text,
-   DOCX, PDF, XLSX; `file_analysis` and `compute`: CSV). Any other blob is
+   DOCX, PPTX, PDF, XLSX; `file_analysis` and `compute`: CSV). Any other blob is
    stripped and the model sees a placeholder.
 2. The bytes are checked against the declared type: OOXML packages must be
    well-formed and bounded, with no macros, embedded objects, unsafe paths or

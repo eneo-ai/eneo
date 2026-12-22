@@ -4,7 +4,7 @@ import { useTranslations } from "use-intl";
 import { useState } from "react";
 import { saveUrl, toastDownloadError } from "@/features/files/signed-file-url";
 import { signedOriginalUrl } from "@/features/files/signed-original-url";
-import { previewKindOf } from "@/features/workspace/preview/preview-kind";
+import { generatedPreviewKind } from "@/features/workspace/preview/preview-kind";
 import { browserApi } from "@/lib/api/browser";
 import { cn } from "@/lib/utils";
 import type { DocumentDraft } from "./side-panel/document-draft";
@@ -31,11 +31,11 @@ export function DocumentLine({ file, kind }: { file: GeneratedDocument; kind: Do
   const t = useTranslations();
   const panel = useSidePanel();
   const [downloading, setDownloading] = useState(false);
-  const previewable = panel !== null && previewKindOf(file) !== null;
+  const previewable = panel !== null && generatedPreviewKind(file) !== null;
   const previewing = panel?.isOpen(file) ?? false;
   const name = displayFileName(file);
   // A Markdown document is read in Eneo; any other file offers the download it was made for.
-  const downloads = previewKindOf(file) !== "markdown";
+  const downloads = generatedPreviewKind(file) !== "markdown";
 
   async function download() {
     setDownloading(true);
