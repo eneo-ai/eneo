@@ -710,6 +710,7 @@
   "audit_export_csv": "Exportera till CSV",
   "audit_export_failed": "Exporten misslyckades. Försök igen.",
   "audit_export_status_error": "Kunde inte kontrollera exportstatus",
+  "audit_search_too_short": "Skriv minst {min} tecken för att söka eller töm sökfältet.",
   "audit_filters": "Filter",
   "audit_last_30_days": "Senaste 30 dagarna",
   "audit_last_7_days": "Senaste 7 dagarna",
