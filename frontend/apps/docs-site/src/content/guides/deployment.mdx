@@ -1061,9 +1061,10 @@ docker compose logs -f backend
 docker compose logs --tail=100 backend worker
 ```
 
-If the backend stops while it starts, its log has a line beginning with
-`Startup failed:` that says why, for example that it cannot reach the database
-or Redis.
+If the backend stops during startup, look for `Startup failed:` in its log.
+The line identifies the type and location of the failure. For example,
+`ObjectStoreKeepsVersionsError` means the bucket keeps old versions.
+The log entry omits exception messages because they can contain query parameters.
 
 ---
 

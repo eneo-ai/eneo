@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -22,6 +23,7 @@ from eneo.object_content.object_store_connection import (
     ObjectStoreConnectionError,
 )
 from eneo.object_content.runtime import object_content_runtime
+from eneo.observability.error_log import log_error
 from eneo.server.dependencies.predefined_roles import init_predefined_roles
 from eneo.server.websockets.websocket_manager import websocket_manager
 from eneo.sessions.session_service import drain_background_saves
@@ -35,8 +37,13 @@ async def lifespan(app: FastAPI):
     try:
         await startup()
     except Exception as error:
-        # The API server only reports that its worker failed to boot.
-        logger.error("Startup failed: %s", error, exc_info=True)
+        # Even a configuration error can wrap a driver message with query parameters.
+        message = "Startup failed"
+        if isinstance(
+            error, (ObjectContentConfigurationError, ObjectStoreConnectionError)
+        ):
+            message += ": check the object storage configuration"
+        log_error(logger, logging.ERROR, message, error=error)
         raise
     # The loopback internal-MCP servers are mounted sub-apps; Starlette does
     # not run a mounted app's lifespan, so the parent must drive their session
