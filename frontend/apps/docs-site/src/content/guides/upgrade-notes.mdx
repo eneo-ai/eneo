@@ -135,6 +135,7 @@ flowchart TB
 | Every route under `/api/v1/audit/logs` requires an audit access session. One user's logs, both kinds of export, and an export's status, download and cancellation now answer `401` with `X-Error-Code: AUDIT_SESSION_REQUIRED` without one, as the log list already did | API clients that read one user's audit logs or export the audit log | Create a session with `POST /api/v1/audit/access-session` first and send its `audit_session_id` cookie with each request. See [Access model and justification](/docs/audit-logging#access-model-and-justification) |
 | [API keys that should have expired stop working](#api-keys-expire) | Integrations and modules with API keys; tenants with the unused-key policy | Replace the keys; check the policy's days |
 | Each message in a conversation's history has a new field `stated_context`: the date, local time and time zone the model was told for that turn, or `null`. The session part of the version 3 chat stream carries the same field for a turn that stated a time | API consumers | Nothing; the field is optional |
+| Running a service answers `403` when its space no longer accepts the service's model: the model is not enabled in the space, or its security classification is lower than the space's. 2.3 ran the service anyway | API clients that run services; editors of services | Before the upgrade, check that each service uses a model its space accepts, and choose another where it does not |
 | Group chats are deprecated in favour of assistants with specialists. Their endpoints and the `group_chat_id` inputs keep working and are marked deprecated in the OpenAPI specification, so a generated client can flag them | Group chat API consumers | Nothing; build new integrations on assistants with specialists, see [Group chats](/docs/api#group-chats-deprecated) |
 
 ### Retention, logs and storage [#retention-logs-storage]
@@ -327,9 +328,9 @@ changes routing only. It leaves database migrations and user edits in place.
 
 ### HTTP hardening [#http-hardening]
 
-Outside development, every `/api/` response gets HSTS for one year, unless the endpoint sets its own. A `*` in the host of `PUBLIC_ORIGIN` or `MCP_APP_HOST_ORIGINS` is refused at startup. Outside development, `/docs` and `/redoc` answer `404` when a browser-session flag is on, and loopback origins pass CORS only in development.
+Outside development, every `/api/` response gets HSTS for one year, unless the endpoint sets its own. A `*` in the host of `PUBLIC_ORIGIN` or `MCP_APP_HOST_ORIGINS` is refused at startup. Outside development, `/docs` and `/redoc` answer `404` when a browser-session flag is on, and loopback origins pass CORS only in development. An allowed origin now has to be `http` or `https`: a browser extension or an app that calls the API from an address such as `chrome-extension://…` or `capacitor://localhost` is refused, also when that address is among the allowed origins.
 
-**Do:** use concrete hosts, serve every host over HTTPS, and decide whether the proxy or Eneo owns HSTS and CSP. Use `/openapi.json` instead of `/docs`; add `http://localhost:*` to the allowed origins if you need it.
+**Do:** use concrete hosts, serve every host over HTTPS, and decide whether the proxy or Eneo owns HSTS and CSP. Use `/openapi.json` instead of `/docs`; add `http://localhost:*` to the allowed origins if you need it. Let an extension or an app with an address of its own call the API through your server.
 
 **Rollback:** browsers keep HSTS.
 
@@ -465,6 +466,14 @@ WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1
 ```
 
 The result must be zero. A session with both owners or neither stops `db-init`.
+The 2.3 database refuses such sessions itself, so any other result means that
+its constraint `ck_sessions_user_xor_api_key` has been removed. Take the backup
+and list the sessions with `SELECT id, user_id, api_key_id, created_at` in place
+of `SELECT count(*)`. Where both owners are set, clear the wrong one. Where
+neither is set, look for the owner in an older backup and put it back if that
+user or API key still exists. Delete a session only when no owner can be found
+and its content may go: the conversation is then lost for good. Run the first
+query again before `db-init`.
 The new schema allows exactly one owner per session, a user, an API key or a
 widget. After the upgrade this query would also count valid widget sessions.
 
