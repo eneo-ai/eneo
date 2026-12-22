@@ -2,6 +2,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
+  import { getErrorMessage } from "$lib/core/errors";
   import * as m from "$lib/paraglide/messages";
   import Shield from "@lucide/svelte/icons/shield";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
@@ -59,7 +60,7 @@
   // Validate category
   function validateCategory() {
     if (!category) {
-      categoryError = "Please select an access reason";
+      categoryError = m.required_field();
       return false;
     }
     categoryError = null;
@@ -104,9 +105,7 @@
         description: description.trim()
       });
     } catch (error) {
-      console.error("Failed to submit justification:", error);
-      // Reset errors on failure
-      categoryError = "Failed to submit justification. Please try again.";
+      categoryError = getErrorMessage(error);
     } finally {
       isSubmitting = false;
     }

@@ -533,6 +533,7 @@ Synchronous exports are best for small to medium exports. They are capped at 50,
 Endpoint: `POST /api/v1/audit/logs/export/async`
 
 - `format=csv` or `jsonl`
+- filters, all optional: `actor_id`, `actions` (a list), `from_date`, `to_date` and `search` (3 to 100 characters). They select the same entries as in the log list
 - status: `GET /api/v1/audit/logs/export/{job_id}/status`
 - download: `GET /api/v1/audit/logs/export/{job_id}/download`
 - cancel: `POST /api/v1/audit/logs/export/{job_id}/cancel`
