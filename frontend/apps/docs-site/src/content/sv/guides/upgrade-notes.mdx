@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@30b1003b4841
+translationSource: guides/upgrade-notes.mdx@7d34b528d833
 ---
 
 import { Callout } from "nextra/components";
@@ -475,8 +475,13 @@ WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1
 Resultatet måste vara noll. En session med båda ägarna eller utan ägare
 stoppar `db-init`. Databasen från 2.3 nekar själv sådana sessioner, så ett annat
 resultat betyder att dess villkor `ck_sessions_user_xor_api_key` har tagits bort.
-Ta säkerhetskopian, töm den ägare som är fel eller ta bort de sessioner som saknar
-ägare, och kör frågan igen. Det nya schemat kräver att varje session hör till exakt
+Ta säkerhetskopian och lista sessionerna med
+`SELECT id, user_id, api_key_id, created_at` i stället för `SELECT count(*)`.
+Har en session båda ägarna, töm den som är fel. Saknar den ägare, leta efter
+ägaren i en äldre säkerhetskopia och fyll i den om användaren eller API-nyckeln
+finns kvar. Ta bort en session först när ingen ägare går att hitta och innehållet
+får raderas, för då försvinner konversationen för gott. Kör den första frågan igen
+före `db-init`. Det nya schemat kräver att varje session hör till exakt
 en användare, en API-nyckel eller en widget. Efter uppgraderingen skulle
 frågan även räkna giltiga widgetsessioner.
 
