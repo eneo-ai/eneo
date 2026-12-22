@@ -169,7 +169,7 @@ def _texts(value: object) -> tuple[str, ...] | None:
     return texts if len(texts) == len(items) else None
 
 
-def _past_time(value: object) -> int | None:
+def _time_within_leeway(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     if not 0 <= value <= time.time() + (OIDC_CLOCK_LEEWAY_SECONDS or 0):
@@ -284,7 +284,7 @@ async def verify_response(
 
     acr = _text(claims.get("acr"))
     amr = _texts(claims.get("amr"))
-    auth_time = _past_time(claims.get("auth_time"))
+    auth_time = _time_within_leeway(claims.get("auth_time"))
     facts = {"acr": acr, "amr": amr, "auth_time": auth_time}
     ignored = [
         name
