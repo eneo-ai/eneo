@@ -12,12 +12,16 @@ These tests verify end-to-end that:
 """
 
 from datetime import datetime
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 from sqlalchemy import delete, select
 
 from eneo.ai_models.migration import base_migration_service
+from eneo.completion_models.application.completion_model_usage_service import (
+    CompletionModelUsageService,
+)
 from eneo.completion_models.infrastructure.model_cleanup_worker import (
     cleanup_orphaned_models,
 )
@@ -61,6 +65,11 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
     monkeypatch.setattr(
         base_migration_service, "get_event_publisher", lambda: publisher
     )
+    monkeypatch.setattr(
+        CompletionModelUsageService,
+        "recalculate_all_usage_stats",
+        AsyncMock(side_effect=RuntimeError("count failed")),
+    )
     tenant_id = admin_user.tenant_id
     async with db_container() as container:
         session = container.session()
@@ -91,7 +100,8 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
         [result] = [
             row for row in result["results"] if row["tenant_id"] == str(tenant_id)
         ]
-    assert result["success"], result
+    # The models have moved, but the operator has to know that the counts are old.
+    assert result["success"] and result["requires_manual_recalculation"], result
     migration_id = result["migration_id"]
     history = await client.get(
         f"/api/v1/completion-models/migration-history/{migration_id}",
