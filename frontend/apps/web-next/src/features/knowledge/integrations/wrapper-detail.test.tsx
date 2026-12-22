@@ -1388,15 +1388,35 @@ describe("WrapperDetail sync status", () => {
     expect(screen.queryByText(QUEUED_NOTICE)).toBeNull();
   });
 
-  it("tells a folder queued for its first sync that its documents are on the way", async () => {
+  it("promises a first sync's readable documents only, and says so when there were none", async () => {
+    const WAITING = "Dokument som går att läsa visas här när synken är klar.";
+    const added = { id: "i3", name: "Nytt", folder_path: "/Nytt", metadata: { size: 0 } };
     trackSyncs([{ jobId: "job-i3", knowledgeId: "i3" }]);
-    show(
-      [mall, { id: "i3", name: "Nytt", folder_path: "/Nytt", metadata: { size: 0 } }],
-      `${WRAPPER_PAGE}?folder=i3`
-    );
+    const { queryClient } = show([mall, added], `${WRAPPER_PAGE}?folder=i3`);
 
-    expect(await screen.findByText("Dokumenten visas här när synken är klar.")).toBeTruthy();
+    expect(await screen.findByText(WAITING)).toBeTruthy();
     expect(screen.queryByText("Inga dokument ännu. Första synken körs i bakgrunden.")).toBeNull();
+
+    state.progress = [running("i3", 1)];
+    await refreshProgress(queryClient);
+    expect(await screen.findByText(WAITING)).toBeTruthy();
+
+    // Every file it found was skipped.
+    const metadata = {
+      size: 0,
+      last_sync_status: "success",
+      last_synced_at: "2026-10-19T08:05:00Z",
+      document_count: 0
+    };
+    state.space = makeSpace({
+      integrations: [mall, { ...added, metadata }].map((item) =>
+        makeIntegration({ ...folder, ...item })
+      )
+    });
+    state.progress = [];
+    await refreshProgress(queryClient);
+    expect(await screen.findByText("Inga dokument kunde indexeras")).toBeTruthy();
+    expect(screen.queryByText(WAITING)).toBeNull();
   });
 
   it("marks a folder queued in the folder list by its icon and its name", async () => {
