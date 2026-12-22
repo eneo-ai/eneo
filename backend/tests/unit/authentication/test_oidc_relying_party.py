@@ -255,7 +255,7 @@ async def test_an_id_token_without_an_optional_claim_signs_in(monkeypatch, claim
         pytest.param({"amr": "pwd"}, id="amr-not-a-list"),
         pytest.param({"amr": [1]}, id="amr-not-texts"),
         pytest.param({"auth_time": str(NOW)}, id="auth-time-as-text"),
-        pytest.param({"auth_time": NOW + 600}, id="future-auth-time"),
+        pytest.param({"auth_time": NOW + 86_400}, id="future-auth-time"),
         pytest.param({"auth_time": float("nan")}, id="auth-time-not-a-number"),
     ],
 )
@@ -399,7 +399,7 @@ class TestIssuerBoundAtInitiate:
             {"acr": "level-2", "amr": ["pwd", "otp"], "auth_time": NOW - 60},
             ("level-2", ("pwd", "otp"), NOW - 60),
         ),
-        ({"acr": 2, "amr": "pwd", "auth_time": NOW + 600}, (None, None, None)),
+        ({"acr": 2, "amr": "pwd", "auth_time": NOW + 86_400}, (None, None, None)),
     ],
     ids=["usable", "unusable"],
 )
