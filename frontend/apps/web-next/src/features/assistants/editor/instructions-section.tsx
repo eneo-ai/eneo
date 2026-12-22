@@ -6,7 +6,7 @@ import { AssistantContextMeter } from "./assistant-context-meter";
 import type { Schema } from "@/lib/api/models";
 import { assistantToolModel } from "./effective-config";
 import { SettingsGroup } from "@/components/composites/settings-rows";
-import { useAutosaveField } from "@/components/composites/use-autosave";
+import { useEditorField, useEditorChanges } from "@/features/spaces/resource-editor";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,9 +29,7 @@ import { PromptVersionDialog } from "@/features/prompts/prompt-version-dialog";
 import { promptDraftsMatch, type PromptDraft } from "@/features/prompts/prompt-draft";
 import { useSpace } from "@/features/spaces/use-space";
 import { isPromptLocked } from "./effective-config";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
-
-const PROMPT_AUTOSAVE_DEBOUNCE_MS = 1500;
+import type { Assistant } from "./use-assistant";
 
 /** Right-aligned muted line: character count + a markdown hint. */
 function PromptMeta({ text }: { text: string }) {
@@ -69,7 +67,7 @@ export function InstructionsSection({
 }) {
   const t = useTranslations();
   const { space } = useSpace();
-  const update = useUpdateAssistant(assistant.id);
+  const changes = useEditorChanges();
   const savedPrompt = assistant.prompt?.text ?? "";
   const promptLocked = isPromptLocked(assistant.effective_config);
   const savedDescription = assistant.prompt?.description ?? "";
@@ -81,19 +79,14 @@ export function InstructionsSection({
     enabled: promptGuide
   });
 
-  // Each save creates a new prompt version, so commit on blur, after a pause,
-  // or on an explicit apply rather than on every keystroke.
-  const promptField = useAutosaveField<PromptDraft>({
+  const promptField = useEditorField<PromptDraft>({
     key: "assistant-prompt",
     value: { kind: "server", text: savedPrompt, description: savedDescription },
     equals: promptDraftsMatch,
-    validate: () => !promptLocked,
-    save: (value) =>
-      update.mutateAsync({
-        prompt: { text: value.text, description: value.kind === "manual" ? "" : value.description }
-      }),
-    commitDebounceMs: PROMPT_AUTOSAVE_DEBOUNCE_MS,
-    commitOnVisibilityChange: true
+    problem: () => (promptLocked ? t("governance_assistant_prompt_locked_hint") : undefined),
+    patch: (value) => ({
+      prompt: { text: value.text, description: value.kind === "manual" ? "" : value.description }
+    })
   });
   const prompt = promptField.value.text;
   const dirty = promptField.dirty;
@@ -197,16 +190,15 @@ export function InstructionsSection({
           rows={12}
           className="min-h-72 w-full resize-y text-base leading-6"
           onChange={(event) => editPrompt(event.target.value)}
-          onBlur={() => void promptField.commit()}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <AssistantContextMeter
             assistantId={assistant.id}
             prompt={promptLocked ? undefined : prompt}
-            attachments={assistant.attachments ?? []}
+            attachments={changes.attachments ?? assistant.attachments ?? []}
             model={model}
-            modelConfirmed={modelConfirmed}
+            modelConfirmed={modelConfirmed && !changes.skill_bindings}
             revision={assistant.updated_at}
           />
           <PromptMeta text={prompt} />
@@ -226,7 +218,6 @@ export function InstructionsSection({
           });
           const value: PromptDraft = { kind: "annotated", text, description };
           promptField.setValue(value);
-          void promptField.commit(value);
         }}
       />
       <PromptVersionDialog
@@ -243,7 +234,6 @@ export function InstructionsSection({
             })
           };
           promptField.setValue(value);
-          void promptField.commit(value);
         }}
       />
       <Dialog open={expanded} onOpenChange={setExpanded}>
@@ -258,7 +248,6 @@ export function InstructionsSection({
             disabled={promptLocked}
             className="min-h-0 flex-1 resize-none text-base leading-6"
             onChange={(event) => editPrompt(event.target.value)}
-            onBlur={() => void promptField.commit()}
           />
           <div className="flex justify-end">
             <PromptMeta text={prompt} />

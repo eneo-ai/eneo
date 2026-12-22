@@ -30,7 +30,7 @@ import {
   SettingsGroup,
   SettingsRow
 } from "@/components/composites/settings-rows";
-import { useAutosave } from "@/components/composites/use-autosave";
+import { useEditorField, useEditorUpload } from "@/features/spaces/resource-editor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AttachmentPreviewDialog, useSignedUrl } from "@/features/chat/attachments";
@@ -265,40 +265,42 @@ export function ResourceAttachmentsSection({
   attachments,
   allowedAttachments,
   description,
-  attachmentMode,
-  onSave
+  attachmentMode
 }: {
   attachments: Attachment[];
   allowedAttachments: Schema<"FileRestrictions">;
   description: string;
   attachmentMode?: AttachmentMode;
-  onSave: (attachments: Schema<"AssistantAttachmentInput">[]) => Promise<unknown>;
 }) {
   const t = useTranslations();
   // Dragging a file onto the page needs a mouse: a touch screen is told to choose files.
   const coarse = useMediaQuery("(pointer: coarse)");
   const locale = useLocale();
   const format = useFormatter();
-  const autosave = useAutosave("attachments");
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const saved: Attachment[] = useMemo(() => attachments, [attachments]);
-  const [files, setFiles] = useState<Attachment[]>(saved);
-  const [operation, setOperation] = useState<"upload" | "save" | null>(null);
-  // The ref also rejects a second event before React renders the busy state.
+  const pendingUploads = useRef(new Set<string>());
+  const { value: files, setValue: setFiles } = useEditorField<Attachment[]>({
+    key: "attachments",
+    value: attachments,
+    equals: (a, b) => attachmentsKey(a) === attachmentsKey(b),
+    patch: (next) => ({ attachments: next.map(attachmentReference) }),
+    onSaved: () => pendingUploads.current.clear(),
+    onDiscard: (next) => {
+      void deleteUploadedFiles(next.filter((file) => pendingUploads.current.delete(file.id)));
+    }
+  });
+  const [uploading, setUploading] = useState(false);
+  const saving = useEditorUpload("attachments-upload", uploading);
+  const busy = saving || uploading;
   const operationInProgress = useRef(false);
-  const busy = operation !== null;
-  const uploading = operation === "upload";
-  function beginOperation(next: "upload" | "save") {
-    if (operationInProgress.current) return false;
-    operationInProgress.current = true;
-    setOperation(next);
-    return true;
-  }
-  function endOperation() {
-    operationInProgress.current = false;
-    setOperation(null);
-  }
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [preview, setPreview] = useState<Attachment | null>(null);
   const [query, setQuery] = useState("");
   const [editingMode, setEditingMode] = useState<string | null>(null);
@@ -318,37 +320,6 @@ export function ResourceAttachmentsSection({
       return t("material_file_model_fallback");
     return null;
   }
-
-  // Adopt server changes (our own save landing, or an edit elsewhere) unless the
-  // user diverged locally. Attachments persist immediately on add/remove.
-  const savedKey = attachmentsKey(saved);
-  const savedRef = useRef(savedKey);
-  useEffect(() => {
-    if (savedRef.current === savedKey) return;
-    const previous = savedRef.current;
-    savedRef.current = savedKey;
-    setFiles((current) => {
-      const currentKey = attachmentsKey(current);
-      return currentKey === previous ? saved : current;
-    });
-  }, [savedKey, saved]);
-
-  const persist = (
-    next: Attachment[],
-    previous: Attachment[] = files,
-    cleanup: { deleteOnFailure?: Attachment[]; deleteOnSuccess?: Attachment[] } = {}
-  ) => {
-    const attemptedKey = attachmentsKey(next);
-    return autosave(() => onSave(next.map(attachmentReference))).then((result) => {
-      if (result !== undefined) {
-        if (cleanup.deleteOnSuccess?.length) void deleteUploadedFiles(cleanup.deleteOnSuccess);
-        return result;
-      }
-      setFiles((current) => (attachmentsKey(current) === attemptedKey ? previous : current));
-      if (cleanup.deleteOnFailure?.length) void deleteUploadedFiles(cleanup.deleteOnFailure);
-      return undefined;
-    });
-  };
 
   const totalSize = files.reduce((sum, file) => sum + (file.size ?? 0), 0);
 
@@ -389,13 +360,14 @@ export function ResourceAttachmentsSection({
   }
 
   async function uploadFiles(selected: File[]) {
-    if (operationInProgress.current || selected.length === 0) return;
+    if (busy || operationInProgress.current || selected.length === 0) return;
     const plan = planFileUploads(selected, files, rules);
     const shown = { maxFiles: false };
     for (const rejection of plan.rejected) toastUploadRejection(rejection, t, locale, shown);
     if (plan.accepted.length === 0) return;
 
-    if (!beginOperation("upload")) return;
+    operationInProgress.current = true;
+    setUploading(true);
     const added: Attachment[] = [];
     let failedFile: File | undefined;
     try {
@@ -423,16 +395,17 @@ export function ResourceAttachmentsSection({
       }
       failedFile = undefined;
       if (added.length > 0) {
-        const previous = files;
-        const next = [...previous, ...added];
-        setFiles(next);
-        await persist(next, previous, { deleteOnFailure: added });
+        if (mounted.current) {
+          for (const file of added) pendingUploads.current.add(file.id);
+          setFiles([...files, ...added]);
+        } else void deleteUploadedFiles(added);
       }
     } catch (error) {
       if (added.length > 0) void deleteUploadedFiles(added);
       toastApiError(error, t, { fileName: failedFile?.name });
     } finally {
-      endOperation();
+      operationInProgress.current = false;
+      setUploading(false);
     }
   }
 
@@ -523,7 +496,7 @@ export function ResourceAttachmentsSection({
                             aria-expanded={editingMode === file.id}
                             aria-controls={`attachment-mode-${file.id}`}
                             onClick={() => {
-                              if (!operationInProgress.current)
+                              if (!busy && !operationInProgress.current)
                                 setEditingMode(editingMode === file.id ? null : file.id);
                             }}
                           />
@@ -559,14 +532,10 @@ export function ResourceAttachmentsSection({
                           aria-busy={busy || undefined}
                           aria-disabled={busy || undefined}
                           onClick={() => {
-                            if (!beginOperation("save")) return;
-                            const previous = files;
-                            const next = files.filter((other) => other.id !== file.id);
-                            const wasSaved = saved.some((savedFile) => savedFile.id === file.id);
-                            setFiles(next);
-                            void persist(next, previous, {
-                              deleteOnSuccess: wasSaved ? [] : [file]
-                            }).finally(endOperation);
+                            if (busy || operationInProgress.current) return;
+                            setFiles(files.filter((other) => other.id !== file.id));
+                            if (pendingUploads.current.delete(file.id))
+                              void deleteUploadedFiles([file]);
                           }}
                         >
                           <Trash2 className="size-4" />
@@ -587,15 +556,14 @@ export function ResourceAttachmentsSection({
                               if (
                                 nextInline === inline ||
                                 (!nextInline && unavailable) ||
-                                !beginOperation("save")
+                                busy ||
+                                operationInProgress.current
                               )
                                 return;
-                              const previous = files;
                               const next = files.map((other) =>
                                 other.id === file.id ? { ...other, inline_text: nextInline } : other
                               );
                               setFiles(next);
-                              void persist(next, previous).finally(endOperation);
                             }}
                           >
                             <RadioListItem
@@ -649,7 +617,7 @@ export function ResourceAttachmentsSection({
               aria-busy={busy || undefined}
               aria-disabled={busy || undefined}
               onClick={() => {
-                if (!operationInProgress.current) fileInput.current?.click();
+                if (!busy && !operationInProgress.current) fileInput.current?.click();
               }}
             >
               {!uploading && <Paperclip className="size-4" />}
