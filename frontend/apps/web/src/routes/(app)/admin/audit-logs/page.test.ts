@@ -28,6 +28,27 @@ describe("the actions in the address", () => {
   });
 });
 
+// Only the list tells whether the access session has ended.
+test("a retention period that cannot be read changes nothing about the list", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const refused = (status: number) => Object.assign(new Error("refused"), { status });
+  const open = (list: () => Promise<unknown>) =>
+    load({
+      parent: async () => ({
+        eneo: { audit: { list, getRetentionPolicy: () => Promise.reject(refused(500)) } }
+      }),
+      url: new URL("https://eneo.example/admin/audit-logs")
+    } as unknown as Parameters<typeof load>[0]);
+
+  const ended = await open(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    throw refused(401);
+  });
+  expect(ended).toMatchObject({ hasSession: false, error: null, retentionPolicy: null });
+  const shown = await open(async () => ({ logs: [{ id: "log-1" }], total_count: 1 }));
+  expect(shown).toMatchObject({ hasSession: true, error: null, total_count: 1 });
+});
+
 describe("a list that cannot be loaded", () => {
   // Only a missing access session is answered by giving a reason. A filter the
   // server refuses has to be changed, so the page keeps its toolbar.
