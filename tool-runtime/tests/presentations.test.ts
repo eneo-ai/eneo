@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import JSZip from "jszip";
 import { runIsolated } from "../src/sandbox";
 import { pdfAvailable } from "../src/tools/documents/engine/pdf";
@@ -29,9 +31,16 @@ const slide = {
 const title = { id: "two", layout: "1.1", fields: [{ slot: 0, text: "Nästa steg" }] };
 const builtin = { filename: "deck", template_version: "eneo-v1", slides: [slide, title] };
 /** `bytes` answers every file reference, but `image` the ones whose link has the token "image". */
-function runtime(bytes = Buffer.alloc(0) as Buffer, image = bytes) {
+function runtime(
+  bytes = Buffer.alloc(0) as Buffer,
+  image = bytes,
+  before: (directory: string) => Promise<unknown> = async () => {},
+) {
   const { tools, control } = presentations(
-    (job) => runIsolated({ job }, 15000),
+    async (job) => {
+      await before(job.directory);
+      return await runIsolated({ job }, 15000);
+    },
     {
       allowedFileOrigins: [],
       maxBytes: 10000000,
@@ -574,4 +583,10 @@ run("PowerPoint: speaker notes are kept when the template's notes page has no te
   expect(await runtime(deck).inspect({ revises: ref })).toMatchObject({
     slides: [{ notes: "Säg detta" }],
   });
+});
+
+run("PowerPoint: a worker that cannot write its file does not blame the content", async () => {
+  // Something is in the way of the finished file, as on a full disk.
+  const r = runtime(undefined, undefined, (directory) => mkdir(join(directory, "output")));
+  await expect(r.create(builtin)).rejects.toMatchObject({ code: "RENDER_FAILED" });
 });

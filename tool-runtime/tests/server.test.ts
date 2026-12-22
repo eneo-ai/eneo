@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { loadConfig } from "../src/config";
+import { ToolError } from "../src/errors";
 import { createHandler, parseOrigin } from "../src/server";
 import { parseTimeZone } from "../src/time-zone";
 import { computeConfigSchema } from "../src/tools/compute/config";
@@ -244,5 +245,29 @@ describe("the built-in template download", () => {
     expect(
       (await handler(new Request("http://tool-runtime:3010/templates/builtin.docx"))).status,
     ).toBe(404);
+  });
+});
+
+describe("editing a presentation", () => {
+  function editor(presentation: (body: Buffer, edit: boolean) => Promise<Response>) {
+    const handler = createHandler({ token: TOKEN, maxConcurrency: 4, endpoints: [], presentation });
+    return () =>
+      handler(
+        new Request("http://tool-runtime:3010/presentations/edit", {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}` },
+          body: "{}",
+        }),
+      );
+  }
+
+  test("only content at fault is refused; a failing renderer is unavailable", async () => {
+    const status = async (error: Error) =>
+      (await editor(() => Promise.reject(error))()).status;
+    for (const code of ["INVALID_PRESENTATION", "INVALID_INPUT", "EXPORT_TOO_LARGE"])
+      expect(await status(new ToolError(code, "At fault"))).toBe(422);
+    for (const code of ["BUSY", "TIMEOUT", "SANDBOX_CRASH", "RENDER_FAILED"])
+      expect(await status(new ToolError(code, "Try again"))).toBe(503);
+    expect(await status(new Error("bug"))).toBe(500);
   });
 });

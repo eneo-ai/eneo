@@ -569,11 +569,15 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style, settled):
         if value not in images:
             raise Invalid("Unknown image id")
         data = images[value]
-        with Image.open(io.BytesIO(data)) as img:
-            if img.format not in ("PNG", "JPEG") or img.width * img.height > 24000000:
-                raise Invalid("Expected a bounded PNG or JPEG")
-            iw, ih = img.size
-            img.verify()
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                bounded = img.width * img.height <= 24000000
+                if img.format not in ("PNG", "JPEG") or not bounded:
+                    raise Invalid("Expected a bounded PNG or JPEG")
+                iw, ih = img.size
+                img.verify()
+        except (OSError, SyntaxError) as exc:
+            raise Invalid("Expected a bounded PNG or JPEG") from exc
         # An image is shown whole inside its slot. A slot as large as the slide
         # is a background: the image fills it and its overflow is cropped.
         deck = slide.part.package.presentation_part.presentation
@@ -812,6 +816,9 @@ if __name__ == "__main__":
                 }
             )
         )
+    except (OSError, MemoryError):
+        # The machine's trouble and not the file's: the caller may try again.
+        raise
     except Exception:
         print(
             json.dumps(

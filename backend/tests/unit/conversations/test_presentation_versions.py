@@ -208,6 +208,11 @@ _DOES_NOT_FIT = [{"slide": 1, "slot": 0, "kind": "text_too_long"}]
         (httpx.Response(422, text="not json"), None, {}),
         # A runtime that is busy or failing is no fault of the content.
         (httpx.Response(429, text="Busy"), "presentation_rendering_unavailable", {}),
+        (
+            httpx.Response(503, json={"code": "TIMEOUT", "message": "Deadline"}),
+            "presentation_rendering_unavailable",
+            {},
+        ),
     ],
 )
 async def test_runtime_refusals_keep_their_reason(monkeypatch, answer, reason, context):

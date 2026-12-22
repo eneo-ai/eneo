@@ -49,6 +49,14 @@ export type ServerOptions = {
   inspectTemplate?: (template: Buffer) => Promise<unknown>;
 };
 const MAX_TEMPLATE_BYTES = 5 * 1024 * 1024;
+/** Failures of the runtime itself: the same file or edit may well succeed later. */
+const UNAVAILABLE = new Set(["BUSY", "TIMEOUT", "CANCELLED", "SANDBOX_CRASH", "RENDER_FAILED"]);
+
+/** 422 says that the file or edit is at fault, so nothing else may answer with it. */
+function failureStatus(code: string): number {
+  if (code === "INTERNAL_ERROR") return 500;
+  return UNAVAILABLE.has(code) ? 503 : 422;
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -142,7 +150,7 @@ export function createHandler(options: ServerOptions) {
         return Response.json(await options.inspectTemplate!(bytes));
       } catch (error) {
         const failure = publicError(error);
-        return Response.json(failure, { status: failure.code === "INTERNAL_ERROR" ? 500 : 422 });
+        return Response.json(failure, { status: failureStatus(failure.code) });
       } finally {
         controlActive--;
       }
