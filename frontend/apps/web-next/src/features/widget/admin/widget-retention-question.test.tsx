@@ -17,18 +17,26 @@ function Rules({ autosave }: { autosave: WidgetAutosave }) {
   return <WidgetRulesFields autosave={autosave} state={state} policy={null} canPublish />;
 }
 
-it("a shorter retention can be confirmed only while the field shows it", () => {
+function openRules() {
   const autosave = new WidgetAutosave(widget({ status: "active" }), vi.fn());
   renderInApp(<Rules autosave={autosave} />);
   const retention = screen.getByRole<HTMLInputElement>("spinbutton", {
     name: /Lagringstid i dagar/
   });
-  const type = (value: string) => {
+  const write = (value: string) => {
     fireEvent.focus(retention);
-    fireEvent.change(retention, { target: { value } });
+    fireEvent.input(retention, { target: { value } });
+  };
+  const type = (value: string) => {
+    write(value);
     fireEvent.blur(retention);
   };
   const confirm = () => screen.queryByRole("button", { name: "Spara kortare tid" });
+  return { autosave, retention, write, type, confirm };
+}
+
+it("a shorter retention can be confirmed only while the field shows it", () => {
+  const { autosave, retention, type, confirm } = openRules();
 
   type("14");
   expect(confirm()).not.toBeNull();
@@ -45,4 +53,25 @@ it("a shorter retention can be confirmed only while the field shows it", () => {
   type("");
   expect(retention.value).toBe("14");
   expect(confirm()).not.toBeNull();
+});
+
+// Leaving the field for "Cancel" would save the longer period that was typed.
+it("the question goes while another period is typed", () => {
+  const { autosave, retention, write, type, confirm } = openRules();
+  type("14");
+  write("45");
+  expect(confirm()).toBeNull();
+  expect(autosave.unsaved).toBe(true);
+  expect(autosave.widget.privacy.retention_days).toBe(30);
+
+  write("14");
+  expect(confirm()).not.toBeNull();
+
+  write("1");
+  expect(confirm()).toBeNull();
+  fireEvent.keyDown(retention, { key: "Enter" });
+  expect(confirm()).not.toBeNull();
+  fireEvent.blur(retention);
+  fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+  expect(retention.value).toBe("30");
 });
