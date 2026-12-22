@@ -4,6 +4,8 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from eneo.ai_models.completion_models.completion_model import (
     AssistantConsultation,
@@ -21,8 +23,8 @@ from eneo.assistants.api.assistant_protocol import (
     to_sse_response,
 )
 from eneo.files.file_models import File, FileType
-from eneo.main.exceptions import OpenAIException
 from eneo.questions.question import UseTools
+from eneo.server.exception_handlers import add_exception_handlers
 from eneo.sessions.session import SessionInDB, TokenUsageEvent
 
 
@@ -154,21 +156,44 @@ async def test_a_turn_with_specialists_answers_a_client_that_does_not_stream(res
 
 
 @_ENDPOINTS
-async def test_a_failed_turn_with_specialists_is_an_error_without_streaming(respond):
-    with pytest.raises(OpenAIException) as failure:
+@pytest.mark.parametrize(
+    ("turn_status", "reason", "http_status"),
+    [
+        (422, "execution_limit_duration", 422),
+        (403, "assistant_access_changed", 403),
+        (500, "assistant_execution_failed", 503),
+        (None, None, 503),
+    ],
+)
+async def test_a_failed_turn_with_specialists_keeps_its_status_without_streaming(
+    respond, turn_status, reason, http_status
+):
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    @app.get("/")
+    async def ask() -> None:
         await respond(
             _specialist_turn(
                 Completion(response_type=ResponseType.TEXT, text="An exit "),
                 Completion(
                     response_type=ResponseType.ERROR,
-                    error="This turn reached its execution limit.",
-                    error_reason="execution_limit_duration",
+                    error="The turn ended.",
+                    error_code=turn_status,
+                    error_reason=reason,
                 ),
             ),
             stream=False,
         )
 
-    assert failure.value.code == "execution_limit_duration"
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/")
+
+    assert response.status_code == http_status
+    body = response.json()
+    assert body["message"] == "The turn ended."
+    assert body["code"] == (reason or "assistant_execution_failed")
 
 
 def test_tool_call_sse_preserves_null_tool_call_id():
