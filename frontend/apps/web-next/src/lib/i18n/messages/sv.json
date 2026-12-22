@@ -1820,7 +1820,7 @@
   "integration_source_last_up_to_date_at": "Aktuell {time}",
   "integration_source_open_item_link": "{label}: {name}",
   "integration_source_show_in_problems": "Se varför under Problem",
-  "integration_source_folder_empty_syncing": "Dokumenten visas här när synken är klar.",
+  "integration_source_folder_empty_syncing": "Dokument som går att läsa visas här när synken är klar.",
   "integration_source_stat_searchable": "Sökbara dokument",
   "integration_source_stat_skipped": "Överhoppade",
   "integration_source_stat_watch": "Ändringsbevakning",
