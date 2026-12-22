@@ -1,7 +1,6 @@
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
@@ -13,7 +12,14 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@/components/astryx/text-input";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { useSpace } from "@/features/spaces/use-space";
-import { Anchor, EditorSection, FieldMessage, focusAnchor, problemStatus } from "./editor-fields";
+import {
+  Anchor,
+  StepNumberInput,
+  EditorSection,
+  FieldMessage,
+  focusAnchor,
+  problemStatus
+} from "./editor-fields";
 import { TemplateTextArea } from "./reference-text-area";
 import type { FieldProblems } from "./field-problems";
 import { takesAudio, transcriptionEnabled } from "./step-draft";
@@ -283,7 +289,7 @@ function Uploads({
             value={runtime.required}
             onChange={(required) => change({ required })}
           />
-          <NumberInput
+          <StepNumberInput
             label={t("flow_step_editor_uploads_max_files")}
             description={t("flow_step_editor_uploads_max_files_hint")}
             value={runtime.maxFiles}

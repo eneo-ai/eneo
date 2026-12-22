@@ -1533,6 +1533,49 @@ describe("FlowRunPage", () => {
     expect(calls(STATUS)).toHaveLength(3);
   });
 
+  it("keeps the chat result hidden after the run page is denied its steps", async () => {
+    answerRun(makeRunSummary());
+    const queryClient = testQueryClient();
+    const flow = makeFlow({ published_version: 3 });
+    queryClient.setQueryData(flowKeys.flow(flow.id), flow);
+    queryClient.setQueryData(["spaces", "space-1"], makeSpace({}));
+    const card = <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" />;
+    const page = (
+      <Suspense>
+        <FlowRunPage flowId="flow-1" runId="run-1" />
+      </Suspense>
+    );
+    const { rerender } = renderInApp(card, {
+      queryClient,
+      appContext: testAppContext({ permissions: ["flows_view", "flows_run"] })
+    });
+    const result = "Beslutet är fattat.";
+    await screen.findByText(result);
+    expect(calls(STEPS)).toHaveLength(0);
+
+    // Status and detail are fresh. Only the page requests the steps.
+    for (const status of [403, 503]) {
+      state.routes[STEPS] = () => ({ status, body: { message: "Unavailable" } });
+      rerender(page);
+      await screen.findByRole("heading", { name: messages.permission_denied });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      rerender(card);
+      expect(screen.queryByText(result)).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.copy })).toBeNull();
+      expect(screen.getByText(messages.permission_denied)).toBeTruthy();
+    }
+    expect(calls(STEPS)).toHaveLength(2);
+    expect(calls(DETAIL)).toHaveLength(1);
+
+    answerRun(makeRunSummary());
+    rerender(page);
+    await screen.findByText(result);
+    rerender(card);
+    expect(screen.getByText(result)).toBeTruthy();
+    expect(screen.getByRole("button", { name: messages.copy })).toBeTruthy();
+    expect(calls(STEPS)).toHaveLength(3);
+  });
+
   it("follows a moving run from the chat's card to its page without reading it again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const running = makeRunSummary({ status: "running", finished_at: null, revision: 2 });
@@ -2205,6 +2248,48 @@ describe("FlowRunPage", () => {
       answerRun(waiting, makeRunDetail({ ...waiting, result: null }));
       state.routes[REVIEW] = () => ({ body: checkpoint });
     }
+
+    it("blocks lossy numeric fields and duplicate JSON keys before saving or approving", async () => {
+      answerReview(
+        makeCheckpoint({
+          output_type: "json",
+          output_contract: {
+            type: "object",
+            properties: { row: { type: "object", properties: { id: { type: "integer" } } } }
+          },
+          current_payload_json: { structured: { row: { id: 1 } } }
+        })
+      );
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Id" });
+      fireEvent.change(field, { target: { value: "9007199254740993" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_save }));
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("9007199254740993");
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.change(field, { target: { value: "42" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_show_json }));
+      const json = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: messages.flow_run_review_json_payload
+      });
+      expect(JSON.parse(json.value)).toEqual({ row: { id: 42 } });
+      const duplicate = '{"row":{"approved":false,"approved":true}}';
+      fireEvent.change(json, { target: { value: duplicate } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      expect(document.activeElement).toBe(json);
+      expect(json.value).toBe(duplicate);
+      expect(screen.getByText(messages.flow_runs_review_duplicate)).toBeTruthy();
+      expect(
+        calls("PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/")
+      ).toHaveLength(0);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+    });
 
     it("blocks incomplete JSON and preserves it exactly through a conflicting refresh", async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);

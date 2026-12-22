@@ -3043,7 +3043,7 @@ async def sketch_flow(
                 TextContent(
                     type="text",
                     text=(
-                        "Steps shown. Nothing saved. Do not list the steps again. "
+                        "Sketch created. Nothing saved. Do not list the steps again. "
                         "Briefly explain the outcome and any assumptions about review or handoff."
                     ),
                 )

@@ -19,12 +19,17 @@ export function recordRunRefusal(client: QueryClient, key: RunResourceKey, error
   client.setQueryData(refusalKey(key), new EneoApiError("", { status: error.status }));
 }
 
+/** Observe a refusal without requesting the resource or reading its contents. */
+export function useRunRefusal(key: RunResourceKey) {
+  return useQuery<EneoApiError | null>({ queryKey: refusalKey(key), queryFn: skipToken }).data;
+}
+
 export function useRunRead<T, K extends RunResourceKey>(
   options: UseQueryOptions<T, Error, T, K>
 ): RunRead<T> {
   const { queryFn, queryKey } = options;
   const key = refusalKey(queryKey);
-  const { data: refused } = useQuery<EneoApiError | null>({ queryKey: key, queryFn: skipToken });
+  const refused = useRunRefusal(queryKey);
   const read = useQuery({
     ...options,
     queryFn:

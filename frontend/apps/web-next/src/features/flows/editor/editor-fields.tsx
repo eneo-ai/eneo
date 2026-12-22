@@ -1,8 +1,19 @@
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
+import { NumberInput, type NumberInputProps } from "@astryxdesign/core/NumberInput";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { Braces } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { createContext, useContext, type Ref } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type Ref,
+  type RefObject
+} from "react";
+import { flushSync } from "react-dom";
 import type { FieldAnchor } from "./field-problems";
 import { variableEntryLabel, variableGroupTitle } from "./step-labels";
 import type { FlowPublic } from "./step-types";
@@ -23,6 +34,61 @@ export const TemplateScope = createContext<{
 /** The status an Astryx field takes for a problem, or none. */
 export function problemStatus(message: string | null | undefined) {
   return message ? ({ type: "error", message } as const) : undefined;
+}
+
+// A rejected edit stays in the Astryx input. The draft still holds the old number.
+const RejectedNumbers = createContext<RefObject<Map<string, () => void>> | null>(null);
+
+export function StepEditorForm({ onSubmit, ...props }: ComponentProps<"form">) {
+  const rejected = useRef(new Map<string, () => void>());
+  return (
+    <RejectedNumbers value={rejected}>
+      <form
+        {...props}
+        onSubmit={(event) => {
+          event.preventDefault();
+          // Ignore forms that submit through a portal, such as the Prompt Guide.
+          if (event.target !== event.currentTarget) return;
+          const focusRejected = rejected.current.values().next().value;
+          if (focusRejected) focusRejected();
+          else onSubmit?.(event);
+        }}
+      />
+    </RejectedNumbers>
+  );
+}
+
+export function StepNumberInput({ reveal, ...props }: NumberInputProps & { reveal?: () => void }) {
+  const rejected = useContext(RejectedNumbers);
+  const input = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const t = useTranslations();
+  const [invalid, setInvalid] = useState(false);
+  const { min, max } = props;
+  const message =
+    invalid && props.isIntegerOnly && min != null
+      ? max == null
+        ? t("form_problem_whole_number_from", { min })
+        : t("form_problem_whole_number_between", { min, max })
+      : null;
+  return (
+    <NumberInput
+      {...props}
+      ref={input}
+      status={problemStatus(message) ?? props.status}
+      onEntryErrorChange={(error) => {
+        setInvalid(error != null);
+        // Astryx also reports null when the field is disabled or removed.
+        if (!error) rejected?.current.delete(id);
+        else
+          rejected?.current.set(id, () => {
+            if (reveal) flushSync(reveal);
+            input.current?.focus({ preventScroll: true });
+            input.current?.scrollIntoView?.({ block: "center" });
+          });
+      }}
+    />
+  );
 }
 
 /** The id of the element that wraps the field of `anchor`, for "go to the field". */
