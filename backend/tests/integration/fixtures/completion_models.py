@@ -4,6 +4,8 @@ Fixtures for completion models (mirrors src/eneo/completion_models/).
 These fixtures create completion models with settings stored directly on the model.
 """
 
+from uuid import UUID
+
 import pytest
 from sqlalchemy import select
 
@@ -93,6 +95,7 @@ def completion_model_factory(admin_user):
         is_enabled: bool = True,
         is_default: bool = False,
         family: str = None,
+        tenant_id: UUID | None = None,
         **kwargs,
     ) -> CompletionModels:
         """Create a completion model with the specified properties."""
@@ -122,13 +125,12 @@ def completion_model_factory(admin_user):
         org = org_map.get(provider)
 
         # Get or create provider for this tenant (required by check constraint)
-        provider_id = await _get_or_create_provider(
-            session, admin_user.tenant_id, provider
-        )
+        tenant_id = tenant_id or admin_user.tenant_id
+        provider_id = await _get_or_create_provider(session, tenant_id, provider)
 
         # Create the completion model with settings directly on it
         model = CompletionModels(
-            tenant_id=admin_user.tenant_id,
+            tenant_id=tenant_id,
             provider_id=provider_id,
             name=name,
             nickname=nickname,

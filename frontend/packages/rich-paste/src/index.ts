@@ -166,28 +166,43 @@ function styleOf(element: Element): string {
 }
 
 /**
- * Code as an editor copies it: one monospaced <div> that keeps its spaces, with
- * a <div> or <br> for each line and a coloured <span> for each word and space.
- * Bold and italic are the theme's, and only the plain text has the indentation.
+ * Editor themes colour each token and can add emphasis. Ignore the way the
+ * clipboard encodes indentation and gaps between lines. Keep every other
+ * text node significant so the same font on prose cannot erase its markup.
  */
 function isEditorCopy(body: HTMLElement): boolean {
   const block = body.children.length === 1 ? body.children[0] : undefined;
   if (block?.tagName !== "DIV") return false;
   if (block.textContent?.trim() !== body.textContent?.trim()) return false;
-  const isWord = (node: Node) =>
-    isElement(node) &&
-    (node.tagName === "BR" ||
-      (node.tagName === "SPAN" &&
-        !node.children.length &&
-        /(^|;)\s*color:/i.test(styleOf(node))));
-  const isLine = (node: Node) =>
-    isElement(node) &&
-    (node.tagName === "BR" ||
-      (node.tagName === "DIV" && [...node.childNodes].every(isWord)));
-  if (![...block.childNodes].every(isLine)) return false;
-  if (!/font-family:[^;]*\bmonospace\b/i.test(styleOf(block))) return false;
-  const values = [...styleOf(block).matchAll(/white-space:\s*([a-z-]+)/gi)];
-  return values.at(-1)?.[1]?.toLowerCase() === "pre";
+  if (!/(^|;)\s*font-family\s*:[^;]*\bmonospace\b/i.test(styleOf(block)))
+    return false;
+  const values = [
+    ...styleOf(block).matchAll(/(?:^|;)\s*white-space\s*:\s*([a-z-]+)/gi),
+  ];
+  if (values.at(-1)?.[1]?.toLowerCase() !== "pre") return false;
+
+  function isSpacing(node: Node): boolean {
+    if (node.nodeType === 8) return true;
+    if (node.nodeType === 3) return !node.textContent?.trim();
+    return isElement(node) && node.tagName === "BR";
+  }
+
+  function isToken(node: Node): boolean {
+    if (isSpacing(node)) return true;
+    if (!isElement(node) || node.tagName !== "SPAN" || node.children.length)
+      return false;
+    return (
+      !node.textContent?.trim() || /(^|;)\s*color\s*:/i.test(styleOf(node))
+    );
+  }
+
+  return [...block.childNodes].every(
+    (line) =>
+      isSpacing(line) ||
+      (isElement(line) &&
+        line.tagName === "DIV" &&
+        [...line.childNodes].every(isToken)),
+  );
 }
 
 function hasBlockContent(element: Element): boolean {

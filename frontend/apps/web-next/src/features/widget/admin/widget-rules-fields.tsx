@@ -13,6 +13,7 @@ import { useFocusRescue } from "@/lib/focus-rescue";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
 import { blockerLabel } from "./blockers";
 import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
+import { retentionChange, widgetRetentionDays } from "@eneo/eneo-js/widgets/publication";
 import { MAX_ALLOWED_ORIGINS, parseOrigins } from "@eneo/eneo-js/widgets/origins";
 import type { WidgetPolicy } from "./queries";
 import { useTextDraft } from "./use-text-draft";
@@ -120,10 +121,9 @@ export function WidgetRulesFields({
   const widget = state.widget;
   const locale = useLocale();
   const review = widget.access_review;
+  const savedRetention = widgetRetentionDays(widget);
   const singleTurn =
-    widget.privacy.retention_days === 0 ||
-    policy?.max_retention_days === 0 ||
-    review?.retention_days === 0;
+    savedRetention === 0 || policy?.max_retention_days === 0 || review?.retention_days === 0;
   const blockers = widget.activation_blockers;
   const governedLocked = widget.status === "active" && !canPublish;
   const governedMessage = governedLocked ? t("widget_admin_governed_while_active") : undefined;
@@ -132,20 +132,16 @@ export function WidgetRulesFields({
   const privacy = (change: Partial<Widget["privacy"]>) =>
     autosave.patch({ privacy: { ...widget.privacy, ...change } });
 
-  // The next cleanup deletes what a shorter period no longer keeps, so the field
-  // holds the value until that is confirmed. A draft has had no visitors.
   const [shorterRetention, setShorterRetention] = useState<number | null>(null);
   const [retentionHeld, setRetentionHeld] = useState(false);
   const [typedRetention, setTypedRetention] = useState<string | null>(null);
   const retentionField = useRef<HTMLInputElement>(null);
   const rescueFocus = useFocusRescue();
-  const savedRetention = widget.privacy.retention_days ?? 0;
   function commitRetention(days: number) {
-    const kept = Math.min(savedRetention, review?.retention_days ?? Infinity);
-    const shorter = widget.status !== "draft" && days < kept;
-    setShorterRetention(shorter ? days : null);
+    const change = retentionChange(widget, days);
+    setShorterRetention(change === "confirm" ? days : null);
     setTypedRetention(null);
-    if (!shorter && days !== savedRetention) privacy({ retention_days: days });
+    if (change === "save") privacy({ retention_days: days });
   }
   function settleRetention(save: boolean) {
     if (save && shorterRetention !== null) privacy({ retention_days: shorterRetention });
@@ -252,7 +248,7 @@ export function WidgetRulesFields({
     <div className="grid gap-6">
       {!state.unsaved &&
         review &&
-        (review.retention_days !== widget.privacy.retention_days ||
+        (review.retention_days !== savedRetention ||
           review.daily_token_budget !== widget.limits.daily_token_budget ||
           review.bot_protection !== widget.bot_protection) && (
           <p className="bg-ax-muted text-ax-text rounded-lg px-3 py-2 text-sm">

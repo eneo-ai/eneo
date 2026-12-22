@@ -73,6 +73,23 @@ describe("formatted text pasted into the composer", () => {
         )}<!--EndFragment-->`
       )
     ).toBeNull();
+    // Whitespace and comments can be separate nodes in the very same selection.
+    for (const gap of ["    ", "\t", "<span>    </span>", "<span>&nbsp;&nbsp;</span>"]) {
+      const first = line(word("def", "font-style: italic;") + word(" f(x):"));
+      const last = line(gap + word("return", "font-weight: bold;") + word(" x"));
+      expect(htmlToMarkdown(block(first + "\n<!-- line -->" + last))).toBeNull();
+      expect(htmlToMarkdown(block(first + last))).toBeNull();
+    }
+    // A non-whitespace word without colour is still content, even beside
+    // styled words. Preserve the author's formatting and any links.
+    expect(htmlToMarkdown(block(line(word("Read", "font-weight:bold;") + " this")))).toBe(
+      "**Read** this"
+    );
+    expect(
+      htmlToMarkdown(
+        block(line(word("Read", "font-weight:bold;") + '<a href="https://example.org"> this</a>'))
+      )
+    ).toContain("https://example.org");
     // Some word processors keep spaces too, on the text and not on one block around it.
     expect(
       htmlToMarkdown(
