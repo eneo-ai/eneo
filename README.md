@@ -70,10 +70,10 @@ docker compose up -d
 
 ### For Developers
 
-**SvelteKit in `frontend/apps/web` is the primary frontend and the default for
-frontend development.** React/Vite with Astryx in `frontend/apps/web-next`
-is an optional beta. Implement ordinary frontend fixes and new features in
-Svelte; work in web-next must be explicitly intended for the beta.
+**React/Vite with Astryx in `frontend/apps/web-next` is the default for new
+installations and development.** All new frontend features go there.
+SvelteKit in `frontend/apps/web` is being phased out and remains available
+for existing installations and rollback.
 See [the frontend development policy](AGENTS.md#frontend-development) and
 [frontend setup](frontend/README.md).
 
@@ -85,7 +85,7 @@ cd eneo && code .
 # Click "Reopen in Container" when prompted
 ```
 
-- **Platform**: http://localhost:3000
+- **Platform**: http://localhost:3101
 - **API Docs**: http://localhost:8123/docs
 - **Default Login**: `user@example.com` / `ChangeMePassword1!`
 
@@ -111,7 +111,7 @@ cd eneo && code .
 
 Modern microservices architecture with clean separation of concerns:
 
-- **Frontend**: SvelteKit, TypeScript, Tailwind CSS
+- **Frontend**: React, Vite, Astryx, TypeScript, Tailwind CSS
 - **Backend**: FastAPI (Python 3.11), SQLAlchemy
 - **Database**: PostgreSQL with pgvector
 - **Cache/Queue**: Redis with ARQ workers
