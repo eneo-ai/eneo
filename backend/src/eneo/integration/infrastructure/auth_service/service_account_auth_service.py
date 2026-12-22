@@ -252,7 +252,7 @@ class ServiceAccountAuthService:
             # Get user email from Microsoft Graph
             email = await self._get_user_email(token_data["access_token"])
 
-            logger.info(f"Service account token exchange successful for {email}")
+            logger.info("Service account token exchange successful")
 
             return ServiceAccountTokenResult(
                 access_token=token_data["access_token"],
