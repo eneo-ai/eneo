@@ -334,20 +334,31 @@ or select a skill explicitly with `$eneo-testing` in Codex or `/eneo-testing`
 in Claude Code. Use the full project name if a personal skill has a similar
 description.
 
-| Skill | Example request |
-| --- | --- |
-| [eneo-engineering-quality](../.agents/skills/eneo-engineering-quality/SKILL.md) | Löser ändringen grundproblemet eller kan felet återkomma? |
-| [eneo-architecture](../.agents/skills/eneo-architecture/SKILL.md) | Which layer should own the rule both clients use? |
-| [eneo-testing](../.agents/skills/eneo-testing/SKILL.md) | Testa vad som händer om ett äldre svar kommer sist. |
-| [eneo-pr-workflow](../.agents/skills/eneo-pr-workflow/SKILL.md) | Check the PR stack and which release branches need this fix. |
+| Skill | English example | Swedish example |
+| --- | --- | --- |
+| [eneo-engineering-quality](../.agents/skills/eneo-engineering-quality/SKILL.md) | Does this retry fix the underlying failure or just hide it? | Löser våra extra försök grundproblemet eller döljer vi bara felet? |
+| [eneo-architecture](../.agents/skills/eneo-architecture/SKILL.md) | Which layer should own the rule both clients use? | Två klienter fattar samma beslut. Var hör den regeln hemma? |
+| [eneo-testing](../.agents/skills/eneo-testing/SKILL.md) | What would you test if an older save finishes last? | Vilka testfall behövs om en äldre sparning blir klar sist? |
+| [eneo-pr-workflow](../.agents/skills/eneo-pr-workflow/SKILL.md) | Which PRs in this stack need a backport? | Vilka PR:er i stacken behöver följa med till releasegrenen? |
+
+To check automatic selection, start a fresh session per question in each
+client. Send only the question, without the skill name. In the tool history,
+look for Codex reading the matching `SKILL.md` body or Claude Code invoking
+`Skill` and receiving its instructions. Also try an unrelated request such as
+translating a button label. None of these project skills should load for it.
+
+Codex may use a shell command to read the file. If you only want a test plan,
+“don't run the tests” or “kör inga tester” still allows that read. A blanket
+ban on commands can prevent the skill from loading.
 
 Edit the source in `.agents/skills/`. Claude Code reads the same files through
 relative directory symlinks in `.claude/skills/`. If Git checks out a link as
 a small text file, use a checkout with symlink support. On Windows, enable
 symlink creation first and clone with `git clone -c core.symlinks=true`.
 
-When adding a shared skill, allow its link by name in `.gitignore` and stage
-both paths. Run `python3 -m unittest scripts.tests.test_agent_skills` from
+When adding a shared skill, link it from [the project index](../AGENTS.md#project-skills),
+allow its Claude link by name in `.gitignore` and stage both skill paths.
+Run `python3 -m unittest scripts.tests.test_agent_skills` from
 the repository root to check the links and local exclusions.
 
 ### Code Quality Requirements

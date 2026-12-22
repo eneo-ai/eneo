@@ -1,6 +1,6 @@
 ---
 name: eneo-architecture
-description: "Design or refactor Eneo boundaries when deciding which component owns a rule, whether a dependency is necessary, how to share a contract, or how to remove duplicate logic or dependencies. Swedish cues include arkitektur, var hör regeln hemma, ansvarsfördelning and dubblerad logik. Use eneo-engineering-quality for diagnosing a concrete failure."
+description: "Plan the structure of an Eneo feature or refactor. Use when asked to propose or compare designs, assign ownership between components, define a shared API contract, or consolidate duplicated logic. Var ska regeln ligga? Hur delar vi upp ansvaret mellan tjänsterna? Hur kan två klienter återanvända samma beslut?"
 ---
 
 # Decide where a rule belongs

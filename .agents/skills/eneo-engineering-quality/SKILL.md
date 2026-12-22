@@ -1,6 +1,6 @@
 ---
 name: eneo-engineering-quality
-description: "Diagnose why a concrete failure happens in Eneo or assess a fix or feature for long-term correctness. Use for code quality reviews, suspected workarounds and bugs that can recur across paths. Swedish cues include kodkvalitet, grundorsak, quickfix, varför händer detta, nödlösning and håller det här i längden. For a test plan alone use eneo-testing. For choosing where a rule belongs use eneo-architecture."
+description: "Use first to diagnose a recurring bug or assess whether a particular Eneo change is a lasting fix. Granska en buggfix, kodkvalitet eller hållbarhet. Är det en quickfix? Löser vi grundproblemet? Review a fix or feature for root causes, hidden assumptions and unnecessary dependencies, including advice-only questions."
 ---
 
 # Review a change for lasting correctness

@@ -1,6 +1,6 @@
 ---
 name: eneo-pr-workflow
-description: "Prepare or update an Eneo pull request, inspect a stack, classify labels or carry a fix between develop and a release branch. Swedish cues include skapa PR, granska stacken, etiketter, bakåtportera and uppdatera backportar. Use for delivery and branch coordination. Use eneo-engineering-quality for a code-only review."
+description: "Use for Eneo pull requests, stack coordination, labels, backports and release branches, including planning questions. How should we carry a fix to a release? Förbered en PR, kontrollera etiketter, granska stackens beroenden eller uppdatera backportarna. For a review of the code itself, use the quality review instead."
 ---
 
 # Prepare an Eneo pull request or backport

@@ -1,6 +1,6 @@
 ---
 name: eneo-testing
-description: "Choose, write or run focused tests for Eneo, reproduce a regression, or verify observable results across services and clients. Swedish cues include teststrategi, regressionstest, verifiera beteendet, samtidiga ändringar and delvisa fel. Use when verification itself is the task or the failure needs a deliberate experiment."
+description: "Use when the requested outcome is a test plan, a reproduction, regression tests or verification of Eneo behaviour. What should we test and how can we prove it? Vilka testfall saknas? Föreslå regressionstester eller verifiera beteendet vid samtidiga ändringar och delvisa fel. Includes requests for test ideas without running anything."
 ---
 
 # Verify observable behaviour
