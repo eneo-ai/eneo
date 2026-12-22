@@ -467,9 +467,13 @@ WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1
 
 The result must be zero. A session with both owners or neither stops `db-init`.
 The 2.3 database refuses such sessions itself, so any other result means that
-its constraint `ck_sessions_user_xor_api_key` has been removed. Take the backup,
-clear the owner that is wrong or delete the sessions that have none, and run the
-query again.
+its constraint `ck_sessions_user_xor_api_key` has been removed. Take the backup
+and list the sessions with `SELECT id, user_id, api_key_id, created_at` in place
+of `SELECT count(*)`. Where both owners are set, clear the wrong one. Where
+neither is set, look for the owner in an older backup and put it back if that
+user or API key still exists. Delete a session only when no owner can be found
+and its content may go: the conversation is then lost for good. Run the first
+query again before `db-init`.
 The new schema allows exactly one owner per session, a user, an API key or a
 widget. After the upgrade this query would also count valid widget sessions.
 
