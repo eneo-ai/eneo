@@ -14,12 +14,15 @@ export const load = async (event) => {
   const page_size = parseInt(params.get("page_size") || "100");
   // Older addresses name a single `action`.
   const action = params.get("action");
-  const actions = params.get("actions") || (action !== "all" ? action : null);
+  const actions = (params.get("actions") || (action !== "all" ? action : null))
+    ?.split(",")
+    .map((name) => name.trim())
+    .filter(Boolean) as ActionType[] | undefined;
   // The page exports with these as well, so the file holds what the list shows.
   const filters = {
     from_date: params.get("from_date") || undefined,
     to_date: params.get("to_date") || undefined,
-    actions: actions ? (actions.split(",") as ActionType[]) : undefined,
+    actions: actions?.length ? actions : undefined,
     actor_id: params.get("actor_id") || undefined,
     search: params.get("search") || undefined
   };
