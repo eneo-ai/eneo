@@ -3972,9 +3972,11 @@ async def test_create_run_rejects_oversized_input_payload(user):
 
 
 @pytest.mark.asyncio
-async def test_create_run_refuses_a_lone_surrogate_before_storing_it(user):
-    # A JSON request can carry an escaped lone surrogate: a Python string that
-    # is not text and cannot be encoded, counted or stored.
+@pytest.mark.parametrize(
+    "payload",
+    [{"text": "a\ud800b"}, {"json": [{"id": "a\x00b"}]}, {"structured": {"a\x00b": 1}}],
+)
+async def test_create_run_refuses_unstorable_strings_before_saving(user, payload):
     flow_repo = _flow_repo()
     flow_run_repo = flow_run_repo_mock()
     flow_version_repo = AsyncMock()
@@ -3993,9 +3995,7 @@ async def test_create_run_refuses_a_lone_surrogate_before_storing_it(user):
     flow_run_repo.count_active_runs.return_value = 0
 
     with pytest.raises(BadRequestException) as exc_info:
-        await service.create_run(
-            flow_id=flow.id, input_payload_json={"text": "a\ud800b"}
-        )
+        await service.create_run(flow_id=flow.id, input_payload_json=payload)
 
     assert exc_info.value.code == "typed_io_validation_failed"
     flow_run_repo.create.assert_not_awaited()

@@ -2672,9 +2672,9 @@ async def check_run_json(
     async def operation(container, chat, request):
         from eneo.flows.api.flow_run_contract_models import FlowRunJsonCheckRequest
         from eneo.flows.api.flow_upload_router import check_published_json
+        from eneo.flows.application.flow_run_input_requirements import JSON_KEYS
         from eneo.flows.flow_api_error_code import FlowApiErrorCode
         from eneo.flows.flow_api_exceptions import FlowBadRequestException
-        from eneo.flows.flow_run_input_requirements import JSON_KEYS
 
         values = {"json": json_input, "structured": structured_input}
         check = FlowRunJsonCheckRequest.model_validate(
