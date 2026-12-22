@@ -23,6 +23,7 @@ from eneo.assistants.api.assistant_protocol import (
     to_sse_response,
 )
 from eneo.files.file_models import File, FileType
+from eneo.main.exceptions import ErrorCodes
 from eneo.questions.question import UseTools
 from eneo.server.exception_handlers import add_exception_handlers
 from eneo.sessions.session import SessionInDB, TokenUsageEvent
@@ -157,16 +158,17 @@ async def test_a_turn_with_specialists_answers_a_client_that_does_not_stream(res
 
 @_ENDPOINTS
 @pytest.mark.parametrize(
-    ("turn_status", "reason", "http_status"),
+    ("turn_status", "reason", "http_status", "category"),
     [
-        (422, "execution_limit_duration", 422),
-        (403, "assistant_access_changed", 403),
-        (500, "assistant_execution_failed", 503),
-        (None, None, 503),
+        (422, "execution_limit_duration", 422, ErrorCodes.BAD_REQUEST),
+        (403, "assistant_access_changed", 403, ErrorCodes.UNAUTHORIZED),
+        (500, "assistant_execution_failed", 500, ErrorCodes.INTERNAL_SERVER_ERROR),
+        (503, "provider_unavailable", 503, ErrorCodes.OPENAI_ERROR),
+        (None, None, 503, ErrorCodes.OPENAI_ERROR),
     ],
 )
 async def test_a_failed_turn_with_specialists_keeps_its_status_without_streaming(
-    respond, turn_status, reason, http_status
+    respond, turn_status, reason, http_status, category
 ):
     app = FastAPI()
     add_exception_handlers(app)
@@ -194,6 +196,7 @@ async def test_a_failed_turn_with_specialists_keeps_its_status_without_streaming
     body = response.json()
     assert body["message"] == "The turn ended."
     assert body["code"] == (reason or "assistant_execution_failed")
+    assert body["eneo_error_code"] == category
 
 
 def test_tool_call_sse_preserves_null_tool_call_id():
