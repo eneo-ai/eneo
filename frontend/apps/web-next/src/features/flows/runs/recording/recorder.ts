@@ -319,6 +319,11 @@ export class AudioRecorder {
     this.#callbacks = callbacks;
   }
 
+  /** React can mount the same idle recorder again after running its cleanup. */
+  mount(): void {
+    this.#disposed = false;
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -761,8 +766,7 @@ export class AudioRecorder {
       // Parts arrive in recording order, whichever file is built first.
       void Promise.all([previous, file.catch(() => null)]).then(([, built]) => {
         this.#pendingHandovers -= 1;
-        if (!this.#disposed) {
-          this.#unhanded.delete(part);
+        if (this.#unhanded.delete(part)) {
           if (built && this.#session) {
             this.#log.add(
               "part_handed_over",
@@ -779,6 +783,8 @@ export class AudioRecorder {
             this.#log.add("part_empty", `part ${part.index + 1}`);
             journal?.discard(part.journal);
           }
+          // A real part must be on the form before its reservation is released.
+          this.#notify();
         }
         handOver();
       });
@@ -975,6 +981,10 @@ export class AudioRecorder {
 
   #set(next: RecorderSnapshot) {
     this.#snapshot = next;
+    this.#notify();
+  }
+
+  #notify() {
     for (const listener of this.#listeners) listener();
   }
 }

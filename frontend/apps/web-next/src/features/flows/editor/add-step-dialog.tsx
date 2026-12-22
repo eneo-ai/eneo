@@ -2,21 +2,27 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { HStack } from "@astryxdesign/core/HStack";
-import { useAnnounce } from "@astryxdesign/core/hooks";
+import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from "@astryxdesign/core/Layout";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
-import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { TextInput } from "@/components/astryx/text-input";
-import { QueryStateBoundary, type QueryLike } from "@/components/composites/query-state";
+import {
+  blockingError,
+  ListError,
+  QueryStateBoundary,
+  type QueryLike
+} from "@/components/composites/query-state";
 import { useSpace } from "@/features/spaces/use-space";
+import { useFocusRescue } from "@/lib/focus-rescue";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import {
   getFlow,
   insertionKindsQueryOptions,
@@ -47,7 +53,8 @@ import {
   taskStepName,
   type StepTask
 } from "./step-tasks";
-import type { FlowPublic, FlowStep, ToolOption } from "./step-types";
+import { ToolSelector, toolKey } from "./step-tool-fields";
+import type { FlowPublic, FlowStep } from "./step-types";
 
 type Field = "url" | "tool";
 type Problems = Partial<Record<Field, string>>;
@@ -56,66 +63,6 @@ type Row = { task: StepTask; option: StepKindOption };
 /** The kinds the author gives an address before adding. */
 function asksForUrl(kind: StepKindOption["kind"]): boolean {
   return kind === "fetch_http" || kind === "send_http" || kind === "send_run_result";
-}
-
-function toolKey(tool: Pick<ToolOption, "mcp_server_id" | "tool_id">): string {
-  return `${tool.mcp_server_id}:${tool.tool_id}`;
-}
-
-function ToolChoice({
-  flowId,
-  value,
-  onChange,
-  problem,
-  inputRef
-}: {
-  flowId: string;
-  value: string | null;
-  onChange: (tool: ToolOption) => void;
-  problem?: string;
-  inputRef: React.RefObject<HTMLDivElement | null>;
-}) {
-  const t = useTranslations();
-  const options = useQuery(toolOptionsQueryOptions(flowId));
-  const items = options.data?.items ?? [];
-  const servers = [...new Set(items.map((item) => item.mcp_server_id))];
-  return (
-    <div ref={inputRef}>
-      <Selector
-        label={t("flow_step_editor_tool")}
-        description={
-          options.isError
-            ? t("flow_step_editor_tools_failed")
-            : options.isSuccess && items.length === 0
-              ? t("flow_step_editor_tools_none")
-              : t("flow_step_editor_tool_description")
-        }
-        options={servers.map((serverId) => {
-          const serverTools = items.filter((item) => item.mcp_server_id === serverId);
-          return {
-            type: "section" as const,
-            title: serverTools[0]?.mcp_server_name ?? serverId,
-            options: serverTools.map((item) => ({
-              value: toolKey(item),
-              label: item.tool_name,
-              description: item.tool_description ?? undefined
-            }))
-          };
-        })}
-        value={value ?? undefined}
-        placeholder={t("flow_step_editor_tool_placeholder")}
-        isLoading={options.isPending}
-        hasSearch={items.length > 8}
-        isRequired
-        onChange={(key) => {
-          const item = items.find((candidate) => toolKey(candidate) === key);
-          if (item) onChange(item);
-        }}
-        status={problemStatus(problem)}
-        width="100%"
-      />
-    </div>
-  );
 }
 
 /** Rows as cards: a calm border, the chosen one tinted, 44 px on touch. */
@@ -163,16 +110,34 @@ function AddStepPicker({
   const t = useTranslations();
   const text = (key: string) => t(key);
   const announce = useAnnounce();
+  const short = useMediaQuery("(height < 30rem)");
   const [query, setQuery] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [chosenFormat, setChosenFormat] = useState<DocumentFormat | null>(null);
   const [url, setUrl] = useState("");
-  const [tool, setTool] = useState<ToolOption | null>(null);
+  const [toolId, setToolId] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problems>({});
   const [formProblem, setFormProblem] = useState<{ message: string; stale: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const toolRef = useRef<HTMLDivElement>(null);
+  const rescue = useFocusRescue();
+  const toolControl = useCallback(
+    () => toolRef.current?.querySelector<HTMLElement>("button, [role=combobox]") ?? null,
+    []
+  );
+  // The picker and Retry can replace one another even on a background refresh.
+  const trackToolField = useCallback(
+    (field: HTMLDivElement | null) => {
+      if (!field) return;
+      toolRef.current = field;
+      return () => {
+        toolRef.current = null;
+        if (field.contains(document.activeElement)) rescue(toolControl);
+      };
+    },
+    [rescue, toolControl]
+  );
   const summaryRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Each open starts afresh. The picker stays mounted: a remounted dialog
@@ -185,7 +150,7 @@ function AddStepPicker({
       setChosenId(null);
       setChosenFormat(null);
       setUrl("");
-      setTool(null);
+      setToolId(null);
       setProblems({});
       setFormProblem(null);
     }
@@ -222,26 +187,46 @@ function AddStepPicker({
     allowed.find((row) => row.task.id === chosenId) ?? recommended[0] ?? more[0] ?? null;
   const format = chosenFormat ?? searchedFormat(query);
   const kind = selected?.option.kind;
+  const tools = useQuery({
+    ...toolOptionsQueryOptions(flow.id),
+    enabled: open && kind === "tool"
+  });
+  const items = tools.isSuccess ? tools.data.items : [];
+  const toolsFailed = blockingError(tools) || tools.isError;
+  const canChooseTool = items.some((item) => !item.refusal);
+  const toolHint =
+    tools.isSuccess && !canChooseTool
+      ? t(items.length ? "flow_step_editor_tools_refused" : "flow_step_editor_tools_none")
+      : undefined;
+  const tool = items.find((item) => toolKey(item) === toolId);
   const rowName = (task: StepTask) => t(`flow_add_step_${task.id}`);
   const stepName = (task: StepTask) => uniqueStepName(flow, t(taskStepName(task)));
 
-  // What the search leaves and what Enter in it adds, or that nothing can be
-  // added here, said once the place's kinds are in (WCAG 4.1.3); clearing the
-  // search drops what was said.
-  const firstMatch = recommended[0] ?? more[0];
+  function refusalReason({ option }: Row) {
+    if (personal && option.kind === "tool") return t("flow_step_editor_tools_personal");
+    return option.refusals[0]
+      ? kindRefusalText(option.refusals[0], position, flow, t)
+      : t("flow_step_editor_kind_block_refused");
+  }
+
   const nothingFound = searched
     ? t("flow_add_step_no_results", { query: searched })
     : t("flow_add_step_none_allowed");
-  const searchResult = !kinds.data
-    ? null
-    : firstMatch
-      ? searched
-        ? t("flow_add_step_search_result", {
-            count: allowed.length,
-            name: rowName(firstMatch.task)
-          })
-        : null
-      : nothingFound;
+  function describeSearch() {
+    if (!kinds.data) return null;
+    if (!selected) return searched && refused[0] ? refusalReason(refused[0]) : nothingFound;
+    if (!searched) return null;
+    if (kind === "tool" && (!tool || tool.refusal)) {
+      // Loading and failure announce themselves. Enter cannot add this step yet.
+      if (!tools.isSuccess) return null;
+      return toolHint ?? t("flow_step_editor_tool_required");
+    }
+    return t("flow_add_step_search_result", {
+      count: allowed.length,
+      name: rowName(selected.task)
+    });
+  }
+  const searchResult = describeSearch();
   const announcedSearch = useRef(false);
   useEffect(() => {
     if (searchResult) {
@@ -350,7 +335,7 @@ function AddStepPicker({
 
   function focusField(field: Field) {
     if (field === "url") urlRef.current?.focus();
-    else toolRef.current?.querySelector<HTMLElement>("button, [role=combobox]")?.focus();
+    else toolControl()?.focus();
   }
 
   function focusList() {
@@ -368,7 +353,14 @@ function AddStepPicker({
       const urlProblem = httpUrlProblemKey(url, row.option.kind === "send_run_result");
       if (urlProblem) found.url = t(urlProblem);
     }
-    if (row.option.kind === "tool" && !tool) found.tool = t("flow_step_editor_tool_required");
+    if (row.option.kind === "tool" && !canChooseTool) {
+      flushSync(() => choose(row.task.id));
+      focusField("tool");
+      return;
+    }
+    if (row.option.kind === "tool" && (!tool || tool.refusal)) {
+      found.tool = t("flow_step_editor_tool_required");
+    }
     const first = (["url", "tool"] as const).find((field) => found[field]);
     if (first) {
       // The row becomes the choice, so its field is there to say what it needs.
@@ -460,6 +452,26 @@ function AddStepPicker({
     );
   }
 
+  const refusedRows = (
+    <List density="compact">
+      {refused.map((row) => (
+        <ListItem
+          key={row.task.id}
+          startContent={
+            <row.task.icon className="text-ax-text-secondary size-4 shrink-0" aria-hidden="true" />
+          }
+          label={rowName(row.task)}
+          description={
+            <Text type="supporting" size="sm">
+              {refusalReason(row)}
+            </Text>
+          }
+          align="first-line"
+        />
+      ))}
+    </List>
+  );
+
   const after = ordered[position - 1] ?? null;
   const label = (step: FlowStep) => stepLabel(step.step_order, step.user_description, t);
   const lands =
@@ -473,6 +485,9 @@ function AddStepPicker({
 
   return (
     <Layout
+      // On a landscape phone the header and tool picker alone can fill the screen.
+      height={short ? "auto" : "fill"}
+      className={short ? "overflow-y-auto" : undefined}
       header={
         <>
           <DialogHeader
@@ -494,6 +509,10 @@ function AddStepPicker({
                 setChosenId(null);
               }}
               onKeyDown={(event) => {
+                // Astryx runs onEnter first. Moving to Retry must not also press it.
+                if (event.key === "Enter" && event.currentTarget !== document.activeElement) {
+                  event.preventDefault();
+                }
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
                   focusList();
@@ -512,7 +531,7 @@ function AddStepPicker({
       }
       content={
         open ? (
-          <LayoutContent>
+          <LayoutContent isScrollable={!short}>
             <div className="flex flex-col gap-5">
               <div
                 ref={summaryRef}
@@ -562,7 +581,7 @@ function AddStepPicker({
                         recommended.length > 0 ? t("flow_add_step_more") : t("flow_add_step_all"),
                         more
                       )}
-                      {allowed.length === 0 && (
+                      {allowed.length === 0 && !(searched && refused.length) && (
                         <Text
                           type="supporting"
                           as="p"
@@ -572,42 +591,21 @@ function AddStepPicker({
                           {nothingFound}
                         </Text>
                       )}
-                      {refused.length > 0 && (
-                        <Collapsible
-                          // Open when nothing can be added: the reasons are the answer.
-                          defaultIsOpen={allowed.length === 0}
-                          trigger={
-                            <Text type="supporting" size="sm">
-                              {t("flow_add_step_refused", { count: refused.length })}
-                            </Text>
-                          }
-                        >
-                          <List density="compact">
-                            {refused.map(({ task, option }) => (
-                              <ListItem
-                                key={task.id}
-                                startContent={
-                                  <task.icon
-                                    className="text-ax-text-secondary size-4 shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                }
-                                label={rowName(task)}
-                                description={
-                                  <Text type="supporting" size="sm">
-                                    {personal && option.kind === "tool"
-                                      ? t("flow_step_editor_tools_personal")
-                                      : option.refusals[0]
-                                        ? kindRefusalText(option.refusals[0], position, flow, t)
-                                        : t("flow_step_editor_kind_block_refused")}
-                                  </Text>
-                                }
-                                align="first-line"
-                              />
-                            ))}
-                          </List>
-                        </Collapsible>
-                      )}
+                      {refused.length > 0 &&
+                        (searched ? (
+                          refusedRows
+                        ) : (
+                          <Collapsible
+                            defaultIsOpen={allowed.length === 0}
+                            trigger={
+                              <Text type="supporting" size="sm">
+                                {t("flow_add_step_refused", { count: refused.length })}
+                              </Text>
+                            }
+                          >
+                            {refusedRows}
+                          </Collapsible>
+                        ))}
                     </div>
                   )}
                 </QueryStateBoundary>
@@ -668,16 +666,30 @@ function AddStepPicker({
                 />
               )}
               {kind === "tool" && (
-                <ToolChoice
-                  flowId={flow.id}
-                  value={tool ? toolKey(tool) : null}
-                  onChange={(next) => {
-                    setTool(next);
-                    setProblems((current) => ({ ...current, tool: undefined }));
-                  }}
-                  problem={problems.tool}
-                  inputRef={toolRef}
-                />
+                <div key={toolsFailed ? "retry" : "picker"} ref={trackToolField}>
+                  {toolsFailed ? (
+                    <ListError
+                      title={t("flow_step_editor_tools_failed")}
+                      showMessage={false}
+                      className="wrap-anywhere"
+                      error={tools.error}
+                      isRetrying={tools.isFetching}
+                      onRetry={() => void tools.refetch()}
+                    />
+                  ) : (
+                    <ToolSelector
+                      items={items}
+                      value={toolId}
+                      description={toolHint}
+                      loading={tools.isPending}
+                      onChange={(next) => {
+                        setToolId(toolKey(next));
+                        setProblems((current) => ({ ...current, tool: undefined }));
+                      }}
+                      problem={canChooseTool ? problems.tool : undefined}
+                    />
+                  )}
+                </div>
               )}
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
                 <Text type="supporting" size="sm" className="phone:basis-full me-auto">
@@ -690,13 +702,13 @@ function AddStepPicker({
                     type="submit"
                     variant="primary"
                     label={
-                      selected
+                      selected && kind !== "tool"
                         ? t("flow_add_step_submit", { name: rowName(selected.task) })
                         : t("flow_step_editor_add_title")
                     }
                     isLoading={pending}
                     isInterruptible
-                    isDisabled={!selected}
+                    isDisabled={!selected || (kind === "tool" && !canChooseTool)}
                   />
                 </HStack>
               </div>
@@ -735,6 +747,7 @@ export function AddStepDialog({
   onSaved: (flow: FlowPublic, sentRevision: number, addedStepId: string | null) => void;
 }): React.JSX.Element {
   const [pending, setPending] = useState(false);
+  const phone = usePhoneScreen();
   const { space } = useSpace();
   // A draft read again after a stale save, while the dialog stays open.
   const [reloaded, setReloaded] = useState<FlowPublic | null>(null);
@@ -773,6 +786,7 @@ export function AddStepDialog({
       isOpen={open}
       onOpenChange={requestOpenChange}
       purpose="form"
+      variant={phone ? "fullscreen" : "standard"}
       width={600}
       maxHeight="85dvh"
     >

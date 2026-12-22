@@ -16,10 +16,11 @@ export type FieldValue = string | string[];
 export type FormValues = Record<string, FieldValue>;
 
 /** What keeps a form field's value from being accepted. */
-export type FieldProblem = "required" | "number" | "date" | "option";
+export type FieldProblem = "required" | "number" | "speakerCount" | "date" | "option";
 
 /** What keeps a step's files from being accepted. */
-export type InputProblem = "required" | "too_many" | "uploading" | "failed";
+export type InputProblem =
+  "checking" | "refused" | "required" | "too_many" | "uploading" | "failed";
 
 /** One picked file of a step, from the moment it is picked until the run starts. */
 export type UploadEntry = {
@@ -27,7 +28,9 @@ export type UploadEntry = {
   name: string;
   size: number;
   mimetype: string;
-  state: "uploading" | "done" | "failed";
+  state: "checking" | "uploading" | "done" | "failed";
+  /** Previous selection in a single-file field, kept until the server accepts this upload. */
+  replaces?: string;
   /** The stored file, once the upload finished. */
   fileId?: string;
   /** Share of the bytes sent, 0 to 1, while uploading. */
@@ -38,7 +41,7 @@ export type UploadEntry = {
   retryable?: boolean;
   /**
    * Never sent: the form refused the file before uploading it (its type, its size, one too
-   * many). The row says why; it does not keep the run from starting with the files it has.
+   * many). The person must resolve the refusal before reviewing the run.
    */
   refused?: boolean;
   /**
@@ -71,6 +74,39 @@ export type UploadsByStep = Record<string, readonly UploadEntry[]>;
  */
 export function stays(entry: UploadEntry): boolean {
   return entry.state !== "failed" || Boolean(entry.recording && entry.retryable);
+}
+
+/**
+ * Duration checks can delay retries of picked files but leave recording slots free.
+ * `reserved` counts microphone parts the recorder has yet to hand over.
+ */
+export function uploadCapacity(input: RuntimeInput, entries: readonly UploadEntry[], reserved = 0) {
+  let counted = 0;
+  let checking = 0;
+  let refusedParts = 0;
+  for (const entry of entries) {
+    if (entry.state === "checking") checking++;
+    else if (stays(entry)) counted++;
+    else if (entry.recording) refusedParts++;
+  }
+  const remaining = (input.max_files ?? Infinity) - counted - reserved;
+  return {
+    counted,
+    remaining,
+    // Even a refused part belongs to the recording kept on this device.
+    recordingSlots: remaining - refusedParts,
+    retryBlock(entry: UploadEntry) {
+      // Recorded parts already hold a place, even between automatic attempts.
+      if (entry.recording) return null;
+      if (entry.replaces && entries.some((row) => row.key === entry.replaces && stays(row)))
+        return null;
+      if (reserved && remaining <= 0) return "recording";
+      if (remaining <= 0) return "full";
+      // In a single-file field the replacement shares the original's place.
+      if (input.max_files !== 1 && checking >= remaining) return "checking";
+      return null;
+    }
+  };
 }
 
 const MULTI_VALUE = new Set(["multiselect", "list"]);
@@ -106,15 +142,18 @@ export function orderedInputs(contract: Pick<RunContract, "steps_requiring_input
   return [...(contract.steps_requiring_input ?? [])].sort((a, b) => a.step_order - b.step_order);
 }
 
-/**
- * A flow with neither form fields nor uploads takes one free text, sent as
- * `{ text }`, as the reference run dialog does.
- */
-export function takesFreeText(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">
-): boolean {
+export type RunInputContract = Pick<
+  RunContract,
+  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input"
+>;
+
+/** Older contracts omit the input flags and still accept free text. */
+export function takesFreeText(contract: RunInputContract): boolean {
   return (
-    (contract.form_fields ?? []).length === 0 && (contract.steps_requiring_input ?? []).length === 0
+    contract.uses_flow_input !== false &&
+    !contract.requires_json_input &&
+    (contract.form_fields ?? []).length === 0 &&
+    (contract.steps_requiring_input ?? []).length === 0
   );
 }
 
@@ -154,12 +193,19 @@ export function fieldProblem(
 /** Every field that cannot be sent as it is, by field name. */
 export function fieldProblems(
   fields: readonly RunFormField[],
-  values: FormValues
+  values: FormValues,
+  speakerCountField?: string | null
 ): Record<string, FieldProblem> {
   const problems: Record<string, FieldProblem> = {};
   for (const field of fields) {
-    const problem = fieldProblem(field, values[field.name]);
-    if (problem) problems[field.name] = problem;
+    const value = values[field.name];
+    const problem = fieldProblem(field, value);
+    if (problem) {
+      problems[field.name] = problem;
+    } else if (field.name === speakerCountField && singleValue(value)) {
+      const count = Number(value);
+      if (!Number.isInteger(count) || count < 1) problems[field.name] = "speakerCount";
+    }
   }
   return problems;
 }
@@ -175,7 +221,7 @@ function payloadValue(field: RunFormField, value: FieldValue | undefined): unkno
 
 /** `input_payload_json`: the form's values by field name, or `{ text }` for free text. */
 export function inputPayload(
-  contract: Pick<RunContract, "form_fields" | "steps_requiring_input">,
+  contract: RunInputContract,
   values: FormValues,
   freeText: string
 ): Record<string, unknown> {
@@ -230,8 +276,10 @@ export function inputProblem(
   uploads: readonly UploadEntry[] | undefined
 ): InputProblem | null {
   const entries = uploads ?? [];
+  if (entries.some((entry) => entry.state === "checking")) return "checking";
   if (entries.some((entry) => entry.state === "uploading")) return "uploading";
   if (entries.some((entry) => entry.state === "failed" && !entry.refused)) return "failed";
+  if (entries.some((entry) => entry.refused)) return "refused";
   const count = doneFiles(entries).length;
   if (input.max_files != null && count > input.max_files) return "too_many";
   if (input.required && count === 0) return "required";
@@ -308,7 +356,9 @@ export function offersSingleRecording(
   return (
     contract.transcription?.single_recording === true &&
     input.input_format === "audio" &&
-    doneFiles(uploads).length > 1 &&
+    uploads !== undefined &&
+    uploads.length > 1 &&
+    uploads.every((entry) => entry.state === "done" && entry.fileId) &&
     // A recording made in the form is sent as one without asking.
     !recordedAsOne(uploads)
   );

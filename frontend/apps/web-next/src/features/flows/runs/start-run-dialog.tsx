@@ -8,12 +8,22 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "use-intl";
-import { Fragment, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useFormatter, useTranslations } from "use-intl";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref
+} from "react";
 import { flushSync } from "react-dom";
 import { useAppContext } from "@/components/providers/app-context";
 import { blockingError, ListError, RefreshError } from "@/components/composites/query-state";
 import { LoadingState } from "@/components/composites/loading-state";
+import { EneoApiError, errorReferenceLines } from "@/lib/api/errors";
 import { PHONE_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
@@ -38,6 +48,7 @@ import {
   speakersBlockRun,
   takesFreeText,
   type FieldValue,
+  type RunChoices,
   type FormValues
 } from "./run-contract";
 import {
@@ -62,10 +73,16 @@ import {
   type RunCreateRequest,
   type RunPublic
 } from "./runs-api";
-import { inputsComeFirst, startSummary, withRunLabel, type StartSummary } from "./start-run-checks";
-import { RunLabelField, ReuseLastInput, useAudioLengthCheck } from "./start-run-extras";
-import { StartRunSummary } from "./start-run-summary";
-import { useRuntimeUploads } from "./use-runtime-uploads";
+import {
+  inputsComeFirst,
+  startSummary,
+  summaryIsEmpty,
+  withRunLabel,
+  type StartSummary
+} from "./start-run-checks";
+import { RunLabelField, ReuseLastInput } from "./start-run-extras";
+import { RunInputDetails, StartRunSummary } from "./start-run-summary";
+import { reusableFiles, useRuntimeUploads } from "./use-runtime-uploads";
 
 type ServerProblems = {
   fields: Record<string, string>;
@@ -93,12 +110,26 @@ function without(record: Record<string, string>, key: string): Record<string, st
 
 /** Whether the flow reads anything given at the start: one fed by an API or a tool may not. */
 function takesInput(flow: FlowPublic, contract: RunContract): boolean {
-  return !takesFreeText(contract) || flow.steps.some((step) => step.input_source === "flow_input");
+  return (
+    !!contract.form_fields?.length ||
+    !!contract.steps_requiring_input?.length ||
+    (contract.uses_flow_input ?? flow.steps.some((step) => step.input_source === "flow_input"))
+  );
 }
 
 /** The notices that keep the flow from running, or that the person should know first. */
-function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunContract }) {
+function ContractNotices({
+  flow,
+  contract,
+  toolNoticeId
+}: {
+  flow: FlowPublic;
+  contract: RunContract;
+  toolNoticeId?: string;
+}) {
   const t = useTranslations();
+  const format = useFormatter();
+  const toolSteps = contract.tool_step_orders;
   const classification = contract.security_classification;
   const labels = contract.transcription?.speaker_labels;
   const templates = blockingTemplates(contract);
@@ -109,6 +140,22 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
           status="info"
           title={t("flow_runs_classification_title", { name: classification.name })}
           description={classification.description?.trim() || undefined}
+          collapsible={false}
+        />
+      ) : null}
+      {toolSteps == null ? (
+        <Banner
+          id={toolNoticeId}
+          status="warning"
+          title={t("flow_runs_tool_steps_unknown")}
+          collapsible={false}
+        />
+      ) : toolSteps.length > 0 ? (
+        <Banner
+          id={toolNoticeId}
+          status="info"
+          title={t("flow_runs_fixed_tool_title", { steps: format.list(toolSteps.map(String)) })}
+          description={t("flow_runs_fixed_tool_info")}
           collapsible={false}
         />
       ) : null}
@@ -162,11 +209,17 @@ function ContractNotices({ flow, contract }: { flow: FlowPublic; contract: RunCo
   );
 }
 
+type Review = {
+  contract: RunContract;
+  choices: RunChoices;
+  summary: StartSummary;
+};
+
 function StartRunForm({
   flow,
   contract,
   formId,
-  reviewing,
+  reviewed,
   onReview,
   onPendingChange,
   onStarted,
@@ -177,9 +230,9 @@ function StartRunForm({
   contract: RunContract;
   formId: string;
   /** The summary shows: the form is hidden, and sending it starts the run. */
-  reviewing: boolean;
+  reviewed: Review | null;
   /** Shows the summary of what the form sends, or (null) the form again. */
-  onReview: (summary: StartSummary | null) => void;
+  onReview: (summary: Review | null) => void;
   onPendingChange: (pending: boolean) => void;
   onStarted: (run: RunPublic) => void;
   /** Closes the form; its recordings stay on the device to continue later. */
@@ -190,16 +243,28 @@ function StartRunForm({
   const announce = useAnnounce();
   const queryClient = useQueryClient();
   const summaryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contract.requires_json_input) {
+      // A refreshed contract can remove the focused submit button or error.
+      if (document.activeElement === document.body) summaryRef.current?.focus();
+      announce(t("flow_runs_json_input_title") + ". " + t("flow_runs_json_input_help"));
+    }
+  }, [announce, contract.requires_json_input, t]);
   const lastRequest = useRef<{ body: string; key: string } | null>(null);
-  const { uploads, add, remove, retry, fileOf, claim } = useRuntimeUploads(
-    flow.id,
-    contract.runtime_upload_policy
-  );
+  const { uploads, add, remove, retry, fileOf, claim, move, reuse, isCurrent, reserve, reserved } =
+    useRuntimeUploads(flow.id, contract.runtime_upload_policy);
   // Each audio step's recorder, asked from the event handlers below.
   const recorders = useRef(new Map<string, RecorderHandle>());
   const [waitingForText, setWaitingForText] = useState(false);
   // The step whose recording ran when the person tried to start the run.
   const [stopFirst, setStopFirst] = useState<string | null>(null);
+  const reserveRecording = useCallback(
+    (stepId: string, count: number) => {
+      reserve(stepId, count);
+      if (!count) setStopFirst((current) => (current === stepId ? null : current));
+    },
+    [reserve]
+  );
 
   // The form's recordings, kept on the device until the run takes them or they are thrown away.
   // Only the signed-in person's recordings are kept and offered: others may use this browser.
@@ -214,12 +279,27 @@ function StartRunForm({
   }
   const [values, setValues] = useState<FormValues>({});
   const [freeText, setFreeText] = useState("");
-  const [singleRecording, setSingleRecording] = useState<ReadonlySet<string>>(new Set());
+  const [groupedFiles, setGroupedFiles] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
+    new Map()
+  );
+  // Order can change and a refused pick adds a row. Only the files that will be sent matter.
+  const singleRecording = new Set<string>();
+  for (const [stepId, group] of groupedFiles) {
+    const keys = doneKeys(uploads[stepId]);
+    if (keys.length === group.size && keys.every((key) => group.has(key))) {
+      singleRecording.add(stepId);
+    }
+  }
   const [speakerLabels, setSpeakerLabels] = useState<boolean | null>(null);
   const [maxSpeakers, setMaxSpeakers] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [server, setServer] = useState<ServerProblems>(NO_SERVER_PROBLEMS);
-  const [formProblem, setFormProblem] = useState<string | null>(null);
+  const [formProblem, setFormProblem] = useState<{ title: string; message: string } | null>(null);
+
+  // A new API-only version can replace the form while it is open. Keep the labels
+  // of the version the person filled in so they can still read their answers.
+  const [lastForm, setLastForm] = useState(contract);
+  if (!contract.requires_json_input && lastForm !== contract) setLastForm(contract);
 
   const fields = orderedFields(contract);
   const inputs = orderedInputs(contract);
@@ -233,7 +313,11 @@ function StartRunForm({
   const freeTextNeeded = freeTextForm && takesInput(flow, contract);
   const freeTextAnchor = `${formId}-free-text`;
   const freeTextMissing = submitted && freeTextNeeded && !freeText.trim();
-  const fieldIssues = submitted ? fieldProblems(fields, values) : {};
+  const maxSpeakerOption = contract.transcription?.max_speakers;
+  const speakerCountField = labelsSpeakers(contract, speakerLabels)
+    ? maxSpeakerOption?.form_field
+    : null;
+  const fieldIssues = submitted ? fieldProblems(fields, values, speakerCountField) : {};
   const inputIssues = submitted ? inputProblems(contract, uploads) : {};
   const tooManyInAll = submitted && exceedsAggregate(contract, uploads);
 
@@ -248,7 +332,7 @@ function StartRunForm({
     if (stopFirst === stepId) return t("flow_transcript_rec_stop_first");
     const input = inputs.find((candidate) => candidate.step_id === stepId);
     const issue = inputIssues[stepId];
-    if (input && issue) return inputProblemText(input, issue, t);
+    if (input && issue) return inputProblemText(input, issue, t, inputs.length > 1);
     return server.inputs[stepId] ?? null;
   }
 
@@ -264,8 +348,8 @@ function StartRunForm({
     setServer((current) => ({ ...current, inputs: without(current.inputs, stepId) }));
   }
 
-  function showFormProblem(message: string) {
-    flushSync(() => setFormProblem(message));
+  function showFormProblem(message: string, title = t("flow_runs_not_started")) {
+    flushSync(() => setFormProblem({ title, message }));
     summaryRef.current?.focus();
   }
 
@@ -286,12 +370,7 @@ function StartRunForm({
     focusForm: () => void focusFirstControl(formId)
   }));
 
-  const screenAudio = useAudioLengthCheck((stepId, message) =>
-    setServer((current) => ({ ...current, inputs: { ...current.inputs, [stepId]: message } }))
-  );
-
-  function send(request: RunCreateRequest) {
-    const body = withRunLabel(request, runLabel);
+  function send(body: RunCreateRequest) {
     // A retried request with the same body keeps its key, so a lost
     // response cannot start the run twice; a changed body is a new run.
     const serialized = JSON.stringify(body);
@@ -312,11 +391,20 @@ function StartRunForm({
       onStarted(run);
     },
     onError: (error) => {
+      onReview(null);
+      // A lost response can follow a successful start, including a tool call.
+      if (!(error instanceof EneoApiError) || error.status === 408 || error.status >= 500) {
+        void queryClient.invalidateQueries({ queryKey: runKeys.list(flow.id) });
+        showFormProblem(
+          [t("flow_runs_start_check_history"), ...errorReferenceLines(error, t)].join(" · "),
+          t("flow_runs_start_unconfirmed")
+        );
+        return;
+      }
       const message = refusalText(error, t);
       const targets = refusalTargets(error, contract);
       const first = targets[0];
       // The person fixes what the core refused in the form.
-      onReview(null);
       if (first?.kind === "field") {
         flushSync(() =>
           setServer((current) => ({
@@ -353,11 +441,11 @@ function StartRunForm({
   function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (start.isPending || waitingForText) return;
-    if (reviewing) {
-      void startNow();
+    if (reviewed) {
+      void startNow(reviewed);
       return;
     }
-    const foundFields = fieldProblems(fields, values);
+    const foundFields = fieldProblems(fields, values, speakerCountField);
     const foundInputs = inputProblems(contract, uploads);
     flushSync(() => {
       setSubmitted(true);
@@ -395,10 +483,11 @@ function StartRunForm({
       return;
     }
     // Everything can be sent: the person sees what before the run starts.
-    onReview(startSummary(contract, { runLabel, values, freeText, uploads }));
+    const choices = { values, freeText, uploads, singleRecording, speakerLabels, maxSpeakers };
+    onReview({ contract, choices, summary: startSummary(contract, { ...choices, runLabel }) });
   }
 
-  async function startNow() {
+  async function startNow(review: Review) {
     // The final text of a recording heard whole may spare the run transcribing it again.
     const handles = [...recorders.current.values()];
     if (handles.some((recorder) => recorder.finishing())) {
@@ -409,28 +498,63 @@ function StartRunForm({
       setWaitingForText(false);
       onPendingChange(false);
     }
+    // The query may have refreshed while the live transcript was settling.
+    const currentContract = queryClient.getQueryData(runKeys.contract(flow.id));
+    if (!isCurrent(review.choices.uploads) || currentContract !== review.contract) {
+      onReview(null);
+      showFormProblem(t("flow_runs_selection_changed"));
+      return;
+    }
     const liveTranscripts = Object.fromEntries(
       inputs.flatMap((input) => {
         const id = recorders.current
           .get(input.step_id)
-          ?.liveTranscriptFor(doneKeys(uploads[input.step_id]));
+          ?.liveTranscriptFor(doneKeys(review.choices.uploads[input.step_id]));
         return id ? [[input.step_id, id]] : [];
       })
     );
-    start.mutate(
-      runRequest(contract, {
-        values,
-        freeText,
-        uploads,
-        singleRecording,
-        speakerLabels,
-        maxSpeakers,
-        liveTranscripts
-      })
+    const request = runRequest(review.contract, { ...review.choices, liveTranscripts });
+    start.mutate(withRunLabel(request, review.summary.runLabel ?? ""));
+  }
+
+  if (contract.requires_json_input) {
+    const previous = lastForm.requires_json_input
+      ? null
+      : startSummary(lastForm, {
+          values,
+          freeText,
+          uploads,
+          singleRecording,
+          speakerLabels,
+          maxSpeakers,
+          runLabel
+        });
+    return (
+      <div className="flex flex-col gap-4">
+        <div
+          ref={summaryRef}
+          tabIndex={-1}
+          className="rounded-ax-inner focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
+        >
+          <Banner
+            status="info"
+            title={t("flow_runs_json_input_title")}
+            description={t("flow_runs_json_input_help")}
+            collapsible={false}
+          />
+        </div>
+        {previous && !summaryIsEmpty(previous) ? (
+          <>
+            <h3 className="text-ax-text m-0 text-base font-semibold">
+              {t("flow_runs_previous_input")}
+            </h3>
+            <RunInputDetails summary={previous} />
+          </>
+        ) : null}
+      </div>
     );
   }
 
-  const maxSpeakerOption = contract.transcription?.max_speakers;
   const fieldsBlock = (
     <Fragment key="fields">
       <ReuseLastInput
@@ -481,11 +605,22 @@ function StartRunForm({
           key={input.step_id}
           formId={formId}
           input={input}
+          showStep={inputs.length > 1}
           entries={uploads[input.step_id] ?? []}
+          reserved={reserved[input.step_id]}
           message={inputMessage(input.step_id)}
           onAdd={(files) => {
             clearInputProblem(input.step_id);
-            screenAudio(input, files, (accepted) => add(input, accepted));
+            add(input, files);
+          }}
+          reuseOptions={reusableFiles(inputs, uploads, input, reserved[input.step_id])}
+          onReuse={(entry) => {
+            clearInputProblem(input.step_id);
+            reuse(input, entry);
+          }}
+          onMove={(key, delta) => {
+            clearInputProblem(input.step_id);
+            move(input.step_id, key, delta);
           }}
           onRemove={(key) => {
             clearInputProblem(input.step_id);
@@ -501,13 +636,13 @@ function StartRunForm({
           recorder={
             input.input_format === "audio" ? (
               <RunRecorder
+                reserve={reserveRecording}
                 flowId={flow.id}
                 input={input}
                 live={contract.transcription?.live}
                 entries={uploads[input.step_id] ?? []}
                 onPart={(file, recording, label) => {
                   clearInputProblem(input.step_id);
-                  setStopFirst((current) => (current === input.step_id ? null : current));
                   return add(input, [file], { recording, label })[0]?.key;
                 }}
                 keeper={keeper}
@@ -525,9 +660,9 @@ function StartRunForm({
             offered: offersSingleRecording(contract, input, uploads[input.step_id]),
             value: singleRecording.has(input.step_id),
             onChange: (on) =>
-              setSingleRecording((current) => {
-                const next = new Set(current);
-                if (on) next.add(input.step_id);
+              setGroupedFiles((current) => {
+                const next = new Map(current);
+                if (on) next.set(input.step_id, new Set(doneKeys(uploads[input.step_id])));
                 else next.delete(input.step_id);
                 return next;
               })
@@ -567,7 +702,7 @@ function StartRunForm({
     // Kept while the summary shows: the uploads and recordings live in it.
     <form
       id={formId}
-      hidden={reviewing}
+      hidden={reviewed !== null}
       noValidate
       onSubmit={submit}
       className="flex flex-col gap-5 [&_:focus]:scroll-my-4"
@@ -583,9 +718,9 @@ function StartRunForm({
           <Banner
             role="alert"
             status="error"
-            title={t("flow_runs_not_started")}
+            title={formProblem?.title ?? t("flow_runs_not_started")}
             description={
-              formProblem ??
+              formProblem?.message ??
               t("flow_runs_too_many_files_in_all", { count: contract.aggregate_max_files ?? 0 })
             }
             collapsible={false}
@@ -630,17 +765,18 @@ export function StartRunDialog({
   const phone = useMediaQuery(PHONE_QUERY);
   const whole = usePhoneScreen();
   const formId = useId();
+  const toolNoticeId = useId();
   const [pending, setPending] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   // What closing would throw away: a recording, or what was filled in and uploaded.
   const [closeLoses, setCloseLoses] = useState<"recording" | "input">("recording");
   // What the run is sent, while the summary step shows; null on the form.
-  const [summary, setSummary] = useState<StartSummary | null>(null);
+  const [reviewed, setReviewed] = useState<Review | null>(null);
   // Opened again, the dialog starts at the form.
   const [shownOpen, setShownOpen] = useState(open);
   if (shownOpen !== open) {
     setShownOpen(open);
-    setSummary(null);
+    setReviewed(null);
   }
   const summaryHeading = useRef<HTMLHeadingElement>(null);
   const form = useRef<StartRunFormHandle>(null);
@@ -652,8 +788,11 @@ export function StartRunDialog({
     refetchOnWindowFocus: false
   });
 
-  function review(next: StartSummary | null) {
-    flushSync(() => setSummary(next));
+  const apiOnly = contract.data?.requires_json_input === true;
+  const part = t(reviewed ? "flow_runs_start_part_review" : "flow_runs_start_part_input");
+
+  function review(next: Review | null) {
+    flushSync(() => setReviewed(next));
     if (next) summaryHeading.current?.focus();
   }
 
@@ -697,19 +836,25 @@ export function StartRunDialog({
       content = (
         <>
           <RefreshError queries={[contract]} />
-          {summary ? (
+          {reviewed && !apiOnly ? (
             <StartRunSummary
-              summary={summary}
-              takesInput={takesInput(flow, contract.data)}
+              summary={reviewed.summary}
+              takesInput={takesInput(flow, reviewed.contract)}
               headingRef={summaryHeading}
-              notices={<ContractNotices flow={flow} contract={contract.data} />}
+              notices={
+                <ContractNotices
+                  flow={flow}
+                  contract={reviewed.contract}
+                  toolNoticeId={toolNoticeId}
+                />
+              }
             />
           ) : null}
           <StartRunForm
             flow={flow}
             contract={contract.data}
             formId={formId}
-            reviewing={summary !== null}
+            reviewed={reviewed}
             onReview={review}
             onPendingChange={setPending}
             onStarted={onStarted}
@@ -724,7 +869,9 @@ export function StartRunDialog({
     }
   }
 
-  const secondary = summary ? (
+  const secondary = apiOnly ? (
+    <Button key="close" label={t("close")} onClick={() => requestOpenChange(false)} />
+  ) : reviewed ? (
     <Button key="back" label={t("back")} isDisabled={pending} onClick={backToForm} />
   ) : (
     <Button
@@ -734,26 +881,35 @@ export function StartRunDialog({
       onClick={() => requestOpenChange(false)}
     />
   );
-  const primary = contract.data ? (
-    <Button
-      key="next"
-      type="submit"
-      form={formId}
-      variant="primary"
-      label={summary ? t("flow_runs_start_submit") : t("flow_runs_summary_next")}
-      isLoading={pending}
-      isInterruptible
-    />
-  ) : null;
+  const toolSteps = reviewed?.contract.tool_step_orders;
+  const startLabel =
+    toolSteps == null
+      ? t("flow_runs_start_tools_unknown")
+      : toolSteps.length > 0
+        ? t("flow_runs_start_with_tools")
+        : t("flow_runs_start_submit");
+  const primary =
+    contract.data && !apiOnly ? (
+      <Button
+        key="next"
+        type="submit"
+        form={formId}
+        variant="primary"
+        label={reviewed ? startLabel : t("flow_runs_summary_next")}
+        aria-describedby={reviewed && toolSteps?.length !== 0 ? toolNoticeId : undefined}
+        isLoading={pending}
+        isInterruptible
+      />
+    ) : null;
 
   return (
     <>
       <Dialog
         isOpen={open}
         onOpenChange={requestOpenChange}
-        purpose="form"
-        variant={whole ? "fullscreen" : "standard"}
-        width={640}
+        purpose={apiOnly ? "info" : "form"}
+        variant={whole && !apiOnly ? "fullscreen" : "standard"}
+        width={apiOnly ? 480 : 640}
         maxHeight="85dvh"
       >
         <Layout
@@ -761,15 +917,22 @@ export function StartRunDialog({
             <DialogHeader
               title={t("flow_runs_start_title", { name: flow.name })}
               // Where the person is: nothing starts until the second part.
-              subtitle={
-                contract.data
-                  ? t(summary ? "flow_runs_start_part_review" : "flow_runs_start_part_input")
-                  : undefined
-              }
+              subtitle={contract.data && !apiOnly ? part : undefined}
               onOpenChange={requestOpenChange}
             />
           }
-          content={open ? <LayoutContent ref={keepFocusVisible}>{content}</LayoutContent> : null}
+          content={
+            open ? (
+              <LayoutContent
+                ref={keepFocusVisible}
+                role="region"
+                label={apiOnly ? t("flow_runs_json_input_title") : part}
+                tabIndex={reviewed || apiOnly ? 0 : undefined}
+              >
+                {content}
+              </LayoutContent>
+            ) : null
+          }
           footer={
             open ? (
               <LayoutFooter>
@@ -802,7 +965,7 @@ export function StartRunDialog({
               title: t("flow_run_dialog_close_confirm_title"),
               description: t("flow_run_dialog_close_confirm_message"),
               actionLabel: t("flow_run_dialog_close_confirm_discard"),
-              cancelLabel: t("flow_run_dialog_close_confirm_keep")
+              cancelLabel: t(apiOnly ? "back" : "flow_run_dialog_close_confirm_keep")
             })}
         onAction={() => {
           setConfirmClose(false);

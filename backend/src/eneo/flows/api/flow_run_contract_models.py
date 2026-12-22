@@ -60,6 +60,9 @@ class FlowCitationSummaryPublic(BaseModel):
 FLOW_RUN_CONTRACT_PUBLIC_EXAMPLE: dict[str, Any] = {
     "flow_id": "00000000-0000-0000-0000-000000000001",
     "published_flow_version": 3,
+    "uses_flow_input": True,
+    "requires_json_input": False,
+    "tool_step_orders": [2],
     "final_output": {
         "step_id": "00000000-0000-0000-0000-000000000104",
         "step_order": 4,
@@ -853,6 +856,21 @@ class FlowRunContractPublic(BaseModel):
 
     flow_id: UUID
     published_flow_version: int
+    uses_flow_input: bool = Field(
+        default=True,
+        description="Whether any published step reads the flow input supplied at run start.",
+    )
+    requires_json_input: bool = Field(
+        default=False,
+        description="Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.",
+    )
+    tool_step_orders: list[int] = Field(
+        default_factory=lambda: cast(list[int], []),
+        description=(
+            "Step numbers, in order from 1, whose input comes from a fixed tool "
+            "in this published version. Empty when no step uses a tool as input."
+        ),
+    )
     text_processing_steps: list[FlowTextProcessingStepPublic] = Field(
         default_factory=lambda: cast(list[FlowTextProcessingStepPublic], []),
         description="Steps that emit one ordered record per text section, with a persisted section manifest.",

@@ -32,7 +32,7 @@ import {
   updateFlowEditor
 } from "./editor-api";
 import { AddStepDialog } from "./add-step-dialog";
-import { Anchor, focusAnchor, problemStatus, TemplateScope } from "./editor-fields";
+import { Anchor, focusAnchor, problemStatus, StepEditorForm, TemplateScope } from "./editor-fields";
 import { RecordUploadProvider, useEditorUploads } from "./editor-uploads";
 import {
   describeSaveError,
@@ -48,13 +48,19 @@ import {
   contentTypeHeaderPart,
   DELIVERABLE_FILE_NAME_MAX,
   DELIVERABLE_LABEL_MAX,
+  documentContract,
   httpUrlProblemKey,
+  perSourceProblem,
   readDeliverable,
   readHttpConfig,
+  readRuntimeInput,
+  readsOneFileAtATime,
   readTextProcessingMode,
   readToolConfig,
   sendsRunResult,
   stepCanBeDeliverable,
+  withoutDocumentSources,
+  withRuntimeInput,
   withTidyDeliverable
 } from "./step-configs";
 import { StepControlSection } from "./step-control-section";
@@ -94,6 +100,10 @@ import {
 } from "./step-types";
 import { variableGroups } from "./step-variables";
 import { useDebouncedValue } from "./use-debounced-value";
+
+// Only this exact draft object can be undone by changing the reading mode.
+// Saved contracts and hand edits always have their own identity.
+const NEW_DOCUMENT_CONTRACT = documentContract();
 
 type EditorProps = {
   flow: FlowPublic;
@@ -399,6 +409,7 @@ function StepEditorSession({
   const [stepEdits, setStepEdits] = useState<StepEdits>({});
   const [assistantEdits, setAssistantEdits] = useState<AssistantEdits>({});
   const [contractDrafts, setContractDrafts] = useState<ContractDrafts>({});
+  const [hasDocumentSuggestion, setHasDocumentSuggestion] = useState(false);
   const [serverProblems, setServerProblems] = useState<FieldProblems>({});
   const [formProblems, setFormProblems] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
@@ -553,6 +564,7 @@ function StepEditorSession({
       setStepEdits({});
       setAssistantEdits({});
       setContractDrafts({});
+      setHasDocumentSuggestion(false);
       setStepBases({});
       setAssistantBases({});
       setServerProblems({});
@@ -661,6 +673,35 @@ function StepEditorSession({
   }
 
   const { draft, stepOrder, flow } = session;
+  const untouchedSuggestion =
+    hasDocumentSuggestion &&
+    contractDrafts.output_contract === undefined &&
+    sameJson(draft.output_contract, NEW_DOCUMENT_CONTRACT);
+  const canToggleDocumentContract =
+    untouchedSuggestion ||
+    (draft.output_contract === null && !contractDrafts.output_contract?.trim());
+  // A single-call schema can have fields with the same names as the reader's.
+  const cleanedContract =
+    readsOneFileAtATime(session.saved.input_config) || hasDocumentSuggestion
+      ? withoutDocumentSources(draft)
+      : null;
+  const sourceNotice =
+    cleanedContract &&
+    (contractDrafts.output_contract === undefined ||
+      parseContract(contractDrafts.output_contract) !== undefined);
+
+  function toggleDocumentContract(perSource: boolean) {
+    setHasDocumentSuggestion(perSource);
+    setContractDrafts((drafts) => ({ ...drafts, output_contract: undefined }));
+    changeStep({
+      ...draft,
+      output_contract: perSource ? NEW_DOCUMENT_CONTRACT : null,
+      input_config: withRuntimeInput(draft.input_config, draft.input_type, {
+        executionMode: perSource ? "per_source" : "single_call"
+      })
+    });
+    if (perSource) announce(t("flow_step_editor_documents_created"));
+  }
   const usesModel = stepUsesModel(draft);
   // The step that sends the run's result reads nothing and calls no model:
   // it shows what is sent and to whom.
@@ -728,6 +769,21 @@ function StepEditorSession({
     if (!session) return;
     pin();
     const current = session.draft;
+    // Disabling uploads or replacing their source also withdraws an untouched suggestion.
+    if (
+      untouchedSuggestion &&
+      !readRuntimeInput(next.input_config).enabled &&
+      sameJson(current.output_contract, next.output_contract)
+    ) {
+      setHasDocumentSuggestion(false);
+      next = {
+        ...next,
+        output_contract: null,
+        input_config: withRuntimeInput(next.input_config, next.input_type, {
+          executionMode: "single_call"
+        })
+      };
+    }
     const changed = EDITABLE_STEP_FIELDS.filter((field) => !sameJson(current[field], next[field]));
     if (changed.length === 0) return;
     const saved = session.saved;
@@ -736,6 +792,8 @@ function StepEditorSession({
     const reverted = new Set(
       changed.filter((field) => sameStepField(field, saved[field], next[field]))
     );
+    // Deleting text before a paste does not withdraw a suggestion.
+    if (next.output_contract && reverted.has("output_contract")) setHasDocumentSuggestion(false);
     const edited = changed.filter((field) => !reverted.has(field));
     const withoutReverted = (values: StepEdits) =>
       Object.fromEntries(
@@ -828,6 +886,7 @@ function StepEditorSession({
       setStepBases((bases) => drop(bases, stepConflicts));
       // The contract fields show their typed text first: it goes with the edit.
       setContractDrafts((drafts) => drop(drafts, stepConflicts));
+      if (stepConflicts.includes("output_contract")) setHasDocumentSuggestion(false);
       setAssistantEdits((edits) => drop(edits, assistantConflicts));
       setAssistantBases((bases) => drop(bases, assistantConflicts));
     });
@@ -897,6 +956,12 @@ function StepEditorSession({
     if (current.input_source === "tool" && readToolConfig(current.input_config) === null) {
       problems["input_config.tool"] = t("flow_step_editor_tool_required");
     }
+    const uploads = readRuntimeInput(current.input_config);
+    if (uploads.enabled && uploads.executionMode === "per_source") {
+      const issue = perSourceProblem(current, uploads);
+      if (issue) problems["input_config.runtime_input"] = t(`flow_step_editor_per_source_${issue}`);
+    }
+    if (cleanedContract) problems.output_contract = t("flow_step_editor_sources_required_change");
     for (const field of ["input_contract", "output_contract"] as const) {
       const text = contractDrafts[field];
       if (text !== undefined && parseContract(text) === undefined) {
@@ -911,11 +976,7 @@ function StepEditorSession({
     ...(checked ? localProblems(draft) : {})
   };
 
-  function submit(event: React.SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    // A dialog's own form (the Prompt Guide's answer box) submits up the React
-    // tree through its portal too; only this form saves the step.
-    if (event.target !== event.currentTarget) return;
+  function submit() {
     if (!session || save.isPending || effectiveReadOnly) return;
     // Spaces typed into the result's names are tidied as the save sends them.
     const output_config = withTidyDeliverable(
@@ -1002,7 +1063,7 @@ function StepEditorSession({
       {/* The step scrolls on its own between the bar above and the save bar
           below from lg. On narrow screens the page scrolls, including its
           bars when the viewport is too short to fit a field between them. */}
-      <form
+      <StepEditorForm
         id={formId}
         noValidate
         onSubmit={submit}
@@ -1174,6 +1235,9 @@ function StepEditorSession({
                     stepOrder={stepOrder}
                     draft={draft}
                     onChange={changeStep}
+                    onToggleDocumentContract={
+                      canToggleDocumentContract ? toggleDocumentContract : undefined
+                    }
                     problems={shownProblems}
                     groups={groups}
                     toolGroups={wholeValueGroups}
@@ -1182,6 +1246,33 @@ function StepEditorSession({
                       draft.output_mode !== "template_fill"
                     }
                   />
+
+                  {sourceNotice && (
+                    <Banner
+                      status="warning"
+                      title={t("flow_step_editor_sources_title")}
+                      description={t("flow_step_editor_sources_required_change")}
+                      collapsible={false}
+                      endContent={
+                        <Button
+                          label={t("flow_step_editor_sources_remove")}
+                          size="sm"
+                          onClick={() => {
+                            flushSync(() => {
+                              setContractDrafts((drafts) => ({
+                                ...drafts,
+                                output_contract: undefined
+                              }));
+                              changeStep({ ...draft, output_contract: cleanedContract });
+                              setHasDocumentSuggestion(false);
+                            });
+                            focusAnchor(formId, "output_contract");
+                            announce(t("flow_step_editor_sources_removed"));
+                          }}
+                        />
+                      }
+                    />
+                  )}
 
                   <StepOutputSection
                     formId={formId}
@@ -1251,7 +1342,7 @@ function StepEditorSession({
             </div>
           </TemplateScope>
         </RecordUploadProvider>
-      </form>
+      </StepEditorForm>
 
       {/* Docked under the step: what is unsaved, and the way out. "Spara
           steget" stands out only while there is something to save. */}

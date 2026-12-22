@@ -92,7 +92,7 @@ async function openDialog(
   fireEvent.click(screen.getByRole("button", { name: "Lägg till" }));
   const dialog = await screen.findByRole("dialog", { name: messages.flow_step_editor_add_title });
   if (rows) await within(dialog).findAllByRole("radio");
-  return { dialog, onSaved };
+  return { dialog, onSaved, queryClient };
 }
 
 /** The visible names of a group's rows, in order. */
@@ -391,6 +391,139 @@ describe("AddStepDialog", () => {
     fireEvent.click(within(dialog).getByText("1 stegtyp går inte att lägga till här"));
     expect(within(dialog).getByText(messages.flow_step_editor_tools_personal)).toBeTruthy();
     expect(within(dialog).queryByText(messages.flow_step_editor_tools_none)).toBeNull();
+  });
+
+  it("shows and announces the reason when a search only matches a refused tool step", async () => {
+    api.routes[KINDS] = textKinds;
+    const { dialog } = await openDialog(2, textFlow, { personal: true });
+    const search = within(dialog).getByRole("textbox", { name: messages.flow_add_step_search });
+    fireEvent.change(search, { target: { value: "MCP" } });
+    expect(within(dialog).queryByText(/matchar/)).toBeNull();
+    expect(within(dialog).getByText(messages.flow_step_editor_tools_personal)).toBeTruthy();
+    await waitFor(() => expect(spoken()).toBe(messages.flow_step_editor_tools_personal));
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(sent()).toBeUndefined();
+  });
+
+  it("retries the tool list in place and returns focus to the picker without adding a step", async () => {
+    api.routes[KINDS] = textKinds;
+    const catalogue = "GET /api/v1/flows/{id}/tool-options";
+    const unavailable = vi.fn(() => ({ status: 503, body: {} }));
+    api.routes[catalogue] = unavailable;
+    const { dialog } = await openDialog(2, textFlow);
+    const search = within(dialog).getByRole("textbox", { name: messages.flow_add_step_search });
+    search.focus();
+    fireEvent.change(search, { target: { value: "MCP" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(document.activeElement).toBe(search);
+    const retry = await within(dialog).findByRole("button", { name: /Försök igen/ });
+    expect(within(dialog).queryByText(/Request failed with status/)).toBeNull();
+    expect(fireEvent.keyDown(search, { key: "Enter" })).toBe(false);
+    expect(document.activeElement).toBe(retry);
+    expect(within(dialog).queryByText(messages.flow_step_editor_tool_required)).toBeNull();
+    fireEvent.click(retry);
+    await waitFor(() => expect(unavailable).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(retry.getAttribute("aria-busy")).not.toBe("true"));
+    expect(document.activeElement).toBe(retry);
+    const tool = {
+      mcp_server_id: "s",
+      mcp_server_name: "Register",
+      tool_id: "read",
+      tool_name: "Sök"
+    };
+    api.routes[catalogue] = () => ({ body: { items: [tool] } });
+    fireEvent.click(retry);
+    const picker = await within(dialog).findByRole("combobox");
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+    expect((search as HTMLInputElement).value).toBe("MCP");
+    expect(sent()).toBeUndefined();
+    fireEvent.click(picker);
+    expect(await screen.findByRole("option", { name: "Sök" })).toBeTruthy();
+  });
+
+  it("blocks a stale choice and preserves it when refreshing the catalogue succeeds", async () => {
+    api.routes[KINDS] = textKinds;
+    const catalogue = "GET /api/v1/flows/{id}/tool-options";
+    const tool = {
+      mcp_server_id: "s",
+      mcp_server_name: "Register",
+      tool_id: "read",
+      tool_name: "Sök"
+    };
+    const available = () => ({ body: { items: [tool] } });
+    api.routes[catalogue] = available;
+    const { dialog, queryClient } = await openDialog(2, textFlow);
+    const controls = within(dialog);
+    fireEvent.click(controls.getByRole("radio", { name: messages.flow_add_step_tool }));
+    const picker = await controls.findByRole("combobox");
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: "Sök" }));
+    picker.focus();
+    api.routes[catalogue] = () => ({ status: 503, body: {} });
+    await queryClient.refetchQueries();
+    const retry = await controls.findByRole("button", { name: /Försök igen/ });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+    const add = controls.getByRole("button", { name: messages.flow_step_editor_add_title });
+    expect(add.getAttribute("aria-disabled")).toBe("true");
+    api.routes[catalogue] = available;
+    fireEvent.click(retry);
+    const restored = await controls.findByRole("combobox");
+    expect(restored.textContent).toContain("Sök");
+    expect(sent()).toBeUndefined();
+  });
+
+  it("explains an entirely blocked catalogue before the picker opens", async () => {
+    api.routes[KINDS] = textKinds;
+    const tool = {
+      mcp_server_id: "s",
+      mcp_server_name: "Register",
+      tool_id: "read",
+      tool_name: "Sök",
+      refusal: "tool_switched_off"
+    };
+    api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({ body: { items: [tool] } });
+    const { dialog } = await openDialog(2, textFlow);
+    const search = within(dialog).getByRole("textbox", { name: messages.flow_add_step_search });
+    fireEvent.change(search, { target: { value: "MCP" } });
+    const picker = await within(dialog).findByRole("combobox");
+    const hint = messages.flow_step_editor_tools_refused;
+    expect(within(dialog).getByText(hint)).toBeTruthy();
+    await waitFor(() => expect(spoken()).toBe(hint));
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(document.activeElement).toBe(picker);
+    expect(sent()).toBeUndefined();
+  });
+
+  it("explains a blocked tool without replacing the permitted choice", async () => {
+    api.routes[KINDS] = textKinds;
+    api.routes[EDITOR] = () => ({ body: makeFlow({ draft_revision: 5 }) });
+    const server = { mcp_server_id: "s", mcp_server_name: "Register" };
+    api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({
+      body: {
+        items: [
+          { ...server, tool_name: "Sök", tool_id: "read", refusal: null },
+          { ...server, tool_name: "Skriv", tool_id: "write", refusal: "tool_switched_off" }
+        ]
+      }
+    });
+    const { dialog } = await openDialog(2, textFlow);
+    fireEvent.click(within(dialog).getByRole("radio", { name: messages.flow_add_step_tool }));
+    const selector = await within(dialog).findByRole("combobox");
+    fireEvent.click(selector);
+    fireEvent.click(await screen.findByRole("option", { name: "Sök" }));
+    fireEvent.click(selector);
+    const blocked = await screen.findByRole("option", { name: /Skriv/ });
+    expect(blocked.getAttribute("aria-disabled")).toBe("true");
+    expect(blocked.textContent).toContain(messages.flow_step_editor_tool_refusal_tool_switched_off);
+    fireEvent.click(blocked);
+    fireEvent.keyDown(selector, { key: "Escape" });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.flow_step_editor_add_title })
+    );
+    await waitFor(() => expect(sent()).toBeDefined());
+    expect(sent()?.new_steps[0]?.configuration.input_config).toEqual({
+      tool: { mcp_server_id: "s", tool_id: "read", arguments: {} }
+    });
   });
 
   it("says that nothing can be added here, with the reasons open, when the core refuses all", async () => {

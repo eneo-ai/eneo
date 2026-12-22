@@ -194,11 +194,17 @@ Set upload.max_files to the stated limit. It caps files per field, not
 records. Policy may lower it. Required means at least one, never an exact
 count above one. Explain that limit when several files are expected.
 An audio upload is a transcribe step. When the flow cannot run without the
-upload it is required. When the person may type the material instead of
-uploading it, also add a text field to the run form and make the upload not
-required. A saved first step gets the same value with update_step as
-input_config.runtime_input, its input_format (document or file) also as
-input_type.
+upload it is required. A saved first step gets the same value with update_step as
+input_config.runtime_input. For upload alone, set input_type to its input_format
+(document or file). For pasted text with optional attachments, add a first
+text step without upload. In add_step settings, include a text field in
+metadata_json.form_schema.fields (for example, name underlag) and read it
+in values.instruction as {{ flow_input.underlag }}. Use update_step with
+input_type text and required false on the upload. Leave input_bindings unset
+so the step also gets any files. If either input suffices, set required false
+on the text field too. Neither field enforces either/or.
+A later text step reading earlier answers can take its own upload at run
+start via update_step too. An explicit question must read {{ step_input.text }}.
 An AI step whose input may exceed its model's window gets long_material
 ${long_material} in add_step (on a saved step: input_config.long_material): such input is read in parts
 with the step's own model and the answer is written over the notes; the step's
@@ -580,7 +586,9 @@ a credential is stored, the tools refuse any change to the config that holds
 it, the address included: say what should change and that the person changes
 it in the step in the editor. An MCP tool needs a server the space offers
 (read_tool_options); when it is not offered, say that an administrator must add
-the server or grant it to the space. Testing a connection is the person's
+the server or grant it to the space. Fix the tool and arguments in advance.
+To approve data before sending it, put review on an earlier step: reviewing
+the tool step happens after the call. Testing a connection is the person's
 action in the editor, never yours.
 """
 )

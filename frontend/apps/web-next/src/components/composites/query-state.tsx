@@ -49,6 +49,8 @@ export type ListErrorProps = {
   isRetrying?: boolean;
   /** Replaces the generic title ("The content could not be loaded"); site-specific copy goes here. */
   title?: string;
+  /** Omit the server message when the translated title explains the failure. Keep support details. */
+  showMessage?: boolean;
   /**
    * One line for a failure beside content that stays on screen: the catalog's
    * message is the title (no generic heading) unless `title` is given.
@@ -82,6 +84,7 @@ export function ListError({
   onRetry,
   isRetrying = false,
   title,
+  showMessage = true,
   compact = false,
   className
 }: ListErrorProps) {
@@ -102,7 +105,7 @@ export function ListError({
       role="alert"
       status="error"
       title={heading}
-      description={error == null || heading === message ? undefined : message}
+      description={!showMessage || error == null || heading === message ? undefined : message}
       className={className}
       endContent={
         onRetry ? (

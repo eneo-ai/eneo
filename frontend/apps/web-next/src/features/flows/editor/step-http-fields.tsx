@@ -1,6 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -15,7 +14,13 @@ import { useSecretMutation } from "@/lib/api/use-secret-mutation";
 import { tokensOf } from "../flow-steps";
 import { isJsonObject } from "./step-types";
 import { testHttp, type HttpTestResponse } from "./editor-api";
-import { Anchor, FieldMessage, problemStatus, VariablePicker } from "./editor-fields";
+import {
+  Anchor,
+  StepNumberInput,
+  FieldMessage,
+  problemStatus,
+  VariablePicker
+} from "./editor-fields";
 import { TemplateTextArea } from "./reference-text-area";
 import { describeSaveError, HTTP_ERROR_KEYS, type FieldProblems } from "./field-problems";
 import {
@@ -713,7 +718,8 @@ export function HttpFields({
                   />
                 </div>
               </div>
-              <NumberInput
+              <StepNumberInput
+                reveal={() => setMoreOpen(true)}
                 label={t("flow_step_editor_http_timeout")}
                 description={t("flow_step_editor_http_timeout_description")}
                 value={config.timeout_seconds}

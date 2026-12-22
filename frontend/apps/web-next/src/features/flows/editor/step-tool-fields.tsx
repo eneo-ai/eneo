@@ -1,11 +1,14 @@
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
+import { useRef, useState, type Ref } from "react";
 import { useTranslations } from "use-intl";
 import { TextInput } from "@/components/astryx/text-input";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { ListError } from "@/components/composites/query-state";
 import { LoadingState } from "@/components/composites/loading-state";
 import { FieldMessage, problemStatus, VariablePicker } from "./editor-fields";
@@ -31,7 +34,7 @@ import type { VariableGroup } from "./step-variables";
  */
 const MAX_ROWS = 15;
 
-function toolKey(tool: Pick<ToolConfig, "mcp_server_id" | "tool_id">): string {
+export function toolKey(tool: Pick<ToolConfig, "mcp_server_id" | "tool_id">): string {
   return `${tool.mcp_server_id}:${tool.tool_id}`;
 }
 
@@ -166,6 +169,85 @@ function ArgumentField({
   );
 }
 
+/** Both ways to pick a tool use the same catalogue and refusal reasons. */
+export function ToolSelector({
+  ref,
+  items,
+  value,
+  onChange,
+  problem,
+  description,
+  loading
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  items: ToolOption[];
+  value: string | null;
+  onChange: (item: ToolOption) => void;
+  problem?: string;
+  description?: string;
+  loading?: boolean;
+}) {
+  const t = useTranslations();
+  if (loading) return <LoadingState label={t("flow_step_editor_tools_loading")} rows={2} />;
+  const chosen = items.find((item) => toolKey(item) === value);
+  const servers = [...new Set(items.map((item) => item.mcp_server_id))];
+  const selectorOptions = servers.map((serverId) => {
+    const serverTools = items.filter((item) => item.mcp_server_id === serverId);
+    return {
+      type: "section" as const,
+      title: serverTools[0]?.mcp_server_name ?? serverId,
+      options: serverTools.map((item) => ({
+        value: toolKey(item),
+        label: item.tool_name,
+        disabled: !!item.refusal,
+        description: item.refusal
+          ? toolRefusalText(item.refusal, t)
+          : (item.tool_description ?? undefined)
+      }))
+    };
+  });
+  if (value && !chosen) {
+    selectorOptions.unshift({
+      type: "section",
+      title: t("flow_step_editor_tool_saved"),
+      options: [
+        {
+          value,
+          disabled: true,
+          label: t("flow_step_editor_tool_unavailable"),
+          description: t("flow_step_editor_tool_unavailable_description")
+        }
+      ]
+    });
+  }
+
+  const reason = chosen?.refusal
+    ? toolRefusalText(chosen.refusal, t)
+    : value && !chosen
+      ? t("flow_step_editor_tool_unavailable_description")
+      : undefined;
+  return (
+    <Selector
+      ref={ref}
+      label={t("flow_step_editor_tool")}
+      description={description ?? t("flow_step_editor_tool_description")}
+      options={selectorOptions}
+      value={value ?? undefined}
+      placeholder={t("flow_step_editor_tool_placeholder")}
+      hasSearch={items.length > 8}
+      presentation="adaptive"
+      isRequired
+      onChange={(key) => {
+        const item = items.find((candidate) => toolKey(candidate) === key);
+        if (!item || item.refusal || key === value) return;
+        onChange(item);
+      }}
+      status={problemStatus(reason ?? problem)}
+      width="100%"
+    />
+  );
+}
+
 /**
  * The tool a step reads its input from, and a value per argument: a fixed
  * value or one whole reference to a run value. Values are stored as written
@@ -188,7 +270,17 @@ export function ToolFields({
   personal?: boolean;
 }) {
   const t = useTranslations();
-  const options = useQuery(toolOptionsQueryOptions(flowId));
+  const selectorRef = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
+  const [switchTo, setSwitchTo] = useState<string | null>(null);
+  const options = useQuery({ ...toolOptionsQueryOptions(flowId), enabled: !personal });
+  if (personal) {
+    return (
+      <Text type="supporting" size="sm" as="p" display="block" className="m-0">
+        {t("flow_step_editor_tools_personal")}
+      </Text>
+    );
+  }
   if (options.isPending)
     return <LoadingState label={t("flow_step_editor_tools_loading")} rows={2} />;
   if (options.isError) {
@@ -196,69 +288,64 @@ export function ToolFields({
   }
   const items = options.data.items;
   const chosen = tool ? (items.find((item) => toolKey(item) === toolKey(tool)) ?? null) : null;
-  const servers = [...new Set(items.map((item) => item.mcp_server_id))];
   const declared = toolArguments(chosen?.input_schema);
   const declaredNames = new Set(declared.map((argument) => argument.name));
   const others = tool ? Object.keys(tool.arguments).filter((name) => !declaredNames.has(name)) : [];
 
-  const selectorOptions = servers.map((serverId) => {
-    const serverTools = items.filter((item) => item.mcp_server_id === serverId);
-    return {
-      type: "section" as const,
-      title: serverTools[0]?.mcp_server_name ?? serverId,
-      options: serverTools.map((item) => ({
-        value: toolKey(item),
-        label: item.tool_name,
-        description: item.refusal
-          ? toolRefusalText(item.refusal, t)
-          : (item.tool_description ?? undefined)
-      }))
-    };
-  });
-  if (tool && !chosen) {
-    selectorOptions.unshift({
-      type: "section",
-      title: t("flow_step_editor_tool_saved"),
-      options: [
-        {
-          value: toolKey(tool),
-          label: t("flow_step_editor_tool_unavailable"),
-          description: t("flow_step_editor_tool_unavailable_description")
-        }
-      ]
-    });
+  // Check again when the user confirms: a catalogue refresh may withdraw the choice.
+  const next = items.find((item) => toolKey(item) === switchTo);
+  const canSwitch = next && !next.refusal;
+
+  function select(item: ToolOption) {
+    onChange({ mcp_server_id: item.mcp_server_id, tool_id: item.tool_id, arguments: {} });
   }
 
   return (
     <div className="flex flex-col gap-4">
       {items.length === 0 && !tool ? (
         <Text type="supporting" size="sm" as="p" display="block" className="m-0">
-          {personal ? t("flow_step_editor_tools_personal") : t("flow_step_editor_tools_none")}
+          {t("flow_step_editor_tools_none")}
         </Text>
       ) : (
-        <Selector
-          label={t("flow_step_editor_tool")}
-          description={t("flow_step_editor_tool_description")}
-          options={selectorOptions}
-          value={tool ? toolKey(tool) : undefined}
-          placeholder={t("flow_step_editor_tool_placeholder")}
-          hasSearch={items.length > 8}
-          isRequired
-          onChange={(value) => {
-            const item = items.find((candidate) => toolKey(candidate) === value);
-            if (!item) return;
-            if (tool && toolKey(tool) === value) return;
-            onChange({ mcp_server_id: item.mcp_server_id, tool_id: item.tool_id, arguments: {} });
+        <ToolSelector
+          ref={selectorRef}
+          items={items}
+          value={tool ? toolKey(tool) : null}
+          problem={problem}
+          onChange={(item) => {
+            if (tool && Object.keys(tool.arguments).length > 0) {
+              setSwitchTo(toolKey(item));
+            } else select(item);
           }}
-          status={problemStatus(problem)}
-          width="100%"
         />
       )}
-      {chosen?.refusal && (
-        <Text type="supporting" size="sm" as="p" display="block" className="text-ax-warning m-0">
-          {toolRefusalText(chosen.refusal, t)}
-        </Text>
-      )}
+      <ConfirmDialogControlled
+        open={switchTo !== null}
+        returnFocusRef={selectorRef}
+        onOpenChange={() => {
+          rescue(selectorRef.current);
+          setSwitchTo(null);
+        }}
+        title={t("flow_step_editor_tool_switch_title")}
+        description={
+          canSwitch
+            ? t("flow_step_editor_tool_switch_description", {
+                tool: t("flow_step_editor_tool_named", {
+                  tool: next.tool_name,
+                  server: next.mcp_server_name
+                })
+              })
+            : next?.refusal
+              ? toolRefusalText(next.refusal, t)
+              : t("flow_step_editor_tool_unavailable_description")
+        }
+        confirmLabel={canSwitch ? t("flow_step_editor_tool_switch_confirm") : null}
+        onConfirm={() => {
+          if (canSwitch) select(next);
+          rescue(selectorRef.current);
+          setSwitchTo(null);
+        }}
+      />
       {tool && declared.length > 0 && (
         <fieldset className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
           <legend className="mb-2 p-0">

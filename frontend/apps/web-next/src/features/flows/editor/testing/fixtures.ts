@@ -151,7 +151,11 @@ export function makeKindPlace(position: number, options: StepKindOption[] = []):
 
 type Answer = { status?: number; body: unknown };
 type Handler = (init: {
-  params?: { path?: Record<string, string>; query?: Record<string, string> };
+  params?: {
+    path?: Record<string, string>;
+    query?: Record<string, string>;
+    header?: Record<string, string>;
+  };
   body?: unknown;
 }) => Answer;
 

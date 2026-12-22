@@ -23,7 +23,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { EneoApiError } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
 import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
-import { stays, type RecordingPartInfo, type UploadEntry } from "../run-contract";
+import { stays, uploadCapacity, type RecordingPartInfo, type UploadEntry } from "../run-contract";
 import {
   liveSocketUrl,
   openLiveTranscription,
@@ -168,17 +168,6 @@ function awaitingUpload(
 function refusalReason(error: unknown): string {
   const reason = error instanceof EneoApiError ? error.context?.reason : undefined;
   return typeof reason === "string" ? reason : "unavailable";
-}
-
-/**
- * Free file slots of a step for recording: every file that stays takes one,
- * and so does every recorded part, one the core refused for good included.
- * Its copy on the device belongs to the recording, which must fit the step to
- * be continued later; it frees its slot when its row is taken off the form.
- */
-function filesLeft(input: RuntimeInput, entries: readonly UploadEntry[]): number {
-  if (input.max_files == null) return Infinity;
-  return input.max_files - entries.filter((entry) => entry.recording || stays(entry)).length;
 }
 
 /** The recording the step's last recorded part belongs to, which recording again continues. */
@@ -341,6 +330,7 @@ export function RunRecorder({
   input,
   live: liveOption,
   entries,
+  reserve,
   onPart,
   keeper,
   publishedFlowVersion,
@@ -352,6 +342,7 @@ export function RunRecorder({
   input: RuntimeInput;
   live: NonNullable<RunContract["transcription"]>["live"] | undefined;
   entries: readonly UploadEntry[];
+  reserve: (stepId: string, count: number) => void;
   /** Adds a finished part to the step's files and answers its entry key. */
   onPart: (file: File, recording: RecordingPartInfo, label: string) => string | undefined;
   /** Keeps the form's recordings on the device, and finds those kept before. */
@@ -492,15 +483,27 @@ export function RunRecorder({
     if (capturing) keeper.askToKeepStorage();
   }, [capturing, keeper]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    recorder.mount();
+    return () => {
       restart.cancel();
       recorder.dispose();
       live.discard();
       if (lastPartUrl.current) URL.revokeObjectURL(lastPartUrl.current);
-    },
-    [recorder, live, restart]
-  );
+    };
+  }, [recorder, live, restart]);
+
+  // Reserve the first place while the browser is asking for microphone access, then
+  // count each part until it has been handed to the form, including during rotation.
+  useEffect(() => {
+    const unsubscribe = recorder.subscribe(() => {
+      reserve(stepId, recorder.getSnapshot().phase === "starting" ? 1 : recorder.pendingParts);
+    });
+    return () => {
+      unsubscribe();
+      reserve(stepId, 0);
+    };
+  }, [recorder, reserve, stepId]);
 
   // Status changes are announced politely; the clock, the meter and the words are not.
   useEffect(() => {
@@ -675,11 +678,11 @@ export function RunRecorder({
   const degradation = keeper.available ? keeper.degradation(stepId) : "failed";
 
   const laterId = useId();
+  const recordingHintId = useId();
   const startButton = useRef<HTMLButtonElement>(null);
   const pauseButton = useRef<HTMLButtonElement>(null);
   const resumeButton = useRef<HTMLButtonElement>(null);
   const [discardProblem, setDiscardProblem] = useState(false);
-  const [filesFull, setFilesFull] = useState(false);
   const [backlogFull, setBacklogFull] = useState(false);
   const limits = recordingLimits(input, options.audioBitsPerSecond);
 
@@ -693,11 +696,7 @@ export function RunRecorder({
     if (recorder.getSnapshot().phase !== "idle") return null;
     if (!byItself) restart.cancel();
     const now = latestEntries.current;
-    if (filesLeft(input, now) < 1) {
-      setFilesFull(true);
-      return null;
-    }
-    setFilesFull(false);
+    if (uploadCapacity(input, now).recordingSlots < 1) return null;
     if (awaitingUpload(now, keptWhere) >= MAX_PARTS_AWAITING_UPLOAD) {
       setBacklogFull(true);
       return null;
@@ -729,7 +728,7 @@ export function RunRecorder({
         ...limits,
         recordedBeforeMs,
         partsBefore: kept.length,
-        filesLeft: filesLeft(input, latestEntries.current),
+        filesLeft: uploadCapacity(input, latestEntries.current).recordingSlots,
         awaitingUpload: awaitingUpload(latestEntries.current, keptWhere)
       })
     });
@@ -758,7 +757,6 @@ export function RunRecorder({
         if (previous) URL.revokeObjectURL(previous.url);
         return null;
       });
-      setFilesFull(false);
       setBacklogFull(false);
       setDiscardProblem(forgotten.some((done) => !done));
     });
@@ -836,8 +834,8 @@ export function RunRecorder({
           keptParts.reduce((sum, part) => sum + part.durationMs, 0)
         )
       : null;
-  // A part the core refused for good holds its slot (filesLeft) while the field does not count
-  // it (stays): when the slots are used, say which row to take off.
+  const filesFull = phase === "idle" && uploadCapacity(input, entries).recordingSlots < 1;
+  // A refused part still takes a place on the device. Say which row to remove.
   const slotHeld = entries.some((entry) => entry.recording && !stays(entry))
     ? t("flow_transcript_rec_refused_part_holds_slot")
     : null;
@@ -865,14 +863,20 @@ export function RunRecorder({
       length: lengthText(((maxBytes * 8) / options.audioBitsPerSecond) * 1000, t)
     });
   }
-  const hint = limitHint();
+  const hint = filesFull ? null : limitHint();
+  const fileLimit =
+    filesFull && ended !== "files"
+      ? [t("flow_transcript_rec_files_full", { count: input.max_files ?? 0 }), slotHeld]
+          .filter(Boolean)
+          .join(" ")
+      : null;
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <Heading level={3}>{t("flow_transcript_rec_heading")}</Heading>
-        <Text type="supporting" as="p">
-          {t("flow_transcript_rec_hint")}
+        <Text type="supporting" as="p" id={recordingHintId}>
+          {fileLimit ?? t("flow_transcript_rec_hint")}
           {hint ? ` ${hint}` : null}
         </Text>
       </div>
@@ -950,19 +954,6 @@ export function RunRecorder({
           collapsible={false}
         />
       ) : null}
-      {filesFull ? (
-        <Banner
-          status="warning"
-          title={t("flow_transcript_rec_problem_title")}
-          description={[
-            t("flow_transcript_rec_files_full", { count: input.max_files ?? 0 }),
-            slotHeld
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          collapsible={false}
-        />
-      ) : null}
       {backlogFull ? (
         <Banner
           status="warning"
@@ -985,7 +976,7 @@ export function RunRecorder({
           description={t("flow_transcript_rec_restart_failed")}
           collapsible={false}
         />
-      ) : ended && ended !== "manual" && phase === "idle" ? (
+      ) : ended && ended !== "manual" && phase === "idle" && (ended !== "files" || filesFull) ? (
         <Banner
           status="warning"
           title={t("flow_transcript_rec_ended_title")}
@@ -1018,6 +1009,8 @@ export function RunRecorder({
             label={continues ? t("flow_transcript_rec_continue") : t("flow_transcript_rec_start")}
             icon={<Mic aria-hidden="true" />}
             variant="primary"
+            isDisabled={filesFull}
+            aria-describedby={recordingHintId}
             isLoading={phase === "starting"}
             isInterruptible
             onClick={() => void start()}

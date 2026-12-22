@@ -406,6 +406,7 @@ class FormFieldRead:
     channel: ReadChannel
     field: str
     site: str
+    whole_input: bool = False
 
 
 def step_form_field_reads(
@@ -436,39 +437,43 @@ def step_form_field_reads(
     reads: list[FormFieldRead] = []
 
     def every_field(channel: ReadChannel, site: str) -> None:
-        reads.extend(FormFieldRead(channel, name, site) for name in sorted(fields))
+        reads.extend(
+            FormFieldRead(channel, name, site, whole_input=True)
+            for name in sorted(fields)
+        )
 
     def template(channel: ReadChannel, text: str, site: str | None) -> None:
         for reference in analyze_template(
             text, step_refs=step_ref_mapping, form_field_names=fields
         ):
+            read_site = site or f"{PROMPT_READ_SITE_PREFIX}{reference.expression}"
+            if reference.reads_whole_flow_input:
+                every_field(channel, read_site)
+                continue
             reads.extend(
-                FormFieldRead(
-                    channel,
-                    name,
-                    site or f"{PROMPT_READ_SITE_PREFIX}{reference.expression}",
-                )
+                FormFieldRead(channel, name, read_site)
                 for name in sorted(
                     referenced_form_fields([reference], form_field_names=fields)
                 )
             )
 
     source = FlowInputSource(input_source)
-    if effective_question_binding(input_bindings) is not None:
-        question = question_binding(input_bindings)
-        if question is not None:
-            template("input", question, "input_bindings.question")
-        for index, ref in enumerate(source_ref_bindings(input_bindings)):
-            template(
-                "input",
-                ref.template_expression(),
-                f"input_bindings.source_refs[{index}]",
-            )
-    elif source is FlowInputSource.FLOW_INPUT:
-        every_field("input", INPUT_SOURCE_READ_SITE)
-    if prompt_template:
-        template("prompt", prompt_template, None)
     mode = FlowOutputMode(output_mode)
+    if not sends_run_result(mode, output_config):
+        if effective_question_binding(input_bindings) is not None:
+            question = question_binding(input_bindings)
+            if question is not None:
+                template("input", question, "input_bindings.question")
+            for index, ref in enumerate(source_ref_bindings(input_bindings)):
+                template(
+                    "input",
+                    ref.template_expression(),
+                    f"input_bindings.source_refs[{index}]",
+                )
+        elif source is FlowInputSource.FLOW_INPUT:
+            every_field("input", INPUT_SOURCE_READ_SITE)
+        if prompt_template:
+            template("prompt", prompt_template, None)
     configs: tuple[tuple[ConfigColumn, Mapping[str, object] | None], ...] = (
         ("output_config", output_config),
         ("input_config", input_config),

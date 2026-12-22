@@ -1214,7 +1214,9 @@ A review checkpoint can change text or structured output; it cannot attach a dif
 
 The source must belong to the same user or service principal and use the current published version. Prefix outputs must be inline, and prefix review checkpoints must be approved. The child preserves the inputs and ordered file selections. Different inputs or a changed publication require a new run rather than a retry.
 
-A non-failed source returns `409 flow_run_retry_source_not_failed`. Version or prefix refusals also return `409`; creation still obeys input-size and concurrency limits. See [Retry a failed run from the first unfinished step](/guides/flows-api-guide#retry-a-failed-run-from-the-first-unfinished-step) for the response, SDK call and full refusal contract.
+A non-failed source returns `409 flow_run_retry_source_not_failed`. Version or prefix refusals also return `409`. If a tool may have run, check the external service before starting a new run. This applies both to `tool_call_possible` and to `flow_run_retry_nothing_to_reuse` when the first step calls a tool. A timeout can hide a successful action.
+
+Creation still obeys input-size and concurrency limits. See [Retry a failed run from the first unfinished step](/guides/flows-api-guide#retry-a-failed-run-from-the-first-unfinished-step) for the response, SDK call and full refusal contract.
 
 ### Sending files mid-run
 

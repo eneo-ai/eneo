@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID
 
 from eneo.flows.api.flow_live_transcription_models import (
@@ -45,6 +45,7 @@ from eneo.flows.domain.speaker_mapping_config import (
 from eneo.flows.domain.step_mapped_execution import single_mapped_array_key
 from eneo.flows.domain.text_processing import text_processing_config
 from eneo.flows.enums import (
+    FlowInputSource,
     FlowOutputDelivery,
     FlowOutputMode,
     FlowOutputType,
@@ -65,6 +66,11 @@ from eneo.flows.flow_run_step_inputs import (
     aggregate_runtime_file_limit,
 )
 from eneo.flows.flow_run_step_result_file import FlowRunStepResultFile
+from eneo.flows.flow_variable_definitions import (
+    FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
+    FLOW_INPUT_JSON_ALIAS,
+    PRIMARY_FLOW_INPUT_KEYS,
+)
 from eneo.flows.http_transport.step_configs import sends_run_result
 from eneo.flows.published_definition import (
     PublishedFlowDefinition,
@@ -78,6 +84,7 @@ from eneo.flows.published_runtime import (
     load_published_runtime_inputs,
 )
 from eneo.flows.runtime.live_transcription.admission import resolve_live_transcription
+from eneo.flows.step_lineage import build_step_ref_mapping, step_form_field_reads
 from eneo.flows.transcription_config import (
     FlowTranscriptionConfig,
     FlowTranscriptionConfigError,
@@ -120,14 +127,23 @@ class FlowRunContractService:
         )
         published = runtime_inputs.published
         outputs = build_run_output_contract(runtime_inputs.steps)
+        form_fields = _published_form_fields(runtime_inputs.definition)
+        input_mode = _run_input_mode(runtime_inputs.steps, form_fields)
 
         return FlowRunContractPublic(
             flow_id=published.flow_id,
             published_flow_version=published.published_version,
+            uses_flow_input=input_mode != "none",
+            requires_json_input=input_mode == "json",
+            tool_step_orders=sorted(
+                step.step_order
+                for step in runtime_inputs.steps
+                if step.input_source == FlowInputSource.TOOL.value
+            ),
             text_processing_steps=_text_processing_contracts(runtime_inputs.steps),
             final_output=outputs.final_output if outputs is not None else None,
             deliverables=list(outputs.deliverables) if outputs is not None else [],
-            form_fields=_published_form_fields(runtime_inputs.definition),
+            form_fields=form_fields,
             steps_requiring_input=_runtime_input_contracts(
                 runtime_inputs.input_specs,
                 audio_max_duration_seconds=flow_audio_decode_limits(
@@ -599,6 +615,37 @@ def _security_classification(space: Space) -> FlowSecurityClassificationPublic |
         description=classification.description,
         security_level=classification.security_level,
     )
+
+
+def _run_input_mode(
+    steps: Sequence[RuntimeStep], form_fields: Sequence[FormFieldPublic]
+) -> Literal["none", "default", "json"]:
+    """A read of the whole input accepts text. Only an explicit JSON read requires it."""
+    json_keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
+    uses_input = False
+    field_names = PRIMARY_FLOW_INPUT_KEYS | {field.name for field in form_fields}
+    step_refs = build_step_ref_mapping(steps)
+    for step in steps:
+        reads = step_form_field_reads(
+            input_source=step.input_source,
+            step_order=step.step_order,
+            input_bindings=step.input_bindings,
+            prompt_template=(
+                _string_or_none((step.assistant_snapshot or {}).get("instructions"))
+                if step.may_call_completion_provider
+                else None
+            ),
+            output_mode=step.output_mode,
+            input_config=step.input_config,
+            output_config=step.output_config,
+            step_ref_mapping=step_refs,
+            form_field_names=field_names,
+        )
+        if any(not read.whole_input and read.field in json_keys for read in reads):
+            return "json"
+        if reads:
+            uses_input = True
+    return "default" if uses_input else "none"
 
 
 def _published_form_fields(
