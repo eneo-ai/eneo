@@ -196,6 +196,34 @@ describe("the filters in use", () => {
     await expect.element(searchField()).toHaveValue("");
   });
 
+  test("a search on its way is not lost to the list it replaces", async () => {
+    opened.search = "?search=faktura";
+    openPage({ ...noFilters, search: "faktura" });
+    let answer = () => {};
+    const response = { logs: [log], total_count: 250, page: 1, page_size: 100, total_pages: 3 };
+    audit.list.mockReturnValueOnce(
+      new Promise((resolve) => (answer = () => resolve(response as never)))
+    );
+    await userEvent.fill(searchField(), "kontrakt");
+    await press(m.audit_apply_filters());
+
+    // Neither the old list's pager, its chip nor an export of it takes over.
+    await expect.element(exportButton()).toBeDisabled();
+    const next = page.getByRole("button", { name: m.audit_next(), exact: true }).first();
+    await expect.element(next).toHaveAttribute("aria-disabled", "true");
+    (next.element() as HTMLElement).click();
+    await searchChip().click();
+    expect(audit.list).toHaveBeenCalledOnce();
+
+    answer();
+    await expect.element(chip("kontrakt")).toBeVisible();
+    await expect.element(searchField()).toHaveValue("kontrakt");
+    await expect.element(exportButton()).toBeEnabled();
+    await press(m.audit_next());
+    const applied = { ...noFilters, search: "kontrakt" };
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 2, page_size: 100, ...applied });
+  });
+
   test("the latest of two quick changes decides, also when it is answered first", async () => {
     opened.search = "?actions=user_created,user_deleted";
     openPage({ ...noFilters, actions: ["user_created", "user_deleted"] });
@@ -217,9 +245,15 @@ describe("the filters in use", () => {
 test("a filter the server refuses can be taken away, and the log is shown", async () => {
   openPage({ ...noFilters, search: "ab" }, [], "refused");
   await expect.element(page.getByText(m.audit_error_loading())).toBeVisible();
+  // Nothing is shown, so there is no list to export.
+  await expect.element(exportButton()).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: m.audit_export_format_options() }))
+    .toBeDisabled();
   await chip("ab").click();
   await expect.element(page.getByText(log.description)).toBeVisible();
   await expect.element(page.getByText(m.audit_error_loading())).not.toBeInTheDocument();
+  await expect.element(exportButton()).toBeEnabled();
   expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
 });
 
