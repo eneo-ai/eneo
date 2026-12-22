@@ -1,12 +1,14 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { Text } from "@astryxdesign/core/Text";
-import { useLocale, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useId, type ReactNode, type Ref } from "react";
 import { formatCalendarDate } from "@/lib/calendar-date";
 import { formatBytes } from "@/lib/format";
+import { StructuredPreview } from "./structured-run-fields";
 import { fieldLabel } from "./run-contract";
 import { inputLabel } from "./run-file-inputs";
+import type { RunFormField } from "./runs-api";
 import { inputsComeFirst, summaryIsEmpty, type StartSummary } from "./start-run-checks";
 
 /**
@@ -18,11 +20,14 @@ import { inputsComeFirst, summaryIsEmpty, type StartSummary } from "./start-run-
  */
 export function StartRunSummary({
   summary,
+  showFieldUsage = true,
   takesInput,
   headingRef,
   notices
 }: {
   summary: StartSummary;
+  /** Omit step references when the reviewed contract has changed. */
+  showFieldUsage?: boolean;
   /** Whether the flow reads anything given at the start. */
   takesInput: boolean;
   headingRef: Ref<HTMLHeadingElement>;
@@ -31,7 +36,11 @@ export function StartRunSummary({
   const t = useTranslations();
   const headingId = useId();
   // The run's name is no material for it.
-  const filled = summary.fields.length > 0 || summary.freeText !== null || summary.files.length > 0;
+  const filled =
+    !!summary.structured ||
+    summary.fields.length > 0 ||
+    summary.freeText !== null ||
+    summary.files.length > 0;
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
       <h3
@@ -51,16 +60,75 @@ export function StartRunSummary({
         />
       )}
       {notices}
-      <RunInputDetails summary={summary} />
+      <RunInputDetails summary={summary} showFieldUsage={showFieldUsage} />
+      {showFieldUsage && summary.fields.some(({ field }) => field.used_by_steps !== undefined) && (
+        <Text type="supporting" display="block" textWrap="wrap">
+          {t("flow_runs_summary_direct_only")}
+        </Text>
+      )}
     </section>
   );
 }
 
-export function RunInputDetails({ summary }: { summary: StartSummary }) {
+function FieldUsage({ field }: { field: RunFormField }) {
+  const t = useTranslations();
+  const format = useFormatter();
+  const used = field.used_by_steps ?? [];
+  const requests = field.request_steps ?? [];
+  if (!used.length && !requests.length) return null;
+
+  // Published orders are unique and ascending. Keep pairs explicit and condense longer runs.
+  function stepList(orders: number[]) {
+    const parts: string[] = [];
+    for (let i = 0; i < orders.length; i++) {
+      const first = orders[i]!;
+      let last = first;
+      while (orders[i + 1] === last + 1) {
+        i++;
+        last++;
+      }
+      if (last > first + 1) parts.push(t("flow_runs_summary_step_range", { first, last }));
+      else if (last > first) parts.push(String(first), String(last));
+      else parts.push(String(first));
+    }
+    return format.list(parts);
+  }
+
+  // Request steps are a subset of direct uses. When identical, the more specific line suffices.
+  return (
+    <>
+      {used.length > requests.length && (
+        <Text type="supporting" display="block" textWrap="wrap">
+          {t("flow_runs_summary_used_by_steps", {
+            steps: stepList(used),
+            count: used.length
+          })}
+        </Text>
+      )}
+      {requests.length > 0 && (
+        <Text type="supporting" display="block" textWrap="wrap">
+          {t("flow_runs_summary_request_steps", {
+            steps: stepList(requests),
+            count: requests.length
+          })}
+        </Text>
+      )}
+    </>
+  );
+}
+
+export function RunInputDetails({
+  summary,
+  showFieldUsage = false
+}: {
+  summary: StartSummary;
+  showFieldUsage?: boolean;
+}) {
   const t = useTranslations();
   const locale = useLocale();
   if (summaryIsEmpty(summary)) return null;
   // In the form's order: files first where the form shows them first.
+  const structured = Object.entries(summary.structured ?? {});
   const filesFirst = inputsComeFirst(
     summary.files.map(({ input }) => input),
     summary.fields.map(({ field }) => field)
@@ -118,6 +186,17 @@ export function RunInputDetails({ summary }: { summary: StartSummary }) {
               ? formatCalendarDate(value, locale, { dateStyle: "long" })
               : value}
           </span>
+          {showFieldUsage && <FieldUsage field={field} />}
+        </MetadataListItem>
+      ))}
+      {structured.map(([name, value]) => (
+        <MetadataListItem
+          key={name}
+          label={
+            structured.length > 1 ? t("flow_runs_json_named", { name }) : t("flow_runs_json_label")
+          }
+        >
+          <StructuredPreview value={value} />
         </MetadataListItem>
       ))}
       {summary.freeText ? (

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from eneo.flows.api.flow_live_transcription_models import (
@@ -12,6 +12,9 @@ from eneo.flows.api.flow_live_transcription_models import (
 from eneo.flows.api.flow_run_contract_models import (
     FlowDeliverableContractPublic,
     FlowFinalOutputContractPublic,
+    FlowJsonInputKey,
+    FlowJsonInputPublic,
+    FlowJsonInputStepPublic,
     FlowMaxSpeakersOptionPublic,
     FlowReviewStepContractPublic,
     FlowRunContractDeliverable,
@@ -42,6 +45,7 @@ from eneo.flows.domain.speaker_mapping_config import (
     speaker_mapping_speaker_count_field,
     steps_require_speaker_labels,
 )
+from eneo.flows.domain.step_kinds import FILE_INPUT_TYPES
 from eneo.flows.domain.step_mapped_execution import single_mapped_array_key
 from eneo.flows.domain.text_processing import text_processing_config
 from eneo.flows.enums import (
@@ -61,6 +65,8 @@ from eneo.flows.flow_api_exceptions import FlowValidationException
 from eneo.flows.flow_input_limits import flow_audio_decode_limits
 from eneo.flows.flow_metadata import form_field_display_position
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
+from eneo.flows.flow_run_input_envelope import build_initial_run_input_envelope
+from eneo.flows.flow_run_payload_validation import inline_payload_size
 from eneo.flows.flow_run_step_inputs import (
     RuntimeStepInputSpec,
     aggregate_runtime_file_limit,
@@ -115,7 +121,11 @@ class FlowRunContractService:
     settings: Settings
 
     async def get_run_contract(
-        self, *, flow_id: UUID, space: Space
+        self,
+        *,
+        flow_id: UUID,
+        space: Space,
+        can_inspect: Callable[[Flow], bool] | None = None,
     ) -> FlowRunContractPublic:
         """``space`` is the flow's space the caller was authorized in."""
         runtime_inputs = await load_published_runtime_inputs(
@@ -127,14 +137,21 @@ class FlowRunContractService:
         )
         published = runtime_inputs.published
         outputs = build_run_output_contract(runtime_inputs.steps)
-        form_fields = _published_form_fields(runtime_inputs.definition)
-        input_mode = _run_input_mode(runtime_inputs.steps, form_fields)
+        inputs = _published_inputs(runtime_inputs.steps, runtime_inputs.definition)
 
         return FlowRunContractPublic(
             flow_id=published.flow_id,
             published_flow_version=published.published_version,
-            uses_flow_input=input_mode != "none",
-            requires_json_input=input_mode == "json",
+            uses_flow_input=inputs.uses_flow_input,
+            requires_json_input=bool(inputs.json_steps),
+            json_input=inputs.json_contract(
+                runtime_inputs, self.settings.flow_max_inline_text_bytes
+            ),
+            json_input_steps=(
+                inputs.json_steps
+                if inputs.json_steps and can_inspect and can_inspect(published.flow)
+                else []
+            ),
             tool_step_orders=sorted(
                 step.step_order
                 for step in runtime_inputs.steps
@@ -143,7 +160,7 @@ class FlowRunContractService:
             text_processing_steps=_text_processing_contracts(runtime_inputs.steps),
             final_output=outputs.final_output if outputs is not None else None,
             deliverables=list(outputs.deliverables) if outputs is not None else [],
-            form_fields=form_fields,
+            form_fields=inputs.fields,
             steps_requiring_input=_runtime_input_contracts(
                 runtime_inputs.input_specs,
                 audio_max_duration_seconds=flow_audio_decode_limits(
@@ -617,15 +634,69 @@ def _security_classification(space: Space) -> FlowSecurityClassificationPublic |
     )
 
 
-def _run_input_mode(
-    steps: Sequence[RuntimeStep], form_fields: Sequence[FormFieldPublic]
-) -> Literal["none", "default", "json"]:
-    """A read of the whole input accepts text. Only an explicit JSON read requires it."""
+@dataclass(frozen=True, slots=True)
+class _PublishedInputs:
+    uses_flow_input: bool
+    fields: list[FormFieldPublic]
+    json_steps: list[FlowJsonInputStepPublic]
+    required_keys: set[str]
+
+    def json_contract(
+        self, runtime: PublishedRuntimeInputs, inline_limit: int
+    ) -> FlowJsonInputPublic | None:
+        if not self.json_steps or self.fields or runtime.input_specs:
+            return None
+        # Do not offer a partial form if another step needs API input such
+        # as file IDs or a transcript.
+        if not self.required_keys.issubset({"json", "structured", "text"}):
+            return None
+        # Older definitions can declare files without a runtime upload spec.
+        if any(
+            step.input_source == FlowInputSource.FLOW_INPUT
+            and step.input_type in FILE_INPUT_TYPES
+            for step in runtime.steps
+        ):
+            return None
+
+        # The alias accepts either key. Reuse an explicit key across all steps,
+        # defaulting to json only when no step names a key.
+        keys: list[FlowJsonInputKey] = []
+        if "json" in self.required_keys or "structured" not in self.required_keys:
+            keys.append("json")
+        if "structured" in self.required_keys:
+            keys.append("structured")
+        requires_text = "text" in self.required_keys
+        # Reserve exactly the bytes admission adds to a nonempty payload.
+        minimum: FlowPersistedJsonObject = {key: [] for key in keys}
+        if requires_text:
+            minimum["text"] = "x"
+        envelope = build_initial_run_input_envelope(
+            normalized_inline_payload=minimum,
+            flow_version=runtime.published.published_version,
+        )
+        remaining = inline_limit - inline_payload_size(envelope)
+        if remaining < 0:
+            return None
+        return FlowJsonInputPublic(
+            keys=keys,
+            requires_text=requires_text,
+            max_bytes=inline_payload_size(minimum) + remaining,
+        )
+
+
+def _published_inputs(
+    steps: Sequence[RuntimeStep], definition: PublishedFlowDefinition
+) -> _PublishedInputs:
+    """Whole-input reads accept text and do not imply a specific field or JSON requirement."""
+    fields = _published_form_fields(definition)
+    by_name = {field.name: field for field in fields}
     json_keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS[FLOW_INPUT_JSON_ALIAS]
+    json_steps: list[FlowJsonInputStepPublic] = []
+    required_keys: set[str] = set()
     uses_input = False
-    field_names = PRIMARY_FLOW_INPUT_KEYS | {field.name for field in form_fields}
+    field_names = PRIMARY_FLOW_INPUT_KEYS | by_name.keys()
     step_refs = build_step_ref_mapping(steps)
-    for step in steps:
+    for step in sorted(steps, key=lambda step: step.step_order):
         reads = step_form_field_reads(
             input_source=step.input_source,
             step_order=step.step_order,
@@ -641,11 +712,32 @@ def _run_input_mode(
             step_ref_mapping=step_refs,
             form_field_names=field_names,
         )
-        if any(not read.whole_input and read.field in json_keys for read in reads):
-            return "json"
-        if reads:
-            uses_input = True
-    return "default" if uses_input else "none"
+        if not reads:
+            continue
+        uses_input = True
+        direct = {read.field for read in reads if not read.whole_input}
+        requests = {
+            read.field for read in reads if read.in_request and not read.whole_input
+        }
+        # Only the JSON alias leaves the choice of key to the caller.
+        required_keys.update(
+            read.field
+            for read in reads
+            if not read.whole_input and not (read.via_alias and read.field in json_keys)
+        )
+        if direct.intersection(json_keys):
+            json_steps.append(
+                FlowJsonInputStepPublic(
+                    step_id=step.step_id,
+                    step_order=step.step_order,
+                    in_request=bool(requests.intersection(json_keys)),
+                )
+            )
+        for name in direct.intersection(by_name):
+            by_name[name].used_by_steps.append(step.step_order)
+            if name in requests:
+                by_name[name].request_steps.append(step.step_order)
+    return _PublishedInputs(uses_input, fields, json_steps, required_keys)
 
 
 def _published_form_fields(
@@ -664,6 +756,7 @@ def _published_form_fields(
         FormFieldPublic(
             name=field.name,
             type=field.type,
+            role=field.role,
             label=field.label,
             required=field.required,
             options=field.options,

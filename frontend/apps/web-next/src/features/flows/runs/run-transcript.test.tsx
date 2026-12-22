@@ -136,7 +136,7 @@ describe("RunTranscript", () => {
       ])
     );
 
-    expect(screen.getAllByText(messages.query_error_refresh_title)).toHaveLength(1);
+    expect(await screen.findAllByText(messages.query_error_refresh_title)).toHaveLength(1);
     expect(screen.getByLabelText<HTMLTextAreaElement>("Texten på raden 1:05").value).toBe(
       "Tack så mycket."
     );

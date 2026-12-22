@@ -289,6 +289,67 @@ describe("RecordingKeeper", () => {
     });
     expect(kept).toBe("tab");
     expect(keeper.keeping("step-1", "rec-1", 0)).toBe("tab");
+    await keeper.forgetPart("step-1", "rec-1", 0);
+    expect(keeper.keeping("step-1", "rec-1", 0)).toBeUndefined();
+  });
+
+  it("removes a submitted part and its recovery data even after journal cleanup failed", async () => {
+    const { keeper, db } = setup();
+    const journal = keeper.journalFor(
+      "step-1",
+      () => CONTRACT,
+      () => false
+    );
+    vi.spyOn(db, "dropJournal").mockRejectedValue(new Error("aborted"));
+    journal.begin(part(0));
+    journal.append(part(0), new Blob(["chunk"]), 1000);
+    await settle();
+    await keeper.keepPart("step-1", {
+      ...part(0),
+      blob: new Blob(["audio"]),
+      durationMs: 1000,
+      contract: CONTRACT,
+      streamed: false
+    });
+    expect(db.journals.size).toBe(1);
+    await keeper.forgetPart("step-1", "rec-1", 0);
+    expect(db.parts.size).toBe(0);
+    expect(db.journals.size).toBe(0);
+    expect(db.chunks.size).toBe(0);
+  });
+
+  it("waits for a late device write without removing a sibling part or journal", async () => {
+    const { keeper, db } = setup();
+    const journal = keeper.journalFor(
+      "step-1",
+      () => CONTRACT,
+      () => false
+    );
+    const store = (index: number) =>
+      keeper.keepPart("step-1", {
+        ...part(index),
+        blob: new Blob(["audio"]),
+        durationMs: 1000,
+        contract: CONTRACT,
+        streamed: false
+      });
+    await store(1);
+    journal.begin(part(2));
+    journal.append(part(2), new Blob(["other"]), 1000);
+    const write = Promise.withResolvers<void>();
+    const put = db.putPart;
+    vi.spyOn(db, "putPart").mockImplementationOnce(async (recording) => {
+      await write.promise;
+      await put(recording);
+    });
+    const storing = store(0);
+    const forgetting = keeper.forgetPart("step-1", "rec-1", 0);
+    await settle();
+    write.resolve();
+    await Promise.all([storing, forgetting]);
+    expect([...db.parts.values()].map(({ index }) => index)).toEqual([1]);
+    expect([...db.journals.values()].map(({ index }) => index)).toEqual([2]);
+    expect(keeper.keeping("step-1", "rec-1", 0)).toBeUndefined();
   });
 
   it("forgets a recording thrown away: its parts, its journal and parts handed over late", async () => {

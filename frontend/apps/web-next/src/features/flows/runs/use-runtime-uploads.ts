@@ -13,6 +13,7 @@ import { measureAudioSeconds } from "./audio-length";
 import { formatSeconds } from "./run-format";
 import { UploadRetries } from "./recording/upload-retry";
 import {
+  excludedRecordingParts,
   stays,
   uploadCapacity,
   type RecordingPartInfo,
@@ -20,7 +21,12 @@ import {
   type UploadsByStep
 } from "./run-contract";
 import { refusalText, type Translator } from "./run-messages";
-import { deleteRuntimeFile, type RuntimeInput, type UploadedFile } from "./runs-api";
+import {
+  deleteRuntimeFile,
+  type RunCreateRequest,
+  type RuntimeInput,
+  type UploadedFile
+} from "./runs-api";
 
 type UploadPolicy = Schema<"FlowRuntimeUploadPolicyPublic">;
 
@@ -252,7 +258,11 @@ type LocalFile = {
  * failed for a reason that passes is sent again by itself after growing
  * waits, and at once when the browser is back online (`UploadRetries`).
  */
-export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefined) {
+export function useRuntimeUploads(
+  flowId: string,
+  policy: UploadPolicy | undefined,
+  inputs?: readonly RuntimeInput[]
+) {
   const t = useTranslations();
   const locale = useLocale();
   const announce = useAnnounce();
@@ -271,7 +281,7 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
   }, []);
   const inFlight = useRef(new Map<string, AbortController>());
   const files = useRef(new Map<string, LocalFile>());
-  const claimed = useRef(false);
+  const claimed = useRef(new Set<string>());
   const mounted = useRef(true);
   // Created once; an automatic attempt sends through the latest render's `send`.
   const latestSend = useRef<(stepId: string, key: string) => void>(() => undefined);
@@ -306,13 +316,15 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     mounted.current = true;
     const controllers = inFlight.current;
     const entriesNow = current;
+    const taken = claimed.current;
     return () => {
       mounted.current = false;
       retries.dispose();
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
-      if (claimed.current) return;
-      for (const id of usedFileIds(entriesNow.current)) forgetRuntimeFile(flowId, id);
+      for (const id of usedFileIds(entriesNow.current)) {
+        if (!taken.has(id)) forgetRuntimeFile(flowId, id);
+      }
     };
   }, [flowId, retries]);
 
@@ -585,6 +597,13 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     const entry = rows.find((candidate) => candidate.key === key);
     const kept = files.current.get(key);
     if (entry?.state !== "failed" || !entry.retryable || !kept) return;
+    // Cancel a withdrawn step's scheduled retry. If it returns the person can
+    // retry explicitly, without a stale promise to upload at a time in the past.
+    if (inputs && !inputs.some((input) => input.step_id === stepId)) {
+      retries.reset(key);
+      update(stepId, key, { nextRetryAt: undefined });
+      return;
+    }
     const { input, file } = kept;
     if (uploadCapacity(input, rows, reservations.current[stepId]).retryBlock(entry)) return;
     update(stepId, key, {
@@ -613,9 +632,28 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     return () => window.removeEventListener("online", resend);
   }, [retries]);
 
-  /** The run took the files: leaving the form no longer deletes them. */
-  function claim() {
-    claimed.current = true;
+  function isCurrent(snapshot: UploadsByStep): boolean {
+    const latest = current.current;
+    if (latest === snapshot) return true;
+    if (!inputs || inputs.some(({ step_id }) => latest[step_id] !== snapshot[step_id]))
+      return false;
+    // The person reviewed which recordings are left behind, not their retry timers.
+    const before = excludedRecordingParts(inputs, snapshot);
+    const after = excludedRecordingParts(inputs, latest);
+    return before.length === after.length && before.every((part, i) => part.key === after[i]?.key);
+  }
+
+  /** Files can be shared across steps, but a recorded part belongs to one step. */
+  function claim(stepInputs: RunCreateRequest["step_inputs"]) {
+    const parts: { stepId: string; recording: RecordingPartInfo }[] = [];
+    for (const [stepId, input] of Object.entries(stepInputs ?? {})) {
+      const ids = new Set(input.file_ids);
+      for (const id of ids) claimed.current.add(id);
+      for (const { fileId, recording } of current.current[stepId] ?? []) {
+        if (recording && fileId && ids.has(fileId)) parts.push({ stepId, recording });
+      }
+    }
+    return parts;
   }
 
   return {
@@ -629,6 +667,6 @@ export function useRuntimeUploads(flowId: string, policy: UploadPolicy | undefin
     move,
     fileOf,
     claim,
-    isCurrent: (snapshot: UploadsByStep) => current.current === snapshot
+    isCurrent
   };
 }

@@ -75,6 +75,7 @@ export type RecordingDatabase = {
   setLiveTranscript(addresses: PartAddress[], liveTranscript: LiveTranscriptRef): Promise<boolean>;
   /** Whether the part is stored and reads back; null when that is not known in time. */
   hasPart(address: PartAddress, size?: number): Promise<boolean | null>;
+  /** Remove a finished part and its recovery data together. */
   deletePart(address: PartAddress): Promise<void>;
   /** Deletes a recording's parts and journals. */
   deleteSession(flowId: string, stepId: string, sessionId: string): Promise<void>;
@@ -159,6 +160,10 @@ export function memoryRecordings(): RecordingDatabase & {
   const journals = new Map<string, JournalMeta>();
   const chunks = new Map<string, JournalChunk>();
   const inRange = (key: string, prefix: string) => key.startsWith(prefix);
+  function deleteMemoryJournal(key: string) {
+    journals.delete(key);
+    for (const chunk of [...chunks.keys()]) if (inRange(chunk, `${key}::`)) chunks.delete(chunk);
+  }
   return {
     parts,
     journals,
@@ -183,7 +188,9 @@ export function memoryRecordings(): RecordingDatabase & {
       return part ? readsBack(part.blob, size) : false;
     },
     async deletePart(address) {
-      parts.delete(partKey(address));
+      const key = partKey(address);
+      parts.delete(key);
+      deleteMemoryJournal(key);
     },
     async deleteSession(flowId, stepId, sessionId) {
       const prefix = sessionPrefix(flowId, stepId, sessionId);
@@ -214,9 +221,7 @@ export function memoryRecordings(): RecordingDatabase & {
       }
     },
     async dropJournal(address) {
-      const key = partKey(address);
-      journals.delete(key);
-      for (const chunk of [...chunks.keys()]) if (inRange(chunk, `${key}::`)) chunks.delete(chunk);
+      deleteMemoryJournal(partKey(address));
     }
   };
 }
@@ -226,6 +231,11 @@ const DB_VERSION = 1;
 const PARTS = "parts";
 const JOURNALS = "journals";
 const CHUNKS = "chunks";
+
+function deleteJournal(tx: IDBTransaction, key: string) {
+  tx.objectStore(JOURNALS).delete(key);
+  tx.objectStore(CHUNKS).delete(range(`${key}::`));
+}
 
 function range(prefix: string): IDBKeyRange {
   return IDBKeyRange.bound(prefix, `${prefix}￿`);
@@ -385,8 +395,10 @@ export function indexedDbRecordings(): RecordingDatabase | null {
     },
     async deletePart(address) {
       const db = await open();
-      await transaction(db, [PARTS], "readwrite", (tx) => {
-        tx.objectStore(PARTS).delete(partKey(address));
+      const key = partKey(address);
+      await transaction(db, [PARTS, JOURNALS, CHUNKS], "readwrite", (tx) => {
+        tx.objectStore(PARTS).delete(key);
+        deleteJournal(tx, key);
       });
     },
     async deleteSession(flowId, stepId, sessionId) {
@@ -447,8 +459,7 @@ export function indexedDbRecordings(): RecordingDatabase | null {
       const db = await open();
       const key = partKey(address);
       await transaction(db, [JOURNALS, CHUNKS], "readwrite", (tx) => {
-        tx.objectStore(JOURNALS).delete(key);
-        tx.objectStore(CHUNKS).delete(range(`${key}::`));
+        deleteJournal(tx, key);
       });
     }
   };

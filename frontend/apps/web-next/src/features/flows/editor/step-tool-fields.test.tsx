@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { makeFlow, makeStep } from "../flow-fixtures";
+import type { ToolConfig } from "./step-configs";
 import { variableGroups } from "./step-variables";
 
 const api = vi.hoisted(() => ({
@@ -74,7 +76,7 @@ it("says at the argument when a form field's value cannot be the type the tool t
   expect(values.getAttribute("aria-invalid")).toBe("true");
   expect(
     screen.getAllByText(
-      "Formulärfältet ”Deltagare” passar inte här: verktyget vill ha typen array<number>. Välj ett annat värde."
+      "Formulärfältet ”Deltagare” passar inte här: verktyget vill ha typen lista med tal. Välj ett annat värde."
     ).length
   ).toBeGreaterThan(0);
   expect(screen.getByRole("textbox", { name: /^count/ }).getAttribute("aria-invalid")).not.toBe(
@@ -116,6 +118,8 @@ it("keeps arguments through refused and cancelled choices and clears them only o
     />
   );
   const selector = await screen.findByRole("combobox");
+  expect(screen.getByText(/Ändra inställningar → Formulär för körningar/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Läs värde till query" })).toBeNull();
   selector.focus();
   fireEvent.click(selector);
   const blocked = await screen.findByRole("option", { name: /Arkiv/ });
@@ -154,7 +158,7 @@ describe("an argument's field", () => {
     "GROUP BY x.pump ORDER BY x.pump, manad"
   ].join("\n");
 
-  function renderArguments(args: Record<string, unknown> = {}) {
+  function renderArguments(args: Record<string, unknown> = {}, standalone = false) {
     api.routes["GET /api/v1/flows/{id}/tool-options"] = () => ({
       body: {
         items: [
@@ -184,25 +188,145 @@ describe("an argument's field", () => {
         form_schema: {
           fields: [
             { name: "namn", label: "Namn", type: "text" },
+            { name: "case_id", label: "Diarienummer", type: "text" },
+            { name: "owner", label: "Ansvarig", type: "text" },
+            { name: "reviewer", label: "Ansvarig", type: "text" },
             { name: "deltagare", label: "Deltagare", type: "list" },
             { name: "antal", label: "Antal", type: "number" }
           ]
         }
       },
-      steps: [makeStep(1)]
+      steps: [
+        makeStep(1, {
+          user_description: "Hämta ärende",
+          output_type: "json",
+          output_contract: { properties: { status: { type: "string" } } }
+        }),
+        makeStep(2)
+      ]
     });
+    const groups = standalone
+      ? variableGroups({
+          flow: makeFlow({ steps: [makeStep(1)], metadata_json: null }),
+          stepOrder: 1,
+          wholeValue: true
+        })
+      : variableGroups({ flow, stepOrder: 2, wholeValue: true });
     const onChange = vi.fn();
-    renderInApp(
-      <ToolFields
-        flowId={flow.id}
-        tool={{ mcp_server_id: "s-1", tool_id: "query", arguments: args }}
-        onChange={onChange}
-        groups={variableGroups({ flow, stepOrder: 1 })}
-      />
-    );
-    const stored = () => (onChange.mock.lastCall?.[0] as { arguments: unknown }).arguments;
-    return { stored };
+    function Editor() {
+      const [tool, setTool] = useState<ToolConfig | null>({
+        mcp_server_id: "s-1",
+        tool_id: "query",
+        arguments: args
+      });
+      return (
+        <ToolFields
+          flowId={flow.id}
+          tool={tool}
+          groups={groups}
+          onChange={(next) => {
+            setTool(next);
+            onChange(next);
+          }}
+        />
+      );
+    }
+    const { container } = renderInApp(<Editor />);
+    const stored = () => (onChange.mock.lastCall?.[0] as ToolConfig | undefined)?.arguments;
+    return { stored, container };
   }
+
+  function chooseSource(picker: HTMLElement, name: RegExp) {
+    picker.focus();
+    fireEvent.click(picker);
+    const menu = document.getElementById(picker.getAttribute("aria-controls") ?? "")!;
+    fireEvent.click(within(menu).getByRole("menuitem", { name }));
+  }
+
+  it("offers a run source only for an argument with a compatible type", async () => {
+    const { stored } = renderArguments({}, true);
+    const sql = await screen.findByRole("button", { name: "Läs värde till sql" });
+    expect(screen.queryByRole("button", { name: "Läs värde till count" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Läs värde till active" })).toBeNull();
+    chooseSource(sql, /Text vid start/);
+    chooseSource(screen.getByRole("button", { name: "Läs värde till values" }), /JSON vid start/);
+    expect(stored()).toEqual({ sql: "{{indata_text}}", values: "{{indata_json}}" });
+  });
+
+  it("shows where a picked value comes from and changes source without changing the saved format", async () => {
+    const { stored, container } = renderArguments();
+    const picker = await screen.findByRole("button", { name: "Läs värde till sql" });
+    chooseSource(picker, /Diarienummer/);
+    expect(stored()).toEqual({ sql: "{{flow_input.case_id}}" });
+    const sql = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^sql/ });
+    expect(sql.readOnly).toBe(true);
+    expect(sql.value).toBe("Formulärfält › Diarienummer");
+    const change = screen.getByRole("button", { name: "Byt källa för sql" });
+    await waitFor(() => expect(document.activeElement).toBe(change));
+    chooseSource(change, /Fältet status/);
+    expect(stored()).toEqual({ sql: "{{step_1.output.structured.status}}" });
+    expect(sql.value).toBe("Steg 1: Hämta ärende › Fältet status");
+    await expectNoAxeViolations(container);
+  });
+
+  it("distinguishes duplicate labels and lets a reference be edited or cleared without losing focus", async () => {
+    const { stored } = renderArguments({ sql: " {{ flow_input.reviewer }} " });
+    const sql = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: /^sql/ });
+    expect(sql.value).toBe("Formulärfält › Ansvarig (reviewer)");
+    fireEvent.click(screen.getByRole("button", { name: "Ändra värde för sql" }));
+    expect(document.activeElement).toBe(sql);
+    expect(sql.value).toBe(" {{ flow_input.reviewer }} ");
+    expect(stored()).toBeUndefined();
+    fireEvent.change(sql, { target: { value: "{{flow_input.owner}}" } });
+    expect(sql.readOnly).toBe(false);
+    expect(document.activeElement).toBe(sql);
+    fireEvent.click(screen.getByRole("button", { name: "Visa källa för sql" }));
+    expect(sql.value).toBe("Formulärfält › Ansvarig (owner)");
+    fireEvent.click(screen.getByRole("button", { name: "Ändra värde för sql" }));
+    fireEvent.change(sql, { target: { value: "" } });
+    expect(stored()).toEqual({});
+    expect(document.activeElement).toBe(sql);
+  });
+
+  it("returns to the single-line editor for a number without changing a reselected reference", async () => {
+    const { stored } = renderArguments({
+      count: " {{flow_input.antal}} ",
+      sql: "{{flow_input.namn}}"
+    });
+    chooseSource(await screen.findByRole("button", { name: "Byt källa för count" }), /Antal/);
+    expect(stored()).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Ändra värde för count" }));
+    const count = screen.getByRole<HTMLInputElement>("textbox", { name: /^count/ });
+    expect(count).toBeInstanceOf(HTMLInputElement);
+    expect(document.activeElement).toBe(count);
+    expect(count.value).toBe(" {{flow_input.antal}} ");
+    fireEvent.change(count, { target: { value: "42" } });
+    expect(stored()).toEqual({ count: 42, sql: "{{flow_input.namn}}" });
+  });
+
+  it.each([SQL, "{{flow_input.old}}"])(
+    "keeps an existing value until replacement is confirmed",
+    async (value) => {
+      const { stored } = renderArguments({ sql: value });
+      const picker = await screen.findByRole("button", { name: "Läs värde till sql" });
+      const sql = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^sql/ });
+      expect(sql.readOnly).toBe(false);
+      async function pick() {
+        chooseSource(picker, /Diarienummer/);
+        return screen.findByRole("alertdialog");
+      }
+      const dialog = await pick();
+      expect(dialog.textContent).toContain("Formulärfält › Diarienummer");
+      expect(dialog.textContent).not.toContain(value);
+      fireEvent.click(within(dialog).getByRole("button", { name: messages.cancel }));
+      await waitFor(() => expect(document.activeElement).toBe(picker));
+      expect(sql.value).toBe(value);
+      expect(stored()).toBeUndefined();
+      fireEvent.click(within(await pick()).getByRole("button", { name: "Ersätt värdet" }));
+      expect(stored()).toEqual({ sql: "{{flow_input.case_id}}" });
+      await waitFor(() => expect(document.activeElement).toBe(picker));
+    }
+  );
 
   it("keeps the line breaks of a text it is given", async () => {
     const { stored } = renderArguments();
@@ -213,7 +337,7 @@ describe("an argument's field", () => {
     const note = screen.getByRole("textbox", { name: /^note/ });
     expect(note).toBeInstanceOf(HTMLTextAreaElement);
     fireEvent.change(note, { target: { value: SQL } });
-    expect(stored()).toEqual({ note: SQL });
+    expect(stored()).toEqual({ sql: SQL, note: SQL });
   });
 
   it("shows a long text on many lines, one line while it is short", async () => {
@@ -257,7 +381,7 @@ describe("an argument's field", () => {
     );
     expect(
       screen.getAllByText(
-        "Formulärfältet ”Deltagare” passar inte här: verktyget vill ha typen array<number>. Välj ett annat värde."
+        "Formulärfältet ”Deltagare” passar inte här: verktyget vill ha typen lista med tal. Välj ett annat värde."
       ).length
     ).toBeGreaterThan(0);
     expect(
@@ -289,6 +413,6 @@ describe("an argument's field", () => {
     fireEvent.change(count, { target: { value: "42" } });
     expect(stored()).toEqual({ count: 42 });
     fireEvent.change(active, { target: { value: "true" } });
-    expect(stored()).toEqual({ active: true });
+    expect(stored()).toEqual({ count: 42, active: true });
   });
 });

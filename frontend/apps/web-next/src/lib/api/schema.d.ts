@@ -20495,6 +20495,39 @@ export interface components {
      * @enum {string}
      */
     FlowInputType: "text" | "json" | "image" | "audio" | "document" | "file" | "any";
+    /** FlowJsonInputPublic */
+    FlowJsonInputPublic: {
+      /**
+       * Keys
+       * @description Supply a separate JSON object or array under each listed key in input_payload_json.
+       */
+      keys: ("json" | "structured")[];
+      /**
+       * Max Bytes
+       * @description UTF-8 byte limit for compact input_payload_json after reserving space for run metadata.
+       */
+      max_bytes: number;
+      /**
+       * Requires Text
+       * @description Also supply nonblank text under input_payload_json.text.
+       */
+      requires_text: boolean;
+    };
+    /** FlowJsonInputStepPublic */
+    FlowJsonInputStepPublic: {
+      /**
+       * In Request
+       * @description A configured HTTP request or fixed tool argument directly reads JSON input.
+       */
+      in_request: boolean;
+      /**
+       * Step Id
+       * Format: uuid
+       */
+      step_id: string;
+      /** Step Order */
+      step_order: number;
+    };
     /** FlowLiveTranscriptionAvailabilityPublic */
     FlowLiveTranscriptionAvailabilityPublic: {
       /** Available */
@@ -22472,6 +22505,13 @@ export interface components {
       flow_id: string;
       /** Form Fields */
       form_fields?: components["schemas"]["FormFieldPublic"][];
+      /** @description Run form requirements for JSON input without declared form fields or uploads. When absent and requires_json_input is true, use the API. */
+      json_input?: components["schemas"]["FlowJsonInputPublic"] | null;
+      /**
+       * Json Input Steps
+       * @description Published steps requiring JSON input, in order. Only available to editors using a user session. Empty for API keys.
+       */
+      json_input_steps?: components["schemas"]["FlowJsonInputStepPublic"][];
       /** Published Flow Version */
       published_flow_version: number;
       /**
@@ -31144,13 +31184,28 @@ export interface components {
        */
       order?: number | null;
       /**
+       * Request Steps
+       * @description Subset of used_by_steps with a direct reference in a configured HTTP request or fixed tool argument.
+       */
+      request_steps?: number[];
+      /**
        * Required
        * @description Whether run creation requires a value for this input field.
        * @default false
        */
       required?: boolean;
+      /**
+       * Role
+       * @description Whether this published field supplies the run name or date. An explicit run_label takes precedence.
+       */
+      role?: ("run_label" | "run_date") | null;
       /** @description Form control type clients should render. One of: text, number, date, select, multiselect, list. */
       type: components["schemas"]["FlowFormFieldType"];
+      /**
+       * Used By Steps
+       * @description Published step numbers that reference this field directly. Excludes whole-input and indirect reads.
+       */
+      used_by_steps?: number[];
     };
     /** FormatLimit */
     FormatLimit: {

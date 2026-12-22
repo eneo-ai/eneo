@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type Ref,
   type RefObject
 } from "react";
 import { flushSync } from "react-dom";
@@ -182,11 +183,15 @@ export function EditorSection({
  * where they are added: not a disabled row, which the arrow keys skip.
  */
 export function VariablePicker({
+  ref,
+  ariaLabel,
   groups,
   onInsert,
   label,
   isDisabled
 }: {
+  ref?: Ref<HTMLButtonElement>;
+  ariaLabel?: string;
   groups: VariableGroup[];
   onInsert: (token: string) => void;
   label?: string;
@@ -215,6 +220,8 @@ export function VariablePicker({
       alignment="start"
       menuWidth={320}
       button={{
+        ref,
+        "aria-label": ariaLabel,
         label: label ?? t("flow_step_editor_insert_variable"),
         variant: "secondary",
         size: "sm",

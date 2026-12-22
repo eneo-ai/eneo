@@ -1944,7 +1944,9 @@ describe("FlowStepEditor", () => {
     });
     const { container, onSaved } = renderEditor(tool);
     const limit = (await screen.findByLabelText(/^limit/)) as HTMLInputElement;
-    expect((screen.getByLabelText(/^q/) as HTMLInputElement).value).toBe("{{datum}}");
+    expect((screen.getByRole("textbox", { name: /^q/ }) as HTMLTextAreaElement).value).toBe(
+      "{{datum}}"
+    );
     fireEvent.change(limit, { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
 

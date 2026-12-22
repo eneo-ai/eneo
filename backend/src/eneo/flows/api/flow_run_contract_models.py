@@ -23,7 +23,7 @@ from eneo.flows.flow_input_limits import (
     FlowRuntimeUploadPolicy,
     effective_runtime_upload_policy,
 )
-from eneo.flows.flow_metadata import FlowFormFieldType
+from eneo.flows.flow_metadata import FlowFormFieldRole, FlowFormFieldType
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_review_policy import FlowStepReviewMode
 from eneo.flows.flow_run_step_result_file import FlowRunStepResultFile
@@ -635,9 +635,46 @@ class FlowTemplateReadinessPublic(BaseModel):
     message_code: str | None = None
 
 
+FlowJsonInputKey: TypeAlias = Literal["json", "structured"]
+
+
+class FlowJsonInputPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    keys: list[FlowJsonInputKey] = Field(
+        min_length=1,
+        description="Supply a separate JSON object or array under each listed key in input_payload_json.",
+    )
+    requires_text: bool = Field(
+        description="Also supply nonblank text under input_payload_json.text."
+    )
+    max_bytes: int = Field(
+        gt=0,
+        description="UTF-8 byte limit for compact input_payload_json after reserving space for run metadata.",
+    )
+
+
+class FlowJsonInputStepPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: UUID
+    step_order: int = Field(ge=1)
+    in_request: bool = Field(
+        description="A configured HTTP request or fixed tool argument directly reads JSON input."
+    )
+
+
 class FormFieldPublic(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    used_by_steps: list[int] = Field(
+        default_factory=lambda: cast(list[int], []),
+        description="Published step numbers that reference this field directly. Excludes whole-input and indirect reads.",
+    )
+    request_steps: list[int] = Field(
+        default_factory=lambda: cast(list[int], []),
+        description="Subset of used_by_steps with a direct reference in a configured HTTP request or fixed tool argument.",
+    )
     name: str = Field(
         description=(
             "Runtime input key clients send in `input_payload_json`. This is also "
@@ -649,6 +686,10 @@ class FormFieldPublic(BaseModel):
             "Form control type clients should render. One of: text, number, "
             "date, select, multiselect, list."
         ),
+    )
+    role: FlowFormFieldRole | None = Field(
+        default=None,
+        description="Whether this published field supplies the run name or date. An explicit run_label takes precedence.",
     )
     label: str | None = Field(
         default=None,
@@ -863,6 +904,14 @@ class FlowRunContractPublic(BaseModel):
     requires_json_input: bool = Field(
         default=False,
         description="Whether a published step explicitly reads a json or structured payload key at run start. Free text alone cannot supply it.",
+    )
+    json_input: FlowJsonInputPublic | None = Field(
+        default=None,
+        description="Run form requirements for JSON input without declared form fields or uploads. When absent and requires_json_input is true, use the API.",
+    )
+    json_input_steps: list[FlowJsonInputStepPublic] = Field(
+        default_factory=lambda: cast(list[FlowJsonInputStepPublic], []),
+        description="Published steps requiring JSON input, in order. Only available to editors using a user session. Empty for API keys.",
     )
     tool_step_orders: list[int] = Field(
         default_factory=lambda: cast(list[int], []),

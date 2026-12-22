@@ -34,7 +34,7 @@ import {
   type SecretValue
 } from "./step-configs";
 import { httpAuthModeLabel, httpBodyModeLabel } from "./step-labels";
-import { insertToken, type VariableGroup } from "./step-variables";
+import { filterRunSources, insertToken, type VariableGroup } from "./step-variables";
 
 /**
  * A credential is write-only. A stored one is shown as "Sparad" with Replace;
@@ -540,7 +540,7 @@ export function HttpFields({
         {!sendsRunResult && (
           <div>
             <VariablePicker
-              groups={groups}
+              groups={filterRunSources(groups, (entry) => entry.kind.type !== "input_json")}
               onInsert={(token) =>
                 onChange({ ...config, url: insertToken(config.url, token, null).text })
               }

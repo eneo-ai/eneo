@@ -1,11 +1,13 @@
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { Button } from "@astryxdesign/core/Button";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useRef, useState, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { useTranslations } from "use-intl";
 import { TextInput } from "@/components/astryx/text-input";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
@@ -21,9 +23,10 @@ import {
   type ToolArgumentSpec,
   type ToolConfig
 } from "./step-configs";
+import { variableEntryLabel, variableGroupTitle } from "./step-labels";
 import { formFieldFitsArgument, templateBindingToken } from "./step-rules";
 import type { ToolOption } from "./step-types";
-import type { VariableGroup } from "./step-variables";
+import { filterRunSources, type VariableGroup } from "./step-variables";
 
 /**
  * How many lines a text argument's field grows to before it scrolls: about
@@ -47,10 +50,28 @@ export function toolRefusalText(
   return t.has(key) ? t(key) : t("flow_step_editor_tool_refusal_other");
 }
 
-/** What the schema says about an argument beyond its description, in a few words. */
-/** An argument's type as the hint shows it: `array<number>` for a list of numbers. */
-function argumentTypeText({ type, items }: Pick<ToolArgumentSpec, "type" | "items">) {
-  return type && items ? `${type}<${items}>` : type;
+function argumentTypeText(
+  { type, items }: Pick<ToolArgumentSpec, "type" | "items">,
+  t: ReturnType<typeof useTranslations>
+): string | null {
+  switch (type) {
+    case "boolean":
+      return t("flow_step_editor_tool_argument_boolean");
+    case "string":
+    case "number":
+    case "object":
+      return t(`flow_editor_tools_contract_example_type_${type}`);
+    case "integer":
+      return t("flow_step_editor_tool_argument_integer");
+    case "array":
+      return items
+        ? t("flow_editor_tools_contract_example_type_list", {
+            item: argumentTypeText({ type: items, items: null }, t)?.toLowerCase() ?? items
+          })
+        : t("flow_editor_tools_contract_example_type_list_any");
+    default:
+      return type;
+  }
 }
 
 function argumentHints(
@@ -58,7 +79,7 @@ function argumentHints(
   t: ReturnType<typeof useTranslations>
 ): string[] {
   const { format, minimum, maximum } = argument;
-  const shown = argumentTypeText(argument);
+  const shown = argumentTypeText(argument, t);
   return [
     shown
       ? t("flow_step_editor_tool_argument_type", { type: format ? `${shown} (${format})` : shown })
@@ -74,6 +95,48 @@ function argumentHints(
       ? t("flow_step_editor_tool_argument_default", { value: argumentText(argument.default) })
       : null
   ].filter((hint): hint is string => hint !== null);
+}
+
+/** Only name a whole reference that the picker can offer here. */
+function argumentSource(
+  token: string | null,
+  groups: VariableGroup[],
+  t: ReturnType<typeof useTranslations>
+) {
+  if (!token) return null;
+  for (const group of groups) {
+    const entry = group.entries.find((item) => item.token === token);
+    if (!entry) continue;
+    const label = variableEntryLabel(entry, t);
+    const duplicate =
+      entry.kind.type === "field" &&
+      group.entries.some(
+        (item) => item !== entry && item.kind.type === "field" && item.kind.label === label
+      );
+    return {
+      token,
+      kind: entry.kind,
+      label: t("flows_chat_reference_value", {
+        step: variableGroupTitle(group, t),
+        what: duplicate
+          ? t("flow_step_editor_tool_argument_duplicate", {
+              label,
+              key: token.slice("flow_input.".length)
+            })
+          : label
+      })
+    };
+  }
+  return null;
+}
+
+function argumentSources(groups: VariableGroup[], type: string | null): VariableGroup[] {
+  if (type === null) return groups;
+  return filterRunSources(groups, ({ kind }) => {
+    if (kind.type === "input_json") return type === "object" || type === "array";
+    if (kind.type === "input_text") return type === "string";
+    return true;
+  });
 }
 
 function ArgumentField({
@@ -98,23 +161,63 @@ function ArgumentField({
   groups: VariableGroup[];
 }) {
   const t = useTranslations();
+  const announce = useAnnounce();
+  const pickerRef = useRef<HTMLButtonElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [replacement, setReplacement] = useState<{ token: string; previous: string } | null>(null);
   const text = argumentText(value);
   const parsed = argumentValue(text, type);
   const composed = /\{\{/.test(text) && !/^\s*\{\{[^{}]+\}\}\s*$/.test(text);
   // A form field's value has its type before the run: say now when the tool cannot take it.
-  const token = templateBindingToken(text);
-  const field = groups
-    .flatMap((group) => group.entries)
-    .find((entry) => entry.token === token)?.kind;
+  const source = argumentSource(templateBindingToken(text), groups, t);
+  const showingSource = source !== null && !editing;
+  const field = source?.kind;
   const mismatch =
     field?.type === "field" && !formFieldFitsArgument(field.fieldType, { type, items })
       ? field.label
       : null;
+  // A refresh can withdraw the choice or change the value being replaced.
+  const pending = argumentSource(replacement?.token ?? null, groups, t);
+  if (replacement && (!pending || replacement.previous !== text)) setReplacement(null);
+
+  function closeReplacement() {
+    // On touch, the menu item that opened the dialog leaves with the sheet.
+    flushSync(() => setReplacement(null));
+    pickerRef.current?.focus();
+  }
+
+  function choose(next: NonNullable<typeof source>) {
+    setEditing(false);
+    // Choosing the same source must not rewrite a saved reference's spacing.
+    if (source?.token === next.token) return;
+    onChange(`{{${next.token}}}`);
+    announce(t("flow_step_editor_tool_argument_source", { name, source: next.label }));
+  }
+
+  const pickerLabel = source
+    ? t("flow_step_editor_tool_source_confirm")
+    : t("flow_step_editor_tool_argument_read", { name });
+  const editLabel = t(
+    showingSource ? "flow_step_editor_tool_argument_edit" : "flow_step_editor_tool_argument_show"
+  );
+  const actionLabel = (action: string) =>
+    t("flow_step_editor_tool_argument_action", { action, name });
+
   const props = {
     label: name,
-    description: [description, ...hints].filter(Boolean).join(" "),
-    value: text,
+    description: [
+      [description, hints.join(" ")].filter(Boolean).join(" · "),
+      source && editing && t("flow_step_editor_tool_argument_edit_hint")
+    ]
+      .filter(Boolean)
+      .join(" "),
+    value: showingSource ? source.label : text,
+    isReadOnly: showingSource,
     onChange: (next: string) => {
+      // Completing a reference by hand must not lock the field mid-edit.
+      setEditing(true);
       const result = argumentValue(next, type);
       onChange(result.ok ? result.value : next);
     },
@@ -129,42 +232,83 @@ function ArgumentField({
           : mismatch !== null
             ? t("flow_step_editor_tool_argument_field_mismatch", {
                 field: mismatch,
-                type: argumentTypeText({ type, items }) ?? ""
+                type: argumentTypeText({ type, items }, t)?.toLowerCase() ?? ""
               })
             : null
     )
   };
   return (
     <div className="flex flex-col gap-2">
-      {/* A text (a query, a message) is kept as written, line breaks and all,
+      {/* A source label can wrap even when the argument itself is a number.
+          A text (a query, a message) is kept as written, line breaks and all,
           so it gets a field that grows with it up to MAX_ROWS lines and then
           scrolls. Without a type, text that is valid JSON is stored as its
           value, as for the other types. Those are stored as JSON and written
           back on one line, so they keep the one-line field. */}
-      {type === null || type === "string" ? (
+      {showingSource || type === null || type === "string" ? (
         <TextArea
+          ref={areaRef}
           {...props}
           // Fits the text where the browser can (`field-sizing`); elsewhere
           // `rows` opens it on its own lines. A dragged height would stop it
           // following the text, so it does not resize by hand. The box keeps
           // the one-line field's height, 44 px on a touch screen, with a
           // short text in its middle as in the one-line field.
-          rows={text.split("\n", MAX_ROWS).length}
+          rows={props.value.split("\n", MAX_ROWS).length}
           controlClassName="min-h-(--size-element-md) content-center [&_textarea]:resize-none [&_textarea]:[field-sizing:content] [&_textarea]:max-h-[min(calc(15lh_+_2*var(--spacing-1)),50dvh)]"
           // A value for a tool, not prose: no red marks under a query.
           hasSpellCheck={false}
           width="100%"
         />
       ) : (
-        <TextInput {...props} />
+        <TextInput ref={inputRef} {...props} />
       )}
-      <div>
-        <VariablePicker
-          groups={groups}
-          label={t("flow_step_editor_tool_argument_read", { name })}
-          onInsert={(token) => onChange(`{{${token}}}`)}
-        />
-      </div>
+      {groups.length > 0 && (
+        <div role="group" aria-label={name} className="flex flex-wrap gap-2">
+          <VariablePicker
+            ref={pickerRef}
+            groups={groups}
+            label={pickerLabel}
+            ariaLabel={source ? actionLabel(pickerLabel) : undefined}
+            onInsert={(token) => {
+              if (!source && text) {
+                setReplacement({ token, previous: text });
+                return;
+              }
+              const next = argumentSource(token, groups, t);
+              if (next) choose(next);
+            }}
+          />
+          {source && (
+            <Button
+              variant="ghost"
+              size="sm"
+              label={editLabel}
+              aria-label={actionLabel(editLabel)}
+              onClick={() => {
+                flushSync(() => setEditing(showingSource));
+                const control = areaRef.current ?? inputRef.current;
+                control?.focus();
+                if (showingSource) control?.select();
+              }}
+            />
+          )}
+        </div>
+      )}
+      <ConfirmDialogControlled
+        open={pending !== null}
+        returnFocusRef={pickerRef}
+        onOpenChange={closeReplacement}
+        title={t("flow_step_editor_tool_argument_replace_title", { name })}
+        description={t("flow_step_editor_tool_argument_replace_description", {
+          source: pending?.label ?? ""
+        })}
+        confirmLabel={t("flow_step_editor_tool_argument_replace_confirm")}
+        onConfirm={() => {
+          if (pending) choose(pending);
+          closeReplacement();
+        }}
+      />
     </div>
   );
 }
@@ -352,11 +496,17 @@ export function ToolFields({
             <Text type="label">{t("flow_step_editor_tool_arguments")}</Text>
           </legend>
           <Text type="supporting" size="sm" as="p" display="block" className="m-0">
-            {t("flow_step_editor_tool_arguments_description")}
+            {groups.some((group) => group.type === "fields" || group.type === "step")
+              ? t("flow_step_editor_tool_arguments_description")
+              : t("flow_step_editor_tool_argument_no_sources", {
+                  settings: t("flows_settings_edit"),
+                  form: t("flows_form_heading")
+                })}{" "}
+            {t("flow_step_editor_tool_argument_storage")}
           </Text>
           {declared.map((argument) => (
             <ArgumentField
-              key={argument.name}
+              key={`${toolKey(tool)}:${argument.name}`}
               name={argument.name}
               type={argument.type}
               items={argument.items}
@@ -367,7 +517,7 @@ export function ToolFields({
               onChange={(value) =>
                 onChange({ ...tool, arguments: withArgument(tool.arguments, argument.name, value) })
               }
-              groups={groups}
+              groups={argumentSources(groups, argument.type)}
             />
           ))}
         </fieldset>

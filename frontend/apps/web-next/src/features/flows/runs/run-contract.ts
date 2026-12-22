@@ -1,5 +1,6 @@
 import { calendarDate } from "@/lib/calendar-date";
 import { EneoApiError } from "@/lib/api/errors";
+import { parseStructuredInput, type JsonInputKey, type JsonValueInput } from "./structured-input";
 import type { LiveTranscriptRef } from "./recording/recording-store";
 import type { RunContract, RunCreateRequest, RunFormField, RuntimeInput } from "./runs-api";
 
@@ -66,6 +67,17 @@ export type RecordingPartInfo = {
 };
 
 export type UploadsByStep = Record<string, readonly UploadEntry[]>;
+
+export function excludedRecordingParts(inputs: readonly RuntimeInput[], uploads: UploadsByStep) {
+  const steps = new Set(inputs.map((input) => input.step_id));
+  return Object.entries(uploads).flatMap(([stepId, entries]) =>
+    steps.has(stepId)
+      ? []
+      : entries.flatMap(({ key, name, recording }) =>
+          recording ? [{ stepId, key, name, recording }] : []
+        )
+  );
+}
 
 /**
  * Whether a file stays on the form and takes one of the step's slots: one
@@ -144,14 +156,63 @@ export function orderedInputs(contract: Pick<RunContract, "steps_requiring_input
 
 export type RunInputContract = Pick<
   RunContract,
-  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input"
+  "form_fields" | "steps_requiring_input" | "uses_flow_input" | "requires_json_input" | "json_input"
 >;
+
+/** Only the published contract can tell us how to address a JSON value. */
+export function structuredInputFor(contract: RunInputContract) {
+  const spec = contract.json_input;
+  if (
+    !contract.requires_json_input ||
+    !spec ||
+    contract.form_fields?.length ||
+    contract.steps_requiring_input?.length ||
+    !Array.isArray(spec.keys) ||
+    !spec.keys.length ||
+    new Set(spec.keys).size !== spec.keys.length ||
+    !spec.keys.every((key) => key === "json" || key === "structured") ||
+    typeof spec.requires_text !== "boolean" ||
+    !Number.isSafeInteger(spec.max_bytes) ||
+    spec.max_bytes < 1
+  )
+    return null;
+  return spec;
+}
+
+export type StructuredAnswers = Partial<Record<JsonInputKey, JsonValueInput>>;
+export type StructuredDraft = Partial<Record<JsonInputKey, string>>;
+export type StructuredErrors = Partial<
+  Record<JsonInputKey, ReturnType<typeof parseStructuredInput>["problem"]>
+>;
+
+/** Validate on review, not on each keystroke. Never merge user-supplied keys into the envelope. */
+export function checkStructuredInput(
+  spec: NonNullable<RunInputContract["json_input"]>,
+  draft: StructuredDraft
+) {
+  const answers: StructuredAnswers = {};
+  const errors: StructuredErrors = {};
+  for (const key of spec.keys) {
+    const result = parseStructuredInput(draft[key] ?? "");
+    if (result.problem) errors[key] = result.problem;
+    else answers[key] = result.value;
+  }
+  const first = spec.keys.find((key) => errors[key]);
+  if (first) return { errors, first };
+  // Admission measures compact JSON. Browser number formatting can differ
+  // in both directions, so a client byte count cannot decide whether it fits.
+  return { answers, errors };
+}
+
+function structuredPayload(answers: StructuredAnswers, requiresText: boolean, freeText: string) {
+  return requiresText ? { ...answers, text: freeText } : answers;
+}
 
 /** Older contracts omit the input flags and still accept free text. */
 export function takesFreeText(contract: RunInputContract): boolean {
+  if (contract.requires_json_input) return structuredInputFor(contract)?.requires_text === true;
   return (
     contract.uses_flow_input !== false &&
-    !contract.requires_json_input &&
     (contract.form_fields ?? []).length === 0 &&
     (contract.steps_requiring_input ?? []).length === 0
   );
@@ -301,12 +362,16 @@ export function inputProblems(
 
 /** More files in all than the flow takes (`aggregate_max_files`; null is unbounded). */
 export function exceedsAggregate(
-  contract: Pick<RunContract, "aggregate_max_files">,
+  contract: Pick<RunContract, "aggregate_max_files" | "steps_requiring_input">,
   uploads: UploadsByStep
 ): boolean {
   const limit = contract.aggregate_max_files;
   if (limit == null) return false;
-  const total = Object.values(uploads).reduce((sum, entries) => sum + doneFiles(entries).length, 0);
+  // Count the same steps as runRequest, even when a previous version took more files.
+  const total = (contract.steps_requiring_input ?? []).reduce(
+    (sum, input) => sum + doneFiles(uploads[input.step_id]).length,
+    0
+  );
   return total > limit;
 }
 
@@ -365,6 +430,7 @@ export function offersSingleRecording(
 }
 
 export type RunChoices = {
+  structured?: StructuredAnswers;
   values: FormValues;
   freeText: string;
   uploads: UploadsByStep;
@@ -419,7 +485,13 @@ export function runRequest(contract: RunContract, choices: RunChoices): RunCreat
   const labels = contract.transcription?.speaker_labels;
   return {
     expected_flow_version: contract.published_flow_version,
-    input_payload_json: inputPayload(contract, choices.values, choices.freeText),
+    input_payload_json: choices.structured
+      ? structuredPayload(
+          choices.structured,
+          contract.json_input?.requires_text === true,
+          choices.freeText
+        )
+      : inputPayload(contract, choices.values, choices.freeText),
     ...(Object.keys(stepInputs).length > 0 ? { step_inputs: stepInputs } : {}),
     ...(labels?.selectable && choices.speakerLabels !== null
       ? { speaker_labels: choices.speakerLabels }

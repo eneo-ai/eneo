@@ -196,6 +196,15 @@ describe("TemplateTextArea", () => {
     await vi.waitFor(() => expect(area.value).toBe("Läs {{datum}} noga"));
   });
 
+  it("inserts the whole JSON input from the keyboard without guessing fields", () => {
+    renderInApp(<Field initial="" />);
+    const area = screen.getByRole("textbox", { name: "Instruktion" }) as HTMLTextAreaElement;
+    type(area, "Läs {{indata_j");
+    expect(screen.getByRole("option", { name: /JSON vid start/ })).toBeTruthy();
+    fireEvent.keyDown(area, { key: "Enter" });
+    expect(area.value).toBe("Läs {{indata_json}}");
+  });
+
   it("tells where form fields come from when the flow has none, as text and not a row", async () => {
     renderInApp(<Field initial="" />);
     fireEvent.click(screen.getByRole("button", { name: "Infoga variabel" }));

@@ -34,7 +34,17 @@ function afterString(raw: string, start: number) {
 // JSON.parse has already checked the grammar. Inspect the original tokens
 // because parsing drops earlier duplicate keys and rounds numbers. A string
 // followed by a colon is a key. Escaped spellings must compare by decoded value.
-export function inspectJsonTokens(raw: string): "duplicate" | "precision" | undefined {
+type TokenProblem = "duplicate" | "precision";
+type InputProblem = TokenProblem | "depth" | "unicode";
+export function inspectJsonTokens(raw: string): TokenProblem | undefined;
+export function inspectJsonTokens(
+  raw: string,
+  runInput: { maxDepth: number }
+): InputProblem | undefined;
+export function inspectJsonTokens(
+  raw: string,
+  runInput?: { maxDepth: number }
+): InputProblem | undefined {
   const stack: (Set<string> | null)[] = [];
   const tokens = /"|[{}[\]]|-?\d[\d.eE+-]*/g;
   const colon = /\s*:/y;
@@ -43,6 +53,7 @@ export function inspectJsonTokens(raw: string): "duplicate" | "precision" | unde
     switch (token[0]) {
       case "{":
       case "[":
+        if (stack.length === runInput?.maxDepth) return "depth";
         stack.push(token === "{" ? new Set() : null);
         break;
       case "}":
@@ -52,8 +63,11 @@ export function inspectJsonTokens(raw: string): "duplicate" | "precision" | unde
       case '"': {
         tokens.lastIndex = afterString(raw, tokens.lastIndex);
         colon.lastIndex = tokens.lastIndex;
-        if (colon.test(raw)) {
-          const text: string = JSON.parse(raw.slice(match.index, tokens.lastIndex));
+        const key = colon.test(raw);
+        if (!key && !runInput) break;
+        const text: string = JSON.parse(raw.slice(match.index, tokens.lastIndex));
+        if (runInput && (text.includes("\0") || /[\uD800-\uDFFF]/u.test(text))) return "unicode";
+        if (key) {
           const keys = stack.at(-1);
           if (keys?.has(text)) return "duplicate";
           keys?.add(text);

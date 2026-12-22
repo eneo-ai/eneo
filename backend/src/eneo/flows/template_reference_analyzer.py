@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
 
+from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
 from eneo.flows.flow_variable_definitions import (
     FLOW_INPUT_ALIAS_PAYLOAD_KEYS,
     PRIMARY_FLOW_INPUT_KEYS,
@@ -50,6 +51,14 @@ class TemplateReference:
     form_field_name: str | None = None
     path_error_code: TemplateReferencePathErrorCode | None = None
     path_error_context: dict[str, object] | None = None
+
+    @property
+    def alias_payload_keys(self) -> tuple[str, ...]:
+        if self.kind is TemplateReferenceKind.RUNTIME:
+            if self.head == FLOW_INPUT_TRANSCRIPTION_KEY:
+                return (FLOW_INPUT_TRANSCRIPTION_KEY,)
+            return FLOW_INPUT_ALIAS_PAYLOAD_KEYS.get(self.head, ())
+        return ()
 
     @property
     def reads_whole_flow_input(self) -> bool:
@@ -110,9 +119,7 @@ def referenced_form_fields(
     # only its underlying keys, never an unrelated field or a step label.
     if form_field_names is not None:
         for reference in references:
-            if reference.kind is TemplateReferenceKind.RUNTIME:
-                keys = FLOW_INPUT_ALIAS_PAYLOAD_KEYS.get(reference.head, ())
-                fields.update(form_field_names.intersection(keys))
+            fields.update(form_field_names.intersection(reference.alias_payload_keys))
     return fields
 
 
