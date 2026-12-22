@@ -2747,6 +2747,7 @@
   "audit_retention_warning_desc": "Loggar äldre än {date} raderas vid nästa dagliga rensning. Tidigare raderade loggar kan inte återställas.",
   "audit_retention_info_title": "Längre gallringsperiod",
   "audit_retention_info_desc": "Fler loggar kommer att bevaras framåt. Obs: Tidigare raderade loggar kan inte återställas.",
+  "audit_retention_unavailable": "Gallringsperioden kunde inte hämtas. Ladda om sidan för att försöka igen.",
   "audit_just_now": "Nyss",
   "audit_minutes_ago": "{count} min sedan",
   "audit_hours_ago": "{count} tim sedan",
