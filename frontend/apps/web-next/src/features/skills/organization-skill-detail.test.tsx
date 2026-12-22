@@ -469,6 +469,43 @@ describe("organisation skill detail", () => {
     ]);
   });
 
+  it("restarts an interrupted update while the lists behind it are still reloading", async () => {
+    let reloading = false;
+    get.mockImplementation((path: string) => {
+      if (path.endsWith("/adoption/"))
+        return ok({
+          ...adoptionPage,
+          summary: { ...adoptionPage.summary!, behind_published_count: 2 }
+        });
+      return reloading ? new Promise(() => {}) : ok({});
+    });
+    post.mockImplementationOnce(() => {
+      reloading = true;
+      return Promise.reject(new Error("Request interrupted"));
+    });
+    post.mockImplementation(() =>
+      ok({
+        counts: { advanced: 1, concurrent_change: 0, incompatible: 0 },
+        outcomes: [],
+        next_cursor: null
+      })
+    );
+    show(<OrganizationSkillPublication skill={publishedSkill} unsaved={false} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "organization_skills_rollout_recovery_action" })
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "organization_skills_rollout_restart" })
+    );
+    await waitFor(() =>
+      expect(post.mock.calls.map(([path]) => path)).toEqual([
+        "/api/v1/skills/organization/{skill_id}/assistants/advance/",
+        "/api/v1/skills/organization/{skill_id}/assistants/advance/",
+        "/api/v1/skills/organization/{skill_id}/apps/advance/"
+      ])
+    );
+  });
+
   it("uses the reviewed revision when a newer draft already exists and requires fresh recovery after another publication", async () => {
     const nextRevision = { ...currentRevision, id: "rev-3", revision_number: 3 };
     const nextDraft: Schema<"OrganizationSkillPublic"> = {
