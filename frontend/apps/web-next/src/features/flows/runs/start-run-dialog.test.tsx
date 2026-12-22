@@ -2,8 +2,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { useImperativeHandle, useState } from "react";
+import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { initializeBrowserSession, SESSION_GENERATION_HEADER } from "@/lib/api/refusal";
+import en from "@/lib/i18n/messages/en.json";
 import messages from "@/lib/i18n/messages/sv.json";
 import { toast } from "@/lib/toast";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -229,7 +231,7 @@ describe("StartRunDialog", () => {
     const { dialog } = await openDialog();
     fireEvent.click(button(dialog, messages.flow_runs_summary_next));
 
-    expect(await within(dialog).findByText("Fyll i Ärende.")).toBeTruthy();
+    expect(await within(dialog).findByText("Fyll i ”Ärende”.")).toBeTruthy();
     expect(within(dialog).getByText("Lägg till en fil i Brevet.")).toBeTruthy();
     const field = within(dialog).getByLabelText(/^Ärende/);
     expect(field.getAttribute("aria-invalid")).toBe("true");
@@ -566,7 +568,7 @@ describe("StartRunDialog", () => {
       })
     );
     const view = within(dialog);
-    const number = view.getByRole("spinbutton");
+    const number = view.getByLabelText(/^Antal/);
     const day = view.getByPlaceholderText("Välj ett datum");
     const edit = (field: HTMLElement, value: string) => {
       fireEvent.focus(field);
@@ -584,6 +586,8 @@ describe("StartRunDialog", () => {
     edit(number, "9007199254740993");
     fireEvent.click(next);
     expect(document.activeElement).toBe(number);
+    expect(view.getByText(messages.flow_runs_field_precision)).toBeTruthy();
+    expect((number as HTMLInputElement).value).toBe("9007199254740993");
     edit(number, "0");
     fireEvent.click(next);
     expect(document.activeElement).toBe(day);
@@ -593,6 +597,45 @@ describe("StartRunDialog", () => {
     expect(within(summary).getByText("0")).toBeTruthy();
     expect(summary.textContent).not.toContain("2026");
   });
+
+  it.each([
+    { locale: "sv", copy: messages, invalid: "1.234,5", valid: "1,234", amount: 1.234 },
+    { locale: "sv", copy: messages, invalid: " 3.4,5 ", valid: " 3,5 ", amount: 3.5 },
+    { locale: "en", copy: en, invalid: "1,234", valid: "1.234", amount: 1.234 }
+  ])(
+    "keeps the decimal place when editing '$valid' in $locale",
+    async ({ locale, copy, invalid, valid, amount }) => {
+      const onStarted = vi.fn();
+      api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+      api.routes[CONTRACT] = () => ({
+        body: makeContract({
+          form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
+        })
+      });
+      renderInApp(
+        <IntlProvider locale={locale} messages={copy}>
+          <Harness onStarted={onStarted} canEdit />
+        </IntlProvider>
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Kör" }));
+      const input = await screen.findByLabelText(/^Antal/);
+      const next = screen.getByRole("button", { name: copy.flow_runs_summary_next });
+      fireEvent.change(input, { target: { value: invalid } });
+      expect((input as HTMLInputElement).value).toBe(invalid);
+      fireEvent.click(next);
+      expect(document.activeElement).toBe(input);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.change(input, { target: { value: valid } });
+      expect((input as HTMLInputElement).value).toBe(valid);
+      fireEvent.click(next);
+      const summary = await screen.findByRole("region", { name: copy.flow_runs_summary_title });
+      expect(within(summary).getByText(valid.trim())).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: copy.flow_runs_start_submit }));
+      await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+      const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+      expect(start?.init.body).toMatchObject({ input_payload_json: { antal: amount } });
+    }
+  );
 
   it("fits the date picker to a narrow mouse window without undoing a rejected edit", async () => {
     const { dialog } = await openDialog(
@@ -616,6 +659,64 @@ describe("StartRunDialog", () => {
     expect(native.value).toBe("2026-02-28");
   });
 
+  function rejectNativeDate(day: HTMLElement) {
+    expect(day.getAttribute("type")).toBe("date");
+    // jsdom does not implement editing a single segment of a native date.
+    const validity = { badInput: true };
+    Object.defineProperty(day, "validity", { value: validity });
+    fireEvent.input(day);
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    return validity;
+  }
+
+  it("keeps only date rejections whose picker survives a publication change", async () => {
+    setViewport("phone");
+    api.routes[LIST] = () => ({ body: { items: [makeRunSummary()] } });
+    const first = makeContract({
+      form_fields: [
+        { name: "start", label: "Start", type: "date", required: false },
+        { name: "slut", label: "Slut", type: "date", required: false }
+      ]
+    });
+    const { dialog, queryClient } = await openDialog(first);
+    const view = within(dialog);
+    const end = view.getByLabelText(/^Slut/);
+    rejectNativeDate(view.getByLabelText(/^Start/));
+    const validity = rejectNativeDate(end);
+
+    api.routes[CONTRACT] = () => ({
+      body: makeContract({
+        published_flow_version: 4,
+        form_fields: [
+          { name: "start", label: "Plats", type: "text", required: true },
+          { name: "slut", label: "Slut", type: "date", required: false }
+        ]
+      })
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    fireEvent.change(await view.findByLabelText(/^Plats/), { target: { value: "Uppsala" } });
+    const next = button(dialog, messages.flow_runs_summary_next);
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(end);
+    expect(end.getAttribute("aria-invalid")).toBe("true");
+    validity.badInput = false;
+    fireEvent.blur(end);
+    expect(button(dialog, messages.flow_run_more_reuse).getAttribute("aria-disabled")).not.toBe(
+      "true"
+    );
+    fireEvent.click(next);
+    const summary = await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText("Uppsala")).toBeTruthy();
+
+    fireEvent.click(button(dialog, messages.back));
+    api.routes[CONTRACT] = () => ({ body: { ...first, published_flow_version: 5 } });
+    await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+    const restored = await view.findByLabelText(/^Start/);
+    expect(restored.getAttribute("aria-invalid")).not.toBe("true");
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+  });
+
   it("keeps an incomplete native date distinct from a cleared optional date", async () => {
     setViewport("phone");
     const { dialog } = await openDialog(
@@ -624,11 +725,7 @@ describe("StartRunDialog", () => {
       })
     );
     const day = within(dialog).getByLabelText(/^Dag/);
-    expect(day.getAttribute("type")).toBe("date");
-    // jsdom does not implement editing a single segment of a native date.
-    const validity = { badInput: true };
-    Object.defineProperty(day, "validity", { value: validity });
-    fireEvent.input(day);
+    const validity = rejectNativeDate(day);
     const next = button(dialog, messages.flow_runs_summary_next);
     fireEvent.click(next);
     expect(document.activeElement).toBe(day);
@@ -639,20 +736,22 @@ describe("StartRunDialog", () => {
     await within(dialog).findByRole("region", { name: messages.flow_runs_summary_title });
   });
 
+  const selectableSpeakers = {
+    live: { available: false },
+    speaker_labels: {
+      default: true,
+      selectable: true,
+      required: false,
+      unavailable_reason: null
+    },
+    max_speakers: { default: 6, form_field: null, participants_field: null }
+  };
+
   it("blocks rejected speaker limits until corrected or speaker labels are switched off", async () => {
     const { dialog, onStarted } = await openDialog(
       makeContract({
         uses_flow_input: false,
-        transcription: {
-          live: { available: false },
-          speaker_labels: {
-            default: true,
-            selectable: true,
-            required: false,
-            unavailable_reason: null
-          },
-          max_speakers: { default: 6, form_field: null, participants_field: null }
-        }
+        transcription: selectableSpeakers
       })
     );
     const view = within(dialog);
@@ -684,22 +783,58 @@ describe("StartRunDialog", () => {
     expect(start?.init.body).not.toHaveProperty("max_speakers");
   });
 
+  it("drops only the hidden speaker limit rejection when reusing answers", async () => {
+    setViewport("phone");
+    const source = makeRunSummary();
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({ ...source, input_payload_json: { dag: "2026-03-16" } })
+    });
+    const { dialog } = await openDialog(
+      makeContract({
+        form_fields: [{ name: "dag", label: "Dag", type: "date", required: false }],
+        transcription: selectableSpeakers
+      })
+    );
+    const view = within(dialog);
+    const reuse = await view.findByRole("button", { name: messages.flow_run_more_reuse });
+    const labels = view.getByRole("checkbox");
+    const rejectLimit = () => {
+      const limit = view.getByRole("spinbutton");
+      fireEvent.focus(limit);
+      fireEvent.change(limit, { target: { value: "1.5" } });
+      fireEvent.blur(limit);
+      expect(reuse.getAttribute("aria-disabled")).toBe("true");
+    };
+    rejectLimit();
+    // Astryx NumberInput reports onEntryErrorChange(null) when the switch unmounts it.
+    fireEvent.click(labels);
+    expect(view.queryByRole("spinbutton")).toBeNull();
+    expect(reuse.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(labels);
+    expect(view.getByRole("spinbutton").getAttribute("aria-invalid")).not.toBe("true");
+
+    rejectLimit();
+    const day = view.getByLabelText(/^Dag/) as HTMLInputElement;
+    const validity = rejectNativeDate(day);
+    fireEvent.click(labels);
+    expect(reuse.getAttribute("aria-disabled")).toBe("true");
+    validity.badInput = false;
+    fireEvent.blur(day);
+    expect(reuse.getAttribute("aria-disabled")).not.toBe("true");
+    expect(day.value).toBe("");
+    fireEvent.click(reuse);
+    await waitFor(() => expect(day.value).toBe("2026-03-16"));
+    expect(view.queryByRole("spinbutton")).toBeNull();
+  });
+
   it("shows the inherited speaker limit without turning it into a run override", async () => {
     const { dialog, onStarted } = await openDialog(
       makeContract({
         steps_requiring_input: [
           makeInput({ input_format: "audio", accepted_mimetypes: ["audio/wav"] })
         ],
-        transcription: {
-          live: { available: false },
-          speaker_labels: {
-            default: true,
-            selectable: true,
-            required: false,
-            unavailable_reason: null
-          },
-          max_speakers: { default: 6, form_field: null, participants_field: null }
-        }
+        transcription: selectableSpeakers
       })
     );
     pickFile(dialog, new File(["RIFF"], "möte.wav", { type: "audio/wav" }));
@@ -1128,7 +1263,7 @@ describe("StartRunDialog", () => {
     const source = makeRunSummary({ id: "run-7", flow_version: 4 });
     api.routes[LIST] = () => ({ body: { items: [source] } });
     const read = Promise.withResolvers<runsApi.RunDetail>();
-    const spy = vi.spyOn(runsApi, "getRunDetail").mockReturnValueOnce(read.promise);
+    const spy = vi.spyOn(runsApi, "getRunForReuse").mockReturnValueOnce(read.promise);
     onTestFinished(() => spy.mockRestore());
     const opened = await openDialog(withContract);
     const reuse = await within(opened.dialog).findByRole("button", {
@@ -1281,6 +1416,151 @@ describe("StartRunDialog", () => {
     expect(within(dialog).getByText(messages.flow_run_more_reuse_interrupted)).toBeTruthy();
   });
 
+  it.each(["10000000000000001", "0.10000000000000001", "1e-500"])(
+    "skips %s when parsing would change the previous answer",
+    async (digits) => {
+      const source = makeRunSummary();
+      api.routes[LIST] = () => ({ body: { items: [source] } });
+      // Supply raw digits so the fixture itself cannot round the answer.
+      const raw = JSON.stringify(
+        makeRunDetail({ ...source, input_payload_json: { antal: "raw" } })
+      ).replace('"antal":"raw"', '"antal":' + digits);
+      api.routes[DETAIL] = () => ({ body: raw });
+      const { dialog } = await openDialog(
+        makeContract({
+          form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
+        })
+      );
+      const view = within(dialog);
+      fireEvent.click(await view.findByRole("button", { name: messages.flow_run_more_reuse }));
+      await view.findByText(
+        `${messages.flow_run_more_reuse_none} ${messages.flow_run_more_reuse_skipped}`
+      );
+      expect((view.getByLabelText(/^Antal/) as HTMLInputElement).value).toBe("");
+    }
+  );
+
+  it("skips an unsafe speaker count until speaker labels are switched off", async () => {
+    const source = makeRunSummary({ flow_version: 3 });
+    const antal = 10_000_000_000_000_000;
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({ ...source, input_payload_json: { antal } })
+    });
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        published_flow_version: 4,
+        form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }],
+        transcription: {
+          live: { available: false },
+          speaker_labels: {
+            default: true,
+            selectable: true,
+            required: false,
+            unavailable_reason: null
+          },
+          max_speakers: { default: 6, form_field: "antal", participants_field: null }
+        }
+      })
+    );
+    const view = within(dialog);
+    const input = view.getByLabelText(/^Antal/) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+    const reuse = await view.findByRole("button", { name: messages.flow_run_more_reuse });
+    fireEvent.click(reuse);
+    await view.findByText(
+      `${messages.flow_run_more_reuse_none} ${messages.flow_run_more_reuse_skipped}`
+    );
+    expect(input.value).toBe("2");
+    expect(screen.queryByRole("dialog", { name: /version 3/ })).toBeNull();
+
+    fireEvent.click(view.getByRole("checkbox"));
+    fireEvent.click(reuse);
+    const preview = await screen.findByRole("dialog", { name: /version 3/ });
+    expect(within(preview).getByText(String(antal))).toBeTruthy();
+    fireEvent.click(button(preview, messages.flow_run_more_reuse_replace));
+    await view.findByDisplayValue(String(antal));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+    expect(start?.init.body).toMatchObject({
+      speaker_labels: false,
+      input_payload_json: { antal }
+    });
+  });
+
+  it("reuses an exact large number and starts with the same numeric answer", async () => {
+    const source = makeRunSummary();
+    const antal = 10_000_000_000_000_000;
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({ ...source, input_payload_json: { antal } })
+    });
+    api.routes[START] = () => ({ status: 201, body: makeRunSummary({ status: "queued" }) });
+    const { dialog, onStarted } = await openDialog(
+      makeContract({
+        form_fields: [{ name: "antal", label: "Antal", type: "number", required: true }]
+      })
+    );
+    const view = within(dialog);
+    fireEvent.click(await view.findByRole("button", { name: messages.flow_run_more_reuse }));
+    await view.findByDisplayValue(String(antal));
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    const summary = await view.findByRole("region", { name: messages.flow_runs_summary_title });
+    expect(within(summary).getByText(String(antal))).toBeTruthy();
+    fireEvent.click(button(dialog, messages.flow_runs_start_submit));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const start = api.stub.calls.find((call) => `${call.method} ${call.path}` === START);
+    expect(start?.init.body).toMatchObject({ input_payload_json: { antal } });
+  });
+
+  it("shows previous answers in the same format as the final check", async () => {
+    const text = "Första raden\nAndra raden";
+    const source = makeRunSummary({ flow_version: 3 });
+    api.routes[LIST] = () => ({ body: { items: [source] } });
+    api.routes[DETAIL] = () => ({
+      body: makeRunDetail({
+        ...source,
+        input_payload_json: { antal: 7.5, dag: "2026-11-12", val: ["A", "B"], text }
+      })
+    });
+    const { dialog } = await openDialog(
+      makeContract({
+        published_flow_version: 4,
+        requires_text_input: true,
+        form_fields: [
+          { name: "antal", label: "Antal", type: "number" },
+          { name: "dag", label: "Dag", type: "date" },
+          { name: "val", label: "Val", type: "multiselect", options: ["A", "B"] },
+          { name: "kommentar", label: "Kommentar", type: "text" }
+        ]
+      })
+    );
+    const view = within(dialog);
+    fireEvent.change(view.getByLabelText(/^Kommentar/), { target: { value: "Eget svar" } });
+    fireEvent.click(await view.findByRole("button", { name: messages.flow_run_more_reuse }));
+    const preview = await screen.findByRole("dialog", { name: /version 3/ });
+    function expectAnswers(panel: HTMLElement) {
+      const answers = within(panel);
+      expect(answers.getByText("7,5")).toBeTruthy();
+      expect(answers.getByText("12 november 2026")).toBeTruthy();
+      expect(answers.getByText("Första raden Andra raden").textContent).toBe(text);
+      const options = within(answers.getByRole("list")).getAllByRole("listitem");
+      expect(options.map((option) => option.textContent)).toEqual(["A", "B"]);
+    }
+    expectAnswers(preview);
+    expect(within(preview).getAllByText(messages.flow_run_more_reuse_new)).toHaveLength(4);
+    const cleared = within(preview).getByText(messages.flow_run_more_reuse_clear);
+    expect(within(cleared).getByText(messages.flow_run_more_reuse_after)).toBeTruthy();
+    fireEvent.click(button(preview, messages.flow_run_more_reuse_replace));
+    expect(view.queryByDisplayValue("Eget svar")).toBeNull();
+    fireEvent.click(button(dialog, messages.flow_runs_summary_next));
+    expectAnswers(await view.findByRole("region", { name: messages.flow_runs_summary_title }));
+  });
+
   it.each([3, 4])(
     "reuses my answers from version %i on demand, without old files",
     async (version) => {
@@ -1366,7 +1646,7 @@ describe("StartRunDialog", () => {
       expect(screen.queryByDisplayValue("Bygglov")).toBeNull();
       expect(screen.queryByRole("dialog", { name: /version/ })).toBeNull();
       if (change === "source" || change === "version")
-        expect(screen.getByText(messages.flow_run_more_reuse_updated)).toBeTruthy();
+        expect(within(dialog).getByText(messages.flow_run_more_reuse_updated)).toBeTruthy();
     }
   );
 
@@ -1441,7 +1721,7 @@ describe("StartRunDialog", () => {
       await within(dialog).findByRole("button", { name: messages.flow_run_more_reuse })
     );
     expect(await within(dialog).findByText(messages.flow_run_more_reuse_none)).toBeTruthy();
-    expect(within(dialog).getByText("Fyll i Ärende.")).toBeTruthy();
+    expect(within(dialog).getByText("Fyll i ”Ärende”.")).toBeTruthy();
   });
 
   it("suppresses late errors after the person changes the run name", async () => {
@@ -1463,13 +1743,23 @@ describe("StartRunDialog", () => {
     });
     await finish();
     const preview = await screen.findByRole("dialog", { name: /version 4/ });
+    expect(preview).toBe(dialog);
+    const answers = within(preview).getAllByRole("definition");
+    expect(answers.map((answer) => answer.textContent)).toEqual([
+      messages.flow_run_more_reuse_current + "Mitt svar",
+      messages.flow_run_more_reuse_after + "Bygglov"
+    ]);
+    expect(within(preview).queryByRole("textbox")).toBeNull();
     expect(within(preview).getByText(messages.flow_run_more_reuse_name_kept)).toBeTruthy();
     expect(within(preview).getByText(messages.flow_run_more_reuse_files_kept)).toBeTruthy();
     expect(button(preview, messages.flow_run_more_reuse_replace).getAttribute("type")).toBe(
       "button"
     );
-    expect(document.activeElement).not.toBe(button(preview, messages.flow_run_more_reuse_replace));
+    expect(document.activeElement).toBe(within(preview).getByRole("region", { name: /version 4/ }));
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
     fireEvent.click(button(preview, messages.flow_run_more_reuse_keep));
+    expect(document.activeElement).toBe(reuse);
     expect(within(dialog).getByDisplayValue("Mitt svar")).toBeTruthy();
     api.routes[DETAIL] = () => ({
       body: makeRunDetail({
@@ -1482,10 +1772,80 @@ describe("StartRunDialog", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: messages.flow_run_more_reuse_replace })
     );
+    expect(document.activeElement).toBe(reuse);
     expect(within(dialog).getByDisplayValue("Bygglov")).toBeTruthy();
     expect(within(dialog).getByDisplayValue("Min körning")).toBeTruthy();
     expect(within(dialog).getByText(/brev.pdf/)).toBeTruthy();
   });
+
+  it("leaves the dialog dismissible if the contract is removed during a preview", async () => {
+    const { dialog, finish, queryClient } = await pendingReuse(contract, (form) => {
+      fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Eget" } });
+    });
+    await finish();
+    await screen.findByRole("button", { name: messages.flow_run_more_reuse_replace });
+    api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+    await act(() => queryClient.resetQueries({ queryKey: runKeys.contract("flow-1") }));
+    await within(dialog).findByText(messages.flow_runs_contract_failed);
+    expect(screen.queryByRole("button", { name: messages.flow_run_more_reuse_replace })).toBeNull();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("does not pass the second tap on Replace to a new footer action in its place", async () => {
+    const { dialog, finish } = await pendingReuse(contract, (form) => {
+      fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Eget" } });
+    });
+    await finish();
+    const replace = button(dialog, messages.flow_run_more_reuse_replace);
+    vi.spyOn(replace, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 400, 300, 44));
+    const tap = { detail: 1, clientX: 120, clientY: 420 };
+    fireEvent.click(replace, tap);
+    expect(fireEvent.click(button(dialog, messages.cancel), tap)).toBe(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const next = button(dialog, messages.flow_runs_summary_next);
+    expect(fireEvent.click(next, { ...tap, detail: 2 })).toBe(false);
+    expect(fireEvent.click(next, { ...tap, clientY: 350 })).toBe(true);
+    expect(within(dialog).getByText("Lägg till en fil i Brevet.")).toBeTruthy();
+  });
+
+  it.each(["escape", "source", "version", "refresh failed"])(
+    "returns from a preview to the same draft without submitting (%s)",
+    async (change) => {
+      const { dialog, finish, reuse, queryClient } = await pendingReuse(contract, (form) => {
+        fireEvent.change(within(form).getByLabelText(/^Ärende/), { target: { value: "Eget" } });
+      });
+      await finish();
+      const replace = await screen.findByRole("button", {
+        name: messages.flow_run_more_reuse_replace
+      });
+      replace.focus();
+      if (change === "escape") fireEvent.keyDown(replace, { key: "Escape" });
+      if (change === "source") {
+        api.routes[LIST] = () => ({ body: { items: [] } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.list("flow-1") }));
+      }
+      if (change === "version") {
+        api.routes[CONTRACT] = () => ({ body: { ...contract, published_flow_version: 5 } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      }
+      if (change === "refresh failed") {
+        api.routes[CONTRACT] = () => ({ status: 503, body: { message: "Busy" } });
+        await act(() => queryClient.invalidateQueries({ queryKey: runKeys.contract("flow-1") }));
+      }
+      await waitFor(() => expect(replace.isConnected).toBe(false));
+      const field = within(dialog).getByDisplayValue("Eget");
+      if (change === "refresh failed") {
+        expect(document.activeElement).toBe(
+          within(dialog).getByRole("button", { name: /^Försök igen/ })
+        );
+      } else {
+        expect(document.activeElement).toBe(change === "source" ? field : reuse);
+      }
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
+    }
+  );
 
   it("says why the last run's input could not be read, with the error id for support", async () => {
     const error = vi.spyOn(toast, "error");
@@ -1898,7 +2258,7 @@ describe("StartRunDialog", () => {
     ]);
   });
 
-  it("ignores a late response when the person cancels the check and keeps editing", async () => {
+  it.each(["Escape", "button"])("ignores late JSON results after %s", async (via) => {
     const { dialog, onStarted } = await openDialog(checkable);
     const view = within(dialog);
     fireEvent.change(view.getByLabelText(/^Ärende/), { target: { value: "A-12" } });
@@ -1909,11 +2269,14 @@ describe("StartRunDialog", () => {
     const review = button(dialog, messages.flow_runs_summary_next);
     fireEvent.click(review);
     const cancel = button(dialog, "Avbryt kontroll");
+    expect(view.queryByRole("button", { name: messages.close })).toBeNull();
     cancel.focus();
-    fireEvent.click(cancel);
+    if (via === "Escape") fireEvent.keyDown(cancel, { key: "Escape" });
+    else fireEvent.click(cancel);
     await act(async () => {});
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(document.activeElement).toBe(review);
+    expect(button(dialog, messages.close)).toBeTruthy();
     expect(view.queryByText(messages.flow_runs_summary_title)).toBeNull();
     expect(view.getByDisplayValue("[0]")).toBeTruthy();
     expect(onStarted).not.toHaveBeenCalled();
@@ -2053,7 +2416,7 @@ describe("StartRunDialog", () => {
     expect(document.activeElement).toBe(notice);
     expect(api.stub.calls.some((call) => call.method === "POST")).toBe(false);
     load(1, "[3]");
-    const confirm = await screen.findByRole("alertdialog");
+    const confirm = await screen.findByRole("alertdialog", { description: /JSON \(structured\)/ });
     fireEvent.click(button(confirm, messages.flow_runs_json_replace));
     api.routes[checkJson] = () => ({ status: 204, body: undefined });
     fireEvent.click(next);

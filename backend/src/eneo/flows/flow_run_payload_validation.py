@@ -7,6 +7,7 @@ from eneo.flows.domain.flow import FlowPersistedJsonObject
 from eneo.flows.flow_api_error_code import FlowApiErrorCode
 from eneo.flows.flow_api_exceptions import FlowBadRequestException
 from eneo.flows.flow_run_input_envelope import FLOW_RUN_RESERVED_INPUT_PAYLOAD_KEYS
+from eneo.libs.json_text import contains_null_character
 from eneo.main.config import get_settings
 
 
@@ -28,7 +29,15 @@ def reject_reserved_input_payload_keys(
 
 
 def inline_payload_size(payload: FlowPersistedJsonObject) -> int:
-    return len(canonical_json_bytes(payload))
+    encoded = canonical_json_bytes(payload)
+    # JSONB cannot store NUL. Only inspect the decoded keys and values when
+    # their encoding could contain one (a literal backslash-u0000 is valid).
+    if rb"\u0000" in encoded and contains_null_character(payload):
+        raise FlowBadRequestException(
+            "The JSON input must not contain null characters.",
+            code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+        )
+    return len(encoded)
 
 
 def ensure_inline_payload_size_allowed(
@@ -36,14 +45,17 @@ def ensure_inline_payload_size_allowed(
     flow_id: UUID,
     input_payload_json: FlowPersistedJsonObject | None,
 ) -> None:
-    """Refuse a payload over the inline limit, or one holding a lone surrogate:
-    a JSON request can escape one, and it is a Python string that is not text,
-    so it can be neither counted nor stored. The run's other encodings of the
-    payload (its idempotency fingerprint) come after this check."""
+    """Reject oversized payloads and values that cannot be encoded or stored
+    before computing the run's idempotency fingerprint."""
     if input_payload_json is None:
         return
     try:
         payload_size = inline_payload_size(input_payload_json)
+    except RecursionError:
+        raise FlowBadRequestException(
+            "The JSON input is nested too deeply.",
+            code=FlowApiErrorCode.TYPED_IO_VALIDATION_FAILED,
+        ) from None
     except UnicodeEncodeError as exc:
         raise FlowBadRequestException(
             "Flow run input payload contains text that is not valid UTF-8.",

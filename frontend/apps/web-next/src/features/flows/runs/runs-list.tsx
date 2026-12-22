@@ -19,7 +19,7 @@ import {
 import { History, Search } from "lucide-react";
 import Link from "@/lib/link";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 import { Table } from "@/components/astryx/table";
@@ -259,6 +259,17 @@ export function FlowRunsList({
   const [status, setStatus] = useState<RunStatusValue | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  // Clearing can leave too few runs for filters. Check focus just before they
+  // disappear, since the person may have moved on while the list was loading.
+  const watchFilters = useCallback(
+    (group: HTMLDivElement | null) => {
+      if (!group) return;
+      return () => {
+        if (group.contains(document.activeElement)) rescue(() => headingRef.current);
+      };
+    },
+    [rescue]
+  );
   const [sort, setSort] = useState<RunsSort>(DEFAULT_SORT);
   const term = searchInput.trim();
   const debounced = useDebouncedValue(term, SEARCH_DELAY_MS);
@@ -287,24 +298,30 @@ export function FlowRunsList({
   });
 
   const listed = useMemo(() => runs.data?.pages.flatMap((page) => page.items) ?? [], [runs.data]);
+  const updating = term !== search || runs.isPlaceholderData;
+  const resultsFor = `${mine}|${status}|${search}`;
+  // A placeholder keeps the previous page, but reports a timestamp of zero.
+  // Match local starts against that page's order and age until the new one arrives.
+  const [displayed, setDisplayed] = useState({ resultsFor, sort, listedAt: runs.dataUpdatedAt });
+  if (
+    runs.data &&
+    !runs.isPlaceholderData &&
+    (displayed.resultsFor !== resultsFor ||
+      displayed.sort !== sort ||
+      displayed.listedAt !== runs.dataUpdatedAt)
+  ) {
+    setDisplayed({ resultsFor, sort, listedAt: runs.dataUpdatedAt });
+  }
+  const differentFilters = runs.isPlaceholderData && resultsFor !== displayed.resultsFor;
+  const filtering = term !== search || differentFilters;
   const shown = withStartedRuns(
     listed,
     runs.data?.pages[0]?.status_counts ?? undefined,
-    runs.isPlaceholderData ? [] : started,
-    filter,
-    runs.dataUpdatedAt
+    differentFilters ? [] : started,
+    runs.isPlaceholderData ? { ...filter, sort: displayed.sort } : filter,
+    runs.isPlaceholderData ? displayed.listedAt : runs.dataUpdatedAt
   );
   const items = shown.items;
-  const updating = term !== search || runs.isPlaceholderData;
-  const resultsFor = `${mine}|${status}|${search}`;
-  // Only a filter change makes the old rows unsafe to act on. A sort must
-  // leave the header button focused. Keep the filters while waiting even
-  // when the previous search found too few rows to merit filters.
-  const [displayedFor, setDisplayedFor] = useState(resultsFor);
-  if (runs.data && !runs.isPlaceholderData && displayedFor !== resultsFor) {
-    setDisplayedFor(resultsFor);
-  }
-  const filtering = term !== search || (runs.isPlaceholderData && resultsFor !== displayedFor);
   const showFilters = items.length > FEW_RUNS || filtersActive || filtering;
 
   // Announce a settled search once, never a poll, a page or an interim
@@ -511,7 +528,10 @@ export function FlowRunsList({
         </p>
       ) : null}
       {showFilters ? (
-        <div className="grid min-w-0 grid-cols-1 items-end gap-x-4 gap-y-2 @min-[33rem]:grid-cols-2 @min-[53rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_18rem]">
+        <div
+          ref={watchFilters}
+          className="grid min-w-0 grid-cols-1 items-end gap-x-4 gap-y-2 @min-[33rem]:grid-cols-2 @min-[53rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_18rem]"
+        >
           <TextInput
             ref={searchRef}
             label={t("flow_run_journey_search")}

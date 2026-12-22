@@ -954,7 +954,7 @@ describe("FlowStepList", () => {
     fireEvent.click(within(second).getByRole("button", { name: "1 förslag" }));
     expect(
       within(second).getByText(
-        "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1 800 tokens per körning med mätvärden."
+        "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 1 800 tokens per körning med mätvärden."
       )
     ).toBeTruthy();
     const third = screen.getByRole("article", { name: "Steg 3 Granska" });
@@ -969,7 +969,7 @@ describe("FlowStepList", () => {
     // Back to the definition alone: no runs are read, and no row is measured.
     fireEvent.click(measure);
     await waitFor(() => expect(screen.queryByText(/Baserat på/)).toBeNull());
-    expect(within(second).queryByText(/uppskattad åtgång/)).toBeNull();
+    expect(within(second).queryByText(/tokens per körning med mätvärden/)).toBeNull();
     expect(measure.textContent).toContain("Räkna med de senaste körningarna");
     expect(suggestionReads()).toEqual([0, 10]);
   });
@@ -1073,8 +1073,8 @@ describe("FlowStepList", () => {
     expect(rows).toHaveLength(2);
     expect(
       within(rows[0]!).getByText(
-        "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1 800 tokens per körning med mätvärden. " +
-          "I 4 av de 5 uppmätta körningarna delade underlagen 62 % av texten."
+        "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 1 800 tokens per körning med mätvärden. " +
+          "I 4 av de 5 uppmätta körningarna fanns i genomsnitt 62 % av det kortare underlagets text även i det längre."
       )
     ).toBeTruthy();
     expect(within(rows[1]!).getByText(/^Modellen skriver av svaret från/)).toBeTruthy();
@@ -1105,8 +1105,8 @@ describe("FlowStepList", () => {
         .map((row) => within(row).getByText(/^Underlaget omfattar/).textContent)
     ).toEqual([
       // The locale groups the digits (a no-break space in Swedish).
-      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 2\u00a0500 tokens per körning med mätvärden.",
-      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 300 tokens per körning med mätvärden.",
+      "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 2\u00a0500 tokens per körning med mätvärden.",
+      "Underlaget omfattar 8 körningar till och med version 3. Den del som förslaget gäller beräknas ha använt i genomsnitt 300 tokens per körning med mätvärden.",
       "Underlaget omfattar 8 körningar till och med version 3."
     ]);
   });

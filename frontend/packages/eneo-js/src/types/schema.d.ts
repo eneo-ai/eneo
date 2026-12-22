@@ -5486,7 +5486,9 @@ export interface paths {
      *
      *     Recommended consumer flow:
      *     1. Collect `form_fields`, nonblank `text` when `requires_text_input` is true, and
-     *        an object or array for each key in `json_input.keys` when present. If
+     *        the JSON values the steps read. The browser uses `json_input.keys` for its
+     *        object or array fields. See `FlowRunCreateRequest.input_payload_json` for
+     *        direct API submissions, including scalar values. If
      *        `json_input.check_references` is true, use `check_flow_run_json` to check the
      *        JSON separately before uploading files.
      *     2. Upload files before run creation and attach each file id through `step_inputs[step_id].file_ids`.
@@ -5574,8 +5576,10 @@ export interface paths {
      *
      *         Generic consumer sequence:
      *         1. Read `GET /api/v1/flows/{id}/run-contract/`. Build `input_payload_json` from
-     *            `form_fields`, nonblank `text` when `requires_text_input` is true, and an object
-     *            or array under each key in `json_input.keys` when present. If
+     *            `form_fields`, nonblank `text` when `requires_text_input` is true, and the
+     *            JSON values the steps read. The browser fields in `json_input.keys` do
+     *            not restrict a direct whole-value read to objects or arrays when the
+     *            flow has no form fields or uploads. If
      *            `json_input.check_references` is true, you can check the JSON separately with
      *            `POST /api/v1/flows/{id}/run-contract/check-json/` before uploading files.
      *         2. Upload required files via `.../steps/{step_id}/runtime-files/` using step ids
@@ -5599,12 +5603,12 @@ export interface paths {
      *         `flow_run_max_speakers_not_available`. A `run_label` that is not one line of 1 to
      *         120 characters after trimming returns `422` with code `flow_run_invalid_label`.
      *
-     *         `Idempotency-Key` is optional but recommended for retried writes. Reusing the same key with
-     *         the same request payload returns the existing run payload. Reusing the same key with a
-     *         different payload returns `400` with code `flow_run_idempotency_conflict`. Replay does not
-     *         enqueue another run; it returns the current retained run row. Replay lasts while the
-     *         matching run row is retained; clients should keep the returned run id as the durable
-     *         polling handle.
+     *         To retry an uncertain start, use the same key in `Idempotency-Key` and the same request
+     *         body, including `expected_flow_version`. The server validates the publication and inputs
+     *         before looking up the key. If those checks pass and the matching run row is retained,
+     *         replay returns that run without enqueuing another. Keep its id for polling.
+     *         A retry can return `flow_run_stale_version` even if the original start succeeded.
+     *         Check for the original run before starting work against a newer version.
      *
      *         Service-key principals may create published-flow runs in v1. Draft ownership still
      *         requires a user principal.
@@ -20537,7 +20541,7 @@ export interface components {
       check_references?: boolean;
       /**
        * Keys
-       * @description Supply a separate JSON object or array under each listed key in input_payload_json.
+       * @description Keys for the browser's JSON fields. Each field takes an object or array. These keys alone do not describe the value types accepted at run creation.
        */
       keys: ("json" | "structured")[];
       /**
@@ -22646,7 +22650,7 @@ export interface components {
       expected_flow_version?: number | null;
       /**
        * Input Payload Json
-       * @description Combine the inline inputs from the published run contract in one object. Use each `form_fields` entry's `name` as its key. When `requires_text_input` is true, include nonblank `text`. For each key in `json_input.keys`, include a separate JSON object or array under that key. Send these values again even after a successful `check-json` request. Attach uploads separately through `step_inputs`.
+       * @description Combine the inline inputs from the published run contract in one object. Use each `form_fields` entry's `name` as its key. When `requires_text_input` is true, include nonblank `text`. The browser collects an object or array for each key in `json_input.keys`. For a flow without form fields or uploads, a direct read of the whole value (such as `flow_input.json`) can also take a scalar such as `{"json": 7}`. The `indata_json` alias, nested reads and the separate `check-json` endpoint need objects or arrays. Send the values again after a successful `check-json` request. Attach uploads separately through `step_inputs`.
        */
       input_payload_json?: {
         [key: string]: unknown;
@@ -67414,7 +67418,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description Optional caller-supplied idempotency key of 1 to 255 characters after trimming; a longer or blank key returns `400` with code `flow_run_invalid_idempotency_key`. That bound is enforced as a typed error rather than as a schema `maxLength`, so a validator generated from this document will not catch it. Reusing the same key with the same request payload returns the existing run payload. Reusing the same key with a different payload returns `400` with code `flow_run_idempotency_conflict`. Replay is available while the matching run row is retained; once retention removes the row the key no longer matches and the same request creates a new run, so keep the returned run id as the durable polling handle. */
+        /** @description Optional caller-supplied idempotency key of 1 to 255 characters after trimming; a longer or blank key returns `400` with code `flow_run_invalid_idempotency_key`. That bound is enforced as a typed error rather than as a schema `maxLength`, so a validator generated from this document will not catch it. The server checks `expected_flow_version` and validates inputs before looking up the key. After those checks, the same key and payload return the existing run while it is retained. A different payload returns `400 flow_run_idempotency_conflict`. After removal the same key can create a new run. */
         "Idempotency-Key"?: string | null;
       };
       path: {
@@ -67444,13 +67448,6 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          /**
-           * @example {
-           *       "code": "flow_not_published",
-           *       "eneo_error_code": 9007,
-           *       "message": "Flow must be published before creating runs."
-           *     }
-           */
           "application/json": components["schemas"]["GeneralError"];
         };
       };

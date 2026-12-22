@@ -4,6 +4,7 @@ import { browserApi, type EneoClient } from "@/lib/api/browser";
 import { EneoApiError, isFinalError, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { proxiedDownloadPath } from "@/features/files/signed-file-url";
+import { preserveAnswerDigits } from "./structured-input";
 import { OMISSION_REASON, type TranscriptSourceSegment } from "./transcript";
 import type { TranscriptWords } from "./transcript-playback";
 
@@ -203,18 +204,21 @@ export function runDetailQueryOptions(
   });
 }
 
-/** The run's audited detail, read once (what "use the last run's input" fills the form from). */
-export function getRunDetail(
+/** Only the form reuses previous answers. Preserve the digits of a numeric
+ * answer until the field checks whether it can be sent unchanged. */
+export async function getRunForReuse(
   flowId: string,
   runId: string,
   signal: AbortSignal
-): Promise<RunDetail> {
-  return unwrap(
+): Promise<Pick<RunDetail, "id" | "flow_id" | "flow_version" | "input_payload_json">> {
+  const raw = await unwrap(
     browserApi.GET("/api/v1/flows/{id}/runs/{run_id}/", {
       params: { path: { id: flowId, run_id: runId } },
+      parseAs: "text",
       signal
     })
   );
+  return JSON.parse(preserveAnswerDigits(raw));
 }
 
 /**

@@ -2,9 +2,10 @@ import {
   documentTextIssue,
   isMultiValue,
   fieldLabel,
-  fieldProblem,
+  fieldProblems,
   formEntry,
   labelsSpeakers,
+  runFieldValue,
   runRequest,
   type RunChoices,
   type RunInputContract,
@@ -85,10 +86,14 @@ export function reusedInput(
   };
 }
 
-type AnswerChange = { field: RunFormField; value: FieldValue } | { field: null; value: string };
+type AnswerChange =
+  | { field: RunFormField; current: FieldValue | undefined; value: FieldValue }
+  | { field: null; current: string | undefined; value: string };
 
-function filled(value: FieldValue | undefined) {
-  return Array.isArray(value) ? value.some((part) => part.trim()) : !!value?.trim();
+function answerForComparison(field: RunFormField, value: FieldValue | undefined) {
+  const answer = runFieldValue(field, value);
+  if (Array.isArray(answer)) return answer.length ? answer : undefined;
+  return answer.trim() ? answer : undefined;
 }
 
 /**
@@ -100,9 +105,12 @@ export function reuseProposal(
   contract: RunInputContract,
   payload: Record<string, unknown> | null | undefined,
   values: FormValues,
-  freeText: string
+  freeText: string,
+  speakerCountField?: string | null
 ) {
   const previous = reusedInput(contract, payload);
+  const fields = orderedFields(contract);
+  const problems = fieldProblems(fields, previous.values, speakerCountField);
   const changes: AnswerChange[] = [];
   const unmatched = new Set(
     Object.keys(payload ?? {}).filter((key) => {
@@ -110,30 +118,26 @@ export function reuseProposal(
       return raw != null && raw !== "" && (!Array.isArray(raw) || raw.length > 0);
     })
   );
-  let replaces = false;
-  for (const field of orderedFields(contract)) {
-    const current = formEntry(values, field.name);
-    const empty = isMultiValue(field) ? [] : "";
-    const answer = previous.values[field.name] ?? empty;
-    const valid = filled(answer) && !fieldProblem(field, answer);
-    if (valid) unmatched.delete(field.name);
-    const value = valid ? answer : empty;
-    if (JSON.stringify(value) !== JSON.stringify(current ?? empty)) {
-      changes.push({ field, value });
-      if (filled(current)) replaces = true;
+  for (const field of fields) {
+    const current = answerForComparison(field, formEntry(values, field.name));
+    const answer = problems[field.name]
+      ? undefined
+      : answerForComparison(field, formEntry(previous.values, field.name));
+    if (answer !== undefined) unmatched.delete(field.name);
+    if (JSON.stringify(answer) !== JSON.stringify(current)) {
+      changes.push({ field, current, value: answer ?? (isMultiValue(field) ? [] : "") });
     }
   }
   if (takesFreeText(contract)) {
     if (previous.freeText !== null) unmatched.delete("text");
     const value = previous.freeText?.trim() ? previous.freeText : "";
-    if (freeText !== value) {
-      changes.push({ field: null, value });
-      if (filled(freeText)) replaces = true;
-    }
+    const current = freeText.trim() ? freeText : undefined;
+    if ((current ?? "") !== value) changes.push({ field: null, current, value });
   }
+  const offered = changes.some(({ value }) => value.length > 0) ? changes : [];
   return {
-    changes: changes.some(({ value }) => filled(value)) ? changes : [],
-    replaces,
+    changes: offered,
+    replaces: offered.some(({ current }) => current !== undefined),
     skipped: unmatched.size > 0
   };
 }
@@ -253,11 +257,10 @@ export function startSummary(
   const payload = request.input_payload_json;
   const fields = orderedFields(contract).flatMap((field) => {
     const answer = payload && formEntry(payload, field.name);
-    const value = Array.isArray(answer) ? answer.map(String) : String(answer ?? "").trim();
+    const value = Array.isArray(answer) ? answer.map(String) : String(answer ?? "");
     return value.length ? [{ field, value }] : [];
   });
-  const freeText =
-    takesFreeText(contract) && typeof payload?.text === "string" ? payload.text.trim() : "";
+  const freeText = takesFreeText(contract) && typeof payload?.text === "string" ? payload.text : "";
   const firstStep = new Map<string, number>();
   const inputs = orderedInputs(contract);
   const files = inputs.flatMap((input) => {

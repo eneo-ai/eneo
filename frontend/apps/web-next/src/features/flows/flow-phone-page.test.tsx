@@ -479,7 +479,8 @@ describe("FlowPage on a phone", () => {
       (within(dialog).getByLabelText(/^Namn i listan över körningar/) as HTMLInputElement).value
     ).toBe("Budgetmötet");
     fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Stäng ändå" }));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Stäng" }));
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Kör flödet" }))
     );

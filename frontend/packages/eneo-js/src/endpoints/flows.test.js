@@ -647,6 +647,46 @@ describe("flows templates endpoint", () => {
     });
   });
 
+  it("preserves run options supplied by getters in the POST and upload intent", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ id: "run-1" }), { status: 201 }));
+    const { runs } = initFlows(createClient({ baseUrl: "https://api.example.test", fetch }));
+    const payload = vi.fn(() => ({ text: "Report" }));
+
+    class Options {
+      flow = { id: "flow-1" };
+      flowId = this.flow.id;
+
+      get expected_flow_version() {
+        return 7;
+      }
+
+      get expectedFlowVersion() {
+        return 8;
+      }
+
+      get input_payload_json() {
+        return payload();
+      }
+    }
+
+    await runs.create(new Options());
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      expected_flow_version: 7,
+      input_payload_json: { text: "Report" }
+    });
+    expect(payload).toHaveBeenCalledTimes(1);
+
+    const key = runs.deriveUploadIntentIdempotencyKey;
+    expect(await key(new Options())).toBe(
+      await key({
+        flowId: "flow-1",
+        expectedFlowVersion: 8,
+        input_payload_json: { text: "Report" }
+      })
+    );
+    expect(payload).toHaveBeenCalledTimes(2);
+  });
+
   it("supports the minimal create/poll/read runtime consumer sequence", async () => {
     const fetch = vi.fn(async () => ({ id: "run-1", flow_id: "flow-1" }));
     const flows = initFlows({ fetch });

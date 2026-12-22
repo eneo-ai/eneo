@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolApprovalData } from "@/lib/chat/types";
+import messages from "@/lib/i18n/messages/sv.json";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -95,7 +96,7 @@ describe("flow publication approval", () => {
   it("only lets the current workspace approve a publish request", () => {
     renderCard(request);
     expect(screen.queryByRole("button", { name: /Godkänn|^Publicera/ })).toBeNull();
-    expect(screen.getByText(/Avvisa den och be om en ny/)).toBeTruthy();
+    expect(screen.getByText(messages.flows_publish_unavailable)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Avvisa/ })).toBeTruthy();
   });
 

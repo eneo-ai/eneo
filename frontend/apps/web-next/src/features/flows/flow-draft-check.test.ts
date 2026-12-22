@@ -853,16 +853,20 @@ describe("stepWithoutInput", () => {
     expect(checkDraft(flow, none).steps).toEqual([]);
   });
 
-  it("distinguishes the default text source from explicit mixed bindings", () => {
-    const input_bindings = { question: "{{indata_text}} {{flow_input.structured}}" };
-    const flow = makeFlow({ steps: [first, { ...later, input_bindings }] });
-    expect(runInputReads(flow, none.assistants)).toMatchObject({
-      explicitInput: true,
-      textDefault: first
-    });
-    const bound = makeFlow({ steps: [{ ...first, input_bindings }, later] });
-    expect(runInputReads(bound, none.assistants).textDefault).toBeUndefined();
-  });
+  it.each(["text", "json", "any"] as const)(
+    "distinguishes the default %s source from explicit mixed bindings",
+    (input_type) => {
+      const input_bindings = { question: "{{indata_text}} {{flow_input.structured}}" };
+      const source = { ...first, input_type };
+      const flow = makeFlow({ steps: [source, { ...later, input_bindings }] });
+      expect(runInputReads(flow, none.assistants)).toMatchObject({
+        explicitInput: true,
+        textDefault: source
+      });
+      const bound = makeFlow({ steps: [{ ...source, input_bindings }, later] });
+      expect(runInputReads(bound, none.assistants).textDefault).toBeUndefined();
+    }
+  );
 
   it("is quiet when the step can get something", () => {
     const form = { form_schema: { fields: [{ name: "arende", type: "text" }] } };

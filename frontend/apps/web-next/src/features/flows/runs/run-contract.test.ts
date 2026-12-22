@@ -56,7 +56,7 @@ describe("orderedFields", () => {
 describe("fieldProblem", () => {
   it("only requires a positive integer when a number sets the speaker limit", () => {
     const fields = [field({ name: "antal", type: "number", required: false })];
-    for (const antal of ["0", "-1", "2.5"]) {
+    for (const antal of ["0", "-1", "2.5", "10000000000000000"]) {
       expect(fieldProblems(fields, { antal }, "antal")).toEqual({ antal: "speakerCount" });
       expect(fieldProblems(fields, { antal })).toEqual({});
     }
@@ -70,9 +70,24 @@ describe("fieldProblem", () => {
     expect(fieldProblem(field({ required: false }), "")).toBeNull();
   });
 
+  it.each(["10000000000000000", "+1.00e16", "-9007199254740992.0", ".5", "1.20e1"])(
+    "can send %s without changing its value",
+    (value) => expect(fieldProblem(field({ type: "number" }), value)).toBeNull()
+  );
+
+  it.each([
+    "9007199254740993",
+    "-9007199254740993.0",
+    "9.007199254740993e15",
+    "1e-500",
+    "0.10000000000000001"
+  ])("cannot send %s without changing its value", (value) =>
+    expect(fieldProblem(field({ type: "number" }), value)).toBe("range")
+  );
+
   it("checks numbers, dates and choices as the core does", () => {
     expect(fieldProblem(field({ type: "number" }), "12.5")).toBeNull();
-    expect(fieldProblem(field({ type: "number" }), "9007199254740993")).toBe("range");
+    expect(fieldProblem(field({ type: "number" }), "1e400")).toBe("number");
     expect(fieldProblem(field({ type: "number" }), "tolv")).toBe("number");
     expect(fieldProblem(field({ type: "date" }), "2026-02-30")).toBe("date");
     expect(fieldProblem(field({ type: "date" }), "2026-10-21")).toBeNull();

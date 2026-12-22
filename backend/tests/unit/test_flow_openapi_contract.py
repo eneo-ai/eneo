@@ -4451,6 +4451,8 @@ def test_openapi_create_flow_run_documents_idempotency_contract(
     assert "rather than auto-approve" in operation_description
     assert "same key" in operation_description
     assert "matching run row is retained" in operation_description.lower()
+    assert "flow_run_stale_version" in operation_description
+    assert "expected_flow_version" in description
     assert (
         "committed before this endpoint returns `201 Created`" in operation_description
     )
@@ -4464,6 +4466,13 @@ def test_openapi_create_flow_run_documents_idempotency_contract(
         conflict_response.get("description", "")
     )
     assert "context.step_ids" in str(conflict_response.get("description", ""))
+    examples = conflict_response["content"]["application/json"]["examples"]
+    stale = examples["flow_run_stale_version"]["value"]
+    assert stale["code"] == "flow_run_stale_version"
+    assert (
+        stale["context"]["expected_flow_version"]
+        != stale["context"]["published_flow_version"]
+    )
 
 
 def test_openapi_flow_run_forbidden_docs_list_current_codes(

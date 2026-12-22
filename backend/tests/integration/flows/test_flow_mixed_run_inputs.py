@@ -316,6 +316,50 @@ async def test_publication_pins_mixed_input_validation(
         assert response.json()["code"] == "flow_input_type_mismatch"
 
 
+async def _execute_and_read(client, db_container, admin_user, headers, start, run_id):
+    async with db_container() as container:
+        run = await container.flow_run_repo().get(
+            run_id=run_id, tenant_id=admin_user.tenant_id
+        )
+    await _execute(run, admin_user)
+    result = await client.get(f"{start}{run_id}/", headers=headers)
+    assert result.status_code == 200, result.text
+    return result.json()["result"]
+
+
+async def test_api_can_send_a_scalar_for_a_whole_json_read(
+    client,
+    db_container,
+    admin_user,
+    flow_process_auth_headers,
+    create_published_compose_text_flow,
+    dispatched,  # noqa: F811
+):
+    headers = dict(flow_process_auth_headers)
+    flow = await create_published_compose_text_flow(
+        client, headers, question="{{ flow_input.json }}"
+    )
+    contract = await _contract(client, headers, flow.flow_id)
+    assert contract["json_input"]["keys"] == ["json"]
+    assert contract["json_input"]["check_references"] is False
+    start = f"/api/v1/flows/{flow.flow_id}/runs/"
+    created = await client.post(
+        start,
+        headers=headers,
+        json={
+            "expected_flow_version": flow.published_version,
+            "input_payload_json": {"json": 7},
+        },
+    )
+    assert created.status_code == 201, created.text
+    run_id = UUID(created.json()["id"])
+    assert dispatched == [run_id]
+    result = await _execute_and_read(
+        client, db_container, admin_user, headers, start, run_id
+    )
+    assert result == {"kind": "inline_text", "text": "7"}
+
+
 @pytest.mark.parametrize("version", [1, 2])
 async def test_json_without_form_uses_the_published_admission_version(
     version,
@@ -367,14 +411,10 @@ async def test_json_without_form_uses_the_published_admission_version(
     assert created.status_code == 201, created.text
     run_id = UUID(created.json()["id"])
     assert dispatched == [run_id]
-    async with db_container() as container:
-        run = await container.flow_run_repo().get(
-            run_id=run_id, tenant_id=admin_user.tenant_id
-        )
-    await _execute(run, admin_user)
-    result = await client.get(f"{start}{run_id}/", headers=headers)
-    assert result.status_code == 200, result.text
-    assert result.json()["result"] == {"kind": "inline_text", "text": "0"}
+    result = await _execute_and_read(
+        client, db_container, admin_user, headers, start, run_id
+    )
+    assert result == {"kind": "inline_text", "text": "0"}
 
 
 async def test_mixed_run_enqueues_once_and_preserves_distinct_keys(

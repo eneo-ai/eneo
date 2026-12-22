@@ -1,10 +1,9 @@
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
-import { Layout, LayoutContent, LayoutFooter, type LayoutProps } from "@astryxdesign/core/Layout";
+import { Layout, LayoutContent, type LayoutProps } from "@astryxdesign/core/Layout";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { History } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { toastApiError } from "@/lib/api/toast";
 import { keepFocusVisible } from "../keep-focus-visible";
@@ -16,8 +15,9 @@ import {
   reuseProposal,
   takesReusableInput
 } from "./start-run-checks";
+import { RunAnswer } from "./run-answer";
 import { fieldLabel, type FormValues } from "./run-contract";
-import { getRunDetail, lastOwnRunQueryOptions, runKeys, type RunContract } from "./runs-api";
+import { getRunForReuse, lastOwnRunQueryOptions, runKeys, type RunContract } from "./runs-api";
 
 /**
  * The run's own name: optional, one line, the run page's title. Text past
@@ -64,19 +64,32 @@ export function RunDialogLayout({
   content,
   label,
   focusable = false,
+  focusContent = false,
   ...slots
 }: Pick<LayoutProps, "content" | "header" | "footer"> & {
   label: string;
   focusable?: boolean;
+  focusContent?: boolean;
 }) {
   const lowViewport = useMediaQuery("(height < 30rem)");
   const [cramped, setCramped] = useState(false);
   const layout = useRef<HTMLDivElement>(null);
   const region = useRef<HTMLDivElement>(null);
-  const observeContent = useCallback((element: HTMLDivElement | null) => {
-    region.current = element;
-    return keepFocusVisible(element);
-  }, []);
+  const observeContent = useCallback(
+    (element: HTMLDivElement | null) => {
+      region.current = element;
+      // The preview focuses the entire region. Scrolling it into view on resize
+      // would move the heading off screen when the whole dialog scrolls.
+      if (!focusContent) return keepFocusVisible(element);
+    },
+    [focusContent]
+  );
+  useLayoutEffect(() => {
+    if (!focusContent || !region.current) return;
+    if (layout.current) layout.current.scrollTop = 0;
+    region.current.scrollTop = 0;
+    region.current.focus({ preventScroll: true });
+  }, [focusContent]);
   const hasContent = content != null;
   useLayoutEffect(() => {
     const outer = layout.current;
@@ -108,7 +121,7 @@ export function RunDialogLayout({
             ref={observeContent}
             role="region"
             label={label}
-            tabIndex={focusable ? 0 : undefined}
+            tabIndex={focusable || focusContent ? 0 : undefined}
             isScrollable={!short}
             className="py-1.5 focus-visible:-outline-offset-2"
           >
@@ -123,6 +136,59 @@ export function RunDialogLayout({
 export { RunFormAction };
 
 type Proposal = ReturnType<typeof reuseProposal>;
+export type AnswerPreview = Proposal & { version: number };
+
+function PreviousAnswers({
+  preview,
+  differentVersion,
+  hasName,
+  hasFiles
+}: {
+  preview: AnswerPreview;
+  differentVersion: boolean;
+  hasName: boolean;
+  hasFiles: boolean;
+}) {
+  const t = useTranslations();
+  return (
+    <div className="text-ax-text flex flex-col gap-3 text-sm wrap-anywhere [&_p]:m-0">
+      {differentVersion && <p>{t("flow_run_more_reuse_version")}</p>}
+      {hasName && <p>{t("flow_run_more_reuse_name_kept")}</p>}
+      {hasFiles && <p>{t("flow_run_more_reuse_files_kept")}</p>}
+      {preview.skipped && <p>{t("flow_run_more_reuse_skipped")}</p>}
+      <dl className="@container m-0 flex flex-col gap-4">
+        {preview.changes.map(({ field, current, value }) => (
+          <div
+            key={field ? `field-${field.name}` : "free-text"}
+            className="grid grid-cols-1 gap-1 @md:grid-cols-2 @md:gap-x-5"
+          >
+            <dt className="col-span-full font-semibold">
+              {field ? fieldLabel(field) : t("flow_runs_free_text")}
+            </dt>
+            {current && (
+              <dd className="text-ax-text-secondary m-0 whitespace-pre-wrap">
+                <span className="block text-xs">{t("flow_run_more_reuse_current")}</span>
+                <RunAnswer field={field} value={current} />
+              </dd>
+            )}
+            <dd className="m-0 whitespace-pre-wrap only-of-type:col-span-full">
+              {preview.replaces && (
+                <span className="text-ax-text-secondary block text-xs">
+                  {t(current ? "flow_run_more_reuse_after" : "flow_run_more_reuse_new")}
+                </span>
+              )}
+              {value.length ? (
+                <RunAnswer field={field} value={value} />
+              ) : (
+                t("flow_run_more_reuse_clear")
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 /** The form cancels synchronously on edits, even if a field is emptied again. */
 export function useLastInput({
@@ -132,9 +198,12 @@ export function useLastInput({
   hasRejectedEntry,
   values,
   freeText,
+  speakerCountField,
   hasName,
   hasFiles,
   recording,
+  preview,
+  onPreview,
   onApply
 }: {
   flowId: string;
@@ -143,9 +212,12 @@ export function useLastInput({
   hasRejectedEntry: boolean;
   values: FormValues;
   freeText: string;
+  speakerCountField: string | null | undefined;
   hasName: boolean;
   hasFiles: boolean;
   recording: () => boolean;
+  preview: AnswerPreview | null;
+  onPreview: (preview: AnswerPreview | null) => void;
   onApply: (changes: Proposal["changes"]) => void;
 }) {
   const t = useTranslations();
@@ -157,15 +229,15 @@ export function useLastInput({
   const source = useQuery({ ...last, enabled: reusable }).data;
   const reading = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
-  const [proposal, setProposal] = useState<Proposal | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState<{ message: string; keepOnEdit?: boolean }>();
   const cancel = useCallback(() => {
     reading.current?.abort();
     reading.current = null;
     setPending(false);
-    setProposal(null);
+    onPreview(null);
     setNotice(undefined);
-  }, []);
+  }, [onPreview]);
   const onEdit = useCallback(() => {
     // Keep the explanation through subsequent keystrokes, without repeating it.
     if (!reading.current && notice?.keepOnEdit) return;
@@ -191,18 +263,21 @@ export function useLastInput({
     return () => reading.current?.abort();
   }, [cancel, outdated, flowId, contract, enabled, source?.id, source?.flow_version]);
 
-  if (!reusable || !source || source.flow_id !== flowId) return { cancel, onEdit, control: null };
+  if (!reusable || !source || source.flow_id !== flowId)
+    return { cancel, onEdit, trigger, control: null };
   const { id, flow_version: version } = source;
   const differentVersion = version !== contract.published_flow_version;
 
   // Query updates can land before React commits the new source or contract.
   function current() {
     const newest = client.getQueryData(last.queryKey);
+    const active = client.getQueryState(runKeys.contract(flowId));
     return (
       enabled &&
       newest?.id === id &&
       newest.flow_version === version &&
-      client.getQueryData(runKeys.contract(flowId)) === contract &&
+      active?.status === "success" &&
+      active.data === contract &&
       !recording()
     );
   }
@@ -229,14 +304,20 @@ export function useLastInput({
     reading.current = request;
     setPending(true);
     try {
-      const run = await getRunDetail(flowId, id, request.signal);
+      const run = await getRunForReuse(flowId, id, request.signal);
       if (request.signal.aborted) return;
       if (!current()) return outdated();
       if (run.id !== id || run.flow_id !== flowId || run.flow_version !== version) {
         report(t("flow_run_more_reuse_failed"));
         return;
       }
-      const next = reuseProposal(contract, run.input_payload_json, values, freeText);
+      const next = reuseProposal(
+        contract,
+        run.input_payload_json,
+        values,
+        freeText,
+        speakerCountField
+      );
       if (!next.changes.length) {
         report(
           [t("flow_run_more_reuse_none"), next.skipped && t("flow_run_more_reuse_skipped")]
@@ -244,7 +325,7 @@ export function useLastInput({
             .join(" ")
         );
       } else if (differentVersion || next.replaces || hasName || hasFiles || next.skipped) {
-        setProposal(next);
+        onPreview({ ...next, version });
       } else {
         apply(next);
       }
@@ -262,10 +343,10 @@ export function useLastInput({
     }
   }
 
-  const title = t("flow_run_more_reuse_title", { version });
   const control = (
     <div className="flex flex-col items-start gap-1">
       <RunFormAction
+        ref={trigger}
         label={t("flow_run_more_reuse")}
         icon={<History aria-hidden="true" />}
         size="sm"
@@ -280,56 +361,23 @@ export function useLastInput({
         <p className="text-ax-text-secondary m-0 text-xs">{t("flow_run_more_reuse_files")}</p>
       ) : null}
       {notice && <p className="text-ax-text m-0 text-sm">{notice.message}</p>}
-      <Dialog isOpen={!!proposal} onOpenChange={cancel} width="30rem" maxHeight="90dvh">
-        {proposal && (
-          <RunDialogLayout
-            label={title}
-            focusable
-            header={<DialogHeader title={title} />}
-            content={
-              <div className="text-ax-text flex flex-col gap-3 text-sm wrap-anywhere [&_p]:m-0">
-                {differentVersion && <p>{t("flow_run_more_reuse_version")}</p>}
-                {hasName && <p>{t("flow_run_more_reuse_name_kept")}</p>}
-                {hasFiles && <p>{t("flow_run_more_reuse_files_kept")}</p>}
-                {proposal.skipped && <p>{t("flow_run_more_reuse_skipped")}</p>}
-                <dl className="m-0 flex flex-col gap-3">
-                  {proposal.changes.map(({ field, value }) => (
-                    <div key={field ? `field-${field.name}` : "free-text"}>
-                      <dt className="font-semibold">
-                        {field ? fieldLabel(field) : t("flow_runs_free_text")}
-                      </dt>
-                      <dd className="m-0 whitespace-pre-wrap">
-                        {(Array.isArray(value) ? value.join("\n") : value) ||
-                          t("flow_run_more_reuse_clear")}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            }
-            footer={
-              <LayoutFooter>
-                <div className="flex flex-wrap justify-end gap-2 max-sm:flex-col">
-                  <RunFormAction
-                    label={t(proposal.replaces ? "flow_run_more_reuse_keep" : "cancel")}
-                    onClick={cancel}
-                  />
-                  <RunFormAction
-                    label={t(
-                      proposal.replaces
-                        ? "flow_run_more_reuse_replace"
-                        : "flow_run_more_reuse_apply"
-                    )}
-                    variant={proposal.replaces ? "destructive" : "primary"}
-                    onClick={() => apply(proposal)}
-                  />
-                </div>
-              </LayoutFooter>
-            }
-          />
-        )}
-      </Dialog>
     </div>
   );
-  return { cancel, onEdit, control };
+  return {
+    cancel,
+    onEdit,
+    control,
+    trigger,
+    confirm: () => {
+      if (preview) apply(preview);
+    },
+    comparison: preview && (
+      <PreviousAnswers
+        preview={preview}
+        differentVersion={differentVersion}
+        hasName={hasName}
+        hasFiles={hasFiles}
+      />
+    )
+  };
 }

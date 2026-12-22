@@ -525,7 +525,7 @@ This endpoint is the canonical published runtime contract. It includes:
 - `uses_flow_input` tells you whether a published step reads run input directly or by reference. For example, a fixed tool in the first step can use a form answer as an argument. A fixed question can replace the default run input. Use `form_fields` to decide which answers to collect.
 - `requires_text_input` means a step explicitly reads text, for example through `indata_text`. When true, supply nonblank `text` in `input_payload_json`. When false, omit `text` if a newly published flow combines JSON input with named form fields or step uploads. Such a flow rejects extra `text` even if a step reads the entire input.
 - `requires_json_input` means a step explicitly reads structured data from `input_payload_json`. For `indata_json`, send an object or array under `json` or `structured`. For a direct reference such as `flow_input.json.case_id`, use the exact key (`json`). Pasting JSON into a plain text field cannot supply that value.
-- `json_input` describes how the new web app can collect this input. Supply a separate object or array under each of its `keys` in `input_payload_json`. If `requires_text` is true, also provide nonblank `text`. The `max_bytes` limit applies to the whole compact UTF-8 `input_payload_json` object. The version is already accounted for. Normalized form answers and any additional audio metadata also count toward the limit. For an alias alone, the app uses `json`. A flow reading both keys directly gets two independent values. The contract does not describe fields inside the objects. If `requires_json_input` is true and `json_input` is absent or null, use the API.
+- `json_input` describes how the new web app can collect this input. The browser collects an object or array for each of its `keys`. For direct API calls, a flow without form fields or uploads that reads only the whole value (for example `flow_input.json`) can also receive a scalar such as `{"json": 7}`. Keep the original value type. A nested read needs a matching object or array. If `requires_text` is true, also provide nonblank `text`. The `max_bytes` limit applies to the whole compact UTF-8 `input_payload_json` object. The version is already accounted for. Normalized form answers and any additional audio metadata also count toward the limit. For an alias alone, the app uses `json`. A flow reading both keys directly gets two independent values. The contract does not describe fields inside the objects. If `requires_json_input` is true and `json_input` is absent or null, use the API.
 - `json_input_steps` helps editors locate JSON input in the published version. Each entry gives the `step_id`, `step_order` and whether the reference appears in a request (`in_request`). The list is empty for API keys and for users without edit access. Use `requires_json_input` to decide whether to supply JSON.
 - `tool_step_orders` lists the steps that read input from a fixed tool in this published version. Show these step numbers before starting a run. The tool can send data to another service or make a change there before a reviewer sees the result.
 - `runtime_upload_policy` for upload timeout behavior
@@ -803,12 +803,11 @@ Reserved `input_payload_json` keys: `expected_flow_version`, `file_ids`, `speake
 
 #### Why `Idempotency-Key` matters
 
-Run creation supports caller-supplied idempotency. Reusing the same key with the same payload returns the existing run. Reusing the same key with a different payload returns:
-
-- `400`
-- code: `flow_run_idempotency_conflict`
-
-This is especially useful for browser retries, webhook retries, and unreliable networks.
+The server checks the published version and validates inputs before it looks
+up the caller's `Idempotency-Key`. Once those checks pass, the same key and
+payload return the existing run while it is retained. A different payload
+returns `400 flow_run_idempotency_conflict`. After retention removes the run,
+the same key can start another run.
 
 #### Receiving terminal Flow webhooks
 
@@ -899,9 +898,36 @@ await client.flows.runs.create({
 });
 ```
 
-Use the same inputs and key to retry an uncertain start. For an intentional
-new run with identical content, supply a fresh key. If the run labels speakers
-and offers `transcription.max_speakers`, include `max_speakers` in `inputs` to
+For automatic retries, keep the original serialized request body and
+`Idempotency-Key` together in protected storage for the retry window, if
+your data policy permits. Keep credentials out of the replay record. If the
+response is lost, resend that body and key. Rebuilding the body from the same
+inputs after an SDK upgrade can change what is sent and cause
+`flow_run_idempotency_conflict`.
+
+For example, a server that saved the original JSON string as `requestBody`
+can replay it at the same endpoint with a current credential for the same
+caller. Check the HTTP status and error code before retrying again.
+
+```js
+const response = await fetch(`${baseUrl}/api/v1/flows/${flowId}/runs/`, {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Idempotency-Key": idempotencyKey,
+    "X-API-Key": apiKey,
+  },
+  body: requestBody,
+});
+```
+
+A retry can also return `flow_run_stale_version` after republication even if
+the first request created a run. If you cannot replay the original request or
+still cannot confirm the outcome, pause automatic retries. Check the run history
+and your own request records before starting again. Use a fresh key only for
+an intentional new run.
+
+If the run labels speakers and offers `transcription.max_speakers`, include `max_speakers` in `inputs` to
 set a positive upper bound. Omit it to inherit the configured value or pass
 `null` for automatic counting.
 
@@ -1386,7 +1412,7 @@ wrong is the most common integration mistake:
 
 | Endpoint                     | `Idempotency-Key`     | Note                                                                                                                 |
 | ---------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `POST .../runs/`             | Optional, recommended | Same key + same body replays the existing run; same key + different body returns `400 flow_run_idempotency_conflict` |
+| `POST .../runs/`             | Optional, recommended | After version and input checks, the same key and body return the retained run. A changed body can cause a conflict. |
 | `PATCH .../{checkpoint_id}/` | Not accepted          | Concurrency is controlled by `expected_checkpoint_revision`                                                          |
 | `POST .../approve/`          | Not accepted          | Same                                                                                                                 |
 | `POST .../reject/`           | Not accepted          | Same                                                                                                                 |

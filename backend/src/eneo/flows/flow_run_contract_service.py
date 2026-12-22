@@ -33,6 +33,10 @@ from eneo.flows.api.flow_run_contract_models import (
     FormFieldPublic,
     default_runtime_upload_policy_public,
 )
+from eneo.flows.application.flow_run_input_requirements import (
+    JSON_KEYS,
+    published_run_inputs,
+)
 from eneo.flows.domain.flow import Flow, FlowPersistedJsonObject, FlowTemplateAsset
 from eneo.flows.domain.run_deliverables import (
     StepDeliverableFacts,
@@ -65,7 +69,6 @@ from eneo.flows.flow_input_limits import flow_audio_decode_limits
 from eneo.flows.flow_metadata import FlowFormSchema, form_field_display_position
 from eneo.flows.flow_review_expiry_policy import FLOW_REVIEW_EXPIRY_DEFAULT_SECONDS
 from eneo.flows.flow_run_input_envelope import build_initial_run_input_envelope
-from eneo.flows.flow_run_input_requirements import JSON_KEYS, published_run_inputs
 from eneo.flows.flow_run_payload_validation import inline_payload_size
 from eneo.flows.flow_run_step_inputs import (
     RuntimeStepInputSpec,

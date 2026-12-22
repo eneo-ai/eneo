@@ -280,6 +280,20 @@ def test_check_json_refuses_invalid_or_unrelated_input(caplog):
     container.flow_run_service().flow_version_repo.get.assert_not_awaited()
 
 
+def test_check_json_refuses_nul_in_keys_and_values_but_allows_literal_escapes(caplog):
+    client, path, _ = _client("{{ indata_json.rows.0 }}")
+    endpoint = path + "check-json/"
+    for row in ["sensitive\x00value", {"sensitive\x00key": 1}, "\\\x00"]:
+        response = client.post(endpoint, json=_body({"json": {"rows": [row]}}))
+        assert response.status_code == 400
+        assert response.json()["code"] == "typed_io_validation_failed"
+        assert "sensitive" not in response.text + caplog.text
+
+    literal = {r"\u0000": r"example\u0000"}
+    response = client.post(endpoint, json=_body({"json": {"rows": [literal]}}))
+    assert response.status_code == 204
+
+
 def test_check_json_bounds_inline_payload_before_resolving_paths(monkeypatch):
     from eneo.flows import flow_run_payload_validation as validation
 

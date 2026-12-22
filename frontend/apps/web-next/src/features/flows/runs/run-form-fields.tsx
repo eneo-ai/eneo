@@ -2,14 +2,20 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { DateInput, type DateInputProps } from "@astryxdesign/core/DateInput";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useState } from "react";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
+import { TextInput } from "@/components/astryx/text-input";
 import { calendarDate } from "@/lib/calendar-date";
 import { runChoiceProps, useRunDatePresentation } from "./run-choices";
-import { fieldLabel, type FieldProblem, type FieldValue } from "./run-contract";
+import {
+  displayRunNumber,
+  fieldLabel,
+  readRunNumber,
+  type FieldProblem,
+  type FieldValue
+} from "./run-contract";
 import type { RunFormField } from "./runs-api";
 
 type IsoDate = NonNullable<DateInputProps["value"]>;
@@ -49,7 +55,7 @@ export function fieldProblemText(
     case "number":
       return t("flow_runs_field_number", { field: label });
     case "range":
-      return t("flow_runs_field_range");
+      return t("flow_runs_field_precision");
     case "speakerCount":
       return t("flow_runs_field_speaker_count", { field: label });
     case "date":
@@ -124,6 +130,7 @@ export function RunFormFieldControl({
   message: string | null;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const label = fieldLabel(field);
   const status = message ? ({ type: "error", message } as const) : undefined;
   const required = field.required === true;
@@ -158,12 +165,14 @@ export function RunFormFieldControl({
   let control: React.ReactNode;
   switch (field.type) {
     case "number":
+      // NumberInput rounds the draft before onChange. Keep the digits for the
+      // precision check and only translate the Swedish decimal separator.
       control = (
-        <NumberInput
-          onEntryErrorChange={(error) => onEntryErrorChange(error != null)}
+        <TextInput
           {...inputProps}
-          value={text.trim() && Number.isFinite(Number(text)) ? Number(text) : null}
-          onChange={(next) => onChange(next == null ? "" : String(next))}
+          inputMode="decimal"
+          value={displayRunNumber(text, locale)}
+          onChange={(next) => onChange(readRunNumber(next, locale))}
           hasClear
           {...requirement}
         />
@@ -229,7 +238,12 @@ export function RunFormFieldControl({
           status={status}
         >
           {options.map((option) => (
-            <CheckboxListItem key={option} value={option} label={option} />
+            <CheckboxListItem
+              key={option}
+              value={option}
+              label={choices.renderOption({ value: option })}
+              align="first-line"
+            />
           ))}
         </CheckboxList>
       );

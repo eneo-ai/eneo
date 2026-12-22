@@ -1195,9 +1195,12 @@ class FlowRunCreateRequest(BaseModel):
         description=(
             "Combine the inline inputs from the published run contract in one object. "
             "Use each `form_fields` entry's `name` as its key. When `requires_text_input` "
-            "is true, include nonblank `text`. For each key in `json_input.keys`, "
-            "include a separate JSON object or array under that key. Send these "
-            "values again even after a successful `check-json` request. Attach "
+            "is true, include nonblank `text`. The browser collects an object or array "
+            "for each key in `json_input.keys`. For a flow without form fields or "
+            "uploads, a direct read of the whole value (such as `flow_input.json`) "
+            'can also take a scalar such as `{"json": 7}`. The `indata_json` alias, '
+            "nested reads and the separate `check-json` endpoint need objects or arrays. "
+            "Send the values again after a successful `check-json` request. Attach "
             "uploads separately through `step_inputs`."
         ),
     )

@@ -437,7 +437,7 @@ describe("ChatView with a question to answer", () => {
     ask(text);
     fireEvent.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", {
-        name: "Skicka bara meddelandet"
+        name: "Skicka utan mitt svar"
       })
     );
     await waitFor(() => expect(spies.sent).toHaveLength(1));
@@ -476,7 +476,7 @@ describe("ChatView with a question to answer", () => {
     ask("Nästa steg");
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     view.rerender(<Harness {...common} flowDraftEditingAllowed />);
-    expect(screen.queryByRole("button", { name: "Skicka bara meddelandet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Skicka utan mitt svar" })).toBeNull();
     expect(spies.sent).toHaveLength(0);
     expect(screen.getByDisplayValue("Mina val")).toBeTruthy();
     expect(screen.getByDisplayValue("Nästa steg")).toBeTruthy();
@@ -505,7 +505,7 @@ describe("ChatView with a question to answer", () => {
       await act(async () =>
         spies.holdUpload!(success ? { id: "file-1", name: "Policy.pdf" } : null)
       );
-      const confirm = { name: "Skicka bara meddelandet" };
+      const confirm = { name: "Skicka utan mitt svar" };
       if (success) {
         fireEvent.click(dialog.getByRole("button", confirm));
         await waitFor(() =>
@@ -2173,7 +2173,7 @@ describe("flow message editing across mode changes", () => {
         fireEvent.change(input, { target: { value: "Eget utkast" } });
         fireEvent.click(screen.getByRole("button", { name: "Visa detaljer" }));
         expect(screen.getByText("Policy.pdf")).toBeTruthy();
-        fireEvent.click(screen.getByRole("button", { name: "Ta bort försöket" }));
+        fireEvent.click(screen.getByRole("button", { name: "Ta bort försöket och bilagorna" }));
         expect(input.value).toBe("Eget utkast");
         expect(document.activeElement).toBe(input);
         expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
@@ -2216,7 +2216,7 @@ describe("flow message editing across mode changes", () => {
     ask("En annan fråga");
     fireEvent.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", {
-        name: "Skicka bara meddelandet"
+        name: "Skicka utan mitt svar"
       })
     );
     await rejectAfterSession();
@@ -2271,7 +2271,7 @@ describe("flow message editing across mode changes", () => {
       expect(spies.sent).toHaveLength(1);
       const dialog = within(await screen.findByRole("alertdialog"));
       if (source === "message") await screen.findByText(estimate);
-      fireEvent.click(dialog.getByRole("button", { name: "Skicka bara meddelandet" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Skicka utan mitt svar" }));
       await waitFor(() => expect(spies.sent).toHaveLength(2));
       expect(spies.sent[1]).toMatchObject({
         text: source === "card" ? "Nämnden" : "Beskriv flödet",
@@ -2687,11 +2687,15 @@ describe("flow message editing across mode changes", () => {
     expect(screen.getByRole("radio", { name: /Nämnden/, checked: true })).toBeTruthy();
     expect(screen.getByDisplayValue(note)).toBe(answer());
     expect(screen.getByDisplayValue("Eget utkast")).toBeTruthy();
-    expect(screen.getByText(/Ett ändrat svar skickas i läget Redigera/)).toBeTruthy();
+    expect(
+      screen.getByText(/Om du ändrar texten skickas den i läget Redigera, som kan ändra utkastet/)
+    ).toBeTruthy();
 
     spies.mode = "answer";
     fireEvent.change(answer(), { target: { value: "Kort" } });
-    expect(screen.queryByText(/Ett ändrat svar skickas i läget Redigera/)).toBeNull();
+    expect(
+      screen.queryByText(/Om du ändrar texten skickas den i läget Redigera, som kan ändra utkastet/)
+    ).toBeNull();
     fireEvent.keyDown(answer(), { key: "Enter" });
     await screen.findByText("Gränsen är 700 000 kr.");
     const original = {
@@ -2765,13 +2769,19 @@ describe("flow message editing across mode changes", () => {
         />
       );
       const field = screen.getByRole("textbox", { name: /^Fråga / });
-      expect(screen.getByText(/Om du ändrar texten används Redigera/)).toBeTruthy();
+      expect(
+        screen.getByText(/Om du ändrar texten skickas den i läget Redigera och kan ändra utkastet/)
+      ).toBeTruthy();
       expect(screen.getByDisplayValue("Beskriv flödet")).toBe(field);
       if (retyped) {
         fireEvent.change(field, { target: { value: "" } });
         fireEvent.change(field, { target: { value: "Beskriv flödet" } });
         expect(screen.getByRole("textbox", { name: "Beskriv ändringen i flödet" })).toBe(field);
-        expect(screen.queryByText(/Om du ändrar texten används Redigera/)).toBeNull();
+        expect(
+          screen.queryByText(
+            /Om du ändrar texten skickas den i läget Redigera och kan ändra utkastet/
+          )
+        ).toBeNull();
       }
       spies.mode = "answer";
       fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
@@ -2819,7 +2829,7 @@ describe("flow message editing across mode changes", () => {
       name: "Försök igen",
       description:
         source === "message"
-          ? /Om du ändrar texten används Redigera/
+          ? /Om du ändrar texten skickas den i läget Redigera och kan ändra utkastet/
           : /läget Fråga ändrar inte flödet/
     });
     spies.mode = "answer";

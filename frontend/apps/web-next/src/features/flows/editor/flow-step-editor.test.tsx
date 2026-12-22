@@ -270,6 +270,53 @@ describe("FlowStepEditor", () => {
     });
   });
 
+  function editFileLimit(text: string) {
+    const limit = screen.getByRole("spinbutton", { name: /^Högst antal filer/ });
+    fireEvent.focus(limit);
+    fireEvent.change(limit, { target: { value: text } });
+    fireEvent.blur(limit);
+    return limit;
+  }
+
+  it("returns to a rejected file limit instead of saving the previous limit", async () => {
+    const flow = makeFlow({
+      steps: [
+        makeStep({
+          input_type: "document",
+          input_config: { runtime_input: { enabled: true, max_files: 4 } },
+          output_type: "json"
+        })
+      ]
+    });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow);
+    fireEvent.click(await screen.findByRole("radio", { name: /^Ett resultat per dokument/ }));
+    const limit = editFileLimit("1,5");
+    expect(limit.getAttribute("aria-invalid")).toBe("true");
+    const save = screen.getByRole("button", { name: messages.flow_step_editor_save });
+    save.focus();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(patchBodies()).toHaveLength(0);
+    expect(document.activeElement).toBe(limit);
+
+    editFileLimit("2");
+    fireEvent.click(save);
+    await screen.findByText(messages.flow_step_editor_saved);
+    expect(patchBodies()).toMatchObject([
+      {
+        step_edits: [
+          {
+            changes: {
+              input_config: { runtime_input: { execution_mode: "per_source", max_files: 2 } }
+            }
+          }
+        ]
+      }
+    ]);
+  });
+
   it("drops the suggested schema if uploads are switched off before the first save", async () => {
     const flow = makeFlow({
       steps: [
@@ -289,6 +336,7 @@ describe("FlowStepEditor", () => {
     api.routes[EDITOR] = () => ({ body: flow });
     renderEditor(flow, { stepId: "step-2" });
     fireEvent.click(await screen.findByRole("radio", { name: /^Ett resultat per dokument/ }));
+    expect(editFileLimit("abc").getAttribute("aria-invalid")).toBe("true");
     fireEvent.click(
       screen.getByRole("switch", { name: messages.flow_step_editor_uploads_enabled })
     );
@@ -520,6 +568,26 @@ describe("FlowStepEditor", () => {
     expect(
       (screen.getByRole("textbox", { name: /^Egna MIME-typer/ }) as HTMLInputElement).value
     ).toBe("");
+  });
+
+  it("reopens advanced settings to correct a rejected time limit before saving another edit", async () => {
+    const flow = makeFlow({ steps: [makeStep({ timeout_seconds: 120 })] });
+    api.routes[EDITOR] = () => ({ body: flow });
+    renderEditor(flow);
+    fireEvent.change(await nameField(), { target: { value: "Hämta underlag" } });
+    const limit = screen.getByRole("spinbutton", { name: /^Tidsgräns för steget/ });
+    fireEvent.focus(limit);
+    fireEvent.change(limit, { target: { value: "2,5" } });
+    fireEvent.blur(limit);
+    const advanced = screen.getByRole("button", { name: /^Avancerat/ });
+    fireEvent.click(advanced);
+    expect(advanced.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_step_editor_save }));
+    });
+    expect(patchBodies()).toHaveLength(0);
+    expect(advanced.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(limit);
   });
 
   it("shows the organisation's default step time limit and ceiling at the control", async () => {

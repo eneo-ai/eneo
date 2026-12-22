@@ -193,8 +193,8 @@ export function StructuredRunField({
         onOpenChange={(open) => {
           if (!open) setReplacement(null);
         }}
-        title={t("flow_runs_json_replace_title", { label })}
-        description={t("flow_runs_json_replace_description")}
+        title={t("flow_runs_json_replace_title")}
+        description={t("flow_runs_json_replace_description", { label })}
         cancelLabel={t("cancel")}
         actionLabel={t("flow_runs_json_replace")}
         onAction={() => {

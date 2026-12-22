@@ -1,5 +1,9 @@
+import { inspectJsonTokens } from "./json-tokens";
 import {
   formFits,
+  hasInvalidReviewNumber,
+  ReviewNumber,
+  isReviewObject,
   isReviewValue,
   schemaOf,
   type ReviewSchema,
@@ -109,8 +113,11 @@ export function reviewDraftOf(
 
 export type EditedValue = string | Record<string, unknown> | unknown[];
 
-/** Why the working copy cannot be sent: a field that is not a number, or text that is not JSON. */
-export type DraftProblem = { field: string | null; reason: "number" | "json" | "json_kind" };
+/** Why the working copy cannot be sent: invalid fields or JSON that cannot be sent intact. */
+export type DraftProblem = {
+  field: string | null;
+  reason: "number" | "json" | "json_kind" | "precision" | "duplicate" | "nested_number";
+};
 
 /** The raw editor and the decision must agree on what can be submitted. */
 export function readReviewJson(
@@ -125,19 +132,23 @@ export function readReviewJson(
     return { ok: false, problem: { field: null, reason: "json" } };
   }
   if (!isReviewValue(parsed)) return { ok: false, problem: { field: null, reason: "json" } };
-  if (typeof parsed !== "object" || parsed === null) {
+  if (!Array.isArray(parsed) && !isReviewObject(parsed)) {
     return { ok: false, problem: { field: null, reason: "json_kind" } };
   }
+  const reason = inspectJsonTokens(text);
+  if (reason) return { ok: false, problem: { field: null, reason } };
   return { ok: true, value: parsed };
 }
 
-function fieldValue(field: DraftField): { ok: true; value: Scalar } | { ok: false } {
+function fieldValue(
+  field: DraftField
+): { ok: true; value: Scalar } | { ok: false; reason: "number" | "precision" } {
   const text = field.value.trim();
   switch (field.kind) {
     case "number": {
-      if (!text) return { ok: true, value: null };
-      const number = Number(text);
-      return Number.isFinite(number) ? { ok: true, value: number } : { ok: false };
+      const number = new ReviewNumber(text);
+      if (number.problem === "precision") return { ok: false, reason: "precision" };
+      return number.problem ? { ok: false, reason: "number" } : { ok: true, value: number.value };
     }
     case "boolean":
       return { ok: true, value: field.value === "true" };
@@ -172,18 +183,20 @@ export function editedValueOf(
         }
       };
     case "fields": {
-      const value: Record<string, Scalar> = {};
+      const value: Record<string, Scalar> = Object.create(null);
       for (const field of draft.fields) {
         const parsed = fieldValue(field);
-        if (!parsed.ok) return { ok: false, problem: { field: field.name, reason: "number" } };
+        if (!parsed.ok) return { ok: false, problem: { field: field.name, reason: parsed.reason } };
         value[field.name] = parsed.value;
       }
       return { ok: true, value };
     }
     case "structured":
-      return draft.jsonText === undefined
-        ? { ok: true, value: draft.value as EditedValue }
-        : readReviewJson(draft.jsonText);
+      if (draft.jsonText !== undefined) return readReviewJson(draft.jsonText);
+      if (hasInvalidReviewNumber(draft.value)) {
+        return { ok: false, problem: { field: null, reason: "nested_number" } };
+      }
+      return readReviewJson(JSON.stringify(draft.value));
     case "json":
       return readReviewJson(draft.text);
     case "file":
