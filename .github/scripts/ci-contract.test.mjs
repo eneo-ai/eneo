@@ -695,6 +695,39 @@ test("optional jobs cannot hide a failure and unknown jobs cannot bypass the gat
   assert.throws(() => evaluateCi(null, needs));
 });
 
+test("both browser suites need a successful audit before they can allocate runners", () => {
+  const workflow = (name) => fs.readFileSync(path.join(root, ".github/workflows", name + ".yml"), "utf8");
+  const ci = workflow("ci");
+  for (const job of ["frontend-e2e", "frontend-web-next-e2e"]) {
+    const block = ci.split("\n  " + job + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
+    assert.match(block, /^    needs: \[changes, dependencies\]$/m);
+    assert.match(block, /^    if: needs\.changes\.outputs\.(frontend_e2e|web_next_e2e) == 'true'$/m);
+  }
+  for (const caller of [ci, workflow("security")]) {
+    assert.match(caller, /^  dependencies:\n    uses: \.\/\.github\/workflows\/dependency-audit\.yml$/m);
+    assert.match(caller, /uses: \.\/\.github\/workflows\/source-scan\.yml\n    with:\n      base_sha:/);
+  }
+});
+
+test("a failed audit stays red even when browser jobs never start", () => {
+  for (const event of ["pull_request", "merge_group", "workflow_dispatch", "push"]) {
+    const plan = planCi(["frontend/bun.lock"], event);
+    const needs = resultsFor(plan);
+    needs["frontend-e2e"].result = "skipped";
+    needs["frontend-web-next-e2e"].result = "skipped";
+    needs.dependencies.result = "failure";
+    const errors = evaluateCi(plan.expected_jobs, needs);
+    assert.ok(errors.some((error) => error.startsWith("dependencies: failure")), event);
+    assert.ok(errors.some((error) => error.startsWith("frontend-web-next-e2e: skipped")), event);
+  }
+  const plan = planCi([docsFile], "pull_request");
+  const needs = resultsFor(plan);
+  assert.equal(needs.dependencies.result, "success");
+  delete needs.dependencies;
+  delete plan.expected_jobs.dependencies;
+  assert.ok(evaluateCi(plan.expected_jobs, needs).includes("dependencies must always be required"));
+});
+
 test("a broken scope job cannot turn the aggregate green", () => {
   const plan = planCi([docsFile], "pull_request");
   const needs = resultsFor(plan);
@@ -722,7 +755,7 @@ test("workflow selection matches the required-job plan for each kind of change",
     for (const files of [[appFile], [backendFile], [docsFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
       const plan = planCi(files, event);
       for (const [job, required] of Object.entries(plan.expected_jobs)) {
-        if (["changes", "security"].includes(job)) continue;
+        if (["changes", "security", "dependencies"].includes(job)) continue;
         const block = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0];
         const condition = block?.match(/^    if: needs\.changes\.outputs\.([a-z0-9_]+) == 'true'$/m);
         assert.ok(condition, `${job} must use the canonical scope output`);
