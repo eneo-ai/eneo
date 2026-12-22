@@ -31,6 +31,8 @@ import { saveUrl } from "@/features/files/signed-file-url";
 import {
   AUDIT_LOGS_KEY,
   auditExportRequest,
+  MIN_LOG_SEARCH_LENGTH,
+  type ExportJobRequest,
   type AuditExportFormat,
   type AuditFilters
 } from "./audit";
@@ -50,7 +52,8 @@ export function ExportDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  filters: AuditFilters;
+  /** A failed list has no filters that can be exported. */
+  filters: AuditFilters | null;
   /** The list still shows other filters than these: a new export waits for it. */
   isListLoading?: boolean;
 }) {
@@ -67,13 +70,10 @@ export function ExportDialog({
     else toastApiError(error, t);
   }
 
+  const request = filters && auditExportRequest(filters, format);
   const start = useMutation({
-    mutationFn: () =>
-      unwrap(
-        browserApi.POST("/api/v1/audit/logs/export/async", {
-          body: auditExportRequest(filters, format)
-        })
-      ),
+    mutationFn: (body: ExportJobRequest) =>
+      unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body })),
     onSuccess: (job) => setJobId(job.job_id),
     onError: onRefusal
   });
@@ -202,6 +202,12 @@ export function ExportDialog({
               </>
             )}
           </div>
+        ) : !request ? (
+          <p role="alert">
+            {filters
+              ? t("audit_search_too_short", { min: MIN_LOG_SEARCH_LENGTH })
+              : t("audit_error_loading")}
+          </p>
         ) : (
           <div className="flex flex-col gap-3">
             <p className="text-muted-foreground text-sm">{t("audit_export_hint")}</p>
@@ -251,6 +257,8 @@ export function ExportDialog({
               </Button>
               <Button onClick={() => setJobId(null)}>{t("try_again")}</Button>
             </>
+          ) : !request ? (
+            <Button onClick={reset}>{t("close")}</Button>
           ) : (
             <>
               <Button variant="outline" onClick={reset}>
@@ -258,7 +266,7 @@ export function ExportDialog({
               </Button>
               <Button
                 aria-busy={start.isPending || isListLoading || undefined}
-                onClick={() => start.mutate()}
+                onClick={() => start.mutate(request)}
               >
                 {t("export")}
               </Button>

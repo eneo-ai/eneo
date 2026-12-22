@@ -6725,6 +6725,7 @@
   "audit_entity": "Entity",
   "audit_export_completed": "Export completed",
   "audit_export_csv": "Export to CSV",
+  "audit_search_too_short": "Enter at least {min} characters to search or clear the search field.",
   "audit_filters": "Filters",
   "audit_last_30_days": "Last 30 days",
   "audit_last_7_days": "Last 7 days",
