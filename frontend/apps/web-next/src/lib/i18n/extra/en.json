@@ -1500,6 +1500,7 @@
   "chat_error_connection_lost": "The connection was lost before the answer finished. Check your connection and try again.",
   "shell_no_access_title": "You do not have access to this page",
   "shell_no_access_description": "Ask the person responsible for the space for access, or contact your administrator.",
+  "chat_error_show_details": "Show details",
   "chat_error_details_label": "Technical details",
   "chat_error_detail_status": "HTTP status {status}",
   "chat_error_detail_code": "Error code {code}",
