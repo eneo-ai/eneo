@@ -92,6 +92,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 const partner: ChatPartner = {
@@ -144,15 +145,12 @@ describe("HistoryTab", () => {
   });
 
   it("keeps an old conversation under its own date when it is renamed today", async () => {
+    const daysAgo = (days: number) => new Date(2026, 5, 15 - days, 12).toISOString();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(daysAgo(0)) });
     api.rows = [
-      { id: "s1", name: "Ny", created_at: new Date(now).toISOString() },
-      { id: "s2", name: "Gårdagens", created_at: new Date(now - day).toISOString() },
-      {
-        id: "s3",
-        name: "Omdöpt",
-        created_at: new Date(now - 40 * day).toISOString(),
-        updated_at: new Date(now).toISOString()
-      }
+      { id: "s1", name: "Ny", created_at: daysAgo(0) },
+      { id: "s2", name: "Gårdagens", created_at: daysAgo(1) },
+      { id: "s3", name: "Omdöpt", created_at: daysAgo(40), updated_at: daysAgo(0) }
     ];
     renderHistory();
     fireEvent.click(await screen.findByRole("button", { name: "Visa fler konversationer" }));

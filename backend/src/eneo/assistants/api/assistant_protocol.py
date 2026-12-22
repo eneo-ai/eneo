@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
 
+from fastapi import HTTPException
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from eneo.ai_models.completion_models.completion_model import (
@@ -393,6 +394,19 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
     return ServerSentEvent(data.model_dump_json(), event=event_name)
 
 
+def _failed_turn(chunk: Completion) -> Exception:
+    """The stream's error event, for a client that does not stream.
+
+    A refusal keeps its status, so that only a failure worth trying again looks
+    like one.
+    """
+    message = chunk.error or "The assistant execution failed."
+    code = chunk.error_reason or "assistant_execution_failed"
+    if chunk.error_code is not None and 400 <= chunk.error_code < 500:
+        return HTTPException(chunk.error_code, {"code": code, "message": message})
+    return OpenAIException(message, code=code)
+
+
 async def _drain_answer(
     response: "AssistantResponse",
 ) -> tuple[list[InfoBlobAskAssistantPublic], list[ConsultationInfo]]:
@@ -409,10 +423,7 @@ async def _drain_answer(
     async with closing(response.answer, "answer stream") as answer:
         async for chunk in answer:
             if chunk.response_type == ResponseType.ERROR:
-                raise OpenAIException(
-                    chunk.error or "The assistant execution failed.",
-                    code=chunk.error_reason or "assistant_execution_failed",
-                )
+                raise _failed_turn(chunk)
             if chunk.response_type == ResponseType.TEXT:
                 answer_parts.append(chunk.text or "")
                 for blob in chunk.reference_chunks or []:
