@@ -1567,8 +1567,11 @@ class MCPProxySession:
         # model. Admission runs first; resolution uses the trusted origin and file route.
         arguments = use_current_file_references(arguments, self._reference_urls)
         deck_base = None
+        # Only the file-creation provider's tools work on Eneo's presentations.
+        # Another server may use the same names and arguments for its own.
         if (
-            original_tool_name
+            server.purpose == "file_creation"
+            and original_tool_name
             in ("create_presentation", "inspect_presentation_template")
             and arguments.get("revises") is not None
         ):
