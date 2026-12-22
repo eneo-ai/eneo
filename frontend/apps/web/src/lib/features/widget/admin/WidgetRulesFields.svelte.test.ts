@@ -320,6 +320,9 @@ describe("WidgetRulesFields policy", () => {
       await userEvent.tab();
       await expect.element(warning()).toBeVisible();
       await userEvent.fill(retention(), "45");
+      // Gone while the field still has focus: a press on Cancel would first save 45.
+      await expect.element(warning()).not.toBeInTheDocument();
+      expect(save).not.toHaveBeenCalled();
       await userEvent.tab();
       await vi.waitFor(() =>
         expect(save).toHaveBeenCalledWith({
