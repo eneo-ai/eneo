@@ -407,6 +407,7 @@ class UserTokenUsageAnalyzer:
             select(Users.id, Users.username, Users.email)
             .where(Users.tenant_id == tenant_id)
             .where(Users.id == user_id)
+            .where(Users.is_system_user.is_(False))
         )
         row = result.first()
         if row is None:

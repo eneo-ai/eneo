@@ -26,7 +26,8 @@ export function GeneralSection({
   const name = useEditorField({
     key: "assistant-name",
     value: assistant.name,
-    patch: (value) => ({ name: value.trim() }),
+    clean: (value) => value.trim(),
+    patch: (name) => ({ name }),
     problem: (value) => (value.trim() ? undefined : t("editor_name_required"))
   });
   const description = useEditorField({

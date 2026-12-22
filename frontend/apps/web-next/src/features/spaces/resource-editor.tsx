@@ -40,7 +40,8 @@ type Draft = {
   register: (key: string, edit: Edit) => () => void;
   changes: Changes;
   save: () => Promise<void>;
-  saving: boolean;
+  /** The fields in the request under way, which its answer can overwrite. */
+  submitted: ReadonlySet<string> | null;
 };
 
 const DraftContext = createContext<Draft | null>(null);
@@ -55,6 +56,7 @@ export function ResourceEditor({
 }) {
   const [fields, setFields] = useState(() => new Map<string, Edit>());
   const [status, setStatus] = useState<"saving" | "retrying" | "error" | null>(null);
+  const [submitted, setSubmitted] = useState<ReadonlySet<string> | null>(null);
   const register = useCallback((key: string, edit: Edit) => {
     setFields((current) => new Map(current).set(key, edit));
     return () =>
@@ -66,7 +68,6 @@ export function ResourceEditor({
       });
   }, []);
 
-  const saving = status === "saving" || status === "retrying";
   const statuses: Record<string, TrackedStatus> = {};
   const changes: Changes = {};
   for (const [key, edit] of fields) {
@@ -79,17 +80,20 @@ export function ResourceEditor({
 
   async function saveSnapshot() {
     setStatus(status === "error" ? "retrying" : "saving");
+    setSubmitted(new Set([...fields].flatMap(([key, edit]) => (edit.patch ? [key] : []))));
     try {
       await save(changes);
     } catch (error) {
       setStatus("error");
+      setSubmitted(null);
       throw error;
     }
     for (const edit of fields.values()) edit.reset(edit.patch !== null);
     setStatus(null);
+    setSubmitted(null);
   }
   return (
-    <DraftContext.Provider value={{ fields, register, changes, save: saveSnapshot, saving }}>
+    <DraftContext.Provider value={{ fields, register, changes, save: saveSnapshot, submitted }}>
       <SaveStatusProvider controlled={statuses} warnBeforeUnload={false}>
         {children}
       </SaveStatusProvider>
@@ -107,6 +111,7 @@ export function useEditorChanges(): Changes {
 export function useEditorField<T>({
   key,
   value: saved,
+  clean = (value) => value,
   patch,
   equals = Object.is,
   enabled = true,
@@ -116,6 +121,8 @@ export function useEditorField<T>({
 }: {
   key: string;
   value: T;
+  /** What is saved of the value as it is typed, such as a name without the spaces around it. */
+  clean?: (value: T) => T;
   patch: (value: T) => Changes;
   equals?: (a: T, b: T) => boolean;
   /** Keep a temporarily hidden selection until Save or Discard, but omit it from the request. */
@@ -128,6 +135,7 @@ export function useEditorField<T>({
   const register = editor?.register;
   type FieldEdit = {
     value: T;
+    cleaned: T;
     from: T;
     equals: (a: T, b: T) => boolean;
     patch: Changes;
@@ -142,7 +150,7 @@ export function useEditorField<T>({
   if (confirmed && !waiting) setConfirmed(null);
   const base = waiting ? confirmed.value : saved;
   const value = edit ? edit.value : base;
-  const dirty = edit !== null && (editor?.saving || !equals(value, base));
+  const dirty = edit !== null && (editor?.submitted?.has(key) || !equals(value, base));
   if (edit && !dirty) setEdit(null);
 
   // Finish the matching registration in the same update as the save. The
@@ -159,13 +167,13 @@ export function useEditorField<T>({
       problem: id && message ? { id, message } : undefined,
       reset(saved) {
         if (saved) {
-          setConfirmed({ from: edit.from, value: edit.value });
+          setConfirmed({ from: edit.from, value: edit.cleaned });
           edit.onSaved?.(edit.value);
         } else edit.onDiscard?.(edit.value);
         const active = latest.current;
         if (
           active &&
-          (active.edit === edit || (saved && edit.equals(active.edit.value, edit.value)))
+          (active.edit === edit || (saved && edit.equals(active.edit.cleaned, edit.cleaned)))
         ) {
           active.unregister();
           setEdit((current) => (current === active.edit ? null : current));
@@ -182,8 +190,18 @@ export function useEditorField<T>({
   return {
     value,
     dirty,
-    setValue: (next: T) =>
-      setEdit({ value: next, from: saved, equals, patch: patch(next), onSaved, onDiscard })
+    setValue(next: T) {
+      const cleaned = clean(next);
+      setEdit({
+        value: next,
+        cleaned,
+        from: saved,
+        equals,
+        patch: patch(cleaned),
+        onSaved,
+        onDiscard
+      });
+    }
   };
 }
 
@@ -196,7 +214,7 @@ export function useEditorUpload(key: string, uploading: boolean) {
     setStatus?.(key, "uploading");
     return () => setStatus?.(key, null);
   }, [key, uploading, setStatus]);
-  return editor?.saving ?? false;
+  return !!editor?.submitted;
 }
 
 export function EditorSaveBar() {
@@ -209,7 +227,8 @@ export function EditorSaveBar() {
   const status = useRef<HTMLSpanElement>(null);
   const submitting = useRef<{ left: boolean } | null>(null);
   if (!editor) throw new Error("EditorSaveBar requires ResourceEditor");
-  const { fields, changes, save, saving } = editor;
+  const { fields, changes, save } = editor;
+  const saving = editor.submitted !== null;
   const dirty = Object.keys(changes).length > 0;
   const invalid = [...fields.values()].find((edit) => edit.problem)?.problem;
   const uploading = Object.values(statuses).includes("uploading");
