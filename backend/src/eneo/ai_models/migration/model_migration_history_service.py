@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.ai_models.migration.model_migration_history_repo import (
@@ -147,8 +147,10 @@ class ModelMigrationHistoryService:
     async def _get_user_names(self, user_ids: list[UUID]) -> dict[UUID, str]:
         if not user_ids:
             return {}
-        stmt = select(Users.id, Users.email).where(
+        # The system account has an internal address, not a person's name.
+        name = case((Users.is_system_user, "System"), else_=Users.email)
+        stmt = select(Users.id, name).where(
             Users.id.in_(user_ids), Users.deleted_at.is_(None)
         )
         result = await self.session.execute(stmt)
-        return {row.id: row.email for row in result.fetchall()}
+        return {user_id: name for user_id, name in result}
