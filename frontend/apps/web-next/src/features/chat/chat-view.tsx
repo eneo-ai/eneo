@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -386,6 +387,11 @@ function ConversationView({
   // back); keep keyboard focus in the composer (WCAG 2.4.3).
   const dockElement = useRef<HTMLDivElement | null>(null);
   const dockTextareaRef = useRef<HTMLTextAreaElement>(null);
+  // What the composer holds when a question fails, long after it was sent.
+  const latestInput = useRef(input);
+  useLayoutEffect(() => {
+    latestInput.current = input;
+  });
   const startTextareaRef = useRef<HTMLTextAreaElement>(null);
   const startDockTextareaRef = useRef<HTMLTextAreaElement>(null);
   const phone = useMediaQuery(PHONE);
@@ -816,8 +822,10 @@ function ConversationView({
     }
     // A quote from a file or a view opens the question; it is sent once.
     const quote = resend ? resend.quote : panel.quote;
-    // A retry leaves the composer alone unless it holds the retried question.
-    if (!resend || (quote && input.trim() === question)) panel.clearQuote();
+    // A retry leaves the composer alone unless it holds the retried question:
+    // the same words about another slide are a question of their own.
+    const leaves = !resend || (input.trim() === question.trim() && panel.holdsQuote(quote));
+    if (leaves) panel.clearQuote();
     const first = !started;
     if (first) {
       // A tapped Send button holds no focus in Safari: a question from the
@@ -826,7 +834,7 @@ function ConversationView({
         fromComposer || Boolean(document.activeElement?.closest("[data-start-composer]"));
     }
     const request = requestOptions();
-    setInput((current) => (resend && current.trim() !== question ? current : ""));
+    if (leaves) setInput("");
     setMentionId(NO_MENTION);
 
     const batch = attachments.attachments;
@@ -870,9 +878,16 @@ function ConversationView({
     return composeQuotedQuestion(panel.carried(quote), question);
   }
 
-  /** Puts a question that never went back in the composer, unless a new one is begun there. */
+  /**
+   * Puts a question that never went back in the composer, unless a new one is
+   * begun there, with its words or with the slide it is about: a question and
+   * what it is about come back together or not at all.
+   */
   function returnDraft({ question, quote }: QuestionDraft) {
-    setInput((current) => (current.trim() ? current : question));
+    const begun = latestInput.current.trim();
+    if (begun && begun !== question.trim()) return;
+    if (panel.quote && !panel.holdsQuote(quote)) return;
+    setInput(question);
     panel.restoreQuote(panel.carried(quote));
   }
 

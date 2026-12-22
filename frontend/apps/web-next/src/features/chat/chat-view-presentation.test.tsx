@@ -25,7 +25,9 @@ const probe = vi.hoisted(() => ({
   /** Lets the upload of the attached file finish. */
   uploaded: null as null | (() => void),
   /** Fails the next question before its answer starts. */
-  failSend: false
+  failSend: false,
+  /** Lets a question that is to fail do so; null when it fails at once. */
+  heldFailure: null as null | Promise<void>
 }));
 
 const deckId = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b";
@@ -46,6 +48,7 @@ vi.mock("@/lib/chat/transport", () => ({
       const text = messages.at(-1)?.parts.find((part) => part.type === "text");
       if (probe.failSend) {
         probe.failSend = false;
+        await probe.heldFailure;
         throw new Error("Tjänsten svarar inte");
       }
       probe.sent.push(text?.type === "text" ? text.text : "");
@@ -126,6 +129,7 @@ beforeEach(() => {
   probe.replaces = false;
   probe.uploaded = null;
   probe.failSend = false;
+  probe.heldFailure = null;
   vi.mocked(saveUrl).mockReset();
   vi.mocked(loadPreview).mockResolvedValue({
     kind: "pptx",
@@ -543,6 +547,49 @@ it("tries a failed question again about the version saved since", async () => {
   await waitFor(() => expect(probe.sent).toEqual([named("Ny rubrik")]));
   expect(composer().value).toBe("");
   expect(screen.queryByRole("group", { name: "Citat" })).toBeNull();
+});
+
+it("leaves the slide of a failed question out of a new one begun meanwhile", async () => {
+  let fail!: () => void;
+  probe.heldFailure = new Promise((resolve) => (fail = resolve));
+  probe.failSend = true;
+  await askAboutTitle();
+  ask("Korta ner");
+  await waitFor(() => expect(composer().value).toBe(""));
+  fireEvent.change(composer(), { target: { value: "Vad är klockan?" } });
+  await act(async () => fail());
+
+  await screen.findByRole("button", { name: "Försök igen" });
+  expect(composer().value).toBe("Vad är klockan?");
+  expect(screen.queryByRole("group", { name: "Citat" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+  await waitFor(() => expect(probe.sent).toEqual(["Vad är klockan?"]));
+});
+
+it("does not join a failed question with a slide picked for the next one", async () => {
+  let fail!: () => void;
+  probe.heldFailure = new Promise((resolve) => (fail = resolve));
+  probe.failSend = true;
+  await askAboutTitle();
+  ask("Korta ner");
+  await waitFor(() => expect(composer().value).toBe(""));
+  fireEvent.click(screen.getByRole("button", { name: "Nästa bild" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Be om ändring: Fält 1" }));
+  await act(async () => fail());
+
+  // Nothing is typed yet, but the slide is the next question's.
+  const again = await screen.findByRole("button", { name: "Försök igen" });
+  expect(composer().value).toBe("");
+  expect(screen.getByRole("group", { name: "Citat" }).textContent).toContain("Nästa steg");
+
+  // The same words about the other slide are another question too: trying the
+  // failed one again leaves them where they are.
+  fireEvent.change(composer(), { target: { value: "Korta ner" } });
+  fireEvent.click(again);
+  await waitFor(() => expect(probe.sent).toHaveLength(1));
+  expect(probe.sent[0]).toContain("> Start");
+  expect(composer().value).toBe("Korta ner");
+  expect(screen.getByRole("group", { name: "Citat" }).textContent).toContain("Nästa steg");
 });
 
 // ---------------------------------------------------------------------

@@ -1044,6 +1044,16 @@ export class SidePanelStore {
     return this.#follow(quote, reference, file, deck) ?? quote;
   }
 
+  /** Whether the quote waiting in the composer, or that there is none, is `quote`. */
+  holdsQuote(quote: PreviewQuote | null): boolean {
+    const waiting = this.carried(this.quote);
+    const other = this.carried(quote);
+    if (!waiting || !other) return waiting === other;
+    return (["fileId", "viewCallId", "locator", "text"] as const).every(
+      (key) => waiting[key] === other[key]
+    );
+  }
+
   /** The open presentation's model as the reader has it: their edits, else what was last saved. */
   #deckText(): string | null {
     if (!this.file || this.content?.kind !== "pptx") return null;
