@@ -99,7 +99,10 @@ from eneo.users.user import (
     UserSysAdminView,
     UserUpdatePublic,
 )
-from eneo.worker.usage_stats_tasks import recalculate_tenant_usage_stats_direct
+from eneo.worker.usage_stats_tasks import (
+    recalculate_all_tenants_usage_stats,
+    recalculate_tenant_usage_stats,
+)
 
 logger = get_logger(__name__)
 
@@ -1051,19 +1054,21 @@ async def recalculate_tenant_usage_statistics(
     logger.info(f"Recalculating usage statistics for tenant {tenant_id}")
 
     try:
-        # Use the worker task function which handles the complexity
-        success = await recalculate_tenant_usage_stats_direct(container, tenant_id)
-
-        if success:
-            return {
-                "message": f"Usage statistics recalculation completed successfully for tenant {tenant_id}",
-                "tenant_id": str(tenant_id),
-                "success": True,
-            }
-        else:
+        result = await recalculate_tenant_usage_stats(container, tenant_id)
+        if result is None:
             raise HTTPException(
                 status_code=404, detail=f"Tenant {tenant_id} not found or not active"
             )
+        return {
+            "message": (
+                f"Usage statistics recalculation completed successfully for tenant {tenant_id}"
+                if result.success
+                else f"Usage statistics recalculation for tenant {tenant_id}: "
+                f"{result.updated} models updated, {result.failed} failed"
+            ),
+            "tenant_id": str(tenant_id),
+            "success": result.success,
+        }
 
     except HTTPException:
         # Preserve the explicit 404 above; only unexpected errors become 500.
@@ -1104,9 +1109,6 @@ async def recalculate_all_tenants_usage_statistics(
     logger.info("Recalculating usage statistics for all tenants")
 
     try:
-        # Use the worker task function which handles the complexity
-        from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
-
         success = await recalculate_all_tenants_usage_stats(container)
 
         if success:
@@ -1127,8 +1129,6 @@ async def recalculate_all_tenants_usage_statistics(
             "Error in recalculate_all_tenants_usage_statistics endpoint",
             error=e,
         )
-        from fastapi import HTTPException
-
         raise HTTPException(
             status_code=500, detail="Error recalculating usage statistics"
         )
