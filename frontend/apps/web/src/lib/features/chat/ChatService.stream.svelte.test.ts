@@ -190,6 +190,47 @@ describe("ChatService answers left behind", () => {
     );
   });
 
+  it.each([
+    ["answered", ["session-1", "session-2", "session-3"]],
+    ["lost", ["session-2", "session-3"]]
+  ])(
+    "shows no conversation twice when more are asked for before the list is %s",
+    async (outcome, ids) => {
+      const page = (next: string | null, ...sessions: string[]) => ({
+        items: sessions.map((id) => ({ id })),
+        count: sessions.length,
+        total_count: 3,
+        next_cursor: next
+      });
+      let settle = () => {};
+      const list = vi.fn().mockImplementation(({ pagination }) => {
+        if (pagination.cursor) return Promise.resolve(page(null, "session-3"));
+        return new Promise((resolve, reject) => {
+          settle = () =>
+            outcome === "lost"
+              ? reject(new Error("offline"))
+              : resolve(page("after-2", "session-1", "session-2"));
+        });
+      });
+      const chat = chatService(stillWriting(), {}, list);
+      chat.init({
+        eneo: {} as never,
+        chatPartner: partner("assistant-1"),
+        initialHistory: page("after-2", "session-2") as never
+      });
+
+      const answer = chat.askQuestion("Hej", [], undefined, false, new AbortController());
+      await vi.waitFor(() => expect(chat.currentConversation.id).toBe("session-1"));
+      chat.newConversation();
+      await answer;
+      const more = chat.loadMoreConversations();
+      settle();
+      await more;
+
+      expect(chat.loadedConversations.map(({ id }) => id)).toEqual(ids);
+    }
+  );
+
   it("leaves the list to the assistant that was opened instead", async () => {
     const list = listing();
     const chat = chatService(stillWriting(), {}, list);
