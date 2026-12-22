@@ -29,6 +29,7 @@ from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import Spaces, SpacesCompletionModels
 from eneo.database.tables.users_table import Users
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.completion_models.domain.completion_model_repo import (
@@ -113,7 +114,9 @@ class CompletionModelUsageService:
                 decoded = base64.b64decode(cursor).decode("utf-8")
                 cursor_data = json.loads(decoded)
             except Exception as e:
-                self.logger.warning(f"Invalid cursor format: {e}")
+                log_error(
+                    self.logger, logging.WARNING, "Invalid cursor format", error=e
+                )
                 cursor_data = None
 
         # Define entity types to query
@@ -221,7 +224,9 @@ class CompletionModelUsageService:
         logger = logging.getLogger(__name__)
 
         try:
-            logger.info(f"Starting get_all_models_usage_summary for tenant {tenant_id}")
+            logger.debug(
+                f"Starting get_all_models_usage_summary for tenant {tenant_id}"
+            )
 
             # Settings are now directly on the model table
             stmt = (
@@ -245,12 +250,12 @@ class CompletionModelUsageService:
                 .order_by(CompletionModelUsageStats.total_usage.desc().nullslast())
             )
 
-            logger.info(f"Executing query: {stmt}")
+            logger.debug(f"Executing query: {stmt}")
 
             results = await self.session.execute(stmt)
             rows: list[Any] = list(results.all())
 
-            logger.info(f"Query returned {len(rows)} rows")
+            logger.debug(f"Query returned {len(rows)} rows")
 
             summaries: list[ModelUsageSummary] = []
             for row in rows:
@@ -268,12 +273,15 @@ class CompletionModelUsageService:
                 )
                 summaries.append(summary)
 
-            logger.info(f"Successfully created {len(summaries)} usage summaries")
+            logger.debug(f"Successfully created {len(summaries)} usage summaries")
             return summaries
 
         except Exception as e:
-            logger.error(
-                f"Error in get_all_models_usage_summary: {str(e)}", exc_info=True
+            log_error(
+                logger,
+                logging.ERROR,
+                "Error in get_all_models_usage_summary",
+                error=e,
             )
             raise
 
@@ -533,19 +541,19 @@ class CompletionModelUsageService:
         using ARQ worker system to avoid blocking API responses.
         """
         try:
-            self.logger.info(
+            self.logger.debug(
                 f"Starting update_usage_stats_incremental for tenant {tenant_id}, model {model_id}"
             )
 
             if model_id:
                 # Update specific model
-                self.logger.info(
+                self.logger.debug(
                     f"Updating specific model {model_id} for tenant {tenant_id}"
                 )
                 await self._update_single_model_stats(model_id, tenant_id)
             else:
                 # Update all models for tenant
-                self.logger.info(f"Updating all models for tenant {tenant_id}")
+                self.logger.debug(f"Updating all models for tenant {tenant_id}")
                 stmt = select(CompletionModels.id, CompletionModels.name).where(
                     CompletionModels.tenant_id == tenant_id
                 )
@@ -554,13 +562,13 @@ class CompletionModelUsageService:
                 result = await self.session.execute(stmt)
                 model_rows: list[Any] = list(result.fetchall())
 
-                self.logger.info(
+                self.logger.debug(
                     f"Found {len(model_rows)} completion models for tenant {tenant_id}"
                 )
 
                 # Log details of each model
                 for model_row in model_rows:
-                    self.logger.info(
+                    self.logger.debug(
                         f"  - Model ID: {model_row.id}, Name: {model_row.name}"
                     )
 
@@ -573,9 +581,9 @@ class CompletionModelUsageService:
                     return
 
                 for i, mid in enumerate(model_ids, 1):
-                    self.logger.info(f"Processing model {i}/{len(model_ids)}: {mid}")
+                    self.logger.debug(f"Processing model {i}/{len(model_ids)}: {mid}")
                     await self._update_single_model_stats(mid, tenant_id)
-                    self.logger.info(
+                    self.logger.debug(
                         f"Completed processing model {i}/{len(model_ids)}: {mid}"
                     )
 
@@ -588,27 +596,27 @@ class CompletionModelUsageService:
             )
 
         except SQLAlchemyError as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Database error while updating usage stats incrementally",
                 extra={
                     "tenant_id": str(tenant_id),
                     "model_id": str(model_id),
-                    "error": str(e),
-                    "error_type": "database",
                 },
-                exc_info=True,
+                error=e,
             )
             raise
         except Exception as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Unexpected error while updating usage stats incrementally",
                 extra={
                     "tenant_id": str(tenant_id),
                     "model_id": str(model_id),
-                    "error": str(e),
-                    "error_type": "unexpected",
                 },
-                exc_info=True,
+                error=e,
             )
             raise
 
@@ -618,7 +626,9 @@ class CompletionModelUsageService:
         TODO: This is a heavy operation that should definitely be run
         as a background job for production use with 10k+ users.
         """
-        self.logger.info(f"Starting recalculate_all_usage_stats for tenant {tenant_id}")
+        self.logger.debug(
+            f"Starting recalculate_all_usage_stats for tenant {tenant_id}"
+        )
 
         # Get all models enabled for tenant (settings are now directly on model table)
         # This is done in a separate read-only transaction
@@ -633,13 +643,13 @@ class CompletionModelUsageService:
             result = await self.session.execute(stmt)
             model_rows = result.fetchall()
 
-            self.logger.info(
+            self.logger.debug(
                 f"Found {len(model_rows)} completion models for tenant {tenant_id}"
             )
 
             # Log details of each model
             for model_row in model_rows:
-                self.logger.info(
+                self.logger.debug(
                     f"  - Model ID: {model_row.id}, Name: {model_row.name}"
                 )
 
@@ -649,7 +659,7 @@ class CompletionModelUsageService:
             self.logger.warning(f"No completion models found for tenant {tenant_id}")
             return
 
-        self.logger.info(f"Starting recalculation for {len(model_ids)} models")
+        self.logger.debug(f"Starting recalculation for {len(model_ids)} models")
 
         # Process each model in its own transaction for better isolation
         processed_count = 0
@@ -657,28 +667,28 @@ class CompletionModelUsageService:
 
         for i, model_id in enumerate(model_ids, 1):
             try:
-                self.logger.info(f"Processing model {i}/{len(model_ids)}: {model_id}")
+                self.logger.debug(f"Processing model {i}/{len(model_ids)}: {model_id}")
 
                 # Each model gets its own transaction to prevent one failure from affecting others
                 async with self.session.begin():
                     await self._recalculate_model_stats(model_id, tenant_id)
 
                 processed_count += 1
-                self.logger.info(
+                self.logger.debug(
                     f"Successfully completed processing model {i}/{len(model_ids)}: {model_id}"
                 )
 
             except Exception as e:
                 failed_count += 1
-                self.logger.error(
+                log_error(
+                    self.logger,
+                    logging.ERROR,
                     f"Failed to recalculate stats for model {model_id} (tenant {tenant_id})",
                     extra={
                         "tenant_id": str(tenant_id),
                         "model_id": str(model_id),
-                        "error": str(e),
-                        "error_type": type(e).__name__,
                     },
-                    exc_info=True,
+                    error=e,
                 )
                 # Continue with other models even if one fails
                 continue
@@ -709,7 +719,7 @@ class CompletionModelUsageService:
         This method is designed to be called from sysadmin endpoints that already
         have an active transaction, so it doesn't start its own transactions.
         """
-        self.logger.info(
+        self.logger.debug(
             f"Starting recalculate_all_usage_stats_in_transaction for tenant {tenant_id}"
         )
 
@@ -722,13 +732,13 @@ class CompletionModelUsageService:
         result = await self.session.execute(stmt)
         model_rows = result.fetchall()
 
-        self.logger.info(
+        self.logger.debug(
             f"Found {len(model_rows)} completion models for tenant {tenant_id}"
         )
 
         # Log details of each model
         for model_row in model_rows:
-            self.logger.info(f"  - Model ID: {model_row.id}, Name: {model_row.name}")
+            self.logger.debug(f"  - Model ID: {model_row.id}, Name: {model_row.name}")
 
         model_ids = [row.id for row in model_rows]
 
@@ -736,7 +746,7 @@ class CompletionModelUsageService:
             self.logger.warning(f"No completion models found for tenant {tenant_id}")
             return
 
-        self.logger.info(f"Starting recalculation for {len(model_ids)} models")
+        self.logger.debug(f"Starting recalculation for {len(model_ids)} models")
 
         # Process each model (no transactions needed, we're already in one)
         processed_count = 0
@@ -744,24 +754,24 @@ class CompletionModelUsageService:
 
         for i, model_id in enumerate(model_ids, 1):
             try:
-                self.logger.info(f"Processing model {i}/{len(model_ids)}: {model_id}")
+                self.logger.debug(f"Processing model {i}/{len(model_ids)}: {model_id}")
                 await self._recalculate_model_stats(model_id, tenant_id)
                 processed_count += 1
-                self.logger.info(
+                self.logger.debug(
                     f"Successfully completed processing model {i}/{len(model_ids)}: {model_id}"
                 )
 
             except Exception as e:
                 failed_count += 1
-                self.logger.error(
+                log_error(
+                    self.logger,
+                    logging.ERROR,
                     f"Failed to recalculate stats for model {model_id} (tenant {tenant_id})",
                     extra={
                         "tenant_id": str(tenant_id),
                         "model_id": str(model_id),
-                        "error": str(e),
-                        "error_type": type(e).__name__,
                     },
-                    exc_info=True,
+                    error=e,
                 )
                 # Continue with other models even if one fails
                 continue
@@ -788,7 +798,7 @@ class CompletionModelUsageService:
 
     async def _update_single_model_stats(self, model_id: UUID, tenant_id: UUID) -> None:
         """Update statistics for a single model."""
-        self.logger.info(
+        self.logger.debug(
             f"Starting _update_single_model_stats for model {model_id}, tenant {tenant_id}"
         )
 
@@ -804,7 +814,7 @@ class CompletionModelUsageService:
 
         if not stats:
             # Create new stats record
-            self.logger.info(
+            self.logger.debug(
                 f"No existing stats found for model {model_id}, creating new record"
             )
             stats = CompletionModelUsageStats(
@@ -815,16 +825,16 @@ class CompletionModelUsageService:
             )
             self.session.add(stats)
         else:
-            self.logger.info(f"Found existing stats for model {model_id}, updating")
+            self.logger.debug(f"Found existing stats for model {model_id}, updating")
 
         # Update counts
-        self.logger.info(f"Starting count updates for model {model_id}")
+        self.logger.debug(f"Starting count updates for model {model_id}")
         await self._update_stats_counts(stats, model_id, tenant_id)
-        self.logger.info(f"Completed _update_single_model_stats for model {model_id}")
+        self.logger.debug(f"Completed _update_single_model_stats for model {model_id}")
 
     async def _recalculate_model_stats(self, model_id: UUID, tenant_id: UUID) -> None:
         """Recalculate statistics for a single model from scratch."""
-        self.logger.info(
+        self.logger.debug(
             f"Starting _recalculate_model_stats for model {model_id}, tenant {tenant_id}"
         )
 
@@ -863,7 +873,7 @@ class CompletionModelUsageService:
         await self.session.execute(stmt)
         await self.session.flush()  # Ensure upsert is processed
 
-        self.logger.info(f"Upserted stats record for model {model_id}")
+        self.logger.debug(f"Upserted stats record for model {model_id}")
 
         # Now get the stats record and calculate actual counts
         select_stmt = select(CompletionModelUsageStats).where(
@@ -876,15 +886,15 @@ class CompletionModelUsageService:
         stats = result.scalar_one()
 
         # Calculate actual counts
-        self.logger.info(f"Starting count calculations for model {model_id}")
+        self.logger.debug(f"Starting count calculations for model {model_id}")
         await self._update_stats_counts(stats, model_id, tenant_id)
-        self.logger.info(f"Completed _recalculate_model_stats for model {model_id}")
+        self.logger.debug(f"Completed _recalculate_model_stats for model {model_id}")
 
     async def _update_stats_counts(
         self, stats: CompletionModelUsageStats, model_id: UUID, tenant_id: UUID
     ) -> None:
         """Update all counts for a stats record."""
-        self.logger.info(
+        self.logger.debug(
             f"Starting _update_stats_counts for model {model_id}, tenant {tenant_id}"
         )
 
@@ -981,7 +991,7 @@ class CompletionModelUsageService:
         self.logger.debug(f"Spaces query: {spaces_stmt}")
 
         # Execute all queries sequentially (asyncpg doesn't support concurrent queries on same session)
-        self.logger.info(f"Executing count queries for model {model_id}")
+        self.logger.debug(f"Executing count queries for model {model_id}")
         assistants_result = await self.session.execute(assistants_stmt)
         apps_result = await self.session.execute(apps_stmt)
         services_result = await self.session.execute(services_stmt)
@@ -1013,14 +1023,14 @@ class CompletionModelUsageService:
         spaces_count = results[6].scalar_one()
 
         # Log individual counts
-        self.logger.info(f"Count results for model {model_id}:")
-        self.logger.info(f"  - Assistants: {assistants_count}")
-        self.logger.info(f"  - Apps: {apps_count}")
-        self.logger.info(f"  - Services: {services_count}")
-        self.logger.info(f"  - Questions: {questions_count}")
-        self.logger.info(f"  - Assistant Templates: {assistant_templates_count}")
-        self.logger.info(f"  - App Templates: {app_templates_count}")
-        self.logger.info(f"  - Spaces: {spaces_count}")
+        self.logger.debug(f"Count results for model {model_id}:")
+        self.logger.debug(f"  - Assistants: {assistants_count}")
+        self.logger.debug(f"  - Apps: {apps_count}")
+        self.logger.debug(f"  - Services: {services_count}")
+        self.logger.debug(f"  - Questions: {questions_count}")
+        self.logger.debug(f"  - Assistant Templates: {assistant_templates_count}")
+        self.logger.debug(f"  - App Templates: {app_templates_count}")
+        self.logger.debug(f"  - Spaces: {spaces_count}")
 
         # Assign to stats object
         stats.assistants_count = assistants_count
@@ -1054,10 +1064,10 @@ class CompletionModelUsageService:
 
         stats.total_usage = total_usage
 
-        self.logger.info(
+        self.logger.debug(
             f"Total entities that use model {model_id}: {total_usage} (assistants: {assistants_count}, apps: {apps_count}, services: {services_count})"
         )
-        self.logger.info(
+        self.logger.debug(
             f"Additional metrics tracked separately - Spaces: {spaces_count}, Questions: {questions_count}, Assistant Templates: {assistant_templates_count}, App Templates: {app_templates_count}"
         )
 
@@ -1076,9 +1086,9 @@ class CompletionModelUsageService:
             # Force correct value
             stats.total_usage = verification_total
 
-        self.logger.info(
+        self.logger.debug(
             f"Completed _update_stats_counts for model {model_id} - Total configured entities: {stats.total_usage}"
         )
-        self.logger.info(
+        self.logger.debug(
             f"Final verification: assistants={stats.assistants_count}, apps={stats.apps_count}, services={stats.services_count}, total={stats.total_usage}"
         )
