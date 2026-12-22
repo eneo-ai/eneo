@@ -257,6 +257,22 @@ describe("the filters in use", () => {
   });
 });
 
+test("the address keeps the filters of the list when the server refuses new ones", async () => {
+  openPage();
+  await userEvent.fill(searchField(), "faktura");
+  await press(m.audit_apply_filters());
+  await expect.element(searchChip()).toBeVisible();
+  const shown = location.search;
+  expect(shown).toContain("search=faktura");
+
+  audit.list.mockRejectedValueOnce(new EneoError("Too long", "SERVER", 422, 0));
+  await userEvent.fill(searchField(), "kontrakt");
+  await press(m.audit_apply_filters());
+  await expect.element(exportButton()).toBeEnabled();
+  await expect.element(searchChip()).toBeVisible();
+  expect(location.search).toBe(shown);
+});
+
 test("a filter the server refuses can be taken away, and the log is shown", async () => {
   openPage({ ...noFilters, search: "ab" }, [], "refused");
   await expect.element(page.getByText(m.audit_error_loading())).toBeVisible();
