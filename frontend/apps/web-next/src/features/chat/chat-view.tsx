@@ -1165,10 +1165,17 @@ function ConversationView({
       }
     >
       {failure.details.length > 0 ? (
-        <Collapsible trigger={t("chat_error_show_details")} defaultIsOpen={false}>
+        <Collapsible
+          trigger={
+            <span className="text-ax-text-secondary text-sm font-normal">
+              {t("chat_error_show_details")}
+            </span>
+          }
+          defaultIsOpen={false}
+        >
           <ul
             aria-label={t("chat_error_details_label")}
-            className="text-ax-text-secondary flex flex-col gap-1 font-mono text-xs break-words"
+            className="text-ax-text-secondary flex flex-col gap-1 pt-1 font-mono text-xs break-words"
           >
             {failure.details.map((line) => (
               <li key={line}>{line}</li>
