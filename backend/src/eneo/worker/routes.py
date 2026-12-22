@@ -240,9 +240,8 @@ async def recalculate_tenant_usage_stats_job(
     # Extract tenant_id from params
     tenant_id = UUID(str(params["tenant_id"]))
 
-    return await recalculate_tenant_usage_stats(
-        container=container, tenant_id=tenant_id
-    )
+    result = await recalculate_tenant_usage_stats(container, tenant_id)
+    return result is not None and result.success
 
 
 @worker.cron_job(hour=19, minute=00)  # Daily at 02:00 UTC
