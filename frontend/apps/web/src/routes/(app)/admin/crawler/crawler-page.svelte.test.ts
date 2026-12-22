@@ -9,6 +9,7 @@ import type {
 } from "@eneo/eneo-js";
 import "../../../../app.css";
 import { m } from "$lib/paraglide/messages";
+import { expectNoAxeViolations } from "$lib/test/axe";
 import { formatDateTime, formatTime } from "$lib/core/formatting/dateTime";
 import { formatBytes } from "$lib/core/formatting/formatBytes";
 import { crawlRunStateLabel } from "$lib/features/knowledge/crawlRunState";
@@ -783,6 +784,17 @@ it("paginates bounded results and returns to the first page", async () => {
   expect(api.adminCrawler.overview).toHaveBeenLastCalledWith(
     expect.objectContaining({ cursor: null })
   );
+});
+
+it("names the page, and leaves no empty table that only a mouse can scroll", async () => {
+  await page.viewport(640, 900);
+  api.adminCrawler.overview.mockResolvedValue({ ...overview, items: [] });
+  const { container } = show();
+
+  await expect.element(page.getByText(m.admin_crawler_empty_all(), { exact: true })).toBeVisible();
+
+  expect(document.title).toBe(`Eneo.ai – ${m.admin()} – ${m.admin_crawler_title()}`);
+  await expectNoAxeViolations(container);
 });
 
 it("recovers from an initial load failure and explains an empty All list", async () => {

@@ -186,7 +186,7 @@
                 validateCategory();
               }}
             >
-              <Select.Trigger id="access-reason-field" class="w-full" aria-required="true">
+              <Select.Trigger id="access-reason-field" class="w-full">
                 {categoryLabel ?? m.audit_access_reason_placeholder()}
               </Select.Trigger>
               <Select.Content>
