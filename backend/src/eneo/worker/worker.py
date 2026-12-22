@@ -286,7 +286,13 @@ class Worker:
         del ctx
         await lifespan.shutdown()
 
-    def function(self, with_user: bool = True, *, keep_result: int | None = None):
+    def function(
+        self,
+        with_user: bool = True,
+        *,
+        keep_result: int | None = None,
+        raise_on_false: bool = False,
+    ):
         def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             @wraps(func)
             async def wrapper(ctx: ARQContext, params: object) -> Any:
@@ -306,7 +312,14 @@ class Worker:
                     container = await self._create_container(session, user_id=user_id)
                     job_id = _job_id_from_ctx(ctx)
                     assert job_id is not None
-                    return await func(job_id, params, container=container)
+                    result = await func(job_id, params, container=container)
+
+                # ARQ counts every normal return as a success. Only opt-in jobs
+                # use False for failure, and their partial work and FAILED row
+                # must commit before we signal that failure to ARQ.
+                if raise_on_false and result is False:
+                    raise RuntimeError(f"{func.__name__} failed")
+                return result
 
             traced = _traced_job("job", wrapper)
             self.functions.append(
