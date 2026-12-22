@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { focusManager, type QueryClient } from "@tanstack/react-query";
+import { focusManager, onlineManager, type QueryClient } from "@tanstack/react-query";
 import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { FlowReferences } from "./chat/reference-pill";
 import messages from "@/lib/i18n/messages/sv.json";
 import { makeFlow, makeStep } from "./flow-fixtures";
+import * as editorApi from "./editor/editor-api";
 import type { SuggestionDismissal, SuggestionFix } from "./flow-suggestion-item";
 
 const state = vi.hoisted(() => ({ announce: vi.fn() }));
@@ -16,8 +18,15 @@ vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
   useAnnounce: () => state.announce
 }));
 
+// Read the real dialog's accessible connections without sizing a canvas in jsdom.
+vi.mock("./flow-diagram-canvas", () => ({
+  DiagramCanvas: () => null,
+  useDiagramFit: () => ({})
+}));
+
 const prompts = vi.hoisted(() => ({
   byAssistant: {} as Record<string, string>,
+  revision: 4,
   suggestions: [] as Record<string, unknown>[],
   // The answer measured over the latest runs (`?runs=`).
   measured: { runs: null as unknown, items: [] as unknown[] }
@@ -28,12 +37,20 @@ const api = vi.hoisted(() => ({
       path: string,
       init: { params: { path: { assistant_id: string }; query?: { runs?: number } } }
     ) => {
+      if (path === "/api/v1/flows/{id}/") {
+        return { data: makeFlow({ draft_revision: prompts.revision }), response: new Response() };
+      }
       if (path === "/api/v1/flows/{id}/suggestions/") {
         const runs = init.params.query?.runs;
         return {
           data: runs
             ? { flow_id: "flow-1", draft_revision: 4, ...prompts.measured }
-            : { flow_id: "flow-1", draft_revision: 4, runs: null, items: prompts.suggestions },
+            : {
+                flow_id: "flow-1",
+                draft_revision: prompts.revision,
+                runs: null,
+                items: prompts.suggestions
+              },
           response: new Response(null, { status: 200 })
         };
       }
@@ -51,8 +68,11 @@ import { FlowStepList, type SpeakerStepOffer } from "./flow-step-list";
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   prompts.byAssistant = {};
+  prompts.revision = 4;
   prompts.suggestions = [];
   prompts.measured = { runs: null, items: [] };
   vi.useRealTimers();
@@ -123,14 +143,14 @@ function renderList(
     onAdd: vi.fn()
   };
   // The page's one FlowReferences, so references show as the chat's pills.
-  const ui = (draftRevision: number) => (
+  const ui = (draftRevision: number, allowed = mayEdit) => (
     <FlowReferences flow={makeFlow({ steps: list })} onShowStep={() => true}>
       <FlowStepList
         flowId="flow-1"
         draftRevision={draftRevision}
         steps={list}
         canEdit={canEdit}
-        mayEdit={mayEdit}
+        mayEdit={allowed}
         headingRef={createRef()}
         speakerOffer={speakerOffer}
         {...suggestionActions}
@@ -265,6 +285,63 @@ function renderDismissable(fix?: SuggestionFix) {
 }
 
 describe("FlowStepList", () => {
+  it("checks the revision after an offline prompt resumes before showing the diagram and export", async () => {
+    setViewport("phone");
+    const flow = makeFlow({ steps: [makeStep(1)] });
+    const check = Promise.withResolvers<typeof flow>();
+    const getFlow = vi.spyOn(editorApi, "getFlow").mockReturnValue(check.promise);
+    onlineManager.setOnline(false);
+    renderList(false, null, {}, true, flow.steps);
+    fireEvent.click(screen.getByRole("button", { name: messages.flows_diagram_show }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const selected = { name: messages.flows_diagram_selected };
+    const download = { name: messages.flows_diagram_export };
+    expect(await dialog.findByText(messages.offline_banner_title)).toBeTruthy();
+    expect(state.announce).toHaveBeenCalledWith(messages.offline_banner_title);
+    expect(dialog.queryByText(messages.flows_diagram_loading)).toBeNull();
+    expect(dialog.queryByRole("region", selected)).toBeNull();
+    expect(dialog.queryByRole("button", download)).toBeNull();
+    expect(promptReads()).toBe(0);
+    expect(getFlow).not.toHaveBeenCalled();
+
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(getFlow).toHaveBeenCalledOnce());
+    expect(promptReads()).toBe(1);
+    expect(dialog.getByText(messages.flows_diagram_loading)).toBeTruthy();
+    expect(dialog.queryByRole("region", selected)).toBeNull();
+    expect(dialog.queryByRole("button", download)).toBeNull();
+
+    await act(async () => check.resolve(flow));
+    expect(await dialog.findByRole("region", selected)).toBeTruthy();
+    expect(dialog.getByRole("button", download).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
+  it.each([
+    { prompt: "{{datum}}", config: null },
+    { prompt: "{{section_index}}", config: { text_processing: { mode: "process_each_section" } } }
+  ])(
+    "shows only the previous step as the source for a prompt using $prompt",
+    async ({ prompt, config }) => {
+      setViewport("phone");
+      const second = makeStep(2, { user_description: "Granska", input_config: config });
+      prompts.byAssistant[second.assistant_id] = prompt;
+      renderList(false, null, {}, true, [makeStep(1, { user_description: "Läs" }), second]);
+      fireEvent.click(screen.getByRole("button", { name: "Visa diagram" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.click(await dialog.findByRole("button", { name: "Steg 2 · Granska" }));
+      const details = within(dialog.getByRole("region", { name: "Valt steg" }));
+      expect(details.getByRole("button", { name: "Steg 1 · Läs" })).toBeTruthy();
+      expect(details.queryByRole("button", { name: "Det som skickas in" })).toBeNull();
+    }
+  );
+
+  it("returns to the step heading when the diagram becomes unavailable", () => {
+    const { rerender, ui } = renderList(false, null, {}, true);
+    screen.getByRole("button", { name: "Visa diagram" }).focus();
+    rerender(ui(5, false));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Steg" }));
+  });
+
   it("offers the step that names the speakers in the card of the step it follows", async () => {
     const onAccept = vi.fn();
     const { container } = renderList(true, { stepId: "step-1", pending: false, onAccept });
@@ -321,18 +398,18 @@ describe("FlowStepList", () => {
         />
       );
     show(uploads(true));
-    expect(screen.getByText("Text och uppladdade dokument, krävs")).toBeTruthy();
+    expect(screen.getByText("Text och dokument (minst en fil krävs)")).toBeTruthy();
     cleanup();
     show(uploads(false));
-    expect(screen.getByText("Text och uppladdade dokument")).toBeTruthy();
+    expect(screen.getByText("Text och dokument (valfri uppladdning)")).toBeTruthy();
     cleanup();
     show(makeStep(1, { user_description: "Läs underlaget" }));
-    expect(screen.queryByText(/uppladdade/)).toBeNull();
+    expect(screen.queryByText(/uppladdning/)).toBeNull();
     cleanup();
     // A document step always takes the uploads: the type says it, the card adds only "krävs".
     show({ ...uploads(true), input_type: "document" });
     expect(screen.getByText("Dokument, krävs")).toBeTruthy();
-    expect(screen.queryByText(/uppladdade/)).toBeNull();
+    expect(screen.queryByText(/uppladdning/)).toBeNull();
     cleanup();
     show({ ...uploads(false), input_type: "document" });
     expect(screen.getByText("Dokument")).toBeTruthy();
@@ -697,7 +774,7 @@ describe("FlowStepList", () => {
     fireEvent.click(form);
     expect(screen.getByText("Formulärfältet ”Diarienummer” används inte")).toBeTruthy();
     // Without a way to fix them, nothing offers to.
-    expect(screen.queryByRole("button", { name: /^Åtgärda/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Åtgärda|Granska \d+ ändring)/ })).toBeNull();
   });
 
   it("shows no summary while the draft gives no suggestion", async () => {
@@ -715,25 +792,79 @@ describe("FlowStepList", () => {
       suggestionAbout("step-3", "c".repeat(64), "assisted"),
       UNUSED_FIELD
     ];
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     renderList(true, null, { suggestionFix: fix });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Åtgärda alla (2)" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Åtgärda 2 förslag?" });
+    fireEvent.click(await screen.findByRole("button", { name: "Granska 2 ändringar" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Spara 2 ändringar i utkastet?"
+    });
     expect(within(dialog).getByText("Steg 2: Skriv svar")).toBeTruthy();
     expect(within(dialog).getByText("Körningens formulär")).toBeTruthy();
     expect(within(dialog).getByText("Steg 1: Sammanfatta")).toBeTruthy();
     expect(within(dialog).queryByText("Steg 3: Granska")).toBeNull();
     await expectNoAxeViolations(document.body);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Åtgärda" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spara i utkastet" }));
     await waitFor(() => expect(fix.onFix).toHaveBeenCalledWith(["a".repeat(64), "9".repeat(64)]));
     await waitFor(() => expect(state.announce).toHaveBeenCalledWith("2 förslag är åtgärdade"));
   });
 
+  it.each(["summary", "row"])(
+    "hands focus back from a stale %s fix while reading a new draft",
+    async (location) => {
+      prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch")];
+      const fix = { onFix: vi.fn(async () => 1), pending: false };
+      const { ui, rerender } = renderList(true, null, { suggestionFix: fix });
+      const batch = await screen.findByRole("button", { name: "Granska 1 ändring" });
+      const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
+      const disclosure = within(second).getByRole("button", { name: /^1 förslag/ });
+      fireEvent.click(disclosure);
+      const single = within(second).getByRole("button", { name: /^Åtgärda direkt ”/ });
+      (location === "row" ? single : batch).focus();
+      rerender(ui(5));
+      // The test service still answers for revision 4.
+      expect(document.activeElement).toBe(
+        location === "row" ? disclosure : screen.getByRole("heading", { name: "Steg" })
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /^(Åtgärda|Granska \d+ ändring)/ })).toBeNull()
+      );
+      expect(fix.onFix).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps focus on the step if the new revision drops the last suggestion", async () => {
+    prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch")];
+    const fix = { onFix: vi.fn(async () => 1), pending: false };
+    const { ui, rerender } = renderList(true, null, { suggestionFix: fix });
+    const row = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
+    const disclosure = await within(row).findByRole("button", { name: /^1 förslag/ });
+    fireEvent.click(disclosure);
+    within(row)
+      .getByRole("button", { name: /^Åtgärda direkt ”/ })
+      .focus();
+    prompts.revision = 5;
+    prompts.suggestions = [];
+    rerender(ui(5));
+    // The disabled action goes first. The disclosure goes when the new answer arrives.
+    expect(document.activeElement).toBe(disclosure);
+    await waitFor(() => expect(disclosure.isConnected).toBe(false));
+    expect(document.activeElement).toBe(
+      within(row).getByRole("button", { name: "Redigera Steg 2: Skriv svar" })
+    );
+    expect(fix.onFix).not.toHaveBeenCalled();
+  });
+
   it("fixes one suggestion from its row, and offers no fix for an advice", async () => {
     prompts.suggestions = [suggestionAbout("step-2", "a".repeat(64), "patch"), UNREAD_RESULT];
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     renderList(true, null, { suggestionFix: fix });
 
     const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
@@ -742,7 +873,7 @@ describe("FlowStepList", () => {
     );
     fireEvent.click(
       within(second).getByRole("button", {
-        name: "Åtgärda ”Svaret från Steg 1: Sammanfatta skickas två gånger”"
+        name: "Åtgärda direkt ”Svaret från Steg 1: Sammanfatta skickas två gånger”"
       })
     );
     await waitFor(() => expect(fix.onFix).toHaveBeenCalledWith(["a".repeat(64)]));
@@ -791,25 +922,27 @@ describe("FlowStepList", () => {
     expect(measure.textContent).toContain("Visa utan körningarna");
     expect(screen.getByRole("button", { name: "Visa utan körningarna" })).toBe(measure);
 
-    // A measured row says what it costs without being opened.
+    // A measured row shows its estimate without being opened.
     const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
     fireEvent.click(within(second).getByRole("button", { name: "1 förslag" }));
     expect(
       within(second).getByText(
-        "Kostar cirka 1 800 tokens per körning, mätt i 8 körningar av version 3."
+        "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1 800 tokens per körning med mätvärden."
       )
     ).toBeTruthy();
     const third = screen.getByRole("article", { name: "Steg 3 Granska" });
     fireEvent.click(within(third).getByRole("button", { name: "1 förslag" }));
     expect(
-      within(third).getByText("Mätt i 8 körningar. Steget har ändrats sedan dess.")
+      within(third).getByText(
+        "Underlaget omfattar 8 körningar till och med version 3. Steget har ändrats sedan dess."
+      )
     ).toBeTruthy();
     await expectNoAxeViolations(container);
 
     // Back to the definition alone: no runs are read, and no row is measured.
     fireEvent.click(measure);
     await waitFor(() => expect(screen.queryByText(/Baserat på/)).toBeNull());
-    expect(within(second).queryByText(/Kostar cirka/)).toBeNull();
+    expect(within(second).queryByText(/uppskattad åtgång/)).toBeNull();
     expect(measure.textContent).toContain("Räkna med de senaste körningarna");
     expect(suggestionReads()).toEqual([0, 10]);
   });
@@ -913,8 +1046,8 @@ describe("FlowStepList", () => {
     expect(rows).toHaveLength(2);
     expect(
       within(rows[0]!).getByText(
-        "Kostar cirka 1 800 tokens per körning, mätt i 8 körningar av version 3. " +
-          "I 4 av de 5 senaste körningarna delade underlagen 62 % av texten."
+        "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 1 800 tokens per körning med mätvärden. " +
+          "I 4 av de 5 uppmätta körningarna delade underlagen 62 % av texten."
       )
     ).toBeTruthy();
     expect(within(rows[1]!).getByText(/^Modellen skriver av svaret från/)).toBeTruthy();
@@ -942,12 +1075,12 @@ describe("FlowStepList", () => {
     expect(
       within(second)
         .getAllByRole("listitem")
-        .map((row) => within(row).getByText(/^(Kostar|Mätt)/).textContent)
+        .map((row) => within(row).getByText(/^Underlaget omfattar/).textContent)
     ).toEqual([
       // The locale groups the digits (a no-break space in Swedish).
-      "Kostar cirka 2\u00a0500 tokens per körning, mätt i 8 körningar av version 3.",
-      "Kostar cirka 300 tokens per körning, mätt i 8 körningar av version 3.",
-      "Mätt i 8 körningar."
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 2\u00a0500 tokens per körning med mätvärden.",
+      "Underlaget omfattar 8 körningar till och med version 3. Förslaget gäller en uppskattad åtgång på 300 tokens per körning med mätvärden.",
+      "Underlaget omfattar 8 körningar till och med version 3."
     ]);
   });
 
@@ -993,14 +1126,17 @@ describe("FlowStepList", () => {
       dismissedBy(UNUSED_FIELD, "user-2"),
       suggestionAbout("step-3", "c".repeat(64))
     ];
-    const fix = { onFix: vi.fn(async () => true), pending: false };
+    const fix = {
+      onFix: vi.fn(async (fingerprints: string[]) => fingerprints.length),
+      pending: false
+    };
     const { container, calls } = renderDismissable(fix);
 
     // Only the suggestion that is not dismissed counts, and nothing offers to fix the others.
     expect(
       await screen.findByText("1 förslag kan göra flödet enklare eller billigare")
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Åtgärda alla/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Granska \d+ ändring/ })).toBeNull();
     const second = screen.getByRole("article", { name: "Steg 2 Skriv svar" });
     expect(within(second).queryByRole("button", { name: /förslag/ })).toBeNull();
 
@@ -1056,6 +1192,71 @@ describe("FlowStepList", () => {
     expect(screen.queryByRole("button", { name: "Lägg till steg" })).toBeNull();
     // Suggestions are for editors: they are not asked for.
     expect(api.GET).not.toHaveBeenCalledWith("/api/v1/flows/{id}/suggestions/", expect.anything());
+  });
+
+  it("observes an assistant only once when two steps use it", async () => {
+    const { queryClient } = renderList(true, null, {}, true, [
+      makeStep(1),
+      makeStep(2, { assistant_id: "assistant-1" })
+    ]);
+    await waitFor(() => expect(promptReads()).toBe(1));
+    const query = queryClient.getQueryCache().find({
+      queryKey: editorApi.flowEditorKeys.assistant("flow-1", "assistant-1")
+    });
+    expect(query?.getObserversCount()).toBe(1);
+  });
+
+  it("reads a changed draft when editing becomes available on the same screen", async () => {
+    prompts.byAssistant = { "assistant-3": "Läs {{step_2.output.text}}." };
+    const { rerender, ui } = renderList(false, null, {}, true);
+    const third = () => within(screen.getByRole("article", { name: "Steg 3 Granska" }));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    rerender(null);
+    rerender(ui(5, false));
+    expect(promptReads()).toBe(2);
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
+
+    rerender(ui(5, true));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    expect(promptReads()).toBe(4);
+  });
+
+  it("stops showing cached prompt sources when editing access is lost", async () => {
+    prompts.byAssistant = { "assistant-3": "Läs {{step_2.output.text}}." };
+    const { rerender, ui } = renderList(false, null, {}, true);
+    const third = () => within(screen.getByRole("article", { name: "Steg 3 Granska" }));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    rerender(ui(4, false));
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
+    expect(promptReads()).toBe(2);
+  });
+
+  it("does not join an unfinished read from the previous visit", async () => {
+    api.GET.mockImplementationOnce(() => new Promise(() => {}));
+    const { rerender, ui } = renderList(false, null, {}, true);
+    expect(promptReads()).toBe(2);
+    rerender(null);
+    rerender(ui(5));
+    await waitFor(() => expect(promptReads()).toBe(4));
+  });
+
+  it("reuses prompts on return only for the same draft revision", async () => {
+    prompts.byAssistant = { "assistant-3": "Jämför med {{step_2.output.text}}." };
+    const { rerender, ui } = renderList();
+    const third = () => within(screen.getByRole("article", { name: "Steg 3 Granska" }));
+    expect(await third().findByText("Steg 2: Skriv svar")).toBeTruthy();
+    rerender(null);
+    rerender(ui(4));
+    expect(third().getByText("Steg 2: Skriv svar")).toBeTruthy();
+    expect(promptReads()).toBe(2);
+
+    rerender(null);
+    prompts.byAssistant = {};
+    rerender(ui(5));
+    // The old dependency must be gone even before the next answer arrives.
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
+    await waitFor(() => expect(promptReads()).toBe(4));
+    expect(third().queryByText("Steg 2: Skriv svar")).toBeNull();
   });
 
   it("reads each AI step's prompt once for an editor, not again on a refocus", async () => {

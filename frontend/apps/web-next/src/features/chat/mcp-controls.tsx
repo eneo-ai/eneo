@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Switch } from "@astryxdesign/core/Switch";
-import { Plug, ShieldCheck, X } from "lucide-react";
+import { Plug, ShieldCheck, Workflow, X } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
 import { CAPABILITIES, readinessKey, type Capability } from "@/features/capabilities/capabilities";
@@ -73,6 +73,14 @@ export function activeMcpServerCount(
   ).length;
 }
 
+function hasToolsRequiringApproval(
+  servers: McpServerSummary[],
+  capabilities: ChatCapability[],
+  hasSpecialists = false
+) {
+  return servers.length > 0 || capabilities.length > 0 || hasSpecialists;
+}
+
 export function mcpConversationOptions({
   servers,
   disabledServerIds,
@@ -89,6 +97,7 @@ export function mcpConversationOptions({
     servers.some((server) => server.id === id)
   );
   return {
+    // A specialist can call external tools even if the parent advertises none.
     require_tool_approval: supportsToolApproval && !autoAcceptTools ? true : undefined,
     disabled_mcp_server_ids: disabledIds.length > 0 ? disabledIds : undefined
   };
@@ -100,7 +109,7 @@ export function mcpConversationOptions({
  * under the label's text, past the icon (28 px, 4 px margin, the label's 4 px gap).
  */
 const ROW_CLASS =
-  "py-1.5 [&>.astryx-switch-field]:flex [&>.astryx-switch-field]:flex-col [&>.astryx-switch-field]:justify-center [&_label+span]:ps-9";
+  "py-1.5 pe-1 [&>.astryx-switch-field]:flex [&>.astryx-switch-field]:flex-col [&>.astryx-switch-field]:justify-center [&_label+span]:ps-9";
 /**
  * A row's icon, set in the switch's label (Astryx's `labelIcon`) so it sits on
  * the label's line: beside the label, a description under it pulled them apart.
@@ -119,7 +128,13 @@ function ToolGroup({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
+export type DisabledTools = {
+  capabilities: Set<Capability>;
+  serverIds: Set<string>;
+};
+
 export type ChatToolsProps = {
+  flowSketch?: { enabled: boolean; onChange: (enabled: boolean) => void };
   hasSpecialists?: boolean;
   capabilities?: ChatCapability[];
   disabledCapabilities?: Set<Capability>;
@@ -128,13 +143,13 @@ export type ChatToolsProps = {
   autoAcceptTools: boolean;
   /** Whether the partner's model can call tools at all; false renders every row unavailable. */
   modelSupportsTools?: boolean;
-  onDisabledCapabilitiesChange?: (next: Set<Capability>) => void;
-  onDisabledServerIdsChange?: (next: Set<string>) => void;
+  onDisabledToolsChange?: (next: DisabledTools) => void;
   onAutoAcceptToolsChange: (next: boolean) => void;
 };
 
 /** How many capabilities and servers the chat offers, and how many of them are on. */
 export function toolCounts({
+  flowSketch,
   capabilities = [],
   disabledCapabilities = new Set(),
   servers = [],
@@ -142,8 +157,9 @@ export function toolCounts({
   modelSupportsTools = true
 }: ChatToolsProps): { total: number; active: number } {
   return {
-    total: capabilities.length + servers.length,
+    total: capabilities.length + servers.length + Number(!!flowSketch),
     active:
+      Number(modelSupportsTools && !!flowSketch?.enabled) +
       activeCapabilityCount(capabilities, disabledCapabilities) +
       activeMcpServerCount(servers, disabledServerIds, modelSupportsTools)
   };
@@ -158,6 +174,7 @@ export function toolCounts({
  * tool call for it to govern.
  */
 export function ToolsPanel({
+  flowSketch,
   capabilities = [],
   disabledCapabilities = new Set(),
   servers = [],
@@ -165,8 +182,7 @@ export function ToolsPanel({
   autoAcceptTools,
   modelSupportsTools = true,
   hasSpecialists,
-  onDisabledCapabilitiesChange,
-  onDisabledServerIdsChange,
+  onDisabledToolsChange,
   onAutoAcceptToolsChange,
   stacked,
   tabbed = false,
@@ -180,6 +196,7 @@ export function ToolsPanel({
 }) {
   const t = useTranslations();
   const { total, active } = toolCounts({
+    flowSketch,
     capabilities,
     disabledCapabilities,
     servers,
@@ -193,36 +210,35 @@ export function ToolsPanel({
     const next = new Set(disabledCapabilities);
     if (enabled) next.delete(purpose);
     else next.add(purpose);
-    onDisabledCapabilitiesChange?.(next);
+    onDisabledToolsChange?.({ capabilities: next, serverIds: disabledServerIds });
   }
 
   function setServer(id: string, enabled: boolean) {
     const next = new Set(disabledServerIds);
     if (enabled) next.delete(id);
     else next.add(id);
-    onDisabledServerIdsChange?.(next);
+    onDisabledToolsChange?.({ capabilities: disabledCapabilities, serverIds: next });
   }
 
   // All-on / all-off only sweeps the rows that can be used.
   function setAll(enabled: boolean) {
-    if (capabilities.length > 0) {
-      const next = new Set(disabledCapabilities);
-      for (const capability of capabilities) {
-        if (!capability.available) continue;
-        if (enabled) next.delete(capability.purpose);
-        else next.add(capability.purpose);
-      }
-      onDisabledCapabilitiesChange?.(next);
+    if (!modelSupportsTools) return;
+    flowSketch?.onChange(enabled);
+    const next = {
+      capabilities: new Set(disabledCapabilities),
+      serverIds: new Set(disabledServerIds)
+    };
+    for (const { available, purpose } of capabilities) {
+      if (!available) continue;
+      if (enabled) next.capabilities.delete(purpose);
+      else next.capabilities.add(purpose);
     }
-    if (servers.length > 0) {
-      const next = new Set(disabledServerIds);
-      for (const server of servers) {
-        if (mcpServerUnavailableReason(server, modelSupportsTools) !== null) continue;
-        if (enabled) next.delete(server.id);
-        else next.add(server.id);
-      }
-      onDisabledServerIdsChange?.(next);
+    for (const server of servers) {
+      if (mcpServerUnavailableReason(server, modelSupportsTools) !== null) continue;
+      if (enabled) next.serverIds.delete(server.id);
+      else next.serverIds.add(server.id);
     }
+    onDisabledToolsChange?.(next);
   }
 
   return (
@@ -242,7 +258,9 @@ export function ToolsPanel({
           </div>
         )}
         <div className="text-ax-text-secondary flex items-center justify-between gap-2 text-xs">
-          <span>{total > 0 && t("mcp_servers_active_count", { active, total })}</span>
+          <span role={total > 1 ? "status" : undefined}>
+            {total > 0 && t("chat_tools_active_count", { active, total })}
+          </span>
           {total > 1 && modelSupportsTools && (
             // Never disabled: a button that disables itself when pressed
             // would drop keyboard focus. Pressing it again changes nothing.
@@ -275,8 +293,31 @@ export function ToolsPanel({
           !stacked && !tabbed && "max-h-72"
         )}
       >
-        {capabilities.length > 0 && (
+        {(flowSketch || capabilities.length > 0) && (
           <ToolGroup title={t("capabilities")}>
+            {flowSketch && (
+              <li className={ROW_CLASS}>
+                <Switch
+                  label={t("flows_chat_sketch_function")}
+                  labelIcon={
+                    <span aria-hidden="true" className={ROW_ICON_CLASS}>
+                      <Workflow className="size-4" />
+                    </span>
+                  }
+                  description={t(
+                    modelSupportsTools
+                      ? "flows_chat_sketch_description"
+                      : readinessKey("model_no_tool_calling")
+                  )}
+                  labelPosition="start"
+                  labelSpacing="spread"
+                  size="sm"
+                  value={modelSupportsTools && flowSketch.enabled}
+                  isDisabled={!modelSupportsTools}
+                  onChange={flowSketch.onChange}
+                />
+              </li>
+            )}
             {capabilities.map((capability) => {
               const Icon = CAPABILITIES.find((item) => item.purpose === capability.purpose)?.icon;
               return (
@@ -291,7 +332,11 @@ export function ToolsPanel({
                       </span>
                     }
                     description={
-                      capability.available ? undefined : t(readinessKey(capability.reason))
+                      !capability.available
+                        ? t(readinessKey(capability.reason))
+                        : flowSketch && capability.purpose === "charts"
+                          ? t("flows_chat_charts_description")
+                          : undefined
                     }
                     labelPosition="start"
                     labelSpacing="spread"
@@ -345,7 +390,7 @@ export function ToolsPanel({
       {hasSpecialists && (
         <p className="text-ax-text-secondary text-sm">{t("assistant_delegated_tools")}</p>
       )}
-      {modelSupportsTools && (
+      {modelSupportsTools && hasToolsRequiringApproval(servers, capabilities, hasSpecialists) && (
         <div className="border-ax-border flex shrink-0 items-start gap-2.5 border-t pt-2">
           <ShieldCheck
             aria-hidden="true"
@@ -353,8 +398,12 @@ export function ToolsPanel({
           />
           <div className="min-w-0 flex-1">
             <Switch
-              label={t("mcp_run_tools_automatically")}
-              description={autoAcceptTools ? t("auto_accept_tools_on") : t("auto_accept_tools_off")}
+              label={t(flowSketch ? "flows_chat_auto_tools" : "mcp_run_tools_automatically")}
+              description={
+                flowSketch
+                  ? t("flows_chat_auto_tools_scope")
+                  : t(autoAcceptTools ? "auto_accept_tools_on" : "auto_accept_tools_off")
+              }
               labelPosition="start"
               labelSpacing="spread"
               size="sm"
@@ -386,7 +435,7 @@ export function ChatTools(props: ChatToolsProps) {
       text={t("chat_tools")}
       name={t("chat_tools_named", {
         status: total
-          ? t("mcp_servers_active_count", { active, total })
+          ? t("chat_tools_active_count", { active, total })
           : t("assistant_delegated_tools")
       })}
       count={active}

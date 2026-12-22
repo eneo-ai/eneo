@@ -101,7 +101,13 @@ def _oracle_section_ends(text, fits):
         if end == start:
             return ends, "refused"
         if end < len(text):
-            newline = text.rfind("\n", start + (end - start) // 2, end)
+            midpoint = start + (end - start) // 2
+            # Leave some text for the last section when the suffix would be blank.
+            if not text[end:].strip():
+                previous = len(text.rstrip()) - 1
+                if previous > start and text[start:previous].strip():
+                    end = previous
+            newline = text.rfind("\n", midpoint, end)
             snapped = (
                 newline + 1
                 if newline >= 0
@@ -1698,6 +1704,35 @@ async def test_section_boundaries_do_not_dispatch_blank_leading_whitespace(
         assert all(content.strip() for content in contents)
 
 
+@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize(
+    ("text", "refused", "expected"),
+    [
+        ("abc\nd fg      ", None, ("abc\nd ", "fg      ")),
+        ("abc\ndef\n\t  \n", "abc\n", ("abc\nde", "f\n\t  \n")),
+    ],
+)
+async def test_sections_keep_trailing_space_with_text_in_two_measured_calls(
+    user, inline, text, refused, expected
+):
+    executor, _, assistant, run, state, step, _, _, questions, _ = _case(
+        user, text=text, inline=inline
+    )
+
+    async def preflight(**kwargs):
+        # The shorter prefix at a line break can cost more after tokenization.
+        budget = 0 if kwargs["question"] == refused else 8
+        return _byte_budget_preflight(budget, **kwargs)
+
+    assistant.preflight_response_context.side_effect = preflight
+    result = await executor._execute_step(step=step, run=run, state=state, attempt_no=1)
+    manifest = SectionManifest.model_validate(
+        result.output.output_payload_extensions["section_manifest"]
+    )
+    assert manifest.resplit(text) == tuple(questions) == expected
+    assert assistant.get_response.await_count == 2
+
+
 async def test_sections_refuse_forced_blank_raw_cut(user):
     executor, repo, assistant, run, state, step, _, _, _, _ = _case(
         user, text="\r𐀀000000"
@@ -1844,6 +1879,9 @@ def _section_cases(draw):
 
 @given(case=_section_cases())
 @example(case=("猫Å🙂" * 500, 512))
+@example(case=("abc\ndef\n\t  \n", 8))
+@example(case=("abcdefgh  ", 8))
+@example(case=("abc\ndef     ", 4))
 @example(case=("\r𐀀000000", 4))
 @example(case=("0000\r𐀀000", 4))
 @example(case=("\r0000000", 4))

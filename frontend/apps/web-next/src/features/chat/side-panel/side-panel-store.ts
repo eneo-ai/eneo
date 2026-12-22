@@ -76,6 +76,7 @@ export class SidePanelStore {
   #replacementReady = false;
   #version = 0;
   #listeners = new Set<() => void>();
+  #onSuggestion: ((text: string) => void) | null = null;
 
   file: PreviewFile | null = null;
   /**
@@ -103,11 +104,6 @@ export class SidePanelStore {
   quote: PreviewQuote | null = null;
   /** A passage to point out in the open file: a quote the user asked to see in place. */
   highlight: PreviewPassage | null = null;
-  /**
-   * A message an interactive view offered on the reader's action in it. The
-   * composer takes it as its text; nothing is sent by itself.
-   */
-  suggestion: string | null = null;
   /**
    * The reader has changed the open document's text. Edits live in the editor
    * until the reader saves them as a new version, so nothing is written on a
@@ -681,23 +677,24 @@ export class SidePanelStore {
     this.#emit();
   }
 
-  /** Offers `text` as the next message; the composer takes it with `takeSuggestion`. */
-  suggestMessage(text: string) {
-    this.suggestion = text;
-    this.#emit();
-  }
-
-  takeSuggestion(): string | null {
-    const text = this.suggestion;
-    if (text === null) return null;
-    this.suggestion = null;
-    this.#emit();
-    return text;
-  }
-
   // ---------------------------------------------------------------------
   // Views
   // ---------------------------------------------------------------------
+
+  /** One composer can accept suggestions while its draft is available. */
+  onSuggestion(accept: (text: string) => void) {
+    this.#onSuggestion = accept;
+    return () => {
+      if (this.#onSuggestion === accept) this.#onSuggestion = null;
+    };
+  }
+
+  /** Tell the view immediately if its text could not be inserted. */
+  suggestMessage(text: string): boolean {
+    if (!this.#onSuggestion) return false;
+    this.#onSuggestion(text);
+    return true;
+  }
 
   /** Shows the view of `callId` over whatever file is open; the file stays loaded beneath. */
   openView(callId: string) {

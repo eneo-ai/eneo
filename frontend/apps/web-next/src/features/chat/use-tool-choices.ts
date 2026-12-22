@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAppContext } from "@/components/providers/app-context";
-import { modelSupportsToolCalling, type Capability } from "@/features/capabilities/capabilities";
+import { modelSupportsToolCalling } from "@/features/capabilities/capabilities";
 import type { ChatPartner } from "@/lib/chat/types";
 import {
   chatCapabilities,
@@ -10,6 +10,7 @@ import {
 import {
   chatPartnerMcpServers,
   defaultDisabledMcpServerIds,
+  type DisabledTools,
   pruneDisabledMcpServerIds
 } from "./mcp-controls";
 import {
@@ -17,7 +18,9 @@ import {
   parseMcpPreferences,
   readMcpPreferencesRaw,
   saveMcpServerPreferences,
-  subscribeMcpPreferences
+  subscribeMcpPreferences,
+  updateMcpPreferences,
+  type McpServerPreferences
 } from "./mcp-preferences";
 
 const AUTO_ACCEPT_TOOLS_STORAGE_KEY = "autoAcceptToolsEnabled";
@@ -54,7 +57,7 @@ export function useToolChoices(partner: ChatPartner, testDraftSpecialists = fals
     modelSupportsTools ? capability : withoutToolCalling(capability)
   );
   const mcpServers = useMemo(() => chatPartnerMcpServers(partner), [partner]);
-  const preferenceIds = useMemo(
+  const offeredIds = useMemo(
     () => [
       ...mcpServers.map((server) => server.id),
       ...allCapabilities.map((capability) => `capability:${capability.purpose}`)
@@ -81,75 +84,47 @@ export function useToolChoices(partner: ChatPartner, testDraftSpecialists = fals
     ],
     [partner]
   );
-  const resolvedDisabledIds = useMemo(
-    () =>
-      initialDisabledMcpServerIds({
-        availableServerIds: preferenceIds,
-        defaultDisabledServerIds: defaultDisabledPreferenceIds,
-        preferences: savedPreferences
-      }),
-    [preferenceIds, defaultDisabledPreferenceIds, savedPreferences]
-  );
-
   const [autoAcceptTools, setAutoAcceptTools] = useState(autoAcceptToolsPreference);
-  const [locallyEditedPreferences, setLocallyEditedPreferences] = useState(false);
-  const [localDisabledCapabilities, setLocalDisabledCapabilities] = useState<Set<Capability>>(
-    () => new Set(defaultDisabledCapabilities(partner))
-  );
-  const [localDisabledMcpServerIds, setLocalDisabledMcpServerIds] = useState<Set<string>>(
-    () => new Set(defaultDisabledMcpServerIds(partner))
-  );
-  const disabledMcpServerIds = useMemo(
+  const [selection, setSelection] = useState<McpServerPreferences | null>(null);
+  const disabledIds = useMemo(
     () =>
-      locallyEditedPreferences
-        ? localDisabledMcpServerIds
-        : new Set(resolvedDisabledIds.filter((id) => !id.startsWith("capability:"))),
-    [locallyEditedPreferences, localDisabledMcpServerIds, resolvedDisabledIds]
+      new Set(
+        initialDisabledMcpServerIds({
+          availableServerIds: offeredIds,
+          defaultDisabledServerIds: defaultDisabledPreferenceIds,
+          preferences: selection ?? savedPreferences
+        })
+      ),
+    [selection, offeredIds, defaultDisabledPreferenceIds, savedPreferences]
   );
-  const disabledCapabilities = locallyEditedPreferences
-    ? localDisabledCapabilities
-    : new Set(
-        allCapabilities
-          .filter((capability) => resolvedDisabledIds.includes(`capability:${capability.purpose}`))
-          .map((capability) => capability.purpose)
-      );
-
-  function persistToolChoices(mcpDisabled: Set<string>, capabilityDisabled: Set<Capability>) {
-    if (!preferenceContext) return;
-    saveMcpServerPreferences(
-      preferenceContext,
-      preferenceIds,
-      new Set([
-        ...mcpDisabled,
-        ...[...capabilityDisabled].map((purpose) => `capability:${purpose}`)
-      ])
-    );
-  }
-
-  function setCapabilitiesDisabled(next: Set<Capability>) {
-    setLocalDisabledCapabilities(next);
-    setLocalDisabledMcpServerIds(disabledMcpServerIds);
-    setLocallyEditedPreferences(true);
-    persistToolChoices(disabledMcpServerIds, next);
-  }
-
-  function toggleCapability(purpose: Capability) {
-    const next = new Set(disabledCapabilities);
-    if (next.has(purpose)) next.delete(purpose);
-    else next.add(purpose);
-    setCapabilitiesDisabled(next);
-  }
-
-  function setMcpDisabled(next: Set<string>) {
-    setLocalDisabledMcpServerIds(next);
-    setLocalDisabledCapabilities(disabledCapabilities);
-    setLocallyEditedPreferences(true);
-    persistToolChoices(next, disabledCapabilities);
-  }
   const activeDisabledMcpServerIds = useMemo(
-    () => pruneDisabledMcpServerIds(disabledMcpServerIds, mcpServers),
-    [disabledMcpServerIds, mcpServers]
+    () => pruneDisabledMcpServerIds(disabledIds, mcpServers),
+    [disabledIds, mcpServers]
   );
+  const disabledCapabilities = useMemo(
+    () =>
+      new Set(
+        allCapabilities
+          .filter(({ purpose }) => disabledIds.has(`capability:${purpose}`))
+          .map(({ purpose }) => purpose)
+      ),
+    [allCapabilities, disabledIds]
+  );
+
+  function setDisabledTools(next: DisabledTools) {
+    const disabled = new Set([
+      ...next.serverIds,
+      ...[...next.capabilities].map((purpose) => `capability:${purpose}`)
+    ]);
+    // A snapshot from this conversation must not override unrelated choices
+    // made in another tab or turn a default into a permanent preference.
+    const changed = offeredIds.filter((id) => disabled.has(id) !== disabledIds.has(id));
+    if (!changed.length) return;
+    // Once edited, keep this conversation's choices stable across other tabs.
+    setSelection((current) => updateMcpPreferences(current ?? savedPreferences, changed, disabled));
+    if (preferenceContext) saveMcpServerPreferences(preferenceContext, changed, disabled);
+  }
+
   useEffect(() => {
     try {
       window.localStorage.setItem(
@@ -170,12 +145,10 @@ export function useToolChoices(partner: ChatPartner, testDraftSpecialists = fals
     /** Capabilities offered in the composer. */
     capabilities,
     disabledCapabilities,
-    setDisabledCapabilities: setCapabilitiesDisabled,
-    toggleCapability,
+    setDisabledTools,
     mcpServers,
     /** Disabled MCP servers among those the partner offers. */
     disabledMcpServerIds: activeDisabledMcpServerIds,
-    setDisabledMcpServerIds: setMcpDisabled,
     autoAcceptTools,
     setAutoAcceptTools
   };

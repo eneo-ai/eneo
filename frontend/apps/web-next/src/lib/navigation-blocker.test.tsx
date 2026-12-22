@@ -122,6 +122,24 @@ it("tells the editor when the user stays, so it can place focus, and not when th
   expect(onStay).toHaveBeenCalledTimes(1);
 });
 
+it("can keep a draft across tabs without losing protection when leaving the page", async () => {
+  const { router } = await renderWithRouter(<LeaveConfirmation active pathnameOnly />, {
+    route: "/a",
+    routes
+  });
+  await act(async () => {
+    await router.navigate({ href: "/a?tab=runs" });
+  });
+  expect(router.state.location.href).toBe("/a?tab=runs");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await act(async () => {
+    void router.navigate({ href: "/b" });
+  });
+  await screen.findByRole("alertdialog");
+  await click("Avbryt");
+  expect(router.state.location.href).toBe("/a?tab=runs");
+});
+
 it("lets an inactive editor follow links", async () => {
   const { router } = await renderWithRouter(<Editor initialDirty={false} />, {
     route: "/a",

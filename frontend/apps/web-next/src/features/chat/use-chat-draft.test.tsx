@@ -76,6 +76,27 @@ it("moves a follow-up draft into the new session when metadata arrives during ty
   );
 });
 
+it("keeps a restored Ask restriction with the text until it is edited", () => {
+  const draft = renderHook(({ scope }) => useChatDraft(ME, scope), {
+    initialProps: { scope: "assistant:a1:old" }
+  });
+  act(() => draft.result.current[2].restore("Beskriv flödet", true));
+  draft.rerender({ scope: "assistant:a1:next" });
+  draft.unmount();
+  const old = renderHook(() => useChatDraft(ME, "assistant:a1:old"));
+  expect(old.result.current[0]).toBe("");
+  const again = renderHook(() => useChatDraft(ME, "assistant:a1:next"));
+  expect(again.result.current[0]).toBe("Beskriv flödet");
+  expect(again.result.current[2].askOnly).toBe(true);
+  act(() => again.result.current[1]("Beskriv flödet"));
+  expect(again.result.current[2].askOnly).toBe(true);
+  act(() => again.result.current[1]("Lägg till ett steg"));
+  again.unmount();
+  const edited = renderHook(() => useChatDraft(ME, "assistant:a1:next"));
+  expect(edited.result.current[0]).toBe("Lägg till ett steg");
+  expect(edited.result.current[2].askOnly).toBe(false);
+});
+
 it("works as before when storage is blocked", () => {
   const blocked = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new Error("blocked");

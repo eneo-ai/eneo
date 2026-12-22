@@ -313,6 +313,24 @@ describe("checkDraft", () => {
     );
   });
 
+  it("checks source refs separately from the question even when both use the same token", () => {
+    const problems = (stepRef: string, question = "") => {
+      const step = makeStep(2, {
+        output_mode: "compose_text",
+        input_bindings: { question, source_refs: [{ step_ref: stepRef, output: "text" }] }
+      });
+      return checkDraft(makeFlow({ steps: [makeStep(1), step] }), none).steps;
+    };
+    expect(problems("step_01")).toEqual([]);
+    expect(problems("step_٠١")).toEqual([]);
+    expect(problems("step_01", "{{step_01}}")).toMatchObject([
+      { problems: [{ code: "reference", reads: [{ token: "step_01" }] }] }
+    ]);
+    expect(problems("flow_input", "{{flow_input}}")).toMatchObject([
+      { problems: [{ code: "reference", reads: [{ token: "flow_input" }] }] }
+    ]);
+  });
+
   it("finds a read of a removed step in the underlag, the tool arguments and the prompt", () => {
     const flow = makeFlow({
       steps: [

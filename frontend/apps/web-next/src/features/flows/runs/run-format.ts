@@ -1,4 +1,5 @@
 import { formatBytes } from "@/lib/format";
+import { tokenTotal } from "./run-progress";
 import type { RunStep, RuntimeInput } from "./runs-api";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -91,6 +92,27 @@ export function inputLimitsText(input: RuntimeInput, t: Translate, locale: strin
 /** A count of tokens in the reader's locale. */
 export function formatCount(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value);
+}
+
+/** A step result and its individual attempts may have different coverage.
+ * A missing count is unknown, even when the other count is zero. */
+export function formatStepTokens(
+  counts: { num_tokens_input?: number | null; num_tokens_output?: number | null },
+  locale: string,
+  t: Translate,
+  missing: string | null
+): string | null {
+  const { num_tokens_input: input, num_tokens_output: output } = counts;
+  const total = tokenTotal(input, output);
+  if (total === null) return missing;
+  const partial = input == null || output == null;
+  if (total === 0 && (!partial || missing === null)) return null;
+  const text = t("flow_run_journey_step_tokens", {
+    total: formatCount(total, locale),
+    input: input == null ? "–" : formatCount(input, locale),
+    output: output == null ? "–" : formatCount(output, locale)
+  });
+  return partial ? `${text} ${t("flow_runs_usage_incomplete")}` : text;
 }
 
 /** A duration as "45 s", "12 min 5 s" or, from an hour, "3 h 39 min": seconds are noise there. */

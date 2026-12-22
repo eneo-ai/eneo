@@ -89,18 +89,31 @@ export function loadMcpServerPreferences(
   }
 }
 
+/** Merge explicit changes so an absent tool keeps its preference when it returns. */
+export function updateMcpPreferences(
+  previous: McpServerPreferences | null,
+  changedIds: readonly string[],
+  disabledServerIds: ReadonlySet<string>
+): McpServerPreferences {
+  const serverStates = { ...previous?.serverStates };
+  for (const id of changedIds) serverStates[id] = !disabledServerIds.has(id);
+  return { serverStates };
+}
+
 export function saveMcpServerPreferences(
   context: McpServerPreferencesContext,
-  availableServerIds: readonly string[],
+  changedIds: readonly string[],
   disabledServerIds: ReadonlySet<string>,
   storage?: PreferencesStorage
 ): void {
-  const serverStates = Object.fromEntries(
-    availableServerIds.map((serverId) => [serverId, !disabledServerIds.has(serverId)])
+  const preferences = updateMcpPreferences(
+    loadMcpServerPreferences(context, storage),
+    changedIds,
+    disabledServerIds
   );
 
   try {
-    resolveStorage(storage).setItem(storageKey(context), JSON.stringify({ serverStates }));
+    resolveStorage(storage).setItem(storageKey(context), JSON.stringify(preferences));
     for (const listener of listeners) listener();
   } catch {
     // A blocked or full localStorage must not prevent the user from chatting.

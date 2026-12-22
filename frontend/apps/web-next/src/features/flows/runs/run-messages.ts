@@ -92,6 +92,17 @@ function contextualText(
   if (code === "flow_run_upload_pdf_exceeds_limit" && facts.reason === "extraction_capacity") {
     return t("flow_runs_refusal_pdf_extraction_busy");
   }
+  if (code === "typed_io_contract_violation") {
+    const violation = facts.contract_violation;
+    // Run details carry a typed violation. A rejected edit can instead
+    // have the side directly in its context. Older errors may have neither.
+    const side =
+      violation && typeof violation === "object" && "side" in violation
+        ? violation.side
+        : facts.contract_side;
+    if (side === "input") return t("flow_run_contract_input");
+    if (side === "output") return t("flow_run_contract_output");
+  }
   if (code === "typed_io_template_render_failed") return templateFillText(facts.template_fill, t);
   if (code === "typed_io_http_non_success") return httpStatusText(facts, t);
   if (code === "typed_io_tool_not_allowed" && typeof facts.tool_refusal === "string") {

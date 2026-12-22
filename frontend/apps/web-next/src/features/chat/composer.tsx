@@ -4,7 +4,6 @@ import {
   ChatComposerDrawer,
   useChatComposerContext,
   type ChatComposerInputHandle,
-  type ChatComposerToken,
   type ChatComposerTrigger
 } from "@astryxdesign/core/Chat";
 import { useAnnounce, useMediaQuery, useMergedRefs } from "@astryxdesign/core/hooks";
@@ -18,7 +17,6 @@ import {
   Folder,
   Globe,
   Paperclip,
-  ShieldCheck,
   Square,
   TextQuote,
   TriangleAlert,
@@ -58,14 +56,42 @@ const PILL_ACTIVE_CLASS = "bg-ax-accent-muted text-ax-text-accent";
  * What a page holds of the composer's text field: a way to focus it, and the
  * element itself for focus rescue, for both the textarea and reference input.
  */
-export type ComposerHandle = {
+export type ComposerHandle = ComposerInsert & {
   focus: () => void;
   element: HTMLElement | null;
-  /** Puts text at the caret, as typed: a trigger character opens its menu. */
-  insertText: (text: string) => void;
-  /** Puts a token (a pill) at the caret, as a menu pick does. */
-  insertToken: (token: ChatComposerToken) => void;
 };
+
+// After all parts of an appended request (including token portals) have
+// rendered, reveal the new caret without moving the surrounding conversation.
+function revealEnd(field: HTMLElement) {
+  requestAnimationFrame(() => {
+    if (document.activeElement !== field || field.scrollHeight <= field.clientHeight) return;
+    // A keyboard scroll already in flight can finish after this jump.
+    // Correct it once, giving the user's next input unconditional priority.
+    const pending = new AbortController();
+    const stop = () => pending.abort();
+    const options = { signal: pending.signal };
+    for (const event of ["blur", "keydown", "input", "pointerdown", "wheel"]) {
+      field.addEventListener(event, stop, options);
+    }
+    field.addEventListener(
+      "scrollend",
+      () => {
+        if (field.scrollTop + field.clientHeight >= field.scrollHeight - 1) return;
+        stop();
+        field.scrollTop = field.scrollHeight;
+      },
+      options
+    );
+    field.scrollTop = field.scrollHeight;
+  });
+}
+
+// Keep the edit in the browser's undo history in both types of field.
+function insertAtSelection(command: "insertText" | "insertLineBreak", text?: string) {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- no replacement keeps undo
+  return document.execCommand?.(command, false, text);
+}
 
 /**
  * The composer's text field. A real <textarea> (e2e and assistive tech rely
@@ -81,6 +107,7 @@ function ComposerTextarea({
   label,
   describedBy,
   invalid,
+  waiting,
   placeholder,
   onSend,
   onPasteFiles,
@@ -92,6 +119,7 @@ function ComposerTextarea({
   label: string;
   describedBy: string;
   invalid: boolean;
+  waiting: boolean;
   placeholder: string;
   onSend: () => void;
   onPasteFiles: (files: File[]) => void;
@@ -119,6 +147,15 @@ function ComposerTextarea({
       get element() {
         return field.current;
       },
+      startLineAtEnd: () => {
+        const element = field.current;
+        if (!element) return;
+        const end = element.value.length;
+        element.setSelectionRange(end, end);
+        element.focus();
+        if (end && !element.value.endsWith("\n")) insertText("\n");
+        revealEnd(element);
+      },
       insertText,
       insertToken: (token) => insertText(token.value)
     };
@@ -137,7 +174,8 @@ function ComposerTextarea({
       // keyCode 229: Safari's Return that commits a word, after compositionend.
       if (composing || isImeKeyEvent(event.nativeEvent)) return;
       event.preventDefault();
-      onSend();
+      // Focus can arrive here while Return is still held on an answer card.
+      if (!event.repeat) onSend();
       return;
     }
     if (event.key === "Backspace" && event.currentTarget.value === "") {
@@ -146,6 +184,7 @@ function ComposerTextarea({
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (waiting) return;
     const files: File[] = [];
     for (const item of event.clipboardData?.items ?? []) {
       if (item.kind === "file") {
@@ -163,10 +202,7 @@ function ComposerTextarea({
     if (markdown === null) return;
     event.preventDefault();
     const field = event.currentTarget;
-    // execCommand is the one way to insert text that the field's own undo
-    // takes back; where an engine lacks it the text is set directly.
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- no replacement keeps undo
-    if (!document.execCommand?.("insertText", false, markdown)) {
+    if (!insertAtSelection("insertText", markdown)) {
       field.setRangeText(markdown, field.selectionStart, field.selectionEnd, "end");
       composer?.onChange(field.value);
     }
@@ -176,6 +212,7 @@ function ComposerTextarea({
     <textarea
       ref={field}
       name="message"
+      readOnly={waiting}
       rows={rows}
       value={composer?.value ?? ""}
       onChange={(event) => composer?.onChange(event.currentTarget.value)}
@@ -196,6 +233,20 @@ function ComposerTextarea({
       className="text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none"
     />
   );
+}
+
+// Shift+Enter at the end leaves an extra newline node for the caret.
+// Replace only that placeholder, as typing would. Editing can also leave
+// empty text nodes after it. Keep every existing token and its portal.
+function selectDraftEnd(editable: HTMLElement, value: string) {
+  const selection = window.getSelection();
+  let last = editable.lastChild;
+  while (last instanceof Text && !last.length) last = last.previousSibling;
+  if (last instanceof Text && last.data === "\n" && value.endsWith("\n\n")) {
+    selection?.setBaseAndExtent(last, 0, last, 1);
+  } else {
+    selection?.collapse(editable, editable.childNodes.length);
+  }
 }
 
 const isToken = (node: Node | null): node is HTMLElement =>
@@ -246,6 +297,7 @@ function ComposerInput({
   label,
   describedBy,
   invalid,
+  waiting,
   placeholder,
   onSend,
   onPasteFiles,
@@ -258,6 +310,7 @@ function ComposerInput({
   label: string;
   describedBy: string;
   invalid: boolean;
+  waiting: boolean;
   placeholder: string;
   onSend: () => void;
   onPasteFiles: (files: File[]) => void;
@@ -276,6 +329,16 @@ function ComposerInput({
       focus: () => handle.current?.focus(),
       get element() {
         return root.current?.querySelector<HTMLElement>("[contenteditable]") ?? null;
+      },
+      startLineAtEnd: () => {
+        const editable = root.current?.querySelector<HTMLElement>("[contenteditable]");
+        const input = handle.current;
+        if (!editable || !input) return;
+        const value = input.getValue();
+        selectDraftEnd(editable, value);
+        input.focus();
+        if (value && !value.endsWith("\n")) input.insertText("\n");
+        revealEnd(editable);
       },
       insertToken: (token) => {
         handle.current?.focus();
@@ -329,8 +392,10 @@ function ComposerInput({
       // Enter would clear the field first).
       event.preventDefault();
       if (event.metaKey || event.ctrlKey || (returnSends && !event.shiftKey)) {
-        onSend();
-      } else {
+        if (!event.repeat) onSend();
+      } else if (!insertAtSelection("insertLineBreak")) {
+        // Prefer the browser's line break: typing after an isolated newline
+        // text node from Astryx can put the next word on the previous line.
         handle.current?.insertText("\n");
         root.current
           ?.querySelector("[contenteditable]")
@@ -354,6 +419,7 @@ function ComposerInput({
     <ChatComposerInput
       ref={root}
       handleRef={handle}
+      isDisabled={waiting}
       label={label}
       aria-describedby={describedBy}
       aria-invalid={invalid || undefined}
@@ -369,7 +435,14 @@ function ComposerInput({
         composing.current = false;
       }}
       triggers={triggers}
-      className={cn("py-0.5", minRows === 2 && "[&_[contenteditable]]:min-h-[2.75rem]")}
+      className={cn(
+        "py-0.5",
+        // An empty token field can collapse after closing a fullscreen
+        // dialog. Reserve the line even while the placeholder is visible.
+        minRows === 2
+          ? "[&_[contenteditable=true]]:min-h-[2.75rem]"
+          : "[&_[contenteditable=true]]:min-h-[1.5rem]"
+      )}
     />
   );
 }
@@ -454,6 +527,7 @@ export type ComposerProps = {
    * stays enabled (ACCESSIBILITY.md, forms).
    */
   sendBlocked?: string | null;
+  submissionHint?: string;
   /**
    * Nobody can answer here (no usable AI model): said under the field from
    * the start and read with it, and the reason every send stops. The field
@@ -461,6 +535,8 @@ export type ComposerProps = {
    */
   unavailable?: string | null;
   busy: boolean;
+  /** Present while a send can still be cancelled before dispatch. */
+  cancelSendLabel?: string;
   onStop: () => void;
   /** Persistent accessible name of the text field. */
   label: string;
@@ -561,8 +637,10 @@ export function Composer({
   onChange,
   onSubmit,
   sendBlocked = null,
+  submissionHint,
   unavailable = null,
   busy,
+  cancelSendLabel,
   onStop,
   label,
   placeholder,
@@ -587,8 +665,10 @@ export function Composer({
   // A touch screen has no Shift, Ctrl or Enter key to point at, and its
   // Return adds a line.
   const coarse = useMediaQuery("(pointer: coarse)");
+  const waitingToSend = cancelSendLabel !== undefined;
   const announce = useAnnounce();
   const hintId = useId();
+  const submissionId = useId();
   const problemId = useId();
   const unavailableId = useId();
   // What stopped the last send, shown at the field until the draft changes.
@@ -598,17 +678,18 @@ export function Composer({
   const [input, setInput] = useState<ComposerHandle | null>(null);
   const inputRefs = useMergedRefs(inputRef, setInput);
   useEffect(() => {
-    onInput?.(input);
-  }, [input, onInput]);
+    onInput?.(waitingToSend ? null : input);
+  }, [input, onInput, waitingToSend]);
   const tokenInput = triggers !== undefined;
   const Input = tokenInput ? ComposerInput : ComposerTextarea;
-  const canAttach = attachments.maxFiles !== 0;
+  const canAttach = !waitingToSend && attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
     enabled: canAttach && attachments.canAddMore
   });
   const hasAttachments = attachments.attachments.length > 0;
 
   const change = (next: string) => {
+    if (waitingToSend) return;
     setProblem(null);
     onChange(next);
   };
@@ -671,21 +752,29 @@ export function Composer({
             ) : undefined
           }
           headerActions={
-            typeof headerActions === "function"
-              ? input
-                ? headerActions(input)
-                : null
-              : headerActions
+            waitingToSend
+              ? null
+              : typeof headerActions === "function"
+                ? input
+                  ? headerActions(input)
+                  : null
+                : headerActions
           }
           input={
             <Input
               ref={inputRefs}
               label={label}
-              describedBy={[problem && problemId, unavailable && unavailableId, hintId]
+              describedBy={[
+                problem && problemId,
+                unavailable && unavailableId,
+                submissionHint && submissionId,
+                hintId
+              ]
                 .filter(Boolean)
                 .join(" ")}
               invalid={problem !== null}
-              placeholder={placeholder}
+              waiting={waitingToSend}
+              placeholder={waitingToSend ? t("chat_waiting_to_send") : placeholder}
               minRows={variant === "start" ? 2 : 1}
               rows={variant === "start" ? 2 : 1}
               triggers={triggers}
@@ -693,6 +782,7 @@ export function Composer({
               onSend={send}
               onPasteFiles={(files) => void attachments.addFiles(files)}
               onBackspaceEmpty={() => {
+                if (waitingToSend) return;
                 const last = attachments.attachments.at(-1);
                 if (last) attachments.removeAttachment(last.key);
               }}
@@ -726,13 +816,14 @@ export function Composer({
           sendActions={modelSelector}
           sendButton={
             <Button
-              label={busy ? t("stop_generating") : t("send_message")}
+              label={cancelSendLabel ?? t(busy ? "stop_generating" : "send_message")}
               // The keys live on the button they stand for: beside it, with Verktyg,
               // Skills and a reasoning level, they crowded the row into two at 720 px.
               // A touch screen's Return makes a line; the field's description says so.
               tooltip={busy || coarse ? undefined : t("chat_send_tooltip")}
-              isIconOnly
+              isIconOnly={!waitingToSend}
               variant="primary"
+              size={waitingToSend ? "sm" : "md"}
               icon={
                 busy ? (
                   <Square aria-hidden="true" className="size-3.5 fill-current" />
@@ -741,7 +832,10 @@ export function Composer({
                 )
               }
               onClick={busy ? onStop : send}
-              className="size-[34px] shrink-0 rounded-full pointer-coarse:size-11"
+              className={cn(
+                "shrink-0",
+                !waitingToSend && "size-[34px] rounded-full pointer-coarse:size-11"
+              )}
             />
           }
         />
@@ -769,8 +863,19 @@ export function Composer({
           {unavailable}
         </p>
       )}
+      {submissionHint && (
+        <p id={submissionId} className="text-ax-text-secondary px-1 text-sm">
+          {submissionHint}
+        </p>
+      )}
       <span id={hintId} className="sr-only">
-        {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
+        {t(
+          waitingToSend
+            ? "chat_waiting_to_send"
+            : coarse
+              ? "chat_composer_hint_touch"
+              : "chat_composer_hint"
+        )}
       </span>
       {contextBar}
       {/* Not shown on the start view, which holds the greeting and the field only. Under a
@@ -779,13 +884,9 @@ export function Composer({
       {variant === "start" ? null : (
         <p
           aria-hidden={beforeAnswer || undefined}
-          className={cn(
-            "text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs",
-            beforeAnswer && "invisible"
-          )}
+          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
         >
-          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-          {t("chat_sovereignty_hint_full")}
+          {t("chat_check_sources_hint")}
         </p>
       )}
     </div>

@@ -8,7 +8,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { TextInput } from "@/components/astryx/text-input";
 import { LeaveConfirmation } from "@/components/composites/leave-confirmation";
@@ -18,6 +18,8 @@ import { StatusLabel } from "@/components/composites/status-label";
 import { SuccessMark } from "@/components/composites/success-mark";
 import { SpaceProvider, useSpace } from "@/features/spaces/use-space";
 import { useSecretMutation } from "@/lib/api/use-secret-mutation";
+import { useFocusRescue } from "@/lib/focus-rescue";
+import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { stepName } from "../flow-steps";
 import type { SuggestionDismissal, SuggestionFix } from "../flow-suggestion-item";
 import { StepSuggestions } from "../flow-suggestions-section";
@@ -165,6 +167,19 @@ export type StepMenuEntry = {
  */
 export function FlowStepEditor({ navigation, ...props }: EditorProps): React.JSX.Element {
   const t = useTranslations();
+  const phone = usePhoneScreen();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
+  // On rotation the step menu takes over both arrows' job.
+  const watchArrows = useCallback(
+    (group: HTMLSpanElement | null) => {
+      if (!group) return;
+      return () => {
+        if (group.contains(document.activeElement)) rescue(() => menuButton.current);
+      };
+    },
+    [rescue]
+  );
   const current = navigation?.steps[navigation.position - 1];
   // The menu's own label says "Steg 2: …" as well: "Steg 2 av 5" takes the bare name.
   const openStep = findStep(props.flow, props.stepId);
@@ -172,10 +187,10 @@ export function FlowStepEditor({ navigation, ...props }: EditorProps): React.JSX
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The way back, the step menu and the neighbouring steps: a bar that
-          stays put above the step (the step scrolls under it on a phone). */}
+          stays put unless both bars would cover the fields at high zoom. */}
       <nav
         aria-label={t("flow_step_editor_navigation")}
-        className="bg-ax-surface border-ax-border z-10 flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 max-lg:sticky max-lg:top-0"
+        className="bg-ax-surface border-ax-border max-lg:short:static phone:justify-between phone:group-has-[[data-phone-page-bar]]/shell:top-14 z-10 flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 max-lg:sticky max-lg:top-0"
       >
         <Button
           label={t("flow_step_editor_all_steps")}
@@ -184,26 +199,28 @@ export function FlowStepEditor({ navigation, ...props }: EditorProps): React.JSX
           icon={<ArrowLeft aria-hidden="true" className="size-4" />}
           onClick={props.onCancel}
         />
-        {navigation ? (
+        {navigation && navigation.count > 1 ? (
           <>
-            <span aria-hidden="true" className="bg-ax-border-strong h-5 w-px" />
+            {!phone ? <span aria-hidden="true" className="bg-ax-border-strong h-5 w-px" /> : null}
             <DropdownMenu
               placement="below"
-              alignment="start"
+              alignment={phone ? "end" : "start"}
               menuWidth={320}
               presentation="adaptive"
               button={{
-                label: openStepName
-                  ? t("flow_step_editor_position_named", {
-                      position: navigation.position,
-                      count: navigation.count,
-                      step: openStepName
-                    })
-                  : t("flow_step_editor_position", {
-                      position: navigation.position,
-                      count: navigation.count
-                    }),
-                variant: "ghost",
+                ref: menuButton,
+                label:
+                  !phone && openStepName
+                    ? t("flow_step_editor_position_named", {
+                        position: navigation.position,
+                        count: navigation.count,
+                        step: openStepName
+                      })
+                    : t("flow_step_editor_position", {
+                        position: navigation.position,
+                        count: navigation.count
+                      }),
+                variant: phone ? "secondary" : "ghost",
                 size: "sm"
               }}
               items={navigation.steps.map((step) => ({
@@ -228,39 +245,40 @@ export function FlowStepEditor({ navigation, ...props }: EditorProps): React.JSX
                 }
               }))}
             />
-            {/* One group: on a narrow bar the arrows wrap together, at the end. */}
-            <span className="ms-auto flex flex-none items-center gap-x-2">
-              <IconButton
-                label={
-                  navigation.previous
-                    ? t("flow_step_editor_previous_named", { step: navigation.previous.name })
-                    : t("flow_step_editor_previous")
-                }
-                icon={<ChevronLeft aria-hidden="true" />}
-                variant="ghost"
-                size="sm"
-                isDisabled={!navigation.previous}
-                onClick={() => {
-                  const target = navigation.previous;
-                  if (target) navigation.onGo(target.id);
-                }}
-              />
-              <IconButton
-                label={
-                  navigation.next
-                    ? t("flow_step_editor_next_named", { step: navigation.next.name })
-                    : t("flow_step_editor_next")
-                }
-                icon={<ChevronRight aria-hidden="true" />}
-                variant="ghost"
-                size="sm"
-                isDisabled={!navigation.next}
-                onClick={() => {
-                  const target = navigation.next;
-                  if (target) navigation.onGo(target.id);
-                }}
-              />
-            </span>
+            {!phone ? (
+              <span ref={watchArrows} className="ms-auto flex flex-none items-center gap-x-2">
+                <IconButton
+                  label={
+                    navigation.previous
+                      ? t("flow_step_editor_previous_named", { step: navigation.previous.name })
+                      : t("flow_step_editor_previous")
+                  }
+                  icon={<ChevronLeft aria-hidden="true" />}
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={!navigation.previous}
+                  onClick={() => {
+                    const target = navigation.previous;
+                    if (target) navigation.onGo(target.id);
+                  }}
+                />
+                <IconButton
+                  label={
+                    navigation.next
+                      ? t("flow_step_editor_next_named", { step: navigation.next.name })
+                      : t("flow_step_editor_next")
+                  }
+                  icon={<ChevronRight aria-hidden="true" />}
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={!navigation.next}
+                  onClick={() => {
+                    const target = navigation.next;
+                    if (target) navigation.onGo(target.id);
+                  }}
+                />
+              </span>
+            ) : null}
           </>
         ) : null}
       </nav>
@@ -413,7 +431,7 @@ function StepEditorSession({
   // Files uploaded in this edit go again when it ends without saving them.
   const uploads = useEditorUploads(propFlow, latestStep?.assistant_id ?? "");
   const assistantQuery = useQuery({
-    ...flowAssistantQueryOptions(latest.id, latestStep?.assistant_id ?? ""),
+    ...flowAssistantQueryOptions(latest.id, latestStep?.assistant_id ?? "", latest.draft_revision),
     enabled: latestStep !== null,
     // The form edits what is saved now, not what the step list read earlier.
     refetchOnMount: "always"
@@ -523,7 +541,7 @@ function StepEditorSession({
       });
       const updated = await updateFlowEditor(current.flow.id, update);
       if (update.assistants?.length) {
-        await refreshFlowAssistant(queryClient, current.flow.id, current.assistantId);
+        await refreshFlowAssistant(queryClient, updated, current.assistantId);
       }
       return updated;
     },
@@ -589,7 +607,7 @@ function StepEditorSession({
     mutationFn: async () => {
       const fresh = await getFlow(latest.id);
       const step = findStep(fresh, stepId);
-      if (step) await refreshFlowAssistant(queryClient, fresh.id, step.assistant_id);
+      if (step) await refreshFlowAssistant(queryClient, fresh, step.assistant_id);
       return fresh;
     },
     onSuccess: (fresh) => {
@@ -982,7 +1000,8 @@ function StepEditorSession({
   return (
     <section aria-labelledby={headingId} className="flex min-h-0 flex-1 flex-col">
       {/* The step scrolls on its own between the bar above and the save bar
-          below from lg; on a phone the page scrolls and both bars stick. */}
+          below from lg. On narrow screens the page scrolls, including its
+          bars when the viewport is too short to fit a field between them. */}
       <form
         id={formId}
         noValidate
@@ -1049,7 +1068,7 @@ function StepEditorSession({
                   size="sm"
                   onClick={() => {
                     setPinned(latest);
-                    void refreshFlowAssistant(queryClient, latest.id, session.assistantId);
+                    void refreshFlowAssistant(queryClient, latest, session.assistantId);
                   }}
                 />
               }
@@ -1238,7 +1257,7 @@ function StepEditorSession({
           steget" stands out only while there is something to save. */}
       <div
         data-clear-of-toasts
-        className="bg-ax-sunken border-ax-border-strong z-10 flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-t px-6 py-3 max-lg:sticky max-lg:bottom-0"
+        className="bg-ax-sunken border-ax-border-strong max-lg:short:static z-10 flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-t px-6 py-3 max-lg:sticky max-lg:bottom-0"
       >
         <div className="flex min-w-0 flex-1 basis-48 items-center gap-2 text-sm">
           {save.isPending ? (

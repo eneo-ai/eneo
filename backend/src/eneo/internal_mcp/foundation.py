@@ -231,6 +231,7 @@ async def build_ephemeral_server(
     tenant_id: UUID,
     tool_description_suffixes: Mapping[str, str] | None = None,
     exclude_tools: Collection[str] = (),
+    accepts_conversation_files: bool = True,
 ) -> MCPServer:
     """Build the ephemeral MCPServer entity a completion attaches for ``mcp``.
 
@@ -275,6 +276,7 @@ async def build_ephemeral_server(
         is_enabled=True,
         tools=tools,
         is_internal=True,
+        accepts_conversation_files=accepts_conversation_files,
     )
 
 

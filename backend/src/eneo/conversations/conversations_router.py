@@ -467,6 +467,8 @@ async def chat(
             require_tool_approval=request.require_tool_approval,
             allow_questions=request.allow_questions,
             test_draft_specialists=request.test_draft_specialists,
+            flow_draft_editing_allowed=request.flow_draft_editing_allowed,
+            flow_sketch_enabled=request.flow_sketch_enabled,
             disabled_mcp_server_ids=request.disabled_mcp_server_ids,
             disabled_capabilities=request.disabled_capabilities,
         )

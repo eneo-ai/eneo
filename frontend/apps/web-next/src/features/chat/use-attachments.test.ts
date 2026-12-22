@@ -35,6 +35,24 @@ const appContext = testAppContext({
 });
 const text = (name: string) => new File(["x"], name, { type: "text/plain" });
 
+it("keeps both files when only their bytes differ across picks", async () => {
+  const { result } = renderHookInApp(
+    () => useAttachments({ ...partner, allowedAttachments: undefined }),
+    { appContext }
+  );
+  const options = { type: "text/plain", lastModified: 1 };
+  const first = new File(["A"], "notes.txt", options);
+  const second = new File(["B"], "notes.txt", options);
+  api.POST.mockResolvedValueOnce({ data: { id: "first" }, response: new Response("{}") });
+  api.POST.mockResolvedValueOnce({ data: { id: "second" }, response: new Response("{}") });
+  await act(() => result.current.addFiles([first]));
+  await act(() => result.current.addFiles([first, second]));
+
+  expect(result.current.fileIds).toEqual(["first", "second"]);
+  expect(api.POST).toHaveBeenCalledTimes(2);
+  expect(toast.info).toHaveBeenCalledTimes(1);
+});
+
 it("holds the file limit when two additions land before a render", async () => {
   const { result } = renderHookInApp(() => useAttachments(partner), { appContext });
   // Two dropped folders whose reads finish in the same task: both reach the

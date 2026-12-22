@@ -6,13 +6,18 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
+from eneo.ai_models.completion_models.completion_model import ModelKwargs
+from eneo.completion_models.domain.model_capacity import ModelCapacity
+from eneo.completion_models.domain.model_kwargs_capabilities import SupportedModelKwargs
 from eneo.flows.application.flow_authoring_reads import (
     output_fields,
     read_reference,
     run_form_fields,
     run_summary,
+    saved_change_fields,
     step_changes,
     step_connections,
+    step_model_choice,
     step_reads_summary,
     transcription_offer,
 )
@@ -161,6 +166,32 @@ def test_run_form_fields_name_the_role_a_field_has():
     assert [field.get("role") for field in fields] == ["run_label", "run_date", None]
 
 
+def test_step_model_choice_only_marks_missing_limits_and_never_promises_a_fit():
+    for capacity, missing in (
+        (ModelCapacity(128_000, 8_192), []),
+        (ModelCapacity(128, 16), []),
+        (ModelCapacity(4_096, None), ["max_output_tokens"]),
+        (ModelCapacity(None, 512), ["max_input_tokens"]),
+        (ModelCapacity(None, None), ["max_input_tokens", "max_output_tokens"]),
+    ):
+        model = SimpleNamespace(
+            id=uuid4(),
+            name="Model",
+            nickname=None,
+            capacity=capacity,
+            get_supported_model_kwargs=SupportedModelKwargs,
+        )
+        choice = step_model_choice(model, ModelKwargs())
+
+        assert choice == {
+            "id": model.id,
+            "name": "Model",
+            "settings": {},
+            "omitted_saved_settings": [],
+            **({"cannot_run_without": missing} if missing else {}),
+        }
+
+
 def _model(
     name: str,
     *,
@@ -265,6 +296,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
     )
     steps = [
         SimpleNamespace(
+            step_id=uuid4(),
             step_order=2,
             status="failed",
             current_attempt_no=2,
@@ -279,6 +311,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
             error_message="Step timed out.",
         ),
         SimpleNamespace(
+            step_id=uuid4(),
             step_order=1,
             status="completed",
             current_attempt_no=1,
@@ -302,8 +335,13 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
         ),
     ]
 
+    # The first step moved. A different step now occupies position one.
     summary = run_summary(
-        detail, steps, {1: "Läs brevet", 2: "Skriv svaret"}, checkpoints
+        detail,
+        steps,
+        {1: "Läs brevet", 2: "Skriv svaret"},
+        checkpoints,
+        draft_orders={steps[1].step_id: 2, uuid4(): 1},
     )
 
     assert summary["run_id"] == str(run_id)
@@ -328,6 +366,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
     assert [s["step_order"] for s in summary["steps"]] == [1, 2]
     assert summary["steps"][0] == {
         "step_order": 1,
+        "draft_step_order": 2,
         "name": "Läs brevet",
         "status": "completed",
         "attempts": 1,
@@ -343,6 +382,7 @@ def test_a_run_summary_names_each_step_with_what_it_cost_and_how_it_ended():
     assert summary["open_review"] is None
     assert summary["steps"][1] == {
         "step_order": 2,
+        "draft_step_order": None,
         "name": "Skriv svaret",
         "status": "failed",
         "attempts": 2,
@@ -369,6 +409,7 @@ def test_a_run_summary_names_the_review_that_still_waits_and_whether_its_result_
         result=None,
     )
     step = SimpleNamespace(
+        step_id=uuid4(),
         step_order=1,
         status="completed",
         current_attempt_no=1,
@@ -391,7 +432,9 @@ def test_a_run_summary_names_the_review_that_still_waits_and_whether_its_result_
         review_mode="edit",
     )
 
-    summary = run_summary(detail, [step], {1: "Skriv svaret"}, [waiting])
+    summary = run_summary(
+        detail, [step], {1: "Skriv svaret"}, [waiting], draft_orders={step.step_id: 1}
+    )
 
     # An edited review still waits for its decision, so the result can
     # still be corrected there.
@@ -414,7 +457,9 @@ def test_a_run_summary_names_the_review_that_still_waits_and_whether_its_result_
         state="awaiting_review",
         review_mode="view",
     )
-    assert run_summary(detail, [step], {}, [viewing])["open_review"] == {
+    assert run_summary(detail, [step], {}, [viewing], draft_orders={step.step_id: 1})[
+        "open_review"
+    ] == {
         "step_order": 1,
         "checkpoint_id": str(checkpoint_id),
         "editable": False,
@@ -434,6 +479,7 @@ def test_a_run_summary_shows_the_start_of_a_text_result_and_names_a_missing_step
         result=SimpleNamespace(kind="inline_text", text="x" * 500),
     )
     step = SimpleNamespace(
+        step_id=uuid4(),
         step_order=1,
         status="completed",
         current_attempt_no=1,
@@ -448,7 +494,7 @@ def test_a_run_summary_shows_the_start_of_a_text_result_and_names_a_missing_step
         error_message=None,
     )
 
-    summary = run_summary(detail, [step], {}, [])
+    summary = run_summary(detail, [step], {}, [], draft_orders={})
 
     assert summary["result"] == {
         "kind": "inline_text",
@@ -598,6 +644,44 @@ def test_a_change_lists_each_field_it_sets_to_something_else_with_before_and_aft
         },
         {"field": "assistant.completion_model", "before": "Modell A", "after": "m1"},
     ]
+
+
+def test_model_change_is_visible_even_when_display_names_match():
+    previous = {"completion_model": {"id": "m1", "name": "Standard"}}
+    current = {"completion_model": {"id": "m2", "name": "Standard"}}
+    assert step_changes({}, None, previous, current, card=True) == [
+        {
+            "field": "assistant.completion_model",
+            "before": "Standard (m1)",
+            "after": "Standard (m2)",
+        }
+    ]
+    assert step_changes({}, None, current, current, card=True) == []
+
+
+def test_secondary_changes_compare_json_types_and_names_never_echo_values():
+    from copy import deepcopy
+
+    first = _step(1, "First", output_contract={"enum": [True]})
+    last = _step(2, "Last")
+    initial = _flow(first, last)
+    initial.name, initial.description = "Name", "Original"
+    updated = deepcopy(initial)
+    updated.description = "Private value"
+    updated.steps.pop()
+    updated.steps[0].output_contract = {"enum": [1]}
+    fields = saved_change_fields(initial, updated, {}, {}, ["output_contract"], {})
+    assert fields == [
+        {"settings": ["description"]},
+        {"step_order": 1, "fields": ["output_contract"]},
+        {"removed_step_order": 2},
+    ]
+    assert step_changes(
+        {"input_contract": {"enum": [True]}},
+        {"input_contract": {"enum": [1]}},
+        None,
+        None,
+    )
 
 
 def test_a_changed_value_is_cut_short_and_a_new_field_has_no_before():

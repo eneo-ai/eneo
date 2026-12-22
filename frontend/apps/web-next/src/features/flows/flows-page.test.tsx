@@ -472,18 +472,18 @@ describe("FlowsPage on a phone", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("offers neither creating, importing nor deleting, and says where that is done", () => {
+  it("offers no create, import or delete actions and says where to create a flow", () => {
     setViewport("phone");
     renderPage(flows());
     expect(screen.queryByRole("button", { name: "Nytt flöde" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Importera" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Fler åtgärder/ })).toBeNull();
-    expect(screen.getByText("Skapa och redigera flöden görs på dator.")).toBeTruthy();
+    expect(screen.getByText("Skapa nya flöden på en dator.")).toBeTruthy();
     // The groups are for those who manage flows.
     expect(screen.getByRole("region", { name: "Utkast" })).toBeTruthy();
     cleanup();
     renderPage(flows(), ["flows_view"]);
-    expect(screen.queryByText("Skapa och redigera flöden görs på dator.")).toBeNull();
+    expect(screen.queryByText("Skapa nya flöden på en dator.")).toBeNull();
     expect(screen.queryByText("Utkast")).toBeNull();
   });
 
@@ -539,7 +539,7 @@ describe("FlowsPage on a phone", () => {
     renderPage(flows());
     expect(screen.getByRole("link", { name: "Mötesprotokoll" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Nytt flöde" })).toBeTruthy();
-    expect(screen.queryByText("Skapa och redigera flöden görs på dator.")).toBeNull();
+    expect(screen.queryByText("Skapa nya flöden på en dator.")).toBeNull();
   });
 
   it("keeps create, import and delete available in a narrow mouse-driven desktop window", () => {
@@ -548,6 +548,6 @@ describe("FlowsPage on a phone", () => {
     expect(screen.getByRole("button", { name: "Nytt flöde" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Importera" })).toBeTruthy();
     expect(menuOf("Svar på ärende")).toBeTruthy();
-    expect(screen.queryByText("Skapa och redigera flöden görs på dator.")).toBeNull();
+    expect(screen.queryByText("Skapa nya flöden på en dator.")).toBeNull();
   });
 });

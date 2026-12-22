@@ -40,7 +40,6 @@ from eneo.flows.runtime.step_execution_runtime import (
     attach_typed_failure_context,
     complete_step_execution,
     preview_step_execution_context,
-    resolve_json_response_format_plan,
 )
 from eneo.flows.runtime.step_failure_evidence import (
     attach_failure_evidence,
@@ -193,12 +192,12 @@ async def execute_per_source_reader(
             )
         )
         if len(estimates) == 1:
-            # The response-format plan is loop-invariant for this step.
-            native_json_fallback_possible = resolve_json_response_format_plan(
-                step=provider_prompt_step,
-                assistant=preview_step.prepared.assistant,
-                state=state,
-            ).fallback_call_possible
+            # All calls share the format frozen at preflight.
+            assert preview_step.prepared.completion_call is not None
+            native_json_fallback_possible = (
+                preview_step.prepared.completion_call.capability_fallback_model_kwargs
+                is not None
+            )
     state.mapped_admission_by_step[step.step_id] = mapped_admission_payload(
         execution_mode="per_source_reader",
         estimates=estimates,

@@ -182,8 +182,14 @@ function unreadReferences(
   if (bindings?.status === "valid") {
     sites.push({
       anchor: "input_bindings",
-      tokens: [...tokensOf(bindings.question), ...bindings.sourceRefs.map((ref) => ref.stepRef)],
+      tokens: tokensOf(bindings.question),
       order: step.step_order
+    });
+    sites.push({
+      anchor: "input_bindings",
+      tokens: bindings.sourceRefs.map((ref) => ref.stepRef),
+      order: step.step_order,
+      place: { sourceRef: true }
     });
   }
   const tool = step.input_source === "tool" ? readToolConfig(step.input_config) : null;

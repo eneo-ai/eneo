@@ -24,17 +24,19 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type CSSProperties
+  type CSSProperties,
+  type RefObject
 } from "react";
 import { flushSync } from "react-dom";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { PageHeader } from "@/components/composites/page-header";
+import { PageBar } from "@/components/shell/page-bar";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { focusAfterRemoval } from "@/lib/focus-after-removal";
 import { useFocusRescue } from "@/lib/focus-rescue";
-import { HANDHELD_QUERY } from "@/lib/hooks/use-media-match";
+import { HANDHELD_QUERY, usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useSpaceSections } from "@/features/spaces/frame/use-space-sections";
@@ -92,6 +94,7 @@ import { FlowStepList, showStepCard, stepControlId } from "./flow-step-list";
 import { orderWithMove, orderWithout, stepName, stepsInOrder } from "./flow-steps";
 import { speakerStepCandidate, speakerStepOption, speakerStepUpdate } from "./speaker-step-offer";
 import { FlowPhonePage } from "./flow-phone-page";
+import { keepFocusVisible } from "./keep-focus-visible";
 import { FlowRunStarter } from "./flow-run-starter";
 import { runKeys } from "./runs/runs-api";
 import { FlowRunsList } from "./runs/runs-list";
@@ -120,7 +123,7 @@ type EditorChange = Omit<FlowEditorUpdate, "expected_revision" | "definition"> &
 type SettingsRequest = NonNullable<ComponentProps<typeof FlowSettings>["openRequest"]>;
 
 const CHAT_WIDTH_STORAGE_KEY = "eneo:flow-chat-width";
-/** How long a card the chat touched stays marked. */
+/** How long a changed step stays marked. */
 const CHAT_CHANGE_MARK_MS = 8000;
 
 /**
@@ -142,11 +145,13 @@ function hasRunsQueryOptions(flowId: string) {
   });
 }
 
-/** The page's address with ?step= set to `stepId`, or without it; other parameters stay. */
+/** A step belongs to the definition, even when opened from the chat beside the runs. */
 function stepUrl(stepId: string | null): URL {
   const url = new URL(window.location.href);
-  if (stepId) url.searchParams.set("step", stepId);
-  else url.searchParams.delete("step");
+  if (stepId) {
+    url.searchParams.set("step", stepId);
+    url.searchParams.delete("tab");
+  } else url.searchParams.delete("step");
   return url;
 }
 
@@ -166,17 +171,28 @@ function focusMoveControl(stepId: string, delta: -1 | 1) {
  * and produces) beside its chat. Changes go through the core's editor as one
  * revision-fenced edit each; a refusal is shown above both columns with how
  * to fix it, and a stale draft is reloaded. Publishing freezes the
- * definition until it is unpublished. On a phone the two columns are one
- * view at a time. A suggestion's "Fråga assistenten" and the chat's
- * "Optimera flödet" put a prepared request in the chat's composer (showing
- * the chat first, on a phone); the person sends it. Someone who may view
+ * definition until it is unpublished. Narrow workspaces show one column
+ * at a time. Requests about suggestions open the chat and insert text
+ * in the composer for the person to edit and send. Someone who may view
  * flow traces can have the suggestions measured over the latest runs for
  * the visit ("Räkna med de senaste körningarna"). An editor can dismiss a
  * suggestion for the flow ("Ignorera") and show the dismissed ones again.
  * The header's "Inställningar" and what "Före publicering" says is fixed in
  * the settings open them; the header says while they hold unsaved changes.
  */
-function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => void }) {
+function FlowWorkspace({
+  headingRef,
+  flowId,
+  onStart,
+  runButtonRef,
+  onWorkChange
+}: {
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  flowId: string;
+  onStart: () => void;
+  runButtonRef: RefObject<HTMLButtonElement | null>;
+  onWorkChange: (active: boolean) => void;
+}) {
   const t = useTranslations();
   const announce = useAnnounce();
   const queryClient = useQueryClient();
@@ -190,7 +206,8 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const { can } = useAppContext();
   const spaceName = useSpaceDisplayName();
   const sections = useSpaceSections();
-  const { data: flow } = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
+  const flowQuery = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
+  const { data: flow } = flowQuery;
   const steps = stepsInOrder(flow);
   const isPublished = flow.published_version != null;
   // What the caller may do with this flow, as the core reports it; a flag is
@@ -207,13 +224,17 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
 
   const stepsHeadingRef = useRef<HTMLHeadingElement>(null);
   const checkHeadingRef = useRef<HTMLHeadingElement>(null);
-  const runButtonRef = useRef<HTMLButtonElement>(null);
   const publishButtonRef = useRef<HTMLButtonElement>(null);
   const unpublishButtonRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLElement>(null);
   const noticeKey = useRef(0);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [view, setView] = useState<View>("definition");
+  // A narrow chat covers only the location where it was selected. The router
+  // keeps this object until a query change commits, including Back/Forward.
+  // A cancelled visit leaves both the chat and the current step in place.
+  const searchParams = useSearchParams();
+  const [chatAt, setChatAt] = useState<typeof searchParams | null>(null);
+  const view: View = chatAt === searchParams ? "chat" : "definition";
   // From lg the chat sits beside the definition with a handle between them;
   // below that the tabs toggle the two. The row is the basis of the chat's
   // share only while it is beside: a phone-wide row would clamp the
@@ -237,18 +258,25 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   useLayoutEffect(() => {
     const section = chatRef.current;
     const main = section?.closest("main");
-    if (beside || view !== "chat" || !section || !main) return;
+    if (!section || !main) return;
+    if (beside || view !== "chat") return keepFocusVisible(main);
+    const stopRevealing = keepFocusVisible(section, main);
     const fit = () => {
       const top =
         section.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
       const bottom = Number.parseFloat(getComputedStyle(main).paddingBottom) || 0;
-      setChatHeight(Math.round(main.clientHeight - top - bottom));
+      // During rotation the header may briefly take more than the viewport.
+      // A negative CSS height becomes auto and expands the full history.
+      setChatHeight(Math.max(0, Math.round(main.clientHeight - top - bottom)));
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(main);
     if (headerRef.current) observer.observe(headerRef.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      stopRevealing?.();
+    };
   }, [beside, view]);
   const [addAt, setAddAt] = useState<number | "end" | null>(null);
   // Edits on screen that are not saved: the open step's, or the settings form
@@ -259,6 +287,20 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     // Saved or dropped: "save or cancel first" is no longer true.
     if (!unsaved) setNotice((last) => (last?.cause === "unsaved" ? null : last));
   }, []);
+  const [chatWork, setChatWork] = useState(false);
+  const [focusNeedsWorkspace, setFocusNeedsWorkspace] = useState(false);
+  const [retentionOpen, setRetentionOpen] = useState(false);
+  const [filteringRuns, setFilteringRuns] = useState(false);
+  const hasWork =
+    unsavedEdits ||
+    chatWork ||
+    focusNeedsWorkspace ||
+    retentionOpen ||
+    filteringRuns ||
+    addAt !== null;
+  useLayoutEffect(() => {
+    onWorkChange(hasWork);
+  }, [hasWork, onWorkChange]);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [exporting, setExporting] = useState(false);
   // The last ask to bring the settings up, whether their form holds changes
@@ -268,7 +310,6 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const [draftProblems, setDraftProblems] = useState<number | null>(null);
   // The chat's composer while it is on screen (the chat panel reports it).
   const [chatComposer, setChatComposer] = useState<ComposerInsert | null>(null);
-  const searchParams = useSearchParams();
   // The open step lives in ?step=, so a refresh or a shared link opens it
   // again (an id the flow does not have shows the list).
   const search = parseFlowSearch({ step: searchParams.get("step"), tab: searchParams.get("tab") });
@@ -276,7 +317,19 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   const tab: PageTab = canViewRuns && search.tab === "runs" ? "runs" : "definition";
   // The field the editor moves focus to: a step opened to connect a service,
   // or the field a refusal names (again, while that step is open).
-  const [anchorRequest, setAnchorRequest] = useState<{ anchor: FieldAnchor } | null>(null);
+  const [anchorRequest, setAnchorRequest] = useState<{
+    stepId: string;
+    anchor: FieldAnchor;
+  } | null>(null);
+  // The runs tab unmounts the definition. Its headings only exist once
+  // the router has committed the return from a failed publish check.
+  const publishTarget = useRef<RefObject<HTMLHeadingElement | null> | null>(null);
+  useLayoutEffect(() => {
+    const heading = publishTarget.current;
+    if (tab !== "definition" || !heading) return;
+    heading.current?.focus();
+    publishTarget.current = null;
+  }, [tab]);
   const tabsId = useId();
   const tabId = (id: NarrowTab) => `${tabsId}-tab-${id}`;
   const panelId = `${tabsId}-panel`;
@@ -293,17 +346,17 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   /** Below lg the chat is a tab of its own: picking another shows the definition's side. */
   function selectNarrowTab(next: NarrowTab) {
     if (next === "chat") {
-      setView("chat");
+      setChatAt(searchParams);
       return;
     }
-    setView("definition");
+    setChatAt(null);
     if (next !== tab) selectTab(next);
   }
 
   /** Brings the settings up, from the runs or the chat too, at `focus` when given. */
   function openSettings(focus?: SettingsRequest["focus"]) {
     if (tab === "runs") selectTab("definition");
-    if (!beside) setView("definition");
+    if (!beside) setChatAt(null);
     setSettingsRequest((last) => ({ nonce: (last?.nonce ?? 0) + 1, focus }));
   }
 
@@ -327,41 +380,33 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     [flowId, queryClient, t]
   );
 
-  // One FlowReferences for the page: a pill in the chat or in the definition
-  // opens the same card, "Visa steget" brings the step's card into view and
-  // "Infoga i meddelandet" puts the reference in the chat's composer. On a
-  // phone, where one side shows at a time, each first shows its side.
-  const composer = useMemo<ComposerInsert | null>(() => {
+  // Reveal the field once per action, even for a request with several pills.
+  const showChat = useCallback(() => {
+    if (!beside) flushSync(() => setChatAt(searchParams));
+  }, [beside, searchParams, setChatAt]);
+  const composer = useMemo<Pick<ComposerInsert, "insertToken"> | null>(() => {
     if (!chatComposer) return null;
-    const showChat = () => {
-      if (!beside) flushSync(() => setView("chat"));
-    };
     return {
-      insertText: (text) => {
-        showChat();
-        chatComposer.insertText(text);
-      },
       insertToken: (token) => {
         showChat();
         chatComposer.insertToken(token);
       }
     };
-  }, [beside, chatComposer]);
+  }, [chatComposer, showChat]);
   const showStep = useCallback(
     (stepId: string) => {
-      if (!beside) flushSync(() => setView("definition"));
+      if (!beside) flushSync(() => setChatAt(null));
       return showStepCard(stepId);
     },
-    [beside]
+    [beside, setChatAt]
   );
 
-  /**
-   * "Fråga assistenten" and "Optimera flödet": a prepared request goes into
-   * the chat's composer at the caret, steps as pills, the way "Infoga i
-   * meddelandet" puts a pill there. It is never sent, and the mode stays.
-   * Offered only while the composer is on the page.
-   */
-  const askChat = composer ? (text: string) => insertMessage(composer, text, flow) : undefined;
+  const askChat = chatComposer
+    ? (text: string) => {
+        showChat();
+        insertMessage(chatComposer, text, flow);
+      }
+    : undefined;
 
   const saved = (updated: FlowPublic) => {
     storeFlow(queryClient, updated);
@@ -379,16 +424,15 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     onError: (error) => refused(error, t("flows_notice_not_saved"), steps)
   });
 
-  // "Åtgärda" and "Åtgärda alla": the core makes the fixes on the draft on
+  // "Åtgärda direkt" and the review button: the core makes the fixes on the draft on
   // screen and answers with the flow, which refetches the step list, the
   // editor and the suggestions by its revision.
   const fix = useMutation({
-    mutationFn: (fingerprints: string[]) =>
-      applyFlowSuggestions(flowId, flow.draft_revision, fingerprints),
+    mutationFn: ({ revision, fingerprints }: { revision: number; fingerprints: string[] }) =>
+      applyFlowSuggestions(flowId, revision, fingerprints),
     onSuccess: (result) => {
       saved(result.flow);
-      // The fix itself is announced where it was pressed; that some needed
-      // no fix is a note beside it.
+      // Announce applied fixes at the trigger. Explain skips separately.
       const skipped = result.skipped.length;
       if (skipped > 0) {
         noticeKey.current += 1;
@@ -396,7 +440,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
           key: noticeKey.current,
           status: "info",
           title: t("flow_suggestions_skipped_title", { count: skipped }),
-          description: t("flow_suggestions_skipped_description", { count: skipped })
+          description: t("flow_suggestions_skipped_description")
         });
       }
     },
@@ -411,11 +455,11 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     ? {
         onFix: async (fingerprints) => {
           try {
-            await fix.mutateAsync(fingerprints);
-            return true;
+            const result = await fix.mutateAsync({ revision: flow.draft_revision, fingerprints });
+            return result.applied.length;
           } catch {
             // Refused: the notice above the columns says why.
-            return false;
+            return null;
           }
         },
         pending: fix.isPending
@@ -525,10 +569,24 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       }
     : undefined;
 
+  // Superseded refetches can resolve to the replacement request's result.
+  // Only the most recent completion may mark cards or announce changes.
+  const chatRead = useRef(0);
+
+  function publicationSaved(updated: FlowPublic) {
+    // Publication need not advance the revision. An overlapping read may
+    // predate the change or already include a newer edit. Restart just that
+    // read after storing the save, so neither response can undo the other.
+    const reading = queryClient.getQueryState(flowKeys.flow(updated.id))?.fetchStatus;
+    saved(updated);
+    if (reading && reading !== "idle") void refreshFlow("reload");
+  }
+
   const publish = useMutation({
+    mutationKey: flowKeys.publication(flow.id),
     mutationFn: () => publishFlow(flow),
     onSuccess: (updated) => {
-      saved(updated);
+      publicationSaved(updated);
       announce(t("flows_published", { version: updated.published_version ?? "" }));
       // Publicera has gone; what the flow is for now takes its place.
       rescue(() => runButtonRef.current ?? unpublishButtonRef.current);
@@ -537,9 +595,10 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   });
 
   const unpublish = useMutation({
+    mutationKey: flowKeys.publication(flow.id),
     mutationFn: () => unpublishFlow(flow),
     onSuccess: (updated) => {
-      saved(updated);
+      publicationSaved(updated);
       setConfirmUnpublish(false);
       announce(t("flows_unpublished"));
       rescue(() => publishButtonRef.current);
@@ -565,8 +624,8 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     void queryClient.invalidateQueries({ queryKey: flowEditorKeys.assistants(flowId) });
   }, [flow.draft_revision, flowId, queryClient]);
 
-  /** After the chat's tools ran or it answered: reread the flow and say when it changed. */
-  // The cards the chat's tools touched last, marked for a while.
+  // A refresh during a conversation can also pick up another editor's changes.
+  // Describe the difference. Only the tool receipts identify who made it.
   const [chatChanges, setChatChanges] = useState<ReadonlyMap<string, StepChange> | null>(null);
   useEffect(() => {
     if (!chatChanges) return;
@@ -574,49 +633,46 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
     return () => window.clearTimeout(timer);
   }, [chatChanges]);
 
-  const refreshFromChat = useCallback(async () => {
-    const before = queryClient.getQueryData<FlowPublic>(flowKeys.flow(flowId));
-    try {
-      const after = await unwrap(
-        browserApi.GET("/api/v1/flows/{id}/", { params: { path: { id: flowId } } })
-      );
-      const changed =
-        before !== undefined &&
-        (after.draft_revision !== before.draft_revision ||
-          after.published_version !== before.published_version);
-      const changes = before ? diffFlowSteps(before, after) : null;
-      const apply = () =>
-        flushSync(() => {
-          queryClient.setQueryData(flowKeys.flow(flowId), after);
-          setChatChanges(changes && hasChanges(changes) ? changes.steps : null);
-        });
-      // The cards move, appear and leave with a view transition where the
-      // browser has one, the person has not asked for less motion and the
-      // tab is on screen: a hidden document gets no transition (the browser
-      // skips it, and says so by rejecting the transition's promises).
-      if (
-        changes &&
-        hasChanges(changes) &&
-        typeof document.startViewTransition === "function" &&
-        document.visibilityState === "visible" &&
-        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ) {
-        const transition = document.startViewTransition(apply);
-        // A transition the browser skips after all (the tab hidden meanwhile)
-        // still applies the change; its promises reject, which is not news.
-        transition.ready.catch(() => undefined);
-        transition.finished.catch(() => undefined);
-      } else {
-        apply();
-      }
-      if (changed) {
-        void queryClient.invalidateQueries({ queryKey: flowKeys.list(after.space_id) });
-        announce((changes && describeChanges(changes, after, t)) ?? t("flows_chat_changed_flow"));
-      }
-    } catch {
-      // The next action reads the flow again; a failed reread is not news.
+  async function refreshFlow(origin: "chat" | "reload") {
+    const read = ++chatRead.current;
+    const key = flowKeys.flow(flowId);
+    const before = queryClient.getQueryData<FlowPublic>(key);
+    // Refresh through the page's query so the composer sees a failed read
+    // even when the independent mode check succeeds.
+    const { data: after, isSuccess } = await flowQuery.refetch({ cancelRefetch: true });
+    if (!isSuccess || !before || !after || read !== chatRead.current) return;
+    if (
+      before.draft_revision === after.draft_revision &&
+      before.published_version === after.published_version
+    )
+      return;
+
+    void queryClient.invalidateQueries({ queryKey: flowKeys.list(after.space_id) });
+    if (origin === "reload") {
+      setChatChanges(null);
+      announce(t("flows_chat_flow_reloaded"));
+      return;
     }
-  }, [announce, flowId, queryClient, t]);
+    const changes = diffFlowSteps(before, after);
+    const apply = () => {
+      if (queryClient.getQueryData(key) !== after) return;
+      flushSync(() => setChatChanges(hasChanges(changes) ? changes.steps : null));
+    };
+    if (
+      hasChanges(changes) &&
+      typeof document.startViewTransition === "function" &&
+      document.visibilityState === "visible" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      const transition = document.startViewTransition(apply);
+      // A transition skipped when the tab becomes hidden still runs apply.
+      transition.ready.catch(() => undefined);
+      transition.finished.catch(() => undefined);
+    } else {
+      apply();
+    }
+    announce(describeChanges(changes, after, t) ?? t("flows_chat_flow_reloaded"));
+  }
 
   /**
    * Publishes the saved draft. A draft the page already knows cannot be
@@ -641,14 +697,23 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       hold(t("flows_publish_unsaved"), "error", "unsaved");
       return;
     }
+    const focusProblem = (heading: RefObject<HTMLHeadingElement | null>) => {
+      if (tab === "runs") {
+        publishTarget.current = heading;
+        selectNarrowTab("definition");
+        return;
+      }
+      if (!beside && view === "chat") flushSync(() => setChatAt(null));
+      heading.current?.focus();
+    };
     if (steps.length === 0) {
       hold(t("flows_publish_needs_steps"), "warning");
-      stepsHeadingRef.current?.focus();
+      focusProblem(stepsHeadingRef);
       return;
     }
     if (draftProblems) {
       hold(t("flow_editor_tools_check_problems", { count: draftProblems }), "warning");
-      checkHeadingRef.current?.focus();
+      focusProblem(checkHeadingRef);
       return;
     }
     publish.mutate();
@@ -660,7 +725,11 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
    */
   function openStep(step: Pick<FlowStep, "id">, anchor: FieldAnchor | null = null) {
     if (!step.id) return;
-    setAnchorRequest(anchor ? { anchor } : null);
+    setAnchorRequest(anchor ? { stepId: step.id, anchor } : null);
+    if (step.id === openStepId && tab === "definition") {
+      if (!beside) setChatAt(null);
+      return;
+    }
     pushUrl(stepUrl(step.id), {
       state: { flowStepDepth: (readUrlState().flowStepDepth ?? 0) + 1 }
     });
@@ -827,11 +896,14 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
   // "Inställningar" leads to the settings from where they are not on screen:
   // the runs, or the chat below lg. Beside them their section has its own.
   const settingsElsewhere = !editorOpen && (tab === "runs" || (!beside && view === "chat"));
+  const phone = usePhoneScreen();
+  const actionSize = phone ? "sm" : "md";
   const actions = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="phone:w-full phone:gap-1 flex flex-wrap items-center gap-2">
       {canRun ? (
         <Button
           ref={runButtonRef}
+          size={actionSize}
           label={t("flow_runs_start")}
           variant="primary"
           onClick={onStart}
@@ -840,8 +912,9 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       {canPublish && !isPublished ? (
         <Button
           ref={publishButtonRef}
+          size={actionSize}
           label={t("publish")}
-          variant={publishReady ? "primary" : "secondary"}
+          variant={publishReady && !(phone && view === "chat") ? "primary" : "secondary"}
           onClick={requestPublish}
           // The label stays while it publishes (isLoading would leave an
           // empty button); requestPublish ignores a press meanwhile.
@@ -852,22 +925,31 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
         />
       ) : null}
       {settingsElsewhere ? (
-        <Button label={t("flows_settings_heading")} onClick={() => openSettings()} />
+        <Button
+          size={actionSize}
+          label={t("flows_settings_heading")}
+          onClick={() => openSettings()}
+        />
       ) : null}
       {canPublish && isPublished ? (
         <Button
           ref={unpublishButtonRef}
+          size={actionSize}
           label={t("unpublish")}
           // The confirmation's own button shows the work.
           onClick={() => setConfirmUnpublish(true)}
         />
       ) : null}
       {mayEdit ? (
-        <MoreMenu
-          label={t("flow_page_more_actions")}
-          alignment="end"
-          items={[{ label: t("flow_page_export_package"), onClick: () => setExporting(true) }]}
-        />
+        <span className="phone:ms-auto flex">
+          <MoreMenu
+            label={t("flow_page_more_actions")}
+            alignment="end"
+            size={actionSize}
+            presentation="adaptive"
+            items={[{ label: t("flow_page_export_package"), onClick: () => setExporting(true) }]}
+          />
+        </span>
       ) : null}
     </div>
   );
@@ -883,14 +965,26 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       transcription={transcription}
       onSave={saveSettings}
       onEditingChange={onUnsavedChange}
+      onRetentionOpenChange={setRetentionOpen}
       openRequest={settingsRequest}
       classification={space.security_classification}
       onDirtyChange={setSettingsDirty}
     />
   );
+  const flowRetry =
+    flowQuery.isRefetchError || (flowQuery.fetchStatus !== "idle" && flowQuery.failureCount > 0)
+      ? {
+          run: () => void refreshFlow("reload"),
+          busy: flowQuery.isFetching,
+          error: flowQuery.error ?? flowQuery.failureReason
+        }
+      : undefined;
   const stepList = (
     <FlowStepList
       key="steps"
+      definitionFailure={flowQuery.isRefetchError ? flowRetry : undefined}
+      definitionRefreshing={flowQuery.fetchStatus !== "idle"}
+      metadataJson={flow.metadata_json}
       flowId={flow.id}
       draftRevision={flow.draft_revision}
       steps={steps}
@@ -947,13 +1041,26 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
       onConnectStep={(stepId, anchor) => openStep({ id: stepId }, anchor)}
       composer={composer}
     >
-      <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
+      <div
+        className="flex min-w-0 flex-1 flex-col lg:min-h-0"
+        // A resize must preserve both a newly focused field and a dialog opened from this workspace.
+        onFocusCapture={(event) =>
+          setFocusNeedsWorkspace(
+            event.target.matches("input, textarea, [contenteditable=true]") ||
+              !!event.target.closest('dialog, [role="dialog"], [role="alertdialog"]')
+          )
+        }
+        onBlurCapture={() => setFocusNeedsWorkspace(false)}
+      >
+        <PageBar until="phone" parent={{ label: t("flows"), href: `/spaces/${routeId}/flows` }} />
         <div
           ref={headerRef}
-          className="border-ax-border flex flex-col gap-3 border-b px-6 pt-4 pb-3 max-lg:border-b-0 max-lg:pb-1"
+          className="border-ax-border phone:px-4 phone:pt-2 flex flex-col gap-3 border-b px-6 pt-4 pb-3 max-lg:border-b-0 max-lg:pb-1"
         >
           <PageHeader
+            headingRef={headingRef}
             title={flow.name}
+            actionsClassName="phone:contents"
             description={flow.description?.trim() || undefined}
             breadcrumbs={[
               { label: spaceName, href: spaceLandingHref(sections, routeId) },
@@ -996,7 +1103,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
                   <Button
                     label={t("flows_notice_go_to_field")}
                     size="sm"
-                    onClick={() => notice.anchor && setAnchorRequest({ anchor: notice.anchor })}
+                    onClick={() => notice.step && openStep(notice.step, notice.anchor)}
                   />
                 ) : undefined
               }
@@ -1015,11 +1122,15 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
         {beside ? null : (
           <div
             {...(editorOpen ? {} : { "data-page-bar": "" })}
-            className={cn("bg-ax-surface z-10 px-6", !editorOpen && "wide:sticky wide:top-0")}
+            className={cn(
+              "bg-ax-surface phone:px-4 z-10 px-6",
+              !editorOpen && "wide:sticky wide:top-0"
+            )}
           >
             <TabList
               role="tablist"
               aria-label={t("flow_runs_tabs_label")}
+              layout={phone ? "fill" : "hug"}
               value={view === "chat" ? "chat" : tab}
               onChange={(value) => selectNarrowTab(value as NarrowTab)}
               hasDivider
@@ -1050,10 +1161,13 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
 
         <div
           ref={beside ? row : null}
-          className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1 lg:flex-row"
+          className="flex min-w-0 flex-col lg:min-h-[28rem] lg:flex-1 lg:flex-row"
         >
           <section
             aria-label={t("flows_view_definition")}
+            onFocusCapture={() => {
+              if (beside) setChatAt(null);
+            }}
             className={cn(
               "flex min-w-0 flex-col lg:min-h-0 lg:flex-1",
               // An open step owns the scrolling, between its bar and its
@@ -1093,6 +1207,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
               {tab === "runs" ? (
                 <FlowRunsList
                   flowId={flow.id}
+                  onFiltersActive={setFilteringRuns}
                   spaceRouteId={routeId}
                   publishedVersion={flow.published_version ?? null}
                 />
@@ -1106,7 +1221,7 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
                   <FlowStepEditor
                     flow={flow}
                     stepId={openedStep.id}
-                    anchorRequest={anchorRequest}
+                    anchorRequest={anchorRequest?.stepId === openStepId ? anchorRequest : null}
                     readOnly={!canEdit}
                     onAskChat={askChat}
                     suggestionFix={suggestionFix}
@@ -1166,6 +1281,13 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
           )}
           <section
             ref={chatRef}
+            onFocusCapture={() => {
+              if (beside) setChatAt(searchParams);
+            }}
+            onChangeCapture={() => {
+              // A touch selection need not move focus in WebKit.
+              if (beside) setChatAt(searchParams);
+            }}
             id={chatPanelId}
             role={beside ? undefined : "tabpanel"}
             aria-labelledby={beside ? undefined : tabId("chat")}
@@ -1179,14 +1301,19 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
             }
             className={cn(
               "border-ax-border flex h-[var(--flow-chat-h,85dvh)] min-h-[28rem] min-w-0 flex-col border-t lg:h-auto lg:min-h-0 lg:shrink-0 lg:border-t-0",
+              // When even the minimum panel is taller than the viewport, let
+              // the page scroll the whole chat, including the focus outline.
+              "[&_:focus]:scroll-my-3 [@media(max-height:28rem)]:h-auto",
               view !== "chat" && "max-lg:hidden"
             )}
           >
             <FlowChatPanel
               flow={flow}
-              onFlowMayHaveChanged={() => void refreshFromChat()}
+              flowRetry={flowRetry}
+              onFlowMayHaveChanged={() => void refreshFlow("chat")}
               onRefused={(error, title) => refused(error, title, steps)}
               onComposer={setChatComposer}
+              onWorkChange={setChatWork}
               onAskChat={askChat}
             />
           </section>
@@ -1234,26 +1361,72 @@ function FlowWorkspace({ flowId, onStart }: { flowId: string; onStart: () => voi
 }
 
 /**
- * A flow's page. A phone (a screen you touch and hold in a hand, upright or
- * sideways) runs flows and reads their runs and builds none, so it gets the
- * lean page; everyone else the workspace.
- * A desktop window dragged below 768 px keeps the workspace, and what is being
- * edited in it.
+ * A phone starts on the runs page. An explicit choice of the workspace
+ * lasts for this visit, even across a resize with no edits in progress.
  */
 export function FlowPage({ flowId }: { flowId: string }) {
   const handheld = useMediaQuery(HANDHELD_QUERY);
+  const [workspaceRequested, setWorkspaceRequested] = useState(false);
+  const workspaceHeading = useRef<HTMLHeadingElement>(null);
+  // A split screen or keyboard must not unmount an answer, even behind another tab.
+  // The route remounts on a different space or flow. No draft is copied into storage.
+  const [workspaceInUse, setWorkspaceInUse] = useState(false);
+  // Decide at the transition. A blur before a tap or a reply finishing must
+  // not replace the page under the user. Reassess once there is room again.
+  const trackWorkspace = useCallback(
+    (active: boolean) => {
+      if (!handheld) setWorkspaceInUse(active);
+    },
+    [handheld]
+  );
+  const [phoneRetentionOpen, setPhoneRetentionOpen] = useState(false);
+  const phone = phoneRetentionOpen || (handheld && !workspaceRequested && !workspaceInUse);
   // The start form is here, not in either page: turning a phone across 768 px swaps the pages,
   // and a recording in the form goes on.
   const [starting, setStarting] = useState(false);
   const onStart = () => setStarting(true);
+  const runButtonRef = useRef<HTMLButtonElement>(null);
+  const rescue = useFocusRescue();
+
+  // A layout switch replaces the button that opened the dialog. Let Astryx
+  // return focus first, with the current page's equivalent as a fallback.
+  function onRunOpenChange(open: boolean) {
+    setStarting(open);
+    if (!open) rescue(() => runButtonRef.current);
+  }
+
+  const previousPhone = useRef(phone);
+  useLayoutEffect(() => {
+    if (previousPhone.current === phone) return;
+    previousPhone.current = phone;
+    if (starting) return;
+    // A touch activation may leave focus on main, which isn't lost focus.
+    // Entering the workspace deliberately starts at its title.
+    if (workspaceRequested) workspaceHeading.current?.focus();
+    else rescue(() => document.getElementById("main-content"));
+  }, [phone, rescue, starting, workspaceRequested]);
+
   return (
     <>
-      {handheld ? (
-        <FlowPhonePage flowId={flowId} onStart={onStart} />
+      {phone ? (
+        <FlowPhonePage
+          flowId={flowId}
+          onOpenWorkspace={() => setWorkspaceRequested(true)}
+          onStart={onStart}
+          runButtonRef={runButtonRef}
+          retentionOpen={phoneRetentionOpen}
+          onRetentionOpenChange={setPhoneRetentionOpen}
+        />
       ) : (
-        <FlowWorkspace flowId={flowId} onStart={onStart} />
+        <FlowWorkspace
+          headingRef={workspaceHeading}
+          flowId={flowId}
+          onStart={onStart}
+          runButtonRef={runButtonRef}
+          onWorkChange={trackWorkspace}
+        />
       )}
-      <FlowRunStarter flowId={flowId} open={starting} onOpenChange={setStarting} />
+      <FlowRunStarter flowId={flowId} open={starting} onOpenChange={onRunOpenChange} />
     </>
   );
 }

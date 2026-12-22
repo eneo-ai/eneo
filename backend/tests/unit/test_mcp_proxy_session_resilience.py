@@ -29,7 +29,9 @@ from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import (
 from eneo.roles.permissions import Permission
 
 
-def _make_server(name: str = "server") -> MCPServer:
+def _make_server(
+    name: str = "server", *, accepts_conversation_files: bool = True
+) -> MCPServer:
     server_id = uuid4()
     tool = MCPServerTool(
         mcp_server_id=server_id,
@@ -44,6 +46,7 @@ def _make_server(name: str = "server") -> MCPServer:
         name=name,
         http_url="http://localhost:8080/mcp",
         tools=[tool],
+        accepts_conversation_files=accepts_conversation_files,
     )
 
 
@@ -1890,6 +1893,59 @@ async def test_invalid_text_is_recoverable_and_never_dispatched(arguments):
     assert result["is_error"] is True
     assert "INVALID_TEXT" in result["content"][0]["text"]
     assert "retry" in result["content"][0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_conversation_files_follow_the_server_across_refresh_and_dispatch():
+    from eneo.files.model_file_references import FILE_HANDLE_INSTRUCTION, file_handle
+
+    # An external server may even share the built-in server's name.
+    chat = _make_server(name="flows")
+    durable = _make_server(name="definitions", accepts_conversation_files=False)
+    for server in (chat, durable):
+        server.tools[0].input_schema = {
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+        }
+    proxy = MCPProxySession([chat, durable])
+    before = proxy.get_tools_for_llm()
+    proxy._rebuild_server_tools(durable, [{"name": "tool"}])
+    assert proxy.get_tools_for_llm() == before
+    chat_offer, definition = [tool["function"] for tool in before]
+    assert FILE_HANDLE_INSTRUCTION in chat_offer["description"]
+    assert "anyOf" in chat_offer["parameters"]["properties"]["url"]
+    assert FILE_HANDLE_INSTRUCTION not in definition["description"]
+    assert definition["parameters"] == {
+        "type": "object",
+        "properties": {"url": {"type": "string"}},
+    }
+
+    send = AsyncMock(return_value={"content": []})
+    for server in (chat, durable):
+        proxy._clients[server.id] = SimpleNamespace(call_tool=send)
+    file_id = uuid4()
+    current = _reference_url(file_id)
+    proxy.allow_file_references({file_id: current})
+    for value in (
+        file_handle(file_id),
+        file_handle(uuid4()),
+        current,
+        _reference_url(uuid4()).split("?")[0],
+    ):
+        result = await proxy.call_tool("definitions__tool", {"steps": [{"url": value}]})
+        assert result["is_error"]
+        assert value not in str(result)
+    send.assert_not_awaited()
+
+    valid = {
+        "url": "https://example.org/report",
+        "file_ids": [str(file_id)],
+        "text": "Beslut",
+    }
+    await proxy.call_tool("definitions__tool", valid)
+    send.assert_awaited_once_with("tool", valid)
+    await proxy.call_tool("flows__tool", {"url": file_handle(file_id)})
+    send.assert_awaited_with("tool", {"url": current})
 
 
 @pytest.mark.asyncio

@@ -739,7 +739,7 @@ CONFIRMATION_UNAVAILABLE_RESULT: dict[str, Any] = {
 
 # The tool result of a call withheld because the provider gave its call id to
 # several calls of one round and a call under that id needs the person's
-# decision (_split_shared_id_calls). The call is not run.
+# decision (_split_withheld_calls). The call is not run.
 SHARED_CALL_ID_RESULT: dict[str, Any] = {
     "denied": True,
     "reason": "shared_call_id",
@@ -820,7 +820,7 @@ def _approval_round(
     confirmation, and the calls to ask the person about (_needs_decision).
 
     Each call is classified on its own, but the ids returned stand for
-    calls: after _split_shared_id_calls, a call that needs a decision has its
+    calls: after _split_withheld_calls, a call that needs a decision has its
     own id.
     """
     to_ask = [
@@ -844,13 +844,17 @@ def _approval_round(
     return unasked, confirmation, to_ask
 
 
-def _split_shared_id_calls(
+def _split_withheld_calls(
+    mcp_proxy: "MCPProxySession",
     calls: Sequence[_Call],
     *,
+    tool_call: Callable[[_Call], tuple[str, dict[str, Any] | None]],
     call_id: Callable[[_Call], str | None],
     needs_decision: Callable[[_Call], bool],
-) -> tuple[list[_Call], list[_Call]]:
-    """Withhold the MCP calls of a round under a call id the provider reused,
+) -> tuple[list[_Call], list[tuple[_Call, str | None]]]:
+    """Check the complete round for conflicts before approvals or budget cuts.
+
+    Also withhold the MCP calls of a round under a call id the provider reused,
     when any call under that id needs the person's decision in this turn:
     approval, or confirmation where nobody can be asked.
 
@@ -861,25 +865,33 @@ def _split_shared_id_calls(
     (_withheld_result). Calls that share an id only with calls that need no
     decision stay, and the budget applies to each of them on its own.
 
-    Returns the calls that stay and the withheld calls, each in round order.
+    Keep both groups in round order, pairing each withheld call with any
+    refusal from the proxy.
     """
+    refusals = mcp_proxy.round_refusals(tool_call(call) for call in calls)
     uses = Counter(call_id(call) for call in calls)
     withheld_ids = {
         call_id(call)
         for call in calls
         if uses[call_id(call)] > 1 and needs_decision(call)
     }
-    stay = [call for call in calls if call_id(call) not in withheld_ids]
-    withheld = [call for call in calls if call_id(call) in withheld_ids]
+    stay: list[_Call] = []
+    withheld: list[tuple[_Call, str | None]] = []
+    for index, call in enumerate(calls):
+        reason = refusals.get(index)
+        if call_id(call) in withheld_ids or reason is not None:
+            withheld.append((call, reason))
+        else:
+            stay.append(call)
     return stay, withheld
 
 
 def _withheld_result(
-    mcp_proxy: "MCPProxySession", name: str, *, can_ask: bool
+    mcp_proxy: "MCPProxySession", name: str, reason: str | None, *, can_ask: bool
 ) -> dict[str, Any]:
-    """The tool result of a call refused without asking: one that needs
-    confirmation nobody can give says so, and any other was withheld under a
-    reused id (_split_shared_id_calls)."""
+    """Tell the model why a call was refused before approval."""
+    if reason is not None:
+        return {"error": reason}
     if not can_ask and mcp_proxy.requires_confirmation(name):
         return dict(CONFIRMATION_UNAVAILABLE_RESULT)
     return dict(SHARED_CALL_ID_RESULT)
@@ -948,21 +960,21 @@ def _unasked_call_metadata(
 
 def _answer_withheld_calls(
     mcp_proxy: "MCPProxySession",
-    calls: list[_RoundCall],
+    calls: list[tuple[_RoundCall, str | None]],
     *,
     can_ask: bool,
     replies: _Replies,
 ) -> list[ToolCallMetadata]:
-    """Answer the calls of a streamed round withheld under a reused id
-    (_split_shared_id_calls).
+    """Answer the calls of a streamed round withheld before approval
+    (_split_withheld_calls).
 
     Each gets its _withheld_result as the tool result in ``replies``. The
     records returned show the reader that it was denied, with the same text.
     """
     records: list[ToolCallMetadata] = []
-    for tc, tool_metadata in calls:
+    for (tc, tool_metadata), reason in calls:
         payload = json.dumps(
-            _withheld_result(mcp_proxy, tc["function"]["name"], can_ask=can_ask)
+            _withheld_result(mcp_proxy, tc["function"]["name"], reason, can_ask=can_ask)
         )
         replies[id(tc)] = {"role": "tool", "tool_call_id": tc["id"], "content": payload}
         records.append(
@@ -1515,6 +1527,14 @@ class TenantModelAdapter(CompletionModelAdapter):
             )
         return cast(dict[str, Any], parsed)
 
+    @classmethod
+    def _try_parse_tool_arguments(cls, arguments: str | None) -> dict[str, Any] | None:
+        """Inspect even calls that may be withheld. Dispatch still parses strictly."""
+        try:
+            return cls._parse_tool_arguments(arguments)
+        except OpenAIException:
+            return None
+
     @staticmethod
     def _apply_skill_activation_tool_calls(
         *,
@@ -1738,8 +1758,8 @@ class TenantModelAdapter(CompletionModelAdapter):
 
         The first well-formed ``eneo_ask_user`` call becomes the turn's
         question: a step on the built-in ``questions`` server carrying the
-        question as structured content, with a tool result telling the
-        model that the answer is the next user message. A second question
+        question as structured content and a receipt that leaves the
+        person's next message open. A second question
         in the same round, or one the client could not show, is refused
         with the reason as its result. Every other call of the round is
         deferred, since the turn ends with the question. None when the
@@ -2848,9 +2868,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     replies: _Replies = {}
                     # A request without a stream cannot ask the person, so a
                     # call that needs their confirmation is refused, never run,
-                    # with every call under its id (_split_shared_id_calls).
+                    # with every call under its id (_split_withheld_calls).
                     run_calls: list[ProviderToolCall] = []
-                    unasked_calls: list[ProviderToolCall] = []
+                    unasked_calls: list[tuple[ProviderToolCall, str | None]] = []
                     over_limit_calls: list[ProviderToolCall] = []
                     if external_calls:
                         assert mcp_proxy is not None
@@ -2862,8 +2882,13 @@ class TenantModelAdapter(CompletionModelAdapter):
                                     "The model requested an unauthorized tool.",
                                     code="unauthorized_tool",
                                 )
-                        kept_calls, unasked_calls = _split_shared_id_calls(
+                        kept_calls, unasked_calls = _split_withheld_calls(
+                            proxy,
                             external_calls,
+                            tool_call=lambda call: (
+                                call.name,
+                                self._try_parse_tool_arguments(call.arguments),
+                            ),
                             call_id=lambda call: call.call_id,
                             needs_decision=lambda call: proxy.requires_confirmation(
                                 call.name
@@ -2871,7 +2896,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         )
                         for call in kept_calls:
                             if proxy.requires_confirmation(call.name):
-                                unasked_calls.append(call)
+                                unasked_calls.append((call, None))
                             else:
                                 run_calls.append(call)
                         run_calls, over_limit_calls = call_budget.split(run_calls)
@@ -2960,14 +2985,11 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 ),
                             )
                         )
-                    for call in unasked_calls:
+                    for call, reason in unasked_calls:
                         assert mcp_proxy is not None
-                        try:
-                            unasked_args = self._parse_tool_arguments(call.arguments)
-                        except OpenAIException:
-                            unasked_args = None
+                        unasked_args = self._try_parse_tool_arguments(call.arguments)
                         unasked_result = _withheld_result(
-                            mcp_proxy, call.name, can_ask=False
+                            mcp_proxy, call.name, reason, can_ask=False
                         )
                         replies[id(call)] = {
                             "role": "tool",
@@ -2981,10 +3003,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         )
                     for call in over_limit_calls:
                         assert mcp_proxy is not None
-                        try:
-                            over_limit_args = self._parse_tool_arguments(call.arguments)
-                        except OpenAIException:
-                            over_limit_args = None
+                        over_limit_args = self._try_parse_tool_arguments(call.arguments)
                         replies[id(call)] = {
                             "role": "tool",
                             "tool_call_id": call.call_id,
@@ -3960,12 +3979,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     tool_metadata: list[ToolCallMetadata] = []
                     for tc in tool_calls:
                         name = tc["function"]["name"]
-                        try:
-                            args = self._parse_tool_arguments(
-                                tc["function"]["arguments"]
-                            )
-                        except OpenAIException:
-                            args = None
+                        args = self._try_parse_tool_arguments(
+                            tc["function"]["arguments"]
+                        )
                         sname, tname, title = _tool_names(mcp_proxy, name)
                         tool_metadata.append(
                             ToolCallMetadata(
@@ -4004,8 +4020,13 @@ class TenantModelAdapter(CompletionModelAdapter):
                     asks_approval = require_tool_approval and can_ask
                     # A reused id under which a call needs a decision is
                     # withheld whole, before the window, so it takes no place.
-                    round_calls, withheld_calls = _split_shared_id_calls(
+                    round_calls, withheld_calls = _split_withheld_calls(
+                        mcp_proxy,
                         round_calls,
+                        tool_call=lambda call: (
+                            call[0]["function"]["name"],
+                            _tool_metadata_arguments(call[1]),
+                        ),
                         call_id=lambda call: call[0]["id"],
                         needs_decision=lambda call: _needs_decision(
                             mcp_proxy, call[1], require_tool_approval=asks_approval
@@ -4017,7 +4038,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                     # end the turn with an error. Their replies wait for the
                     # order of the calls.
                     withheld_metadata = _answer_withheld_calls(
-                        mcp_proxy, withheld_calls, can_ask=can_ask, replies=replies
+                        mcp_proxy,
+                        withheld_calls,
+                        can_ask=can_ask,
+                        replies=replies,
                     )
                     if withheld_metadata:
                         yield Completion(

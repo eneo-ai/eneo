@@ -10,26 +10,23 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { Fragment, useId, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
+import { FlowDiagramButton } from "./flow-diagram-dialog";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { EmptyState } from "@/components/composites/empty-state";
-import { ListError } from "@/components/composites/query-state";
+import { blockingError, ListError } from "@/components/composites/query-state";
 import { flowAssistantQueryOptions } from "./editor/editor-api";
-import {
-  FILE_INPUT_TYPES,
-  readDeliverable,
-  readRuntimeInput,
-  readsOneFileAtATime,
-  runResultHost
-} from "./editor/step-configs";
+import { readDeliverable, readsOneFileAtATime, runResultHost } from "./editor/step-configs";
+import { useFocusHandoff } from "./use-focus-handoff";
 import { stepUsesModel } from "./editor/step-rules";
+import { flowDiagram, type DiagramResourceCounts } from "./flow-diagram";
 import { flowDeliverables, type RunDeliverables } from "./flow-deliverables";
-import type { FlowStep } from "./flows-api";
+import type { FlowPublic, FlowStep } from "./flows-api";
 import type { StepChange } from "./flow-changes";
 import {
-  inputTypeLabel,
   outputTypeLabel,
   producesLabel,
   readLabel,
+  stepInputLabels,
   stepLabel
 } from "./flow-labels";
 import { useFlowReadLabel } from "./flow-read-layout";
@@ -51,6 +48,7 @@ import {
 import {
   flowSuggestionsQueryOptions,
   suggestionsByStep,
+  suggestionsMatchDraft,
   suggestionsOnPage,
   type FlowSuggestion,
   type ShownSuggestion
@@ -125,7 +123,7 @@ function StepCard({
     dismissBusy?: string | null;
   };
   speakerOffer: SpeakerStepOffer | null;
-  /** What the chat just did to this step, while the mark lasts. */
+  /** A temporary marker for the change since the previous revision. */
   change: StepChange | null;
   /** The read views' label column, as wide as the list allows. */
   label: ReturnType<typeof useFlowReadLabel>;
@@ -134,6 +132,10 @@ function StepCard({
   const t = useTranslations();
   const titleId = useId();
   const id = step.id ?? "";
+  // A refresh can remove the disclosure as well as the fix inside it.
+  const handoff = useFocusHandoff(suggestions.items.length === 0, () =>
+    document.getElementById(stepControlId(id, "open"))
+  );
   const label = stepLabel(step, t);
   const sends = run.sender === step;
   // The step that sends reads only what its headers name: what it sends is its own row.
@@ -141,7 +143,6 @@ function StepCard({
   const review = step.review_policy?.mode;
   // Files the run asks for, which "Tar emot" says beside the type (they may be required).
   // A file type already names them, so there it adds only whether they are required.
-  const uploads = readRuntimeInput(step.input_config);
   const delivered = run.deliverables.includes(step);
   const host = sends ? runResultHost(step) : null;
   // Plain text like the rows below it; a read of a step that is gone says so
@@ -163,6 +164,7 @@ function StepCard({
 
   return (
     <article
+      {...handoff}
       id={stepCardId(id)}
       aria-labelledby={titleId}
       data-highlight={change ? "" : undefined}
@@ -303,18 +305,8 @@ function StepCard({
         <MetadataList label={labelColumn}>
           {readsRow}
           <MetadataListItem label={t("flows_step_takes")}>
-            {!uploads.enabled
-              ? inputTypeLabel(step.input_type, t)
-              : FILE_INPUT_TYPES.has(step.input_type)
-                ? uploads.required
-                  ? t("flows_step_takes_required", { type: inputTypeLabel(step.input_type, t) })
-                  : inputTypeLabel(step.input_type, t)
-                : t("flows_step_takes_uploads", {
-                    type: inputTypeLabel(step.input_type, t),
-                    format: uploads.inputFormat,
-                    required: uploads.required ? "yes" : "no"
-                  })}
-            {uploads.enabled && readsOneFileAtATime(step.input_config)
+            {stepInputLabels(step, t).input}
+            {readsOneFileAtATime(step.input_config)
               ? ` · ${t("flow_step_editor_uploads_per_file")}`
               : null}
           </MetadataListItem>
@@ -361,20 +353,46 @@ function StepCard({
 }
 
 /**
- * The prompts of the flow's AI steps, read through the step assistants as
- * they arrive. Only an editor may read the assistants (`enabled`).
+ * The prompts and resource counts of the flow's AI steps. Only editors
+ * may subscribe, even to cached assistants.
  */
-function useStepPrompts(flowId: string, steps: readonly FlowStep[], enabled: boolean): StepPrompts {
+function useStepPrompts(
+  flowId: string,
+  steps: readonly FlowStep[],
+  enabled: boolean,
+  revision: number
+) {
+  const assistantIds = new Set<string>();
+  if (enabled) {
+    for (const step of steps) {
+      if (stepUsesModel(step)) assistantIds.add(step.assistant_id);
+    }
+  }
   const assistants = useQueries({
-    queries: steps
-      .filter((step) => stepUsesModel(step))
-      .map((step) => ({ ...flowAssistantQueryOptions(flowId, step.assistant_id), enabled }))
+    queries: Array.from(assistantIds, (id) => flowAssistantQueryOptions(flowId, id, revision))
   });
-  return new Map(
-    assistants.flatMap((query) =>
-      query.data ? [[query.data.id, query.data.prompt?.text ?? ""] as [string, string]] : []
-    )
-  );
+  const prompts = new Map<string, string>();
+  const resourcesByAssistant = new Map<string, DiagramResourceCounts>();
+  for (const { data } of assistants) {
+    if (data?.readForRevision !== revision) continue;
+    prompts.set(data.id, data.prompt?.text ?? "");
+    resourcesByAssistant.set(data.id, {
+      collections: data.groups?.length ?? 0,
+      sites: data.websites?.length ?? 0,
+      integrations: data.integration_knowledge_list?.length ?? 0,
+      files: data.attachments?.length ?? 0
+    });
+  }
+  return {
+    prompts,
+    resourcesByAssistant,
+    // A cached read that failed to refresh can also leave the diagram incomplete.
+    failed: assistants.filter((query) => query.isError || blockingError(query)),
+    pending: assistants.filter(
+      (query) => query.isPending || query.data?.readForRevision !== revision
+    ),
+    refreshing: assistants.some((query) => query.fetchStatus !== "idle")
+  };
 }
 
 /**
@@ -385,9 +403,9 @@ function useStepPrompts(flowId: string, steps: readonly FlowStep[], enabled: boo
  * transcribes, `speakerOffer` offers the step that names the speakers.
  *
  * For editors, the core's suggestions sit on the cards of the steps they are
- * about, with a summary above the list ("Åtgärda alla" for those a patch
+ * about, with a summary above the list (the review button for those a patch
  * fixes) that also holds the ones about the run form and, under "Visa
- * ignorerade", the dismissed ones. "Åtgärda" and "Åtgärda alla" are offered
+ * ignorerade", the dismissed ones. "Åtgärda direkt" and the review button are offered
  * while `suggestionFix` is given; "Ignorera" and "Visa ignorerade" while
  * `dismissal` is; "Fråga assistenten" while `onAskChat` is (the chat is on
  * the page); "Räkna med de senaste körningarna" while `measure` is (the
@@ -395,6 +413,9 @@ function useStepPrompts(flowId: string, steps: readonly FlowStep[], enabled: boo
  */
 export function FlowStepList({
   flowId,
+  definitionFailure,
+  definitionRefreshing = false,
+  metadataJson,
   draftRevision,
   steps,
   canEdit,
@@ -403,12 +424,15 @@ export function FlowStepList({
   speakerOffer = null,
   changes = null,
   onAskChat,
-  suggestionFix,
+  suggestionFix: availableFix,
   dismissal,
   measure,
   ...actions
 }: StepActions & {
   flowId: string;
+  definitionFailure?: { error: unknown; run: () => void; busy: boolean };
+  definitionRefreshing?: boolean;
+  metadataJson?: FlowPublic["metadata_json"];
   /** The draft revision on screen, which keys the suggestions. */
   draftRevision: number;
   steps: readonly FlowStep[];
@@ -417,11 +441,11 @@ export function FlowStepList({
   mayEdit: boolean;
   headingRef: React.Ref<HTMLHeadingElement>;
   speakerOffer?: SpeakerStepOffer | null;
-  /** The steps the chat just added, changed or moved, by id, while the mark lasts. */
+  /** The steps added, changed or moved since the previous revision, by id. */
   changes?: ReadonlyMap<string, StepChange> | null;
   /** Puts a prepared request about a suggestion in the flow chat's composer. */
   onAskChat?: (text: string) => void;
-  /** Makes suggestions' patches; absent, no "Åtgärda" is offered. */
+  /** Makes suggestions' patches; absent, no "Åtgärda direkt" is offered. */
   suggestionFix?: SuggestionFix;
   /** Dismisses suggestions and takes dismissals back; absent, neither is offered. */
   dismissal?: SuggestionDismissal;
@@ -432,12 +456,20 @@ export function FlowStepList({
   const headingId = useId();
   const [removing, setRemoving] = useState<FlowStep | null>(null);
   const [removePending, setRemovePending] = useState(false);
-  const prompts = useStepPrompts(flowId, steps, mayEdit);
+  const { prompts, resourcesByAssistant, failed, pending, refreshing } = useStepPrompts(
+    flowId,
+    steps,
+    mayEdit,
+    draftRevision
+  );
   const run = flowDeliverables(steps);
   const suggestions = useQuery({
     ...flowSuggestionsQueryOptions(flowId, draftRevision, measure?.runs ?? 0),
     enabled: canEdit
   });
+  const suggestionFix = suggestionsMatchDraft(suggestions.data, flowId, draftRevision)
+    ? availableFix
+    : undefined;
   // Dismissed suggestions count nowhere; "Visa ignorerade" lists them.
   const onPage = suggestionsOnPage(canEdit ? suggestions.data?.items : [], steps);
   const { shown, form: formItems } = onPage;
@@ -452,6 +484,8 @@ export function FlowStepList({
   const fixOnCard = useSuggestionFix(suggestionFix, cardStep);
   const dismissOnCard = useSuggestionDismissal(dismissal, cardStep);
   const listHeading = () => document.getElementById(headingId);
+  const canShowDiagram = mayEdit && steps.length > 0;
+  const diagramHandoff = useFocusHandoff(!canShowDiagram, listHeading);
   // Measured on the section, which is there with or without steps.
   const listRef = useRef<HTMLElement>(null);
   const labelColumn = useFlowReadLabel(listRef);
@@ -472,7 +506,7 @@ export function FlowStepList({
 
   return (
     <section ref={listRef} aria-labelledby={headingId} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Heading
           level={2}
           id={headingId}
@@ -483,7 +517,45 @@ export function FlowStepList({
         >
           {t("flows_steps_heading")}
         </Heading>
-        {canEdit && steps.length > 0 ? addButton : null}
+        {canShowDiagram ? (
+          <div
+            {...diagramHandoff}
+            className="flex w-max max-w-full grow flex-wrap items-center justify-between gap-2"
+          >
+            <FlowDiagramButton
+              read={() =>
+                flowDiagram(steps, prompts, t, draftRevision, metadataJson, resourcesByAssistant)
+              }
+              names={() =>
+                new Map(steps.map((step) => [`s${step.step_order}`, stepName(step) ?? ""]))
+              }
+              loading={pending.length > 0}
+              paused={pending.some((query) => query.isPaused)}
+              verify={prompts.size ? { flowId, revision: draftRevision } : undefined}
+              failure={
+                definitionFailure ? (
+                  <ListError
+                    title={t("flow_step_editor_reload_failed")}
+                    error={definitionFailure.error}
+                    isRetrying={definitionFailure.busy}
+                    onRetry={definitionFailure.run}
+                  />
+                ) : failed.length > 0 ? (
+                  <ListError
+                    title={t("flow_step_editor_assistant_failed")}
+                    error={failed[0]!.error}
+                    isRetrying={failed.some((query) => query.isFetching)}
+                    onRetry={() => {
+                      for (const query of failed) void query.refetch({ cancelRefetch: false });
+                    }}
+                  />
+                ) : null
+              }
+              refreshing={definitionRefreshing || refreshing}
+            />
+            {canEdit ? addButton : null}
+          </div>
+        ) : null}
       </div>
       {suggestions.isError ? (
         <ListError
@@ -498,6 +570,8 @@ export function FlowStepList({
         />
       ) : (
         <SuggestionsSummary
+          flowId={flowId}
+          draftRevision={draftRevision}
           shown={shown}
           formItems={formItems}
           dismissed={onPage.dismissed}

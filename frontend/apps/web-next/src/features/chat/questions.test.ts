@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import {
   questionAnswer,
-  questionAnsweredBy,
+  questionAskedBy,
   questionOf,
   questionToAnswer,
   type AskedQuestion
@@ -100,11 +100,11 @@ describe("questionToAnswer", () => {
     expect(questionToAnswer(messages, true)).toBeNull();
   });
 
-  it("is answered by any message sent after it", () => {
-    const messages = [user("q1", "Skriv en PM"), answerWithQuestion, user("q2", "Nämnden")];
+  it("keeps the original question on the assistant turn after a change of topic", () => {
+    const messages = [user("q1", "Skriv en PM"), answerWithQuestion, user("q2", "Vi byter ämne.")];
     expect(questionToAnswer(messages, false)).toBeNull();
-    expect(questionAnsweredBy(messages, 2)?.question).toBe("Vem ska läsa PM:et?");
-    expect(questionAnsweredBy(messages, 0)).toBeNull();
+    expect(questionAskedBy(answerWithQuestion)?.question).toBe("Vem ska läsa PM:et?");
+    expect(questionAskedBy(user("q2", "Vi byter ämne."))).toBeNull();
   });
 });
 
@@ -121,9 +121,19 @@ describe("questionAnswer", () => {
   };
 
   it("names the picks in the question's order, then the person's own words", () => {
-    expect(questionAnswer(question, ["Mallar", "Riktlinjer"], "")).toBe("Riktlinjer, Mallar");
-    expect(questionAnswer(question, ["Mallar"], " Bara de nya. ")).toBe("Mallar. Bara de nya.");
+    expect(questionAnswer(question, ["Mallar", "Riktlinjer"], "")).toBe("• Riktlinjer\n• Mallar");
+    expect(questionAnswer(question, ["Mallar"], " Bara de nya. ")).toBe("Mallar\n\nBara de nya.");
     expect(questionAnswer(question, [], "Inget av dem")).toBe("Inget av dem");
     expect(questionAnswer(question, [], "  ")).toBe("");
+  });
+
+  it("distinguishes a label with punctuation from separate choices or a note", () => {
+    const options = ["A", "B", "A, B", "A. B"].map((label) => ({ label, description: null }));
+    const prompt = { ...question, options };
+    expect(questionAnswer(prompt, ["A, B"], "")).toBe("A, B");
+    expect(questionAnswer(prompt, ["A", "B"], "")).toBe("• A\n• B");
+    expect(questionAnswer(prompt, ["A. B"], "")).toBe("A. B");
+    expect(questionAnswer(prompt, ["A"], "B")).toBe("A\n\nB");
+    expect(questionAnswer(prompt, ["B", "A"], "- C\n- D")).toBe("• A\n• B\n\n- C\n- D");
   });
 });

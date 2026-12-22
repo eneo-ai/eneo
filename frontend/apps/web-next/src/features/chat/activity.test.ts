@@ -189,6 +189,29 @@ describe("deriveActivity", () => {
     ]);
   });
 
+  it("waits for consent, then follows the call result even if the approval part is stale", () => {
+    const pending: Part = {
+      type: "data-tool-approval",
+      data: {
+        approval_id: "ap-1",
+        status: "pending",
+        tools: [{ server_name: "flows", tool_name: "run_flow", tool_call_id: "run" }]
+      }
+    };
+    const run = tool("run", "input-available", { toolName: "run_flow" });
+    const live = (part: Part) => deriveActivity(assistant([part, pending]), { streaming: true });
+    expect(currentStep(live(run))).toMatchObject({
+      status: "waiting",
+      calls: [{ approval: "pending" }]
+    });
+    expect(deriveActivity(assistant([run, pending])).steps[0]).toMatchObject({
+      status: "stopped",
+      calls: [{ approval: null }]
+    });
+    const result = live(tool("run", "output-available", { toolName: "run_flow", output: {} }));
+    expect(result.steps[0]).toMatchObject({ status: "done", calls: [{ approval: null }] });
+  });
+
   it("records approvals from persisted calls and the stream's approval parts", () => {
     const activity = deriveActivity(
       assistant([

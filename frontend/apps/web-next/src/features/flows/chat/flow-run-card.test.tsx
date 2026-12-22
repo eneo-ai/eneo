@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import messages from "@/lib/i18n/messages/sv.json";
 import { toast } from "@/lib/toast";
 import { expectNoAxeViolations } from "@/test/axe";
-import { renderInApp } from "@/test/render";
+import { renderInApp, testAppContext } from "@/test/render";
 import type { ToolCallRecord } from "@/features/chat/side-panel/message-tool-calls";
+import { makeFlow } from "../editor/testing/fixtures";
 import { makeRunDetail, makeRunGraph, makeRunSummary } from "../runs/run-fixtures";
 import { runKeys, type RunDetail, type RunSummary } from "../runs/runs-api";
 
@@ -46,10 +47,10 @@ function calls(route: string) {
   return state.stub.calls.filter((call) => `${call.method} ${call.path}` === route);
 }
 
+const flow = makeFlow({ name: "Förslagstest A", published_version: 3 });
+
 function renderCard() {
-  return renderInApp(
-    <FlowRunCard flowId="flow-1" flowName="Förslagstest A" runId="run-1" spaceRouteId="space-1" />
-  );
+  return renderInApp(<FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" />);
 }
 
 function runFlowCall(overrides: Partial<ToolCallRecord> = {}): ToolCallRecord {
@@ -103,9 +104,7 @@ describe("startedRunId", () => {
     expect(startedRunId(runFlowCall({ toolName: "read_run" }))).toBeNull();
     expect(startedRunId(runFlowCall({ isInternal: false }))).toBeNull();
     expect(startedRunId(runFlowCall({ structuredContent: null }))).toBeNull();
-    expect(
-      flowRunCardFor(runFlowCall({ toolName: "read_flow" }), { id: "flow-1", name: "A" }, "space-1")
-    ).toBeNull();
+    expect(flowRunCardFor(runFlowCall({ toolName: "read_flow" }), flow, "space-1")).toBeNull();
   });
 });
 
@@ -310,24 +309,79 @@ describe("FlowRunCard", () => {
     );
     const onAskChat = vi.fn();
     renderInApp(
-      <FlowRunCard
-        flowId="flow-1"
-        flowName="Förslagstest A"
-        runId="run-1"
-        spaceRouteId="space-1"
-        onAskChat={onAskChat}
-      />
+      <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" onAskChat={onAskChat} />
     );
     const card = await screen.findByRole("region", { name: "Körning av Förslagstest A" });
-    fireEvent.click(await within(card).findByRole("button", { name: "Försök igen" }));
-    expect(onAskChat).toHaveBeenLastCalledWith(expect.stringContaining("Starta om den"));
+    await within(card).findByText(messages.flow_runs_failed_title);
+    expect(within(card).queryByRole("button", { name: "Försök igen" })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Förklara felet" }));
     expect(onAskChat).toHaveBeenLastCalledWith(expect.stringContaining("run-1"));
     expect(onAskChat).toHaveBeenLastCalledWith(expect.stringContaining("Förklara varför"));
     fireEvent.click(within(card).getByRole("button", { name: "Förbättra utifrån körningen" }));
     expect(onAskChat).toHaveBeenLastCalledWith(expect.stringContaining("Förbättra flödet"));
-    expect(onAskChat).toHaveBeenCalledTimes(3);
+    expect(onAskChat).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    { reason: "a reusable first step", offer: true },
+    { reason: "an unpublished flow", version: null },
+    { reason: "an older version", version: 4 },
+    { reason: "another starter", otherStarter: true },
+    { reason: "no right to run the flow", denied: true },
+    { reason: "a possible side effect", mayHaveActed: true },
+    { reason: "a non-retryable error", permanent: true },
+    { reason: "no completed step", firstFailed: true }
+  ])(
+    "checks retry eligibility for $reason",
+    async ({ version = 3, offer, otherStarter, denied, mayHaveActed, permanent, firstFailed }) => {
+      const summary = makeRunSummary({ status: "failed" });
+      if (otherStarter && summary.started_by) summary.started_by.id = "user-2";
+      answerRun(
+        summary,
+        firstFailed
+          ? [{ order: 1, label: "Läs", status: "failed" }]
+          : [
+              { order: 1, label: "Läs", status: "completed" },
+              { order: 2, label: "Skriv", status: "failed" }
+            ],
+        makeRunDetail({
+          ...summary,
+          result: null,
+          error: {
+            code: "flow_step_timeout",
+            message: "Step timed out.",
+            retryable: !permanent,
+            step_order: firstFailed ? 1 : 2,
+            user_action: null,
+            consumer_action: null,
+            details: mayHaveActed ? { tool_call_possible: true } : {}
+          } as RunDetail["error"]
+        })
+      );
+      const onAskChat = vi.fn();
+      renderInApp(
+        <FlowRunCard
+          flow={{
+            ...flow,
+            published_version: version,
+            permissions: { ...flow.permissions, can_run: !denied }
+          }}
+          runId="run-1"
+          spaceRouteId="space-1"
+          onAskChat={onAskChat}
+        />,
+        { appContext: testAppContext({ permissions: ["flows_run"] }) }
+      );
+      await screen.findByText(messages.flow_runs_failed_title);
+      const button = screen.queryByRole("button", { name: "Försök igen" });
+      expect(Boolean(button)).toBe(Boolean(offer));
+      expect(onAskChat).not.toHaveBeenCalled();
+      if (button) {
+        fireEvent.click(button);
+        expect(onAskChat).toHaveBeenCalledWith(expect.stringContaining("Starta om den"));
+      }
+    }
+  );
 
   it("offers to correct the result while the run waits for review, and to say it is wrong once it ended", async () => {
     answerRun(makeRunSummary({ status: "awaiting_review", finished_at: null }), [
@@ -335,13 +389,7 @@ describe("FlowRunCard", () => {
     ]);
     const onAskChat = vi.fn();
     renderInApp(
-      <FlowRunCard
-        flowId="flow-1"
-        flowName="Förslagstest A"
-        runId="run-1"
-        spaceRouteId="space-1"
-        onAskChat={onAskChat}
-      />
+      <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" onAskChat={onAskChat} />
     );
     const card = await screen.findByRole("region", { name: "Körning av Förslagstest A" });
     expect(await within(card).findByText(messages.flow_runs_status_awaiting_review)).toBeTruthy();
@@ -354,13 +402,7 @@ describe("FlowRunCard", () => {
     cleanup();
     answerRun(makeRunSummary(), [{ order: 1, label: "Skriv svar", status: "completed" }]);
     renderInApp(
-      <FlowRunCard
-        flowId="flow-1"
-        flowName="Förslagstest A"
-        runId="run-1"
-        spaceRouteId="space-1"
-        onAskChat={onAskChat}
-      />
+      <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" onAskChat={onAskChat} />
     );
     const ended = await screen.findByRole("region", { name: "Körning av Förslagstest A" });
     fireEvent.click(await within(ended).findByRole("button", { name: "Resultatet blev fel" }));
@@ -372,13 +414,7 @@ describe("FlowRunCard", () => {
     answerRun(makeRunSummary(), [{ order: 1, label: "Sammanfatta", status: "completed" }]);
     const onAskChat = vi.fn();
     renderInApp(
-      <FlowRunCard
-        flowId="flow-1"
-        flowName="Förslagstest A"
-        runId="run-1"
-        spaceRouteId="space-1"
-        onAskChat={onAskChat}
-      />
+      <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" onAskChat={onAskChat} />
     );
     const card = await screen.findByRole("region", { name: "Körning av Förslagstest A" });
     expect(

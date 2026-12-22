@@ -420,6 +420,7 @@ class MCPServer(Entity):
         id: Optional[UUID] = None,
         created_at: Optional[datetime] = None,
         updated_at: Optional[datetime] = None,
+        accepts_conversation_files: bool = True,
     ):
         super().__init__(id=id, created_at=created_at, updated_at=updated_at)
         self.tenant_id = tenant_id
@@ -427,6 +428,8 @@ class MCPServer(Entity):
         # Set only by the loopback factory for the ephemeral servers Eneo
         # attaches itself (knowledge, files); never mapped from a row.
         self._is_loopback = is_internal
+        # Per-turn capability of the server, independent of its display name.
+        self.accepts_conversation_files = accepts_conversation_files
         self.description = description
         self.http_url = http_url
         self.http_auth_type = http_auth_type

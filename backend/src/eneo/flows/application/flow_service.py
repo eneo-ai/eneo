@@ -14,6 +14,7 @@ from eneo.assistants.assistant_update import (
     AssistantUpdateCommand,
 )
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
+from eneo.completion_models.domain import CompletionModel
 from eneo.files.file_models import File
 from eneo.flows.application.flow_tool_options import (
     FlowToolOptions,
@@ -118,7 +119,10 @@ from eneo.flows.published_definition import (
     build_published_definition_json,
     parse_published_runtime_steps,
 )
-from eneo.flows.runtime.document_runtime_preflight import require_document_runtime
+from eneo.flows.runtime.document_runtime_preflight import (
+    document_runtime_blocker,
+    require_document_runtime,
+)
 from eneo.main.exceptions import BadRequestException, NotFoundException
 from eneo.main.models import NOT_PROVIDED, NotProvided, ResourcePermission
 from eneo.settings.encryption_service import EncryptionService
@@ -878,13 +882,9 @@ class FlowService:
         self._refuse_step_timeouts_above_the_maximum(flow.steps)
 
     async def publish_blockers(self, flow: Flow) -> list[BadRequestException]:
-        """What publish would refuse ``flow``'s draft for, as far as the draft
-        itself says, in the order publish meets it: every refusal of the step
-        rules (``publish_step_refusals``, of which publish raises the first),
-        then, in a flow that transcribes, the transcription choice publish
-        refuses (speakers to label and no service chosen to label them), then
-        a Word step's template fields without a binding, which publish meets
-        as it builds each step's definition. Nothing is written.
+        """Check document service configuration, step rules, transcription
+        choices and Word bindings in publish order, without service calls
+        to the document runtime or writes.
         The template fields are those the draft saved; publish reads them
         from the template file itself. Publish's other checks (the
         organisation's limits, the security classification, stored secrets)
@@ -910,6 +910,8 @@ class FlowService:
                 )
             except BadRequestException as exc:
                 refusals.append(exc)
+        if (blocker := document_runtime_blocker(flow.steps)) is not None:
+            refusals.insert(0, blocker)
         refusals.extend(_unbound_template_field_refusals(flow.steps))
         return refusals
 
@@ -1135,9 +1137,36 @@ class FlowService:
         Then the save's own rule runs over the result. Only reads reach the
         repositories.
         """
+        flow = await self.get_flow(flow_id)
+        _, explanations = await self._classification_preview(
+            flow, steps=steps, assistant_changes=assistant_changes
+        )
+        return explanations
+
+    async def qualifying_step_models(
+        self, *, flow: Flow, step_id: UUID
+    ) -> list[CompletionModel]:
+        """Resolve the editor's ordered choices against the very same space read."""
+        space, explanations = await self._classification_preview(flow)
+        for explanation in explanations:
+            if explanation.step_id == step_id:
+                if explanation.qualifying_model_ids is None:
+                    raise BadRequestException(
+                        "Model choices are unavailable for this step."
+                    )
+                by_id = {model.id: model for model in space.completion_models}
+                return [by_id[key] for key in explanation.qualifying_model_ids]
+        raise NotFoundException("Step not found.")
+
+    async def _classification_preview(
+        self,
+        flow: Flow,
+        *,
+        steps: list[FlowStep] | None = None,
+        assistant_changes: Sequence[CandidateAssistantChange] = (),
+    ) -> tuple[Space, list[FlowStepClassificationExplanation]]:
         if self.space_service is None:
             raise RuntimeError("FlowService requires space_service to preview.")
-        flow = await self.get_flow(flow_id)
         source_steps = steps if steps is not None else flow.steps
         validate_step_count(len(source_steps))
         candidate_steps = [clean_inactive_step_config(step) for step in source_steps]
@@ -1192,7 +1221,7 @@ class FlowService:
         )
         if refusals:
             raise refusals[0]
-        return await explain_flow_security_classification(
+        return space, await explain_flow_security_classification(
             steps=candidate_steps,
             assistants_by_id=assistants_by_id,
             space=space,

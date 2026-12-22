@@ -1,12 +1,6 @@
 import type { FlowPublic, FlowStep } from "./editor/step-types";
 import { stepLabel } from "./flow-labels";
 
-/**
- * What changed between two readings of a flow, step by step: the chat's tools
- * change the draft while the page shows it, and the page marks the cards they
- * touched and says what they did. Pure and unit-tested.
- */
-
 export type StepChange = "added" | "changed" | "moved";
 
 export type FlowChanges = {
@@ -47,10 +41,7 @@ export function hasChanges(changes: FlowChanges): boolean {
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
-/**
- * What the chat did, for the live region: "Chatten lade till Steg 3: Granska
- * svaret. Chatten ändrade Steg 2: Bedömning." Null when no step changed.
- */
+/** Describe changed steps for the live region, or return null if none changed. */
 export function describeChanges(
   changes: FlowChanges,
   after: Pick<FlowPublic, "steps">,

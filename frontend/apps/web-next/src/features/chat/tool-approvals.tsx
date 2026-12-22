@@ -11,7 +11,7 @@ import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import type { EneoUIMessage, ToolApprovalData, ToolCallInfo } from "@/lib/chat/types";
-import { approvalLabel, humanizeToolName, readableArguments } from "./tool-presentation";
+import { approvalLabel, humanizeToolName, isFlowRun, readableArguments } from "./tool-presentation";
 
 /** Both root and delegated tools use the same approval endpoint and decision UI. */
 export function approvalForPart(
@@ -62,6 +62,8 @@ export type ToolApprovals = {
   decide: (approvalId: string, control: string, items: DecisionItem[]) => void;
   /** The approval the phone's decision bar is asking about: its card only records. */
   barApprovalId?: string | null;
+  /** Readable references alongside the full arguments supplied by the assistant. */
+  approvalDetails?: (tool: ToolCallInfo) => React.ReactNode;
 };
 
 /**
@@ -155,24 +157,66 @@ export function toolLabel(tool: ToolCallInfo, t: Translate): string {
 /**
  * Whether a call is named by what it will do ("Publicera flödet"). Such a
  * name reads as itself, so the sentences around it take their action form
- * ("Godkänn: Publicera flödet"), and its arguments (ids, revisions) say
- * nothing a person decides by: they stay behind "Visa alla argument".
+ * ("Godkänn: Publicera flödet"). Technical identifiers stay collapsed.
  */
 export function namesAction(tool: ToolCallInfo, t: Translate): boolean {
   return approvalLabel(tool, t) !== null;
 }
 
-/**
- * What a call will be given (decision 12): the arguments in one line, and
- * every argument in full behind "Visa alla argument", key over value so
- * nothing approved is cut off.
- */
-export function ToolArguments({ tool }: { tool: ToolCallInfo }) {
+function approvalSummary(tool: ToolCallInfo, t: Translate) {
+  const args = tool.arguments;
+  if (!args) return null;
+  if (isFlowRun(tool) && typeof args.expected_flow_version === "number") {
+    return t("flows_chat_review_run_input", { version: args.expected_flow_version });
+  }
+  return namesAction(tool, t) ? null : readableArguments(args);
+}
+
+function runArgumentOrder(key: string) {
+  if (key === "inputs") return 0;
+  if (key === "step_inputs") return 1;
+  if (key === "expected_flow_version") return 2;
+  return 3;
+}
+
+function argumentValue(value: unknown, plainTextInput: boolean) {
+  if (
+    plainTextInput &&
+    value &&
+    typeof value === "object" &&
+    "text" in value &&
+    typeof value.text === "string" &&
+    value.text.trim() &&
+    Object.keys(value).length === 1
+  ) {
+    return <span className="wrap-anywhere whitespace-pre-wrap">{value.text}</span>;
+  }
+  return (
+    <span className="font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">
+      {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
+    </span>
+  );
+}
+
+/** Present the inputs first, keeping every argument in the disclosure. */
+export function ToolArguments({ tool, review = false }: { tool: ToolCallInfo; review?: boolean }) {
   const t = useTranslations();
+  const approvals = useContext(ToolApprovalsContext);
   const args = tool.arguments ?? {};
   const entries = Object.entries(args);
   if (entries.length === 0) return null;
-  const summary = namesAction(tool, t) ? null : readableArguments(args);
+  const summary = approvalSummary(tool, t);
+  const run = isFlowRun(tool);
+  if (run) entries.sort(([a], [b]) => runArgumentOrder(a) - runArgumentOrder(b));
+  function argumentLabel(key: string) {
+    if (run) {
+      if (key === "inputs") return t("flows_chat_run_inputs");
+      if (key === "step_inputs") return t("flows_chat_run_step_inputs");
+      if (key === "expected_flow_version") return t("flow_runs_column_version");
+      if (key === "idempotency_key") return t("flows_chat_run_request_id");
+    }
+    return humanizeToolName(key);
+  }
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {summary && (
@@ -180,19 +224,18 @@ export function ToolArguments({ tool }: { tool: ToolCallInfo }) {
         <p className="text-ax-text-secondary line-clamp-3 text-[13px] wrap-anywhere">{summary}</p>
       )}
       <Collapsible
-        defaultIsOpen={false}
+        defaultIsOpen={review && run}
         trigger={
           <span className="flex min-h-6 items-center text-[13px] font-medium pointer-coarse:min-h-11">
-            {t("chat_tool_all_arguments")}
+            {t(run ? "flows_chat_run_details" : "chat_tool_all_arguments")}
           </span>
         }
       >
+        {approvals?.approvalDetails?.(tool)}
         <MetadataList label={{ position: "top" }}>
           {entries.map(([key, value]) => (
-            <MetadataListItem key={key} label={humanizeToolName(key)}>
-              <span className="font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">
-                {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
-              </span>
+            <MetadataListItem key={key} label={argumentLabel(key)}>
+              {argumentValue(value, run && key === "inputs")}
             </MetadataListItem>
           ))}
         </MetadataList>
@@ -293,8 +336,9 @@ export function ToolDecisionBar({
   const one = pending[0];
   if (!one) return null;
   const many = pending.length > 1;
+  const reviewFirst = many && pending.some(isFlowRun);
   const action = !many && namesAction(one, t);
-  const summary = !many && !action && one.arguments ? readableArguments(one.arguments) : null;
+  const summary = !many ? approvalSummary(one, t) : null;
   const subject = many ? t("chat_tool_count", { count: pending.length }) : toolLabel(one, t);
   return (
     <>
@@ -322,10 +366,11 @@ export function ToolDecisionBar({
                 {summary}
               </p>
             )}
-            <div className="-ms-3">
+            <div className={reviewFirst ? "mt-2" : "-ms-3"}>
               <Button
                 ref={reviewButton}
-                variant="ghost"
+                variant={reviewFirst ? "primary" : "ghost"}
+                width={reviewFirst ? "100%" : undefined}
                 label={t(action ? "chat_tool_review_action" : "chat_tool_review_named", {
                   tool: subject
                 })}
@@ -338,7 +383,7 @@ export function ToolDecisionBar({
             </div>
           </div>
         </div>
-        <DecisionPair data={data} tools={pending} control="bar" />
+        {!reviewFirst && <DecisionPair data={data} tools={pending} control="bar" />}
       </section>
       {/* A modal of its own, beside the bar rather than inside its region. */}
       <BottomSheet
@@ -350,9 +395,12 @@ export function ToolDecisionBar({
         padding={0}
       >
         {/* pt clears the sheet's grab handle. */}
-        <div className="flex flex-col gap-4 px-4 pt-7">
-          <div className="flex items-start justify-between gap-2">
-            <h2 id={sheetHeadingId} className="pt-2 text-[17px] leading-snug font-semibold">
+        <div className="flex flex-col gap-3 px-4 pt-5 pb-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id={sheetHeadingId}
+              className="min-w-0 text-[17px] leading-snug font-semibold wrap-anywhere"
+            >
               {subject}
             </h2>
             <IconButton
@@ -370,13 +418,10 @@ export function ToolDecisionBar({
                   {tool.server_name}/{tool.tool_name}
                 </span>
               )}
-              <ToolArguments tool={tool} />
+              <ToolArguments tool={tool} review={!many} />
             </section>
           ))}
-          {/* Decide without closing it first; the pair stays at the sheet's foot. */}
-          <div className="bg-ax-surface sticky bottom-0 -mx-4 px-4 pt-2 pb-4">
-            <DecisionPair data={data} tools={pending} control="sheet" />
-          </div>
+          <DecisionPair data={data} tools={pending} control="sheet" />
         </div>
       </BottomSheet>
     </>

@@ -331,6 +331,7 @@ if TYPE_CHECKING:
     )
     from eneo.document_templates.domain import DocumentTemplateReference
     from eneo.files.file_models import File
+    from eneo.flows.application.flow_authoring_chat import AuthoringChatBinding
     from eneo.governance_policy.application.effective_config_service import (
         EffectiveConfigService,
     )
@@ -385,8 +386,8 @@ class _PreparedAssistantTurn:
     is_personal_default: bool
     # The flow a hidden assistant's chat edits; its turns get the flows tools,
     # the changing ones only while the chat is in edit mode.
-    authoring_flow_id: UUID | None = None
-    authoring_editing: bool = False
+    authoring_chat: "AuthoringChatBinding | None" = None
+    flow_sketch_enabled: bool = False
     specialist_of_id: UUID | None = None
     widget_prompt_tokens: int = 0
 
@@ -3978,6 +3979,8 @@ class AssistantService:
         session_id: UUID | None = None,
         specialist_of: AssistantDelegationPlan | None = None,
         space: "Space | None" = None,
+        flow_draft_editing_allowed: bool | None = None,
+        flow_sketch_enabled: bool = False,
     ) -> _PreparedAssistantTurn:
         """Resolve the ordinary ask policy without creating conversation rows."""
         # PRD §6 "Critical tests #2": defense-in-depth — never run a Help
@@ -4000,16 +4003,19 @@ class AssistantService:
         if space is None:
             space = await self._space_for_turn(assistant_id, tool_assistant_id)
         active_assistant = space.get_assistant(assistant_id=assistant_id)
-        authoring_flow_id: UUID | None = None
-        authoring_editing = False
+        authoring_chat = None
         if active_assistant.hidden:
             # A hidden assistant answers only in the flow authoring chat it was
             # made for, continued by the person the chat belongs to.
             if session_id is None or tool_assistant_id is not None:
                 raise NotFoundException("Assistant not found.")
-            authoring_flow_id, authoring_editing = await self._authoring_chat_binding(
+            authoring_chat = await self._authoring_chat_binding(
                 session_id=session_id, assistant_id=assistant_id
             )
+            # A question sent in Ask stays in Ask if another tab switched to
+            # Edit. Only the server binding can grant access to editing tools.
+            if flow_draft_editing_allowed is False:
+                authoring_chat = replace(authoring_chat, editing=False)
         if tool_assistant_id is not None and any(
             assistant.id == tool_assistant_id and assistant.hidden
             for assistant in space.assistants
@@ -4296,27 +4302,25 @@ class AssistantService:
             specialist_of_id=specialist_of.orchestrator_id if specialist_of else None,
             widget_prompt_tokens=widget_prompt_tokens,
             is_personal_default=is_personal_default,
-            authoring_flow_id=authoring_flow_id,
-            authoring_editing=authoring_editing,
+            authoring_chat=authoring_chat,
+            flow_sketch_enabled=flow_sketch_enabled,
         )
 
     async def _authoring_chat_binding(
         self, *, session_id: UUID, assistant_id: UUID
-    ) -> tuple[UUID, bool]:
-        """The flow the chat edits and whether it is in edit mode, after the
-        binding's own access checks."""
+    ) -> "AuthoringChatBinding":
+        """Resolve this turn's flow state after the binding's access checks."""
         from dependency_injector import providers
 
-        from eneo.flows.application.flow_authoring_chat import load_authoring_chat
+        from eneo.flows.application.flow_authoring_chat import authoring_chat_binding
         from eneo.main.container.container_overrides import override_user
         from eneo.main.container.request_container import request_container
 
         container = request_container(session=providers.Object(self.repo.session))
         override_user(container=container, user=self.user)
-        chat = await load_authoring_chat(
+        return await authoring_chat_binding(
             container, session_id=session_id, assistant_id=assistant_id
         )
-        return chat.flow_id, chat.editing
 
     async def _prepare_execution_resources(
         self,
@@ -4350,9 +4354,7 @@ class AssistantService:
                     self.user,
                     assistant_id=assistant_to_ask.id,
                     # The flows tools find their flow through the chat.
-                    session_id=(
-                        session.id if prepared.authoring_flow_id is not None else None
-                    ),
+                    session_id=session.id if prepared.authoring_chat else None,
                     table_tools=table_tools_attached,
                     widget_orchestrator_id=prepared.specialist_of_id,
                     derived_from=self.user.credential,
@@ -4398,7 +4400,7 @@ class AssistantService:
         # tools; a model without tool calling only talks about it.
         flows_mcp_server = None
         if (
-            prepared.authoring_flow_id is not None
+            prepared.authoring_chat is not None
             and prepared.effective_completion_model.supports_tool_calling
         ):
             from eneo.internal_mcp.flows import build_flows_mcp_server
@@ -4406,7 +4408,8 @@ class AssistantService:
             flows_mcp_server = await build_flows_mcp_server(
                 token=mint_scoped_token(),
                 tenant_id=self.user.tenant_id,
-                editing=prepared.authoring_editing,
+                binding=prepared.authoring_chat,
+                sketch_enabled=prepared.flow_sketch_enabled,
             )
 
         # Referenced attachments: whenever signed reference URLs render in the
@@ -4873,6 +4876,8 @@ class AssistantService:
         disabled_capabilities: list[CapabilityPurpose] | None = None,
         delegation_plan: AssistantDelegationPlan | None = None,
         test_draft_specialists: bool = False,
+        flow_draft_editing_allowed: bool | None = None,
+        flow_sketch_enabled: bool = False,
     ):
         visitor = self.user.active_widget
         if visitor is not None and (
@@ -4892,6 +4897,8 @@ class AssistantService:
             disabled_mcp_server_ids=disabled_mcp_server_ids,
             disabled_capabilities=disabled_capabilities,
             session_id=session_id,
+            flow_draft_editing_allowed=flow_draft_editing_allowed,
+            flow_sketch_enabled=flow_sketch_enabled,
         )
         active_assistant = prepared.active_assistant
         assistant_to_ask = prepared.assistant_to_ask

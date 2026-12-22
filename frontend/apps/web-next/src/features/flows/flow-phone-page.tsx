@@ -1,9 +1,9 @@
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Text } from "@astryxdesign/core/Text";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useId, useState } from "react";
+import { useId, useState, type Ref } from "react";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { DockedActions } from "@/components/shell/docked-actions";
 import { PageBar } from "@/components/shell/page-bar";
@@ -21,22 +21,29 @@ import { FlowStatusBadge } from "./flow-status";
 import { FlowRunsList } from "./runs/runs-list";
 
 /**
- * A flow on a phone (version 1: run it and read its runs; building one is for
- * a computer): its name, what it takes and gives and which version runs, its
- * runs, then how it is set up, folded (what it is for among that, so the
- * header does not say it too), and "Kör flödet" docked under the thumb (the
- * form it opens is the flow page's). The steps and the flow's chat are not
- * here: the definition is edited on a computer. Only the retention time
- * changes here, as it is one field outside the definition. FlowPage
- * shows it only on a phone held either way (HANDHELD_QUERY), a phone's layout,
- * so its chrome is the phone's: the page bar and the dock.
+ * Phones start with runs and a docked start button. People with edit access
+ * can open the same workspace as on larger screens, even for a published flow.
  */
-export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: () => void }) {
+export function FlowPhonePage({
+  flowId,
+  onOpenWorkspace,
+  onStart,
+  runButtonRef,
+  retentionOpen,
+  onRetentionOpenChange
+}: {
+  flowId: string;
+  onOpenWorkspace: () => void;
+  onStart: () => void;
+  runButtonRef: Ref<HTMLButtonElement>;
+  retentionOpen: boolean;
+  onRetentionOpenChange: (open: boolean) => void;
+}) {
   const t = useTranslations();
   const { routeId, space } = useSpace();
   const settingsHeadingId = useId();
+  const workspaceHintId = useId();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [retentionOpen, setRetentionOpen] = useState(false);
   const { data: flow } = useSuspenseQuery(flowQueryOptions(browserApi, flowId));
   const isPublished = flow.published_version != null;
   const canRun = isPublished && flow.permissions.can_run;
@@ -52,21 +59,33 @@ export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: ()
             {flow.name}
           </h1>
           {kind ? <p className="text-ax-text-secondary m-0 text-sm">{kind}</p> : null}
-          {isPublished ? (
-            <span>
-              <FlowStatusBadge publishedVersion={flow.published_version} />
-            </span>
+          <span>
+            <FlowStatusBadge publishedVersion={flow.published_version} />
+          </span>
+          {flow.permissions.can_edit ? (
+            <div className="flex flex-col items-start gap-1">
+              <Button
+                label={t("flow_phone_open_workspace")}
+                aria-describedby={workspaceHintId}
+                variant="secondary"
+                onClick={onOpenWorkspace}
+              />
+              <Text id={workspaceHintId} as="p" type="supporting" className="m-0">
+                {t("flow_phone_workspace_hint")}
+              </Text>
+            </div>
           ) : null}
         </header>
-        {!isPublished ? (
-          <Banner status="info" title={t("flow_phone_not_published")} collapsible={false} />
-        ) : null}
         {flow.permissions.can_view_runs ? (
           <FlowRunsList
             flowId={flow.id}
             spaceRouteId={routeId}
             publishedVersion={flow.published_version ?? null}
           />
+        ) : !isPublished ? (
+          <Text as="p" type="supporting" className="m-0">
+            {t("flow_runs_empty_description_unpublished")}
+          </Text>
         ) : null}
         <section aria-labelledby={settingsHeadingId}>
           <Collapsible
@@ -96,7 +115,7 @@ export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: ()
                     <Button
                       label={t("flows_retention_change")}
                       width="100%"
-                      onClick={() => setRetentionOpen(true)}
+                      onClick={() => onRetentionOpenChange(true)}
                     />
                   ) : undefined
                 }
@@ -117,17 +136,15 @@ export function FlowPhonePage({ flowId, onStart }: { flowId: string; onStart: ()
         <FlowRetentionDialog
           flow={flow}
           open={retentionOpen}
-          onOpenChange={setRetentionOpen}
+          onOpenChange={onRetentionOpenChange}
           personalSpace={space.personal}
           spaceSettingsHref={retention.spaceSettingsHref}
         />
-        {flow.permissions.can_edit ? (
-          <p className="text-ax-text-secondary m-0 text-sm">{t("flow_edit_on_desktop")}</p>
-        ) : null}
       </div>
       {canRun ? (
         <DockedActions label={t("flow_phone_actions")}>
           <Button
+            ref={runButtonRef}
             label={t("flow_runs_start")}
             variant="primary"
             icon={<Play aria-hidden="true" />}

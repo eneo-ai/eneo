@@ -424,6 +424,7 @@ export function FlowSettings({
   transcription,
   onSave,
   onEditingChange,
+  onRetentionOpenChange,
   openRequest,
   classification,
   onDirtyChange,
@@ -441,6 +442,7 @@ export function FlowSettings({
   onSave: (definition: FlowDefinitionUpdate) => Promise<boolean>;
   /** Told true while the form is open (its edits are not saved), and false once it closes. */
   onEditingChange?: (editing: boolean) => void;
+  onRetentionOpenChange?: (open: boolean) => void;
   /**
    * Opens the form (if closed), scrolls to the named field and focuses it. A
    * new object asks again.
@@ -501,6 +503,12 @@ export function FlowSettings({
     onEditingChange?.(true);
     return () => onEditingChange?.(false);
   }, [editing, onEditingChange]);
+
+  useEffect(() => {
+    if (!retentionOpen || !onRetentionOpenChange) return;
+    onRetentionOpenChange(true);
+    return () => onRetentionOpenChange(false);
+  }, [retentionOpen, onRetentionOpenChange]);
 
   useEffect(() => {
     if (!dirty) return;

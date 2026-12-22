@@ -249,6 +249,7 @@ class FlowRepository:
             .where(FlowSteps.flow_id == flow_id)
             .where(FlowSteps.tenant_id == tenant_id)
             .order_by(FlowSteps.step_order.asc())
+            .execution_options(populate_existing=True)
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -392,11 +393,14 @@ class FlowRepository:
         return await self.session.scalar(stmt)
 
     async def get(self, flow_id: UUID, tenant_id: UUID) -> Flow:
+        # Refresh both header and steps. A retained ORM entity can otherwise
+        # supply old fields alongside a fresh revision or selected prompt.
         stmt = (
             self._select_flows_with_run_history_retention()
             .where(Flows.id == flow_id)
             .where(Flows.tenant_id == tenant_id)
             .where(Flows.deleted_at.is_(None))
+            .execution_options(populate_existing=True)
         )
         row = (await self.session.execute(stmt)).one_or_none()
         if row is None:
@@ -420,6 +424,23 @@ class FlowRepository:
             space_days=space_days,
             flow_days=flow_days,
         )
+
+    async def definition_version(
+        self, *, flow_id: UUID, tenant_id: UUID
+    ) -> tuple[int, int | None]:
+        """Read the current revision and publication pointer without an ORM cache or lock."""
+        row = (
+            await self.session.execute(
+                sa.select(Flows.draft_revision, Flows.published_version).where(
+                    Flows.id == flow_id,
+                    Flows.tenant_id == tenant_id,
+                    Flows.deleted_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            raise NotFoundException("Flow not found.")
+        return row.draft_revision, row.published_version
 
     async def allocate_next_version(self, *, flow_id: UUID, tenant_id: UUID) -> int:
         """Allocate with the publication pointer lock held in this transaction.

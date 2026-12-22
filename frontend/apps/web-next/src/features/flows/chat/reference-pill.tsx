@@ -33,16 +33,17 @@ type Translate = ReturnType<typeof useTranslations>;
 type Flow = Pick<FlowPublic, "steps" | "metadata_json">;
 
 type Card = { reference: Reference; anchor: HTMLElement };
+type ReferenceComposer = Pick<ComposerInsert, "insertToken">;
 
 /** The flow a chat is about, how to show one of its steps, and the one open reference card. */
 type FlowReferencesValue = {
-  flow: Flow;
+  flow: Flow & Pick<FlowPublic, "draft_revision">;
   /** Brings the step's card into view; false when the card is not on the page. */
   onShowStep: (stepId: string) => boolean;
   /** Opens the step's editor at a connection field ("Anslut tjänst"); absent, it is not offered. */
   onConnectStep?: (stepId: string, anchor: FieldAnchor) => void;
   /** The chat's composer, to put a reference into; null while there is none. */
-  composer: ComposerInsert | null;
+  composer: ReferenceComposer | null;
   card: Card | null;
   openCard: (reference: Reference, anchor: HTMLElement) => void;
 };
@@ -115,7 +116,7 @@ function SuggestedPill({ token }: { token: string }) {
 }
 
 /** Puts a reference into the composer as a pill at the caret, focus with it. */
-export function insertReference(composer: ComposerInsert, reference: Reference) {
+export function insertReference(composer: ReferenceComposer, reference: Reference) {
   composer.insertToken({
     value: reference.raw,
     render: () => <ReferencePill reference={reference} />
@@ -123,11 +124,13 @@ export function insertReference(composer: ComposerInsert, reference: Reference) 
 }
 
 /**
- * Puts a prepared message into the composer at the caret, as if the person
- * had written it: its text as typed, each step mention and value reference
- * as the pill a pick from the reference menu makes. Nothing is sent.
+ * Append a complete request on its own line. A selected passage may
+ * contain instructions the person wants to keep. Only an individual
+ * reference goes at the caret. Nothing is sent.
  */
 export function insertMessage(composer: ComposerInsert, text: string, flow: Flow) {
+  if (!text) return;
+  composer.startLineAtEnd();
   let afterPill = false;
   for (const part of referenceParts(text, flow)) {
     if (part.kind === "text") {
@@ -149,9 +152,12 @@ export function insertMessage(composer: ComposerInsert, text: string, flow: Flow
  */
 export function ReferencePill({
   reference,
+  wrap = false,
   className
 }: {
   reference: Reference;
+  /** Show the whole path in prose. Tokens in a composer remain atomic. */
+  wrap?: boolean;
   className?: string;
 }) {
   const t = useTranslations();
@@ -178,8 +184,13 @@ export function ReferencePill({
       color={color}
       icon={icon}
       label={referenceLabel(reference, refs.flow, t)}
-      // In running text: centred on the line, never cut short by the line's width.
-      className={cn("max-w-none align-middle", className)}
+      className={cn(
+        "align-middle",
+        wrap
+          ? "h-auto min-h-5 max-w-full wrap-anywhere *:whitespace-normal pointer-coarse:min-h-6"
+          : "max-w-none",
+        className
+      )}
     />
   );
 }
@@ -202,9 +213,9 @@ export function ReferencePillButton({ reference }: { reference: Reference }) {
       aria-haspopup="dialog"
       aria-expanded={open}
       onClick={(event) => refs.openCard(reference, event.currentTarget)}
-      className="focus-visible:outline-ring rounded-ax-inner inline-block align-middle focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="focus-visible:outline-ring rounded-ax-inner inline-block min-h-6 max-w-full text-start align-middle focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
     >
-      <ReferencePill reference={reference} />
+      <ReferencePill reference={reference} wrap />
     </button>
   );
 }
@@ -309,11 +320,11 @@ function ReferenceCard({
                       {" · "}
                       <span className={connection.configured ? undefined : "text-ax-warning"}>
                         {t(
-                          connection.authMode === "none"
-                            ? "flows_chat_reference_connection_open"
-                            : connection.configured
-                              ? "flows_chat_reference_connection_stored"
-                              : "flows_chat_reference_connection_missing"
+                          !connection.configured
+                            ? "flows_chat_reference_connection_missing"
+                            : connection.authMode === "none"
+                              ? "flows_chat_reference_connection_open"
+                              : "flows_chat_reference_connection_stored"
                         )}
                       </span>
                     </span>
@@ -321,6 +332,11 @@ function ReferenceCard({
                 ))}
               </ul>
             ) : null}
+            {step?.id && refs.onConnectStep && toConnect && (
+              <Text type="supporting" size="sm">
+                {t("flows_chat_reference_connection_hint")}
+              </Text>
+            )}
             <div className="flex flex-wrap gap-2">
               {step?.id && refs.onConnectStep && toConnect ? (
                 <Button
@@ -375,11 +391,11 @@ export function FlowReferences({
   composer = null,
   children
 }: {
-  flow: Flow;
+  flow: FlowReferencesValue["flow"];
   onShowStep: (stepId: string) => boolean;
   onConnectStep?: (stepId: string, anchor: FieldAnchor) => void;
   /** The chat's composer, for "Infoga i meddelandet"; null while there is none. */
-  composer?: ComposerInsert | null;
+  composer?: ReferenceComposer | null;
   children: ReactNode;
 }) {
   const [card, setCard] = useState<Card | null>(null);

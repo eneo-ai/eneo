@@ -5,21 +5,9 @@ export { releasePreviews } from "@/features/files/use-file-uploads";
 import type { ChatPartner } from "@/lib/chat/types";
 import { toast } from "@/lib/toast";
 import { chatCapabilities } from "./chat-capabilities";
-import {
-  type ChatAttachmentRejection,
-  type ChatAttachmentUploaded,
-  planChatAttachmentUploads
-} from "./chat-attachment-plan";
+import { type ChatAttachmentRejection, planChatAttachmentUploads } from "./chat-attachment-plan";
 
 export type Attachment = FileUpload;
-
-export type UseAttachmentsOptions = {
-  /**
-   * A file already on the server that a picked file is a copy of, e.g. one
-   * sent earlier in the conversation. It is attached again without an upload.
-   */
-  findExisting?: (file: File) => ChatAttachmentUploaded | undefined;
-};
 
 function toastRejections(
   rejections: ChatAttachmentRejection<File>[],
@@ -56,12 +44,9 @@ function toastRejections(
 
 /**
  * Upload queue for chat attachments: validates against the tenant's limits
- * (vision formats only when the partner's model has vision), skips a file the
- * composer already holds, attaches a file the conversation already has
- * without another upload, uploads the rest through the proxy and exposes the
- * uploaded file ids for the conversation request.
+ * (vision formats only when supported) and exposes the uploaded file ids.
  */
-export function useAttachments(partner: ChatPartner, { findExisting }: UseAttachmentsOptions = {}) {
+export function useAttachments(partner: ChatPartner) {
   const t = useTranslations();
   const { limits, can } = useAppContext();
   const uploads = useFileUploads({ previews: true });
@@ -80,13 +65,11 @@ export function useAttachments(partner: ChatPartner, { findExisting }: UseAttach
   async function addFiles(files: File[]) {
     const plan = planChatAttachmentUploads(
       files,
-      uploads.current(),
+      uploads.current().map((entry) => entry.source),
       formats,
-      maxFiles,
-      findExisting
+      maxFiles
     );
     toastRejections(plan.rejected, t);
-    for (const { file, uploaded } of plan.reused) uploads.reuse(file, uploaded);
     await uploads.add(plan.accepted);
   }
 

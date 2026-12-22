@@ -1,4 +1,11 @@
-import { stepName, templateParts } from "../flow-steps";
+import {
+  DELETED_STEP_ALIAS,
+  runtimeRead,
+  STEP_ALIAS,
+  stepName,
+  templateParts
+} from "../flow-steps";
+import { sourceRefStepOrder } from "./step-configs";
 import { isJsonObject, objectOf, type FlowPublic, type StepConfig } from "./step-types";
 import { formFieldsOf } from "./step-variables";
 
@@ -36,12 +43,9 @@ export type ReadMeaning =
   /** A name the flow does not declare, or a path its value does not have. */
   | { kind: "other"; token: string };
 
-/** Where the text is: an AI instruction run once per section reads the section's number. */
-export type TextPlace = { sectionIndex?: boolean };
+/** A section prompt can read the section number. A source ref names only a step. */
+export type TextPlace = { sectionIndex?: boolean; sourceRef?: boolean };
 
-/** `runtime_step_alias_order` in the core: `step_<n>`, no leading zero, ASCII digits. */
-const STEP_ALIAS = /^step_(0|[1-9][0-9]*)$/;
-const REMOVED_ALIAS = /^step_\d+_deleted$/;
 /** A step result's own keys (`_STEP_RESULT_TAILS`) beside its text and fixed-format answer. */
 const RESULT_VALUES = new Set(["output", "status", "error_message"]);
 /** The run input's own keys (`PRIMARY_FLOW_INPUT_KEYS`). */
@@ -64,8 +68,8 @@ const STEP_INPUT_KEYS: Record<string, "scalar" | "sequence"> = {
 };
 
 /**
- * What one reference of the step at `stepOrder` reads, judged as publish
- * judges it: the core's `_analyze_expression` (a step by name, a runtime
+ * What one reference of the step at `stepOrder` reads. After the run's fixed
+ * values, follow the core's `_analyze_expression` (a step by name, a runtime
  * variable, a step by `step_<n>`, a form field by its bare name, in that
  * order) and `_template_read_problem` (a path the value does not have, a step
  * without a result yet). `stepOrder` is where the text is read: the steps
@@ -77,9 +81,6 @@ export function readMeaning(
   flow: Pick<FlowPublic, "steps" | "metadata_json">,
   place: TextPlace = {}
 ): ReadMeaning {
-  const dot = token.indexOf(".");
-  const head = (dot < 0 ? token : token.slice(0, dot)).trim();
-  const tail = dot < 0 ? "" : token.slice(dot + 1).trim();
   const other: ReadMeaning = { kind: "other", token };
   const steps = [...flow.steps].sort((a, b) => a.step_order - b.step_order);
   const fieldLabel = (name: string) =>
@@ -92,7 +93,21 @@ export function readMeaning(
     return null;
   };
 
-  const named = steps.find((step) => stepName(step) === head);
+  if (place.sourceRef) {
+    const order = sourceRefStepOrder({ stepRef: token }, steps);
+    if (order === null) return DELETED_STEP_ALIAS.test(token) ? { kind: "removed" } : other;
+    return stepAt(order) ?? { kind: "step_answer", order };
+  }
+
+  // The resolver trims every path segment. An empty segment is still an error.
+  const [head = "", ...selectors] = token.split(".").map((segment) => segment.trim());
+  if (!head || selectors.includes("")) return other;
+  const tail = selectors.join(".");
+  const alias = STEP_ALIAS.exec(head);
+  const named =
+    (!alias || alias[1] === "0" || Number(alias[1]) > stepOrder) &&
+    !runtimeRead(head, place) &&
+    steps.find((step) => stepName(step) === head);
   if (named)
     return (
       stepAt(named.step_order) ?? (tail ? other : { kind: "step_answer", order: named.step_order })
@@ -118,7 +133,7 @@ export function readMeaning(
       if (tail) return other;
       return place.sectionIndex ? { kind: "section_index" } : { kind: "section_index_unavailable" };
     case "step_input": {
-      const [key = "", ...rest] = tail ? tail.split(".") : [];
+      const [key = "", ...rest] = selectors;
       const shape = STEP_INPUT_KEYS[key];
       if (!shape) return other;
       if (rest.length === 0) return key === "text" ? { kind: "upload" } : { kind: "run_value" };
@@ -131,7 +146,7 @@ export function readMeaning(
       const input = head === "flow_input" ? tail : tail.startsWith("input.") ? tail.slice(6) : null;
       if (input === null) return tail === "input" ? { kind: "flow_input" } : { kind: "run_value" };
       if (!input) return { kind: "flow_input" };
-      const key = input.split(".")[0]!.trim();
+      const key = input.split(".")[0]!;
       const label = fieldLabel(key);
       if (label !== undefined) return { kind: "form_field", label };
       if (!FLOW_INPUT_KEYS.has(key)) return other;
@@ -139,8 +154,7 @@ export function readMeaning(
     }
   }
 
-  if (REMOVED_ALIAS.test(head)) return { kind: "removed" };
-  const alias = STEP_ALIAS.exec(head);
+  if (DELETED_STEP_ALIAS.test(head)) return { kind: "removed" };
   if (alias) {
     const order = Number(alias[1]);
     const unread = stepAt(order);
@@ -149,7 +163,6 @@ export function readMeaning(
     if (RESULT_VALUES.has(tail)) return { kind: "run_value" };
     if (tail !== "output.structured" && !tail.startsWith("output.structured.")) return other;
     const path = tail === "output.structured" ? null : tail.slice("output.structured.".length);
-    if (path !== null && path.split(".").some((segment) => !segment)) return other;
     const read = steps.find((candidate) => candidate.step_order === order);
     if (read && read.output_type !== "json") return { kind: "fields_of_text", order };
     return path ? { kind: "step_field", order, field: path } : { kind: "step_structured", order };

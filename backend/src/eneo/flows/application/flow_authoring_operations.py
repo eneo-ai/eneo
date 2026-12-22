@@ -9,7 +9,7 @@ check that can refuse the change has passed.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -19,6 +19,7 @@ from uuid import UUID
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from eneo.assistants.api.assistant_models import AssistantPublic
 from eneo.assistants.assistant_update import AssistantUpdateCommand
 from eneo.audit.application.audit_metadata import AuditMetadata
 from eneo.audit.domain.action_types import ActionType
@@ -168,12 +169,18 @@ async def create_flow(
 
 
 async def get_flow(id: UUID, request: Request, container: Container) -> FlowPublic:
-    access_context = await require_flow_current_definition_access(
-        request,
-        container,
-        flow_id=id,
+    public, _ = await get_flow_definition(id, request, container)
+    return public
+
+
+async def get_flow_definition(
+    id: UUID, request: Request, container: Container
+) -> tuple[FlowPublic, Flow]:
+    """The editor view and its source, so derived reads use the same authorized steps."""
+    access = await require_flow_current_definition_access(
+        request, container, flow_id=id
     )
-    return _flow_public(container, access_context.flow, access_context)
+    return _flow_public(container, access.flow, access), access.flow
 
 
 async def update_flow(
@@ -392,6 +399,7 @@ async def apply_editor_update(
     container: Container,
     *,
     audit_context: Mapping[str, str] | None = None,
+    on_assistant_updated: Callable[[AssistantPublic], None] | None = None,
 ) -> FlowPublic:
     """Reserve the core revision before any child write; one commit and audit.
 
@@ -400,7 +408,9 @@ async def apply_editor_update(
     entries of the change are logged only once every check has passed.
     ``audit_context`` is merged into the metadata extra of every audit entry
     the change writes, for a caller that makes the change on someone's
-    behalf (an applied suggestion names itself there).
+    behalf (an applied suggestion names itself there). The optional observer
+    collects public values for the caller's receipt within this transaction.
+    It must not publish them before the entire edit succeeds.
     """
     from eneo.flows.api.flow_assistant_router import flow_assistant_update_command
 
@@ -417,12 +427,18 @@ async def apply_editor_update(
     for change in update.assistants:
         if change in copies:
             continue
-        assistant, _ = await service.update_reserved_flow_assistant(
+        assistant, permissions = await service.update_reserved_flow_assistant(
             reservation=reservation,
             assistant_id=change.assistant_id,
             update=flow_assistant_update_command(change.changes),
             classification_judged_by_flow_update=True,
         )
+        if on_assistant_updated is not None:
+            on_assistant_updated(
+                container.assistant_assembler().from_assistant_to_model(
+                    assistant, permissions=permissions
+                )
+            )
         audit.add(
             tenant_id=user.tenant_id,
             actor_id=user.id,
@@ -535,6 +551,7 @@ async def apply_editor_update(
         steps_override = await _give_steps_their_copies(
             structure,
             copies=copies,
+            on_assistant_updated=on_assistant_updated,
             reservation=reservation,
             container=container,
             audit=audit,
@@ -591,6 +608,7 @@ async def _give_steps_their_copies(
     structure: StepStructure,
     *,
     copies: list[FlowEditorAssistantChange],
+    on_assistant_updated: Callable[[AssistantPublic], None] | None,
     reservation: DraftRevisionReservation,
     container: Container,
     audit: _AuditEntries,
@@ -618,12 +636,18 @@ async def _give_steps_their_copies(
         copy, _ = await service.copy_reserved_flow_assistant(
             reservation=reservation, assistant_id=change.assistant_id
         )
-        copy, _ = await service.update_reserved_flow_assistant(
+        copy, permissions = await service.update_reserved_flow_assistant(
             reservation=reservation,
             assistant_id=copy.id,
             update=flow_assistant_update_command(change.changes),
             classification_judged_by_flow_update=True,
         )
+        if on_assistant_updated is not None:
+            on_assistant_updated(
+                container.assistant_assembler().from_assistant_to_model(
+                    copy, permissions=permissions
+                )
+            )
         steps[index] = steps[index].model_copy(update={"assistant_id": copy.id})
         flow_id = reservation.flow_id
         audit.add(

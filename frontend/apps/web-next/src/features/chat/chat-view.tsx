@@ -1,17 +1,15 @@
 import { useChat } from "@ai-sdk/react";
-import { Button } from "@astryxdesign/core/Button";
-import { ChatMessageList, ChatSystemMessage } from "@astryxdesign/core/Chat";
-import { Collapsible } from "@/components/astryx/collapsible";
-import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
+import { ChatMessageList } from "@astryxdesign/core/Chat";
+import { useAnnounce, useMediaQuery, useScrollableArea } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert } from "lucide-react";
-import { useLocale, useTranslations } from "use-intl";
+import { useTranslations } from "use-intl";
 import {
   memo,
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,10 +31,12 @@ import { createChatTransport, type ChatSendOptions } from "@/lib/chat/transport"
 import type { AnswerRating, ChatPartner, EneoDataParts, EneoUIMessage } from "@/lib/chat/types";
 import { deriveContextUsage, usePreflight } from "@/lib/chat/use-preflight";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { toast } from "@/lib/toast";
 import {
   LeaveConfirmation,
   type LeaveConfirmationHandle
 } from "@/components/composites/leave-confirmation";
+import { useFileUploads } from "@/features/files/use-file-uploads";
 import { conversationFiles, deriveActivity } from "./activity";
 import { ActivityPanelBody, type ActivityTab } from "./activity-panel";
 import { ActivityTimings } from "./activity-timings";
@@ -65,7 +65,6 @@ import { appViewSubject, appViewTitle, messageAppViewCalls } from "@/features/mc
 import { previewKindOf, type PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { useAnswerFeedback } from "./answer-feedback";
 import { disabledCapabilitiesForRequest } from "./chat-capabilities";
-import { matchesUpload } from "./chat-attachment-plan";
 import {
   ChatMessage,
   PendingAnswer,
@@ -82,14 +81,15 @@ import {
   pendingTools,
   ToolApprovalsContext,
   ToolDecisionBar,
+  type ToolApprovals,
   toolLabel,
   useToolApprovalState
 } from "./tool-approvals";
-import { ContextUsageBar } from "./context-usage-bar";
+import { ContextUsageBar, contextLimitMessage } from "./context-usage-bar";
 import { ChatSkills } from "./chat-skills";
 import { ChatTools, mcpConversationOptions } from "./mcp-controls";
-import { QuestionPrompt } from "./question-prompt";
-import { questionAnsweredBy, questionToAnswer } from "./questions";
+import { QuestionPrompt, type AnswerDraft } from "./question-prompt";
+import { questionToAnswer, type OpenQuestion } from "./questions";
 import type { PendingUpload } from "./message-files";
 import { partnerCannotAnswer } from "./partner-model";
 import { awaitPartnerUpdates, hasPendingPartnerUpdates } from "./partner-updates";
@@ -97,6 +97,7 @@ import { historyQueryKey } from "./session-actions";
 import { StartState, type StartHeadingLevel } from "./start-state";
 import { releasePreviews, useAttachments, type Attachment } from "./use-attachments";
 import { useToolChoices } from "./use-tool-choices";
+import { ChatFailureNotice } from "./chat-failure-notice";
 import { chatDraftOwner, useChatDraft } from "./use-chat-draft";
 
 const NO_MENTION = "__none__";
@@ -106,6 +107,29 @@ function isoNow(): string {
 }
 
 type SentFiles = NonNullable<NonNullable<EneoUIMessage["metadata"]>["files"]>;
+// The sent text cannot reconstruct which labels were picked or the exact free text.
+type CardAnswer = { card: OpenQuestion; draft: AnswerDraft };
+
+function sameQuestion(
+  left: Pick<OpenQuestion, "messageId" | "toolCallId"> | null | undefined,
+  right: Pick<OpenQuestion, "messageId" | "toolCallId"> | null | undefined
+) {
+  return (
+    !!left && !!right && left.messageId === right.messageId && left.toolCallId === right.toolCallId
+  );
+}
+
+/** A retry belongs to one submission, including the mode it was sent in. */
+type SentQuestion = {
+  text: string;
+  files: SentFiles;
+  tools?: ChatSendOptions["tools"];
+  cardAnswer?: CardAnswer;
+  flowDraftEditingAllowed?: boolean;
+};
+
+// An unsent draft can return to its card without being a submitted answer.
+type RecoverableCard = { card: OpenQuestion; retry?: SentQuestion };
 
 /** The request options of a question as they stood when it left the composer. */
 type SendRequest = Omit<ChatSendOptions, "files" | "session_id" | "assistant_id" | "group_chat_id">;
@@ -128,7 +152,10 @@ type PendingQuestionState = {
 };
 
 /** What a question taken back before it was sent returns to the composer. */
-type QuestionDraft = Pick<PendingQuestionState, "question" | "quote">;
+type QuestionDraft = Pick<PendingQuestionState, "question" | "quote" | "request"> & {
+  retry?: SentQuestion;
+};
+type ReturnTarget = "composer" | "answer" | "retry";
 
 /**
  * Below Tailwind's `sm`, a phone: its start state docks the composer
@@ -211,6 +238,32 @@ function previewFilesKey(files: readonly PreviewFile[]): string {
 /** Opens the latest answer's Felsökning tab; false when there is none to show yet. */
 export type ChatDebugHandle = { openDebug: (trigger: HTMLElement | null) => boolean };
 
+/** With a docked composer, the introduction may overflow without a focusable child. */
+function StartScrollArea({ children }: { children: ReactNode }) {
+  const t = useTranslations();
+  const { getViewportProps, getContentProps } = useScrollableArea({
+    axis: "block",
+    overscroll: "contain",
+    keyboardAccess: {
+      owner: "contentOrViewport",
+      role: "group",
+      label: t("chat_conversation_label")
+    }
+  });
+  return (
+    <div
+      {...getViewportProps<HTMLDivElement>({
+        className:
+          "focus-visible:outline-ring min-h-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2"
+      })}
+    >
+      <div {...getContentProps<HTMLDivElement>({ className: "flex min-h-full flex-col" })}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 type ChatViewProps = {
   leaveConfirmationRef?: Ref<LeaveConfirmationHandle>;
   /** The page header's Felsökning button opens the latest answer's debug view through it. */
@@ -236,6 +289,10 @@ type ChatViewProps = {
    * first question that failed before it was sent returns to the composer).
    */
   onStartedChange?: (started: boolean) => void;
+  /** A responsive host must keep this view mounted while a turn or draft belongs to it. */
+  onWorkChange?: (active: boolean) => void;
+  /** Only the message box and its uploads can follow a mode change into a new session. */
+  onDraftChange?: (hasInput: boolean) => void;
   /** Interactive model picker shown in the composer (default-assistant only). */
   modelSelector?: ReactNode;
   /** The personal chat: its Skills share the composer's Verktyg control. */
@@ -264,30 +321,77 @@ type ChatViewProps = {
   /** A card the page draws for a tool call of an answer (the flow chat's run card). */
   toolCards?: ToolCards;
   /** Controls after the composer's pills (the flow chat's Fråga/Redigera picker). */
-  footerActions?: ReactNode;
+  footerActions?: (sending: boolean, hasAnswerDraft: boolean, draft: string) => ReactNode;
+  /** Keep the unsent draft mounted while a replacement conversation is loading. */
+  conversation?: { key: string; fallback?: ReactNode; preserveOnSearchChange?: boolean };
+  /** Explain a temporary hold on sending. Text, files and card answers stay editable. */
+  sendUnavailable?: string;
+  /** Recheck the state at send time, even before a new hold has rendered. */
+  recheckSend?: (question: string) => string | undefined;
+  /** Capture the displayed flow mode before uploads and partner saves can delay a send. */
+  flowDraftEditingAllowed?: boolean;
+  /** Explain the effect of answering a question separately from the draft. */
+  answerContext?: { hint: string; readOnly: boolean };
   /** The text field's placeholder, when the page has a better one than "Fråga …". */
   placeholder?: string;
   /** The text field's name, when the page names it by more than its partner (the flow chat's mode). */
   composerLabel?: string;
 };
 
-/**
- * One conversation: the start state, then the message list with the docked
- * composer and the side panel. Remount it (a new `key`) for another
- * conversation; a view that unmounts while an answer streams lets the stream
- * finish (the answer is saved and the history refreshed) but no longer calls
- * its callbacks, so it never changes the conversation shown after it.
- */
+// The text and the upload owner can outlive a session when a mode change
+// starts an empty conversation. History, answers, retries and quotes cannot.
+function useComposerDraft({ partner, initialSessionId }: ChatViewProps) {
+  const { user, tenant } = useAppContext();
+  const text = useChatDraft(
+    chatDraftOwner(tenant.id, user.id),
+    `${partner.type}:${partner.id}:${initialSessionId ?? "new"}`
+  );
+  const attachments = useAttachments(partner);
+  const hasInput = text[0].trim() !== "" || attachments.attachments.length > 0;
+  return { text, attachments, hasInput };
+}
+
+/** Remount for a new draft. The conversation itself always follows the session. */
 export function ChatView(props: ChatViewProps) {
+  const draft = useComposerDraft(props);
+  const [sessionWork, setSessionWork] = useState(false);
+  const { onWorkChange, onDraftChange } = props;
+  useLayoutEffect(() => {
+    if (!draft.hasInput || !onDraftChange) return;
+    onDraftChange(true);
+    return () => onDraftChange(false);
+  }, [draft.hasInput, onDraftChange]);
+  // A loading conversation has no mounted view. Its draft still needs the
+  // workspace, even if a keyboard or a split screen changes the layout.
+  const active = draft.hasInput || sessionWork;
+  useLayoutEffect(() => {
+    if (!active || !onWorkChange) return;
+    onWorkChange(true);
+    return () => onWorkChange(false);
+  }, [active, onWorkChange]);
+  // While mounted, LeaveConfirmation handles both router navigation and
+  // beforeunload for the draft, pending sends and follow-up answers.
+  useBeforeUnloadWarning(Boolean(props.conversation?.fallback) && draft.hasInput);
+  if (props.conversation?.fallback) return props.conversation.fallback;
   return (
-    <SidePanelProvider>
-      <ConversationView {...props} />
+    <SidePanelProvider key={props.conversation?.key}>
+      <ConversationView
+        {...props}
+        draft={draft}
+        onWorkChange={onWorkChange ? setSessionWork : undefined}
+      />
     </SidePanelProvider>
   );
 }
 
 function ConversationView({
+  draft: {
+    text: [input, setInput, { askOnly, restore }],
+    hasInput,
+    attachments
+  },
   leaveConfirmationRef,
+  conversation,
   debugRef,
   onDebugReadyChange,
   partner,
@@ -299,6 +403,7 @@ function ConversationView({
   onNewConversation,
   onTitle,
   onStartedChange,
+  onWorkChange,
   modelSelector,
   withSkills = false,
   activity,
@@ -311,19 +416,16 @@ function ConversationView({
   references,
   toolCards,
   footerActions,
+  sendUnavailable,
+  recheckSend,
+  flowDraftEditingAllowed,
+  answerContext,
   placeholder,
   composerLabel: label
-}: ChatViewProps) {
+}: ChatViewProps & { draft: ReturnType<typeof useComposerDraft> }) {
   const t = useTranslations();
-  const locale = useLocale();
-  const { can, user, tenant } = useAppContext();
+  const { can } = useAppContext();
   const queryClient = useQueryClient();
-  // A file sent earlier in this conversation is attached again as it is,
-  // without another upload. The uploads come from the messages, set up below.
-  const uploadsRef = useRef<PreviewFile[]>([]);
-  const attachments = useAttachments(partner, {
-    findExisting: (file) => uploadsRef.current.find((uploaded) => matchesUpload(file, uploaded))
-  });
   const panel = useSidePanel()!;
   // The Felsök tab reads a saved turn's diagnostics; group chats have none.
   const debugAvailable = can("assistant_debug") && partner.type !== "group-chat";
@@ -341,11 +443,17 @@ function ConversationView({
   const [timings] = useState(() => new ActivityTimings());
   useSyncExternalStore(timings.subscribe, timings.getVersion);
   const toolChoices = useToolChoices(partner, testDraftSpecialists);
+  // Like the runtime functions, this choice belongs to the mounted conversation.
+  // Sketching uses the internal flow server, not a provider in the space.
+  const [sketchEnabled, setSketchEnabled] = useState(true);
+  const flowSketch =
+    flowDraftEditingAllowed === undefined
+      ? undefined
+      : {
+          enabled: toolChoices.modelSupportsTools && sketchEnabled,
+          onChange: setSketchEnabled
+        };
 
-  const [input, setInput] = useChatDraft(
-    chatDraftOwner(tenant.id, user.id),
-    `${partner.type}:${partner.id}:${initialSessionId ?? "new"}`
-  );
   const [mentionId, setMentionId] = useState<string>(NO_MENTION);
   const fileInput = useRef<HTMLInputElement>(null);
   // Ref for event-time reads (send body, onFinish); state for render-time
@@ -356,29 +464,42 @@ function ConversationView({
   const [streamError, setStreamError] = useState<EneoDataParts["error"] | null>(null);
   const streamErrorRef = useRef<EneoDataParts["error"] | null>(null);
   const streamStartedRef = useRef(false);
-  // The question on its way: its text and the attachments it took from the
-  // composer, put back if it fails before the answer starts.
-  const pendingSendRef = useRef<{ text: string; attachments: Attachment[] } | null>(null);
+  // A retry can own temporary uploads that do not belong in the current draft.
+  // The same upload owner as the composer cleans them up on discard or unmount.
+  const retryUploads = useFileUploads();
+  const hasRetryUploads = retryUploads.files.length > 0;
+  const pendingSendRef = useRef<{
+    question: SentQuestion;
+    fromOpenCard: boolean;
+    suspendedCard?: RecoverableCard;
+    restoreText: boolean;
+    attachments: Attachment[];
+  } | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestionState | null>(null);
   // A question whose files are on the server, waiting in the conversation for a
   // model or reasoning switch to be saved before its request is issued.
-  const [queuedQuestion, setQueuedQuestion] = useState<{ text: string; files: SentFiles } | null>(
-    null
-  );
+  const [queuedQuestion, setQueuedQuestion] = useState<{
+    text: string;
+    files: SentFiles;
+    returnTo: ReturnTarget;
+  } | null>(null);
   // A reload or a closed tab ends what is typed or attached and not yet sent: the
   // draft survives a reload but not a closed tab, and files survive neither.
   // A question taken out of the composer is still unsent while it waits for a model or
   // reasoning switch to be saved (`queuedQuestion`) or for its uploads (`pendingQuestion`).
   // Leaving the chat inside the app asks about the same.
-  const unsent =
-    input.trim() !== "" ||
-    attachments.attachments.length > 0 ||
-    queuedQuestion !== null ||
-    pendingQuestion !== null;
-  useBeforeUnloadWarning(unsent);
+  const waitingToSend = queuedQuestion !== null || pendingQuestion !== null;
   // Ends the wait of a question not yet sent, for its uploads or a partner
   // save (a stop while it waits).
   const pendingAbort = useRef<AbortController | null>(null);
+  // A mode or settings check can fail while a send is waiting for files
+  // or a model save. Use Stop's recovery path before the request can leave.
+  useLayoutEffect(() => {
+    if (sendUnavailable && pendingAbort.current) {
+      pendingAbort.current.abort();
+      announce(sendUnavailable);
+    }
+  }, [sendUnavailable, announce]);
   // The last question and its files, for "Försök igen" after an error.
   // A conversation saved with its last question unanswered (the turn failed
   // or was stopped at once) opens with the failure row and its retry.
@@ -386,20 +507,40 @@ function ConversationView({
     const last = initialMessages.at(-1);
     return last?.role === "user" && last.metadata?.unanswered === true ? last : null;
   });
-  const [lastQuestion, setLastQuestion] = useState<{ text: string; files: SentFiles } | null>(
+  const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
+  const [recoveredCard, setRecoveredCard] = useState<RecoverableCard>();
+  const [lastQuestion, setLastQuestion] = useState<SentQuestion | null>(
     () =>
       unanswered && {
         text: unanswered.parts.find((part) => part.type === "text")?.text ?? "",
-        files: unanswered.metadata?.files ?? []
+        files: unanswered.metadata?.files ?? [],
+        tools: partner.type === "group-chat" ? unanswered.metadata?.retryTools : null
       }
+  );
+  // Only an automatic restoration belongs to Retry. Typing the same
+  // words again starts a separate draft, even in the same mode.
+  const [restoredQuestion, setRestoredQuestion] = useState<SentQuestion>();
+  function rememberRestoredQuestion(question: SentQuestion | undefined) {
+    setRestoredQuestion(question);
+    if (question) setMentionId(question.tools?.assistants[0]?.id ?? NO_MENTION);
+  }
+  const changeInput = useCallback(
+    (value: string) => {
+      setRestoredQuestion(undefined);
+      setInput(value);
+    },
+    [setInput]
   );
   const isNewSession = useRef(initialSessionId === null);
   // False once the view unmounted: its stream may still be running.
   const mounted = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // The composer may survive a change of conversation. Return a
+      // question still waiting for its files before the view goes away.
+      pendingAbort.current?.abort();
     };
   }, []);
   // What the context window holds after the last turn: the final provider
@@ -438,11 +579,15 @@ function ConversationView({
   const startInputRef = useRef<ComposerHandle>(null);
   const startDockInputRef = useRef<ComposerHandle>(null);
   const phone = useMediaQuery(PHONE);
-  const startDocked = useMediaQuery(DOCK_START);
+  // A chat column is narrow even on desktop. Keep the same editor when
+  // switching to its phone tab so inline tokens and the caret survive.
+  const startDocked = useMediaQuery(DOCK_START) || inColumn === true;
   /** The start composer's field the user has: docked or centred (DOCK_START). */
   const startInput = () => (startDocked ? startDockInputRef : startInputRef).current;
   const startField = useEffectEvent(startInput);
-  const refocusComposer = useRef(false);
+  const answerField = useRef<HTMLTextAreaElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<ReturnTarget | null>(null);
   // Crossing DOCK_START (a window or an iPad's split view resized) swaps the start
   // composer's place, and the field being typed in goes with it: the new
   // one takes the focus. A removed field fires no blur, so this stays set.
@@ -456,7 +601,8 @@ function ConversationView({
   }, [startDocked]);
   const rescue = useFocusRescue();
   useEffect(() => {
-    if (focusComposerIfLost) rescue(() => startField()?.element ?? null);
+    if (focusComposerIfLost)
+      rescue(() => dockInputRef.current?.element ?? startField()?.element ?? null);
   }, [focusComposerIfLost, rescue]);
 
   const transport = useMemo(() => createChatTransport(), []);
@@ -520,27 +666,47 @@ function ConversationView({
         const described = describeChatFailure(failure, streamErrorRef.current, t);
         announce(described.message);
         if (!pending) return;
+        const { question, fromOpenCard } = pending;
+        const restoreDraft =
+          pending.restoreText &&
+          !retryInAsk(question) &&
+          !hasInput &&
+          !panel.quote &&
+          mentionId === NO_MENTION;
+        if (restoreDraft && (!streamStartedRef.current || described.context)) {
+          rememberRestoredQuestion(question);
+          restore(question.text, question.flowDraftEditingAllowed === false);
+        }
         if (streamStartedRef.current) {
-          // The accepted turn keeps its server-owned files and history. Only
-          // the rejected question text returns, without replacing a newer draft.
-          if (described.context) setInput((current) => (current.trim() ? current : pending.text));
+          // Keep the accepted turn and its server-owned files in history.
+          if (described.context && question.cardAnswer && !pending.suspendedCard) {
+            // The answer needs editing, including when retried from history.
+            setRecoveredCard({ card: question.cardAnswer.card, retry: question });
+            setAnswerDraft(question.cardAnswer.draft);
+          } else {
+            // An unsubmitted answer belongs to its own question. Never revive
+            // an older question after a newer one has taken its place.
+            setRecoveredCard(pending.suspendedCard);
+          }
           return;
         }
-        // Failed before the answer started: the question goes back to the
-        // composer, attachments included. A first question takes the view back
-        // to the start state; keep focus in the composer across that swap.
-        setInput((current) => (current.trim() ? current : pending.text));
-        attachments.restore(pending.attachments);
+        // Keep focus in the composer when a failed first send reopens the start view.
+        if (fromOpenCard && question.cardAnswer) {
+          setRecoveredCard({ card: question.cardAnswer.card, retry: question });
+        }
+        if (pending.attachments.length) {
+          const owner = restoreDraft ? attachments : retryUploads;
+          owner.restore(pending.attachments);
+        }
         setMessages((current) => {
           const last = current.at(-1);
           if (
             last?.role === "user" &&
-            last.parts.some((part) => part.type === "text" && part.text === pending.text)
+            last.parts.some((part) => part.type === "text" && part.text === question.text)
           ) {
             // useChat applies this at once, before the view re-renders.
-            if (current.length === 1) {
-              refocusComposer.current =
-                dockElement.current?.contains(document.activeElement ?? null) ?? false;
+            if (current.length === 1 && dockElement.current?.contains(document.activeElement)) {
+              returnFocus.current = "composer";
             }
             return current.slice(0, -1);
           }
@@ -552,6 +718,7 @@ function ConversationView({
         pendingSendRef.current = null;
         if (pending) releasePreviews(pending.attachments);
         if (mounted.current) {
+          if (!isError) setRecoveredCard(isAbort ? pending?.suspendedCard : undefined);
           if (isAbort) announce(t("chat_announce_stopped"));
           else if (!isError) announce(t("chat_announce_answer_ready"));
           onAnswerFinished?.();
@@ -574,19 +741,40 @@ function ConversationView({
     });
 
   const busy = status === "submitted" || status === "streaming";
-  // The question the last answer ends with, until any message answers it.
-  const openQuestion = questionToAnswer(messages, busy);
+  const sending = busy || waitingToSend;
+  // A rejected turn can remain in history after the question. A newer question wins.
+  const openQuestion = questionToAnswer(messages, busy) ?? (busy ? null : recoveredCard?.card);
+  // Set a card aside while a message waits. A stop restores the same
+  // question and answer without announcing it as a new question.
+  const visibleQuestion = waitingToSend ? null : openQuestion;
   const openQuestionId = openQuestion?.toolCallId ?? null;
-  const openQuestionText = openQuestion?.question ?? null;
+  const currentAnswer = sameQuestion(answerDraft, openQuestion) ? answerDraft : undefined;
+  // A separate message can fail while a recovered card is still editable.
+  const retryInCard = [lastQuestion, recoveredCard?.retry].find((question) =>
+    sameQuestion(question?.cardAnswer?.card, currentAnswer)
+  );
+  // A retry can only narrow the original mode. Reopened unanswered
+  // messages have no recorded mode, so retry those in Ask too.
+  const retryInAsk = (previous: SentQuestion) =>
+    flowDraftEditingAllowed && previous.flowDraftEditingAllowed !== true;
+  const openQuestionText = openQuestion
+    ? (references?.plainText?.(openQuestion.question) ?? openQuestion.question)
+    : null;
   useEffect(() => {
     // A new question is announced; focus stays where the person has it.
     if (openQuestionId && openQuestionText) {
       announce(t("chat_announce_question", { question: openQuestionText }));
     }
   }, [announce, openQuestionId, openQuestionText, t]);
-  // The composer is taken from the moment a question leaves it, uploads and
-  // partner saves included.
-  const sending = busy || pendingQuestion !== null || queuedQuestion !== null;
+
+  const answering = Boolean(currentAnswer?.picked.length || currentAnswer?.other);
+  const unsent = hasInput || hasRetryUploads || waitingToSend || answering;
+  const hasWork = sending || panel.dirty || Boolean(panel.quote) || answering || hasRetryUploads;
+  useLayoutEffect(() => {
+    if (!hasWork || !onWorkChange) return;
+    onWorkChange(true);
+    return () => onWorkChange(false);
+  }, [hasWork, onWorkChange]);
 
   // Record client-side step timings for the answer being streamed.
   useEffect(() => {
@@ -613,9 +801,6 @@ function ConversationView({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- compared by content
   const documents = useMemo(() => documentsNow, [documentsKey]);
   const uploads = useMemo(() => conversationUploads(messages), [messages]);
-  useEffect(() => {
-    uploadsRef.current = uploads;
-  }, [uploads]);
   const allFilesNow = useMemo<PreviewFile[]>(
     () => [...uploads, ...messages.flatMap(messageGeneratedFiles)],
     [uploads, messages]
@@ -725,17 +910,14 @@ function ConversationView({
     }
   }, [liveFiles, liveCalls, panel]);
 
-  // A message an interactive view offered lands in the composer.
-  useEffect(
-    () =>
-      panel.subscribe(() => {
-        const text = panel.takeSuggestion();
-        if (text === null) return;
-        setInput((current) => (current.trim() ? `${current}\n${text}` : text));
-        dockInputRef.current?.focus();
-      }),
-    [panel, setInput]
-  );
+  // A view may offer text only while the composer can accept it.
+  useLayoutEffect(() => {
+    if (waitingToSend) return;
+    return panel.onSuggestion((text) => {
+      setInput((current) => (current.trim() ? `${current}\n${text}` : text));
+      dockInputRef.current?.focus();
+    });
+  }, [panel, setInput, waitingToSend]);
 
   const { estimate: preflight, pending: preflightPending } = usePreflight({
     question: input,
@@ -794,9 +976,14 @@ function ConversationView({
   // The decision is made: the composer is back where the bar was, and the
   // focus goes with it if it had none left.
   const barApprovalId = decisionBar?.approval_id ?? null;
-  const approvalsHere = useMemo(
-    () => ({ ...approvals, barApprovalId }),
-    [approvals, barApprovalId]
+  const approvalDetails = references?.approvalDetails;
+  const approvalsHere = useMemo<ToolApprovals>(
+    () => ({
+      ...approvals,
+      barApprovalId,
+      approvalDetails: approvalDetails && ((tool) => approvalDetails(tool, allFiles))
+    }),
+    [approvals, barApprovalId, approvalDetails, allFiles]
   );
   const deciding = decisionBar !== null;
   const wasDeciding = useRef(false);
@@ -809,11 +996,14 @@ function ConversationView({
   const reportStarted = useEffectEvent((value: boolean) => onStartedChange?.(value));
   useEffect(() => {
     reportStarted(started);
-    if (refocusComposer.current) {
-      refocusComposer.current = false;
-      (started ? dockInputRef.current : startField())?.focus();
-    }
   }, [started]);
+  useEffect(() => {
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    if (target === "answer" && answerField.current) answerField.current.focus();
+    else if (target === "retry" && retryButton.current) retryButton.current.focus();
+    else if (target) (started ? dockInputRef.current : startField())?.focus();
+  }, [started, waitingToSend]);
 
   /** The files a batch of composer attachments travels as: ids for the request, names for the chips. */
   const sentFiles = (batch: readonly Attachment[]): SentFiles =>
@@ -831,11 +1021,12 @@ function ConversationView({
     ) as SentFiles;
 
   /** The request options as they stand now, for the question leaving the composer. */
-  function requestOptions(): SendRequest {
+  function requestOptions(retry: SentQuestion | undefined, keepReadOnly: boolean): SendRequest {
     const mention =
       partner.type === "group-chat" && mentionId !== NO_MENTION
         ? partner.mentionableAssistants?.find((assistant) => assistant.id === mentionId)
         : undefined;
+    const tools = mention ? { assistants: [{ id: mention.id, handle: mention.handle }] } : null;
     const mcpOptions = mcpConversationOptions({
       servers: toolChoices.mcpServers,
       disabledServerIds: toolChoices.disabledMcpServerIds,
@@ -843,23 +1034,43 @@ function ConversationView({
       supportsToolApproval: partner.type !== "group-chat"
     });
     return {
-      tools: mention ? { assistants: [{ id: mention.id, handle: mention.handle }] } : null,
+      // A retry belongs to its original recipient, even when the new draft mentions someone else.
+      tools: retry ? (retry.tools ?? null) : tools,
       // The assistant may end a turn with a question; the dock shows it.
       allow_questions: partner.type !== "group-chat" ? true : undefined,
+      flow_draft_editing_allowed:
+        keepReadOnly || (retry && retryInAsk(retry)) ? false : flowDraftEditingAllowed,
+      flow_sketch_enabled: flowSketch?.enabled,
       disabled_capabilities: disabledCapabilitiesForRequest(toolChoices.disabledCapabilities),
       ...mcpOptions
     };
   }
 
+  function canDispatch(question: string) {
+    if (sendUnavailable) {
+      announce(sendUnavailable);
+      return false;
+    }
+    const reason = recheckSend?.(question);
+    // A changed but valid mode has no persistent hold to explain the stop.
+    if (reason) toast.warning(reason);
+    return !reason;
+  }
+
   /**
-   * Sends a question; `resendFiles` repeats a failed question's attachments
+   * A retry repeats a failed question's attachments
    * ("Försök igen"), which leave the composer if they were put back there.
    * Attachments still uploading do not hold the question back: it leaves the
    * composer at once and waits in the conversation until all of them are on
    * the server (`awaitUploads`), or is withdrawn if they never are.
    */
-  function sendQuestion(question: string, resendFiles?: SentFiles, fromComposer = false) {
-    if (!question || sending || usage.willExceedContext) return;
+  function sendQuestion(question: string, source: "composer" | CardAnswer | SentQuestion) {
+    // A partial stream can already show a different card when a retry starts.
+    const retry = source !== "composer" && "files" in source ? source : undefined;
+    const cardAnswer = source !== "composer" && "card" in source ? source : retry?.cardAnswer;
+    // Only the composer owns the estimate. The server checks every request.
+    if (!question || sending || (source === "composer" ? sendBlocked : offline)) return;
+    if (!canDispatch(question)) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -867,6 +1078,16 @@ function ConversationView({
       announce(t("no_completion_model_description"));
       return;
     }
+    const request = requestOptions(retry, source === "composer" && askOnly);
+    if (cardAnswer) {
+      // The card owns only its answer. Leave the draft, files and quote
+      // where the person put them, even if an upload is still pending.
+      dockInputRef.current?.focus();
+      issue(question, [], request, cardAnswer, false);
+      return;
+    }
+    const fromComposer = source === "composer";
+    const resendFiles = retry?.files;
     // A quote from a file or a view opens the question; it is sent once.
     const quote = resendFiles ? null : panel.quote;
     const text = resendFiles ? question : composeQuotedQuestion(quote, question);
@@ -875,15 +1096,22 @@ function ConversationView({
     if (first) {
       // A tapped Send button holds no focus in Safari: a question from the
       // composer keeps it in the composer whatever has focus now.
-      refocusComposer.current =
-        fromComposer || Boolean(document.activeElement?.closest("[data-start-composer]"));
+      if (fromComposer || document.activeElement?.closest("[data-start-composer]")) {
+        returnFocus.current = "composer";
+      }
     }
-    const request = requestOptions();
-    // A retry leaves the composer alone unless it holds the retried question.
-    setInput((current) => (resendFiles && current.trim() !== question ? current : ""));
-    setMentionId(NO_MENTION);
-
     const batch = attachments.attachments;
+    // A retry can own files or an Ask restriction independently of a new draft.
+    const keepInLog =
+      retry &&
+      (retryInAsk(retry) ||
+        retry.files.length > 0 ||
+        batch.length > 0 ||
+        panel.quote !== null ||
+        ((input.trim() !== "" || mentionId !== NO_MENTION) &&
+          (retry !== restoredQuestion || input.trim() !== question)));
+    if (!keepInLog) setInput("");
+
     if (!resendFiles && batch.some((attachment) => attachment.uploading)) {
       const pending: PendingQuestionState = {
         text,
@@ -898,22 +1126,27 @@ function ConversationView({
       // The request is issued once every attachment of the batch is on the
       // server; an upload that fails (which the upload has reported) or a
       // stop takes the question back out instead.
+      controller.signal.addEventListener("abort", () => {
+        pendingAbort.current = null;
+        withdrawQuestion(pending, first);
+      });
       attachments.awaitUploads(pending.keys, controller.signal).then(
         (ready) => {
-          if (!mounted.current) return;
+          if (controller.signal.aborted) return;
+          if (!canDispatch(pending.question)) {
+            controller.abort();
+            return;
+          }
           pendingAbort.current = null;
           setPendingQuestion(null);
           issue(pending.text, sentFiles(ready), pending.request, pending, first);
         },
-        () => {
-          if (!mounted.current) return;
-          pendingAbort.current = null;
-          withdrawQuestion(pending, first);
-        }
+        () => controller.abort()
       );
       return;
     }
-    issue(text, resendFiles ?? sentFiles(batch), request, { question, quote }, first);
+    const draft = keepInLog ? null : { question, quote, retry, request };
+    issue(text, resendFiles ?? sentFiles(batch), request, draft, first);
   }
 
   /**
@@ -925,23 +1158,45 @@ function ConversationView({
     text: string,
     files: SentFiles,
     request: SendRequest,
-    draft: QuestionDraft,
+    draft: QuestionDraft | CardAnswer | null,
     first: boolean
   ) {
-    clearError();
-    setUnanswered(null);
-    setStreamError(null);
-    streamErrorRef.current = null;
-    streamStartedRef.current = false;
     // Previews of an earlier question that never started are no longer needed.
     if (pendingSendRef.current) releasePreviews(pendingSendRef.current.attachments);
     // Uploaded attachments travel as file ids; the metadata renders them as
     // file chips under the question.
-    pendingSendRef.current = {
+    const fromCard = draft !== null && "card" in draft;
+    const question: SentQuestion = {
       text,
-      attachments: attachments.detach(new Set(files.map((file) => file.id)))
+      files,
+      tools: request.tools,
+      cardAnswer: fromCard ? draft : undefined,
+      flowDraftEditingAllowed: request.flow_draft_editing_allowed
     };
-    setLastQuestion({ text, files });
+    const fromOpenCard = fromCard && sameQuestion(draft.card, openQuestion);
+    const fileIds = new Set(files.map((file) => file.id));
+    // A retry can consume its own recovered text, even after switching to Edit.
+    // It may put that text back only if the composer can repeat the same request.
+    const consumesRestoredText =
+      draft === null &&
+      restoredQuestion !== undefined &&
+      restoredQuestion === lastQuestion &&
+      input.trim() === text &&
+      !panel.quote &&
+      attachments.attachments.every((file) => file.fileId && fileIds.has(file.fileId));
+    const composerFiles = attachments.detach(fileIds);
+    const pending = {
+      question,
+      fromOpenCard,
+      suspendedCard:
+        !fromOpenCard && openQuestion && answering
+          ? { card: openQuestion, retry: retryInCard ?? undefined }
+          : undefined,
+      restoreText:
+        draft !== null ? !fromCard : consumesRestoredText && composerFiles.length === fileIds.size,
+      attachments: composerFiles
+    };
+    pendingSendRef.current = pending;
 
     // The backend wants exactly ONE of session_id/assistant_id/group_chat_id:
     // continuing a session identifies the partner through the session.
@@ -954,8 +1209,25 @@ function ConversationView({
       ...request
     };
 
-    timings.markSent();
     const send = () => {
+      if (mentionId !== NO_MENTION && (consumesRestoredText || (draft !== null && !fromCard))) {
+        setMentionId((current) => (current === mentionId ? NO_MENTION : current));
+      }
+      // A stopped wait still offers the old retry. Transfer its files only
+      // when the request actually goes out, or discard them on a new message.
+      if (retryUploads.current().length) {
+        pending.attachments.push(...retryUploads.detach(fileIds));
+        retryUploads.discard();
+      }
+      if (consumesRestoredText) setInput("");
+      setRestoredQuestion(undefined);
+      clearError();
+      setUnanswered(null);
+      setStreamError(null);
+      streamErrorRef.current = null;
+      streamStartedRef.current = false;
+      setLastQuestion(question);
+      timings.markSent();
       // The log is not live (aria-live off), so a screen reader hears nothing between
       // pressing Send and the finished answer unless this says that one is coming.
       // Said when the request goes, not while it still waits for a model save.
@@ -975,13 +1247,21 @@ function ConversationView({
         pendingSendRef.current = null;
         // Once the view has gone, this deletes the files instead.
         if (taken) attachments.restore(taken.attachments);
-        withdrawQuestion(draft, first);
+        if (draft && !fromCard) {
+          rememberRestoredQuestion(draft.retry);
+          withdrawQuestion(draft, first);
+        }
       });
-      setQueuedQuestion({ text, files });
+      announce(t("chat_saving_settings"));
+      setQueuedQuestion({
+        text,
+        files,
+        returnTo: fromOpenCard ? "answer" : fromCard || !draft ? "retry" : "composer"
+      });
       void awaitPartnerUpdates().then(() => {
         if (controller.signal.aborted) return;
         // A view that has gone sends nothing, as for a question waiting for its uploads.
-        if (!mounted.current) {
+        if (!mounted.current || !canDispatch(!draft || fromCard ? text : draft.question)) {
           controller.abort();
           return;
         }
@@ -997,13 +1277,12 @@ function ConversationView({
   function withdrawQuestion(draft: QuestionDraft, first: boolean) {
     setPendingQuestion(null);
     // The draft comes back unless the user has already started a new one.
-    setInput((current) => (current.trim() ? current : draft.question));
+    restore(draft.question, draft.request.flow_draft_editing_allowed === false);
     panel.restoreQuote(draft.quote);
     // A first question takes the view back to the start state; keep focus in
     // the composer across that swap.
-    if (first) {
-      refocusComposer.current =
-        dockElement.current?.contains(document.activeElement ?? null) ?? false;
+    if (first && dockElement.current?.contains(document.activeElement)) {
+      returnFocus.current = "composer";
     }
   }
 
@@ -1025,22 +1304,25 @@ function ConversationView({
   const queuedUploads: PendingUpload[] = (queuedQuestion?.files ?? []).map(
     ({ id, name, size, mimetype }) => ({ key: id, name, size, mimetype, uploading: false })
   );
-  const composerAttachments = pendingQuestion
-    ? {
-        ...attachments,
-        attachments: attachments.attachments.filter(
-          (attachment) => !pendingKeys.has(attachment.key)
-        )
-      }
-    : attachments;
+  const composerAttachments = {
+    ...attachments,
+    attachments: pendingQuestion
+      ? attachments.attachments.filter((file) => !pendingKeys.has(file.key))
+      : attachments.attachments,
+    removeAttachment(key: string) {
+      const fileId = attachments.attachments.find((file) => file.key === key)?.fileId;
+      attachments.removeAttachment(key);
+      // Removing a restored upload deletes it. The original request can no longer be sent.
+      if (fileId && lastQuestion?.files.some((file) => file.id === fileId)) discardRetry();
+    }
+  };
 
   // Attachments still uploading do not block: the question waits for them in
   // the conversation. An empty draft is the composer's to explain.
-  const sendBlocked = !online
-    ? t("chat_send_offline")
-    : usage.willExceedContext
-      ? t("context_usage_will_exceed_estimate")
-      : null;
+  const unavailable =
+    sendUnavailable ?? (partnerCannotAnswer(partner) ? t("no_completion_model_description") : null);
+  const offline = online ? null : t("chat_send_offline");
+  const sendBlocked = offline ?? (usage.willExceedContext ? t(contextLimitMessage(usage)) : null);
   const quote = panel.quote;
   const composerQuote = quote
     ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
@@ -1127,11 +1409,13 @@ function ConversationView({
     if (deciding && activityOpen) closeActivity();
   }, [deciding, activityOpen, closeActivity]);
 
-  const failure = error
-    ? describeChatFailure(error, streamError, t)
-    : unanswered
-      ? { message: t("chat_answer_missing"), details: [] }
-      : null;
+  const failure = sending
+    ? null
+    : error
+      ? describeChatFailure(error, streamError, t)
+      : unanswered
+        ? { message: t("chat_answer_missing"), details: [] }
+        : null;
 
   const partnerName = displayPartnerName(partner, t);
   const assistantIdentity = useMemo(
@@ -1146,7 +1430,10 @@ function ConversationView({
         variant="ghost"
         size="sm"
         value={mentionId}
-        onChange={setMentionId}
+        onChange={(id) => {
+          setRestoredQuestion(undefined);
+          setMentionId(id);
+        }}
         options={[
           { value: NO_MENTION, label: t("mentions") },
           ...partner.mentionableAssistants!.map((assistant) => ({
@@ -1158,6 +1445,7 @@ function ConversationView({
     ) : null;
 
   const toolsProps = {
+    flowSketch,
     capabilities: toolChoices.capabilities,
     disabledCapabilities: toolChoices.disabledCapabilities,
     servers: toolChoices.mcpServers,
@@ -1165,22 +1453,29 @@ function ConversationView({
     autoAcceptTools: toolChoices.autoAcceptTools,
     modelSupportsTools: toolChoices.modelSupportsTools,
     hasSpecialists: toolChoices.hasSpecialists,
-    onDisabledCapabilitiesChange: toolChoices.setDisabledCapabilities,
-    onDisabledServerIdsChange: toolChoices.setDisabledMcpServerIds,
+    onDisabledToolsChange: toolChoices.setDisabledTools,
     onAutoAcceptToolsChange: toolChoices.setAutoAcceptTools
   };
   const tools = withSkills ? <ChatSkills tools={toolsProps} /> : <ChatTools {...toolsProps} />;
 
-  const composerLabel = label ?? t("chat_composer_label", { name: partnerName });
+  const composerLabel = label && !askOnly ? label : t("chat_composer_label", { name: partnerName });
   const composerProps = {
     value: input,
-    onChange: setInput,
-    onSubmit: () => sendQuestion(input.trim(), undefined, true),
+    onChange: changeInput,
+    onSubmit: () => sendQuestion(input.trim(), "composer"),
+    submissionHint:
+      askOnly && flowDraftEditingAllowed && !failure ? t("flows_chat_restored_ask") : undefined,
     sendBlocked,
-    unavailable: partnerCannotAnswer(partner) ? t("no_completion_model_description") : null,
+    unavailable,
     busy: sending,
-    // A stop while the question still waits for its uploads or a partner save takes it back.
-    onStop: () => (pendingAbort.current ? pendingAbort.current.abort() : void stop()),
+    cancelSendLabel: waitingToSend
+      ? t(queuedQuestion?.returnTo === "retry" ? "chat_cancel_retry" : "chat_cancel_send")
+      : undefined,
+    onStop: () => {
+      if (!pendingAbort.current) return void stop();
+      returnFocus.current = queuedQuestion?.returnTo ?? "composer";
+      pendingAbort.current.abort();
+    },
     label: composerLabel,
     placeholder: placeholder ?? composerLabel,
     attachments: composerAttachments,
@@ -1193,12 +1488,13 @@ function ConversationView({
     quote: composerQuote,
     triggers: references?.triggers,
     headerActions: references?.headerActions,
-    footerActions,
+    footerActions: footerActions?.(sending, answering, input),
     onInput: references?.onComposer,
     contextBar: (
       <ContextUsageBar
         usage={usage}
         pending={preflightPending}
+        fileEstimateMissing={attachments.fileIds.length > 0 && !preflight}
         modelName={partner.completionModel?.name}
         cumulativeTokens={cumulative.tokens}
         turnCount={cumulative.turns}
@@ -1211,6 +1507,7 @@ function ConversationView({
     attachments.maxFiles !== 0 ? (
       <input
         ref={fileInput}
+        disabled={waitingToSend}
         type="file"
         multiple
         hidden
@@ -1222,74 +1519,70 @@ function ConversationView({
       />
     ) : null;
 
-  // Generation failed: one sentence (also announced), a retry of the same
-  // question and, for support, the technical facts behind "Visa detaljer".
-  // Shown in both layouts: a first question that fails before streaming
-  // starts puts the view back in the start state.
+  const logRetry = failure && lastQuestion !== retryInCard ? lastQuestion : null;
+  const separateFiles = logRetry?.files.some((file) => !attachments.fileIds.includes(file.id));
+  const preservedDraft = lastQuestion?.cardAnswer
+    ? currentAnswer === lastQuestion.cardAnswer.draft
+    : lastQuestion && !separateFiles && restoredQuestion === lastQuestion;
+  const answerTooLong = failure?.context && retryInCard && retryInCard === lastQuestion;
+  function retryHint(previous: SentQuestion) {
+    const ask = retryInAsk(previous);
+    if (separateFiles) {
+      const count = previous.files.length;
+      const resend = t(ask ? "flows_chat_retry_ask_files" : "chat_retry_files", { count });
+      const newMessage = t(
+        hasRetryUploads ? "chat_retry_temporary_files" : "chat_retry_saved_files",
+        { count }
+      );
+      return `${resend} ${newMessage}`;
+    }
+    if (!ask) return undefined;
+    return t(
+      askOnly && previous === restoredQuestion ? "flows_chat_restored_ask" : "flows_chat_retry_ask"
+    );
+  }
+  function discardRetry() {
+    retryUploads.discard();
+    setRestoredQuestion(undefined);
+    setLastQuestion(null);
+    clearError();
+    (started ? dockInputRef.current : startInput())?.focus();
+  }
   const errorNotice = failure ? (
-    <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
-      <span className="flex flex-col items-center gap-2">
-        <span className="flex flex-wrap items-center justify-center gap-2">
-          <span className="text-ax-error">{failure.message}</span>
-          {failure.context && onNewConversation && !sending && (
-            <Button
-              label={t("new_conversation")}
-              size="sm"
-              variant="secondary"
-              onClick={onNewConversation}
-            />
-          )}
-          {lastQuestion && !sending && (
-            <Button
-              label={t("chat_retry")}
-              size="sm"
-              variant="secondary"
-              onClick={() => sendQuestion(lastQuestion.text, lastQuestion.files)}
-            />
-          )}
-        </span>
-        {failure.context && (
-          <span className="text-ax-text-secondary text-sm">
-            {failure.context.used !== undefined && failure.context.limit !== undefined && (
-              <>
-                {t("chat_context_rejection_counts", {
-                  used: new Intl.NumberFormat(locale).format(failure.context.used),
-                  limit: new Intl.NumberFormat(locale).format(failure.context.limit),
-                  excess: new Intl.NumberFormat(locale).format(
-                    failure.context.used - failure.context.limit
-                  )
-                })}{" "}
-              </>
-            )}
-            {t("chat_context_draft_preserved")}
-          </span>
-        )}
-        {failure.details.length > 0 && (
-          <Collapsible
-            trigger={t("chat_error_show_details")}
-            defaultIsOpen={false}
-            className="w-full max-w-prose"
-          >
-            <ul
-              aria-label={t("chat_error_details_label")}
-              className="text-ax-text-secondary flex flex-col gap-0.5 text-start font-mono text-xs break-words"
-            >
-              {failure.details.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </Collapsible>
-        )}
-      </span>
-    </ChatSystemMessage>
+    <ChatFailureNotice
+      failure={failure}
+      preserved={
+        failure.context && preservedDraft
+          ? lastQuestion?.cardAnswer
+            ? "answer"
+            : "question"
+          : undefined
+      }
+      retryRef={retryButton}
+      retry={
+        logRetry
+          ? {
+              hint: retryHint(logRetry),
+              unavailable: offline,
+              uploads: hasRetryUploads
+                ? { files: retryUploads.files, discard: discardRetry }
+                : undefined,
+              send: () => sendQuestion(logRetry.text, logRetry)
+            }
+          : undefined
+      }
+      onNewConversation={onNewConversation}
+    />
   ) : null;
 
   // A closed tab loses the draft; a reload also loses unsent attachments.
-  const unsentQuestionOnly = !panel.dirty && attachments.attachments.length === 0;
+  const unsentQuestionOnly =
+    !panel.dirty && !hasRetryUploads && attachments.attachments.length === 0;
   const leaveConfirmation = (
     <LeaveConfirmation
       ref={leaveConfirmationRef}
       active={panel.dirty || unsent}
+      pathnameOnly={conversation?.preserveOnSearchChange}
       title={unsentQuestionOnly ? t("chat_unsent_navigation_title") : undefined}
       description={unsentQuestionOnly ? t("chat_unsent_navigation_description") : undefined}
       confirmLabel={unsentQuestionOnly ? t("chat_unsent_navigation_leave") : undefined}
@@ -1300,10 +1593,11 @@ function ConversationView({
     return (
       <>
         {leaveConfirmation}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+        <StartScrollArea>
           {groupChatNotice}
           <StartState
             partner={partner}
+            showDescription={flowDraftEditingAllowed === undefined || (!errorNotice && !askOnly)}
             headingLevel={startHeadingLevel}
             composer={
               !startDocked && (
@@ -1319,7 +1613,7 @@ function ConversationView({
               )
             }
           />
-        </div>
+        </StartScrollArea>
         {startDocked && (
           // Docked from the first frame where it stays once the conversation
           // starts, so nothing moves when the question is sent.
@@ -1334,7 +1628,7 @@ function ConversationView({
             </div>
           </ComposerDock>
         )}
-        {/* One file input for the view's lifetime (same position in both layouts). */}
+        {/* The upload owner outlives this input when the conversation starts. */}
         {fileInputElement}
       </>
     );
@@ -1363,6 +1657,7 @@ function ConversationView({
     <ToolApprovalsContext value={approvalsHere}>
       {leaveConfirmation}
       <SidePanel
+        reserveLauncherSpace={Boolean(visibleQuestion || references?.answerPreview)}
         panel={panel}
         messages={messages}
         contents={panelContents}
@@ -1409,12 +1704,38 @@ function ConversationView({
             sheetOver={sheetOver}
             sheetOpener={activityTrigger}
             overlay={
-              openQuestion && (
+              visibleQuestion && (
                 <QuestionPrompt
-                  key={openQuestion.toolCallId}
-                  question={openQuestion}
-                  sending={sending}
-                  onAnswer={sendQuestion}
+                  key={`${visibleQuestion.messageId}:${visibleQuestion.toolCallId}`}
+                  question={visibleQuestion}
+                  answerRef={answerField}
+                  unavailable={unavailable ?? offline}
+                  answerHint={answerContext?.hint}
+                  readOnly={answerContext?.readOnly}
+                  plainText={references?.plainText}
+                  draft={currentAnswer}
+                  onChange={setAnswerDraft}
+                  retry={
+                    retryInCard
+                      ? {
+                          text: retryInCard.text,
+                          hint: answerTooLong
+                            ? t(
+                                retryInAsk(retryInCard)
+                                  ? "flows_chat_retry_shorten_ask"
+                                  : "chat_context_shorten_answer"
+                              )
+                            : retryInAsk(retryInCard)
+                              ? t("flows_chat_retry_ask")
+                              : undefined,
+                          send: () => sendQuestion(retryInCard.text, retryInCard)
+                        }
+                      : undefined
+                  }
+                  onAnswer={(text) => {
+                    if (currentAnswer)
+                      sendQuestion(text, { card: visibleQuestion, draft: currentAnswer });
+                  }}
                   onDismiss={() => dockInputRef.current?.focus()}
                 />
               )
@@ -1465,8 +1786,11 @@ function ConversationView({
                     documents={documents.documents}
                     draft={streaming ? liveDraft : null}
                     references={references}
+                    previousMessage={
+                      references?.answerPreview ? messages[messageIndex - 1] : undefined
+                    }
                     toolCards={toolCards}
-                    answersQuestion={questionAnsweredBy(messages, messageIndex)}
+                    showQuestion={messageIndex < messages.length - 1}
                   />
                 );
               })}
@@ -1495,7 +1819,9 @@ function ConversationView({
                           done: pendingDone,
                           total: pendingUploads.length
                         })
-                      : undefined
+                      : queuedQuestion
+                        ? t("chat_saving_settings")
+                        : undefined
                   }
                 />
               )}

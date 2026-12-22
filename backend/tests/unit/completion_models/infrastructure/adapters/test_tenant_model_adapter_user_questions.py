@@ -19,11 +19,14 @@ from eneo.completion_models.domain.user_questions import (
     QUESTION_TOOL_NAME,
     QUESTIONS_SERVER_NAME,
     ask_user_function_definition,
+    asked_question_result,
 )
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     PreparedModelStream,
     TenantModelAdapter,
 )
+from eneo.completion_models.infrastructure.context_builder import ContextBuilder
+from eneo.questions.question import ToolCallInfo
 from tests.unit.test_tenant_model_adapter_skill_activation import (
     _adapter,
     _AsyncChunkStream,
@@ -101,7 +104,7 @@ async def test_a_shown_question_ends_the_turn_as_its_last_step() -> None:
     with patch(COMPLETION_CALL, AsyncMock()) as completion_call:
         output = await _run(adapter, prepared)
 
-    # No follow-up request: the person's answer is the next message.
+    # Asking ends this turn, whether or not the person answers.
     completion_call.assert_not_awaited()
     assert [c.text for c in output if c.text] == [
         "Innan jag skriver behöver jag veta en sak."
@@ -114,7 +117,7 @@ async def test_a_shown_question_ends_the_turn_as_its_last_step() -> None:
     assert step.result_status == "succeeded"
     assert step.structured_content == QUESTION
     assert step.arguments == QUESTION
-    assert json.loads(step.result or "")["asked"] is True
+    assert step.result == asked_question_result()
     # The turn closes normally, with its usage, not as a tool-round failure.
     assert output[-1].stop is True
     assert output[-1].response_type is not ResponseType.ERROR
@@ -126,6 +129,52 @@ async def test_a_shown_question_ends_the_turn_as_its_last_step() -> None:
         "tool_call_id": "ask-1",
         "content": step.result,
     }
+
+
+@pytest.mark.parametrize("message", ["Nämnden", "Pause that. What is in the draft?"])
+@pytest.mark.parametrize(
+    ("legacy", "internal"), [(False, True), (True, True), (True, False)]
+)
+def test_replay_preserves_the_question_and_the_persons_intent(
+    message: str, legacy: bool, internal: bool
+) -> None:
+    old = (
+        '{"asked": true, "note": "The question is shown to the person. '
+        'Their next message is the answer; end your turn now."}'
+    )
+    stored = old if legacy else asked_question_result()
+    step = ToolCallInfo(
+        server_name=QUESTIONS_SERVER_NAME,
+        tool_name=QUESTION_TOOL_NAME,
+        mcp_tool_name=ASK_USER_TOOL_NAME,
+        tool_call_id="ask-1",
+        is_internal=internal,
+        result_status="succeeded",
+        arguments=QUESTION,
+        structured_content=QUESTION,
+        result=stored,
+    )
+    turn = Mock(
+        question="Skriv ett PM",
+        answer="",
+        files=[],
+        generated_files=[],
+        tool_calls=[step],
+    )
+    context = ContextBuilder().build_context(
+        input_str=message, session=Mock(questions=[turn]), max_tokens=10000
+    )
+    adapter = TenantModelAdapter(Mock(), Mock(), "openai")
+    messages = adapter.prepare_provider_input(context).messages
+    call = messages[-3]["tool_calls"][0]
+    assert json.loads(call["function"]["arguments"]) == QUESTION
+    assert messages[-2] == {
+        "role": "tool",
+        "tool_call_id": call["id"],
+        "content": asked_question_result() if internal else stored,
+    }
+    assert messages[-1] == {"role": "user", "content": message}
+    assert step.result == stored
 
 
 @pytest.mark.usefixtures("declared_capabilities")

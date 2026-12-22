@@ -6,7 +6,16 @@
  * (`flowInputBindings.ts`, `flowStepMaterial.ts` in apps/web) for display.
  * The prompt lives on the step assistant, so the caller passes it in.
  */
-import { sendsRunResult } from "./editor/step-configs";
+import type { TextPlace } from "./editor/request-preview";
+import {
+  readDeliverable,
+  readRuntimeInput,
+  readSpeakerMapping,
+  readTextProcessingMode,
+  sendsRunResult,
+  sourceRefStepOrder,
+  stepDeliversArtifact
+} from "./editor/step-configs";
 import type { FlowPublic, FlowStep, FlowStepSlot } from "./flows-api";
 
 /** One source a step reads. */
@@ -31,11 +40,18 @@ export function stepName(step: Pick<FlowStep, "user_description">): string | nul
 }
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
-const STEP_ALIAS = /^step_(\d+)(?:$|[._])/;
+/** A complete template path head, as in runtime_step_alias_order. A name can start with step_2_. */
+export const STEP_ALIAS = /^step_(0|[1-9][0-9]*)$/;
 /** A read of a step a change removed, as the reference editor marks it (`step_2_deleted`). */
-const DELETED_STEP_ALIAS = /^step_(\d+)_deleted/;
-/** The reference editor's word for "the step before this one". */
-const PREVIOUS_STEP_TOKEN = "föregående_steg";
+export const DELETED_STEP_ALIAS = /^step_(\d+)_deleted$/;
+
+/** FlowVariableResolver sets these before adding step names. Other aliases depend on the payload. */
+export function runtimeRead(token: string, place?: TextPlace) {
+  if (token === "datum" || (token === "section_index" && place?.sectionIndex)) return "generated";
+  if (token === "flow" || token === "flow_input") return "flow_input";
+  if (token === "föregående_steg") return "previous";
+  return null;
+}
 
 /** The references a template reads (`{{step_2.output.text}}` reads `step_2.output.text`). */
 export function tokensOf(template: string): string[] {
@@ -90,41 +106,48 @@ export function templateParts(template: string): TemplatePart[] {
 /**
  * What one reference of a step reads: an earlier step (by its alias, by its
  * name, or as the step before), a step a change removed or one that is not
- * earlier, or else what the run is given (a run input or a system value).
+ * earlier, a generated value, or what the run is given.
  */
 export type ReadTarget =
   | { kind: "step"; order: number; via: "alias" | "name" | "previous" }
   | { kind: "deleted"; order: number }
   | { kind: "not_earlier"; order: number }
+  | { kind: "generated" }
   | { kind: "flow_input" };
 
 export function readTarget(
   token: string,
   step: Pick<FlowStep, "step_order">,
-  steps: readonly FlowStep[]
+  steps: readonly FlowStep[],
+  place?: TextPlace
 ): ReadTarget {
-  const removed = DELETED_STEP_ALIAS.exec(token);
-  if (removed) return { kind: "deleted", order: Number(removed[1]) };
-  const alias = STEP_ALIAS.exec(token);
-  if (alias) {
-    const order = Number(alias[1]);
-    return order < step.step_order
-      ? { kind: "step", order, via: "alias" }
-      : { kind: "not_earlier", order };
-  }
+  const runtime = runtimeRead(token, place);
+  if (runtime === "generated" || runtime === "flow_input") return { kind: runtime };
+  const head = token.split(".", 1)[0]!.trim();
+  const alias = STEP_ALIAS.exec(head);
+  const order = alias ? Number(alias[1]) : null;
+  if (order !== null && order > 0 && order < step.step_order)
+    return { kind: "step", order, via: "alias" };
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
     .sort((a, b) => a.step_order - b.step_order);
-  if (token === PREVIOUS_STEP_TOKEN) {
+  if (runtime === "previous") {
     const previous = earlier.at(-1);
     return previous
       ? { kind: "step", order: previous.step_order, via: "previous" }
       : { kind: "flow_input" };
   }
-  // A step can be read by its name; any other token is a run input or a
-  // system value.
-  const named = earlier.find((candidate) => stepName(candidate) === token);
-  return named ? { kind: "step", order: named.step_order, via: "name" } : { kind: "flow_input" };
+  // Earlier results occupy their aliases before names are registered. Legacy
+  // names can otherwise resemble a removed reference or a future alias.
+  // Templates resolve one path segment at a time. Only a direct source
+  // reference (sourceRefStepOrder) can name a step containing a dot.
+  if (head === token && order !== step.step_order && !place?.sourceRef) {
+    const named = earlier.find((candidate) => stepName(candidate) === token);
+    if (named) return { kind: "step", order: named.step_order, via: "name" };
+  }
+  const removed = DELETED_STEP_ALIAS.exec(head);
+  if (removed) return { kind: "deleted", order: Number(removed[1]) };
+  return order === null ? { kind: "flow_input" } : { kind: "not_earlier", order };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,7 +160,7 @@ function bindingsOf(step: FlowStep): { question: string; refs: string[] } {
   const question = typeof bindings.question === "string" ? bindings.question : "";
   const refs = Array.isArray(bindings.source_refs)
     ? bindings.source_refs.flatMap((ref) =>
-        isRecord(ref) && typeof ref.step_ref === "string" ? [ref.step_ref] : []
+        isRecord(ref) && typeof ref.step_ref === "string" ? [ref.step_ref.trim()] : []
       )
     : [];
   return { question, refs };
@@ -225,11 +248,21 @@ function webhookTarget(
  * and its address takes no reference (`runResultUrlFixed`).
  */
 export function senderReads(sender: FlowStep, steps: readonly FlowStep[]): StepRead[] {
+  return senderReadSummary(sender, steps).reads;
+}
+
+// Cards can show partial reads. A diagram needs every reference resolved.
+export type CanRead = (token: string, order: number, place?: TextPlace) => boolean;
+
+export function senderReadSummary(sender: FlowStep, steps: readonly FlowStep[], canRead?: CanRead) {
+  let unresolved = false;
   const config = isRecord(sender.output_config) ? sender.output_config : {};
   const reads = new Map<number, FlowStep | null>();
   let readsFlowInput = false;
   for (const token of headerTokens(config)) {
+    if (canRead && !canRead(token, sender.step_order + 1)) unresolved = true;
     const target = webhookTarget(token, sender, steps);
+    if (target?.kind === "not_earlier" || target?.kind === "deleted") unresolved = true;
     if (target?.kind === "step") {
       reads.set(target.order, steps.find((step) => step.step_order === target.order) ?? null);
     } else if (target?.kind === "deleted" && !reads.has(target.order)) {
@@ -238,15 +271,19 @@ export function senderReads(sender: FlowStep, steps: readonly FlowStep[]): StepR
       readsFlowInput = true;
     }
   }
-  return [
-    ...[...reads]
-      .sort(([a], [b]) => a - b)
-      .map(([order, step]) => ({ kind: "step" as const, order, step })),
-    ...(readsFlowInput ? [{ kind: "flow_input" as const }] : [])
-  ];
+  return {
+    unresolved,
+    reads: [
+      ...[...reads]
+        .sort(([a], [b]) => a - b)
+        .map(([order, step]) => ({ kind: "step" as const, order, step })),
+      ...(readsFlowInput ? [{ kind: "flow_input" as const }] : [])
+    ]
+  };
 }
 
 type ReadFacts = {
+  unresolved: boolean;
   /** Earlier steps named in the step's bindings or tool arguments (alias or name). */
   named: Set<number>;
   /** Earlier steps read by position: the previous step, or all earlier ones. */
@@ -260,11 +297,17 @@ type ReadFacts = {
 /** A step's prompt by its assistant id, for the steps whose assistant has been read. */
 export type StepPrompts = ReadonlyMap<string, string>;
 
-function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): ReadFacts {
+function readFacts(
+  step: FlowStep,
+  steps: readonly FlowStep[],
+  prompt = "",
+  canRead?: CanRead
+): ReadFacts {
   const earlier = steps
     .filter((candidate) => candidate.step_order < step.step_order)
     .sort((a, b) => a.step_order - b.step_order);
   const facts: ReadFacts = {
+    unresolved: false,
     named: new Set(),
     implicit: new Set(),
     deleted: new Set(),
@@ -283,6 +326,7 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
         facts.deleted.add(target.order);
         break;
       case "not_earlier":
+        facts.unresolved = true;
         break;
       case "step":
         if (target.via === "previous") facts.implicit.add(target.order);
@@ -293,7 +337,11 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
         break;
     }
   };
-  const readToken = (token: string) => read(readTarget(token, step, steps));
+  const readReference = (token: string, place?: TextPlace) => {
+    if (canRead && !canRead(token, step.step_order, place)) facts.unresolved = true;
+    read(readTarget(token, step, steps, place));
+  };
+  const readToken = (token: string) => readReference(token);
 
   // The core fills a Word step from its fields alone: it never calls the
   // step's assistant, so the prompt is not read (an assistant can be shared
@@ -305,18 +353,35 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
   }
   // The prompt, an HTTP call's texts and a tool's arguments are read whatever
   // the step's material is: the core fills them all in.
-  tokensOf(prompt).forEach(readToken);
+  const place = {
+    sectionIndex: readTextProcessingMode(step.input_config) === "process_each_section"
+  };
+  tokensOf(prompt).forEach((token) => readReference(token, place));
   if (step.input_source === "tool") toolArgumentTokens(step).forEach(readToken);
   if (step.input_source === "http_get") callTokens(step.input_config).forEach(readToken);
   if (step.output_mode === "http_post") {
-    callTokens(step.output_config).forEach((token) => read(webhookTarget(token, step, steps)));
+    callTokens(step.output_config).forEach((token) => {
+      if (canRead && !canRead(token, step.step_order + 1)) facts.unresolved = true;
+      read(webhookTarget(token, step, steps));
+    });
   }
   const { question, refs } = bindingsOf(step);
   if (question.trim() || refs.length > 0) {
     tokensOf(question).forEach(readToken);
-    refs.forEach(readToken);
+    // Source refs select a result directly. Only the question interpolates a template.
+    for (const stepRef of refs) {
+      const order = sourceRefStepOrder({ stepRef }, earlier);
+      if (order !== null && order > 0 && order < step.step_order) facts.named.add(order);
+      else {
+        facts.unresolved = true;
+        const removed = DELETED_STEP_ALIAS.exec(stepRef);
+        if (removed) facts.deleted.add(Number(removed[1]));
+      }
+    }
     return facts;
   }
+  // Without a binding the runner combines uploads with the configured source.
+  if (readRuntimeInput(step.input_config).enabled) facts.readsFlowInput = true;
   switch (step.input_source) {
     case "previous_step":
       readPrevious();
@@ -343,30 +408,72 @@ function readFacts(step: FlowStep, steps: readonly FlowStep[], prompt = ""): Rea
  * then the run's input, the web or a tool. Bindings, when the step has
  * any, decide its material alone; otherwise its input source does. What
  * its prompt (`prompts`, by assistant id), its HTTP calls and its tool's
- * arguments read comes on top. A Word step reads only what its fields name:
- * the core resolves neither its material nor its prompt, even when its
- * assistant is shared with a step whose prompt it is.
+ * arguments read comes on top. Document names and speaker settings can
+ * also read the form. A Word step uses its bound fields for the contents,
+ * never its input source or its assistant's prompt.
  */
 export function stepReads(
   step: FlowStep,
   steps: readonly FlowStep[],
   prompts: StepPrompts = new Map()
 ): StepRead[] {
-  const facts = readFacts(step, steps, prompts.get(step.assistant_id));
+  return stepReadSummary(step, steps, prompts.get(step.assistant_id)).reads;
+}
+
+/** Form reads outside the step's contents (step_lineage). A file name
+ * accepts only flow_input.<field>, even when the document is a template. */
+function configuredFormFields(step: FlowStep): string[] | null {
+  if (step.output_mode === "speaker_mapping") {
+    const { participantsField, speakerCountField } = readSpeakerMapping(step.output_config);
+    return [participantsField, speakerCountField].flatMap((field) => (field ? [field.trim()] : []));
+  }
+  if (!stepDeliversArtifact(step)) return [];
+  const fileName = readDeliverable(step.output_config)?.file_name;
+  if (!fileName) return [];
+  const fields: string[] = [];
+  for (const part of templateParts(fileName)) {
+    if (part.kind === "text") {
+      if (part.text.includes("{{") || part.text.includes("}}")) return null;
+      continue;
+    }
+    const [head, field, extra] = part.token.split(".").map((segment) => segment.trim());
+    if (head !== "flow_input" || !field || extra !== undefined) return null;
+    fields.push(field);
+  }
+  return fields;
+}
+
+export function stepReadSummary(
+  step: FlowStep,
+  steps: readonly FlowStep[],
+  prompt = "",
+  checks?: { canRead: CanRead; formFields: ReadonlySet<string> }
+) {
+  const facts = readFacts(step, steps, prompt, checks?.canRead);
+  const fields = configuredFormFields(step);
+  if (!fields || (checks && fields.some((field) => !checks.formFields.has(field)))) {
+    facts.unresolved = true;
+  } else if (fields.length) {
+    facts.readsFlowInput = true;
+  }
   const orders = new Set([...facts.named, ...facts.implicit]);
-  const reads: StepRead[] = [
-    ...[...orders].map((order) => ({
-      order,
-      step: steps.find((candidate) => candidate.step_order === order) ?? null
-    })),
-    ...[...facts.deleted]
-      .filter((order) => !orders.has(order))
-      .map((order) => ({ order, step: null }))
-  ]
-    .sort((a, b) => a.order - b.order)
-    .map((read) => ({ kind: "step" as const, ...read }));
+  // Resolve all reads in one pass, keeping the first match for each order.
+  const byOrder = new Map<number, FlowStep>();
+  for (const candidate of steps) {
+    if (byOrder.size === orders.size) break;
+    const order = candidate.step_order;
+    if (orders.has(order) && !byOrder.has(order)) byOrder.set(order, candidate);
+  }
+  // A deleted reference alone must stay missing even if its number was reused.
+  for (const order of facts.deleted) orders.add(order);
+  const reads: StepRead[] = [...orders]
+    .sort((a, b) => a - b)
+    .map((order) => ({ kind: "step" as const, order, step: byOrder.get(order) ?? null }));
   if (facts.readsFlowInput) reads.push({ kind: "flow_input" });
-  return [...reads, ...facts.extra];
+  return {
+    reads: [...reads, ...facts.extra],
+    unresolved: facts.unresolved || facts.deleted.size > 0
+  };
 }
 
 /**

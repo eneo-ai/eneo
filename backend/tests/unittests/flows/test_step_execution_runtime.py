@@ -85,6 +85,7 @@ from eneo.flows.runtime.step_execution_runtime import (
     json_mode_cache_key,
     prepare_step_execution,
     preview_step_execution_context,
+    resolve_json_response_format_plan,
 )
 from eneo.flows.runtime.step_failure_evidence import (
     failure_evidence,
@@ -266,7 +267,9 @@ async def test_preview_preflights_both_dispatch_prompts_without_retrieval():
     deps = SimpleNamespace(completion_service=object(), retrieve_rag_chunks=AsyncMock())
     step = _step(output_type="json", output_contract=schema)
     state = _state()
-    expected = build_prepared_completion_call(step=step, state=state, prepared=prepared)
+    expected = await build_prepared_completion_call(
+        step=step, state=state, prepared=prepared
+    )
 
     tokens = await preview_step_execution_context(
         step=step, state=state, prepared=prepared, deps=deps
@@ -437,6 +440,613 @@ async def test_preview_reuses_measured_fallback_after_capability_rejection(
     sent = h.transport.await_args.kwargs
     assert sent.get("response_format") is None
     assert json.dumps(sent["messages"]) == json.dumps(fallback.messages)
+
+
+_OBJECT = {"type": "json_object"}
+
+
+def _tagged_object(
+    value: object, *, required: bool = True, **constraints: object
+) -> dict[str, object]:
+    return {
+        "type": "object",
+        "properties": {"kind": {"const": value, **constraints}},
+        "required": ["kind"] if required else [],
+    }
+
+
+_TAGGED_CHOICE = {
+    "oneOf": [
+        {"type": "array"},
+        _tagged_object("yes", type="string"),
+        _tagged_object("no"),
+    ]
+}
+_READY_OBJECT = {"type": "object", "enum": [{"status": "ready"}]}
+_READY_CONSTANT = {"type": "object", "const": {"status": "ready"}}
+_CONST_CHOICE = {
+    "type": ["object", "array"],
+    "anyOf": [_READY_CONSTANT, {"type": "array"}],
+}
+_ENUM_CHOICE = {
+    "type": ["object", "array"],
+    "anyOf": [_READY_OBJECT, {"type": "array"}],
+}
+_ANSWER_OBJECT = {
+    "type": "object",
+    "properties": {"answer": {"type": "boolean"}},
+    "required": ["answer"],
+}
+_REFERENCED_CHOICE = {
+    "type": ["object", "array"],
+    "$defs": {"answer": _ANSWER_OBJECT},
+    "anyOf": [{"$ref": "#/$defs/answer"}, {"type": "array"}],
+}
+_ALL_OF_CHOICE = {
+    "type": ["object", "array"],
+    "allOf": [{"enum": [{"status": "ready"}, []]}],
+}
+_OPEN_CHOICE = {
+    "type": ["object", "array"],
+    "anyOf": [{"type": "array"}, True],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "contract, saved, supported, expected",
+    [
+        ({"type": ["object", "array"]}, _OBJECT, True, _OBJECT),
+        ({"type": ["object", "array"]}, None, True, None),
+        ({"type": ["object", "array"]}, _OBJECT, False, None),
+        (
+            {"type": ["object", "array"], "enum": [{"status": "ready"}, []]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        ({"type": ["object", "array"], "enum": [[]]}, _OBJECT, True, None),
+        (
+            {"type": ["object", "array"], "enum": [{}, []], "required": ["status"]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                "type": ["array", "object"],
+                "enum": [{}, [], {"status": "ready"}],
+                "required": ["status"],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        ({"type": ["null", "array", "object"]}, _OBJECT, True, _OBJECT),
+        ({"type": ["object", "null"]}, None, True, _OBJECT),
+        ({"type": ["array", "null"]}, _OBJECT, True, None),
+        (_ALL_OF_CHOICE, _OBJECT, True, _OBJECT),
+        (_ALL_OF_CHOICE, None, True, None),
+        (_ALL_OF_CHOICE, _OBJECT, False, None),
+        (
+            {
+                "type": ["object", "array"],
+                "allOf": [{"enum": [{"status": "ready"}, []]}, {"required": ["id"]}],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"allOf": [_CONST_CHOICE, {"required": ["status"]}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"type": ["object", "array"], "allOf": [{"type": "array"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"properties": {"a": {}}, "anyOf": [{"required": ["a"]}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"anyOf": [{"type": ["object", "null"]}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
+        ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
+        ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        (
+            {
+                "type": ["object", "array"],
+                "anyOf": [{"type": "object", "required": ["id"]}, {"type": "array"}],
+                "additionalProperties": False,
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                "type": ["object", "array"],
+                "oneOf": [_ANSWER_OBJECT, {"type": "array"}],
+                "maxProperties": 0,
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (_OPEN_CHOICE, _OBJECT, True, _OBJECT),
+        (_OPEN_CHOICE, None, True, None),
+        (_OPEN_CHOICE, _OBJECT, False, None),
+        ({**_OPEN_CHOICE, "type": "array"}, _OBJECT, True, None),
+        ({**_OPEN_CHOICE, "not": {"type": "object"}}, _OBJECT, True, None),
+        (
+            {**_OPEN_CHOICE, "required": ["id"], "maxProperties": 0},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_OPEN_CHOICE, "anyOf": [{}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "type": ["object", "array"],
+                "anyOf": [{"type": "object"}, {"type": "array"}, False],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"type": ["object", "array"], "anyOf": [{"type": "array"}, False]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"type": ["object", "array"], "oneOf": [{"type": "object"}, True]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (_REFERENCED_CHOICE, _OBJECT, True, _OBJECT),
+        (_REFERENCED_CHOICE, None, True, None),
+        (_REFERENCED_CHOICE, _OBJECT, False, None),
+        ({**_REFERENCED_CHOICE, "type": "array"}, _OBJECT, True, None),
+        ({**_REFERENCED_CHOICE, "maxProperties": 0}, _OBJECT, True, None),
+        (
+            {
+                "definitions": {"answer": _ANSWER_OBJECT},
+                "oneOf": [{"$ref": "#/definitions/answer"}, {"type": "array"}],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"$defs": {"answer": _ANSWER_OBJECT}, "$ref": "#/$defs/answer"},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "$defs": {"answer": _ANSWER_OBJECT},
+                "oneOf": [{"$ref": "#/$defs/answer"}, _ANSWER_OBJECT],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                **_REFERENCED_CHOICE,
+                "anyOf": [
+                    {"$ref": "#/$defs/answer", "maxProperties": 0},
+                    {"type": "array"},
+                ],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_REFERENCED_CHOICE, "$defs": {"answer": {"$ref": "#/$defs/answer"}}},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_REFERENCED_CHOICE, "$defs": {"answer": {"type": "array"}}},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {**_REFERENCED_CHOICE, "$defs": {"answer": {"type": ["null", "object"]}}},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (_CONST_CHOICE, _OBJECT, True, _OBJECT),
+        (_CONST_CHOICE, None, True, None),
+        (_CONST_CHOICE, _OBJECT, False, None),
+        ({**_CONST_CHOICE, "required": ["status"]}, _OBJECT, True, _OBJECT),
+        ({**_CONST_CHOICE, "required": ["id"]}, _OBJECT, True, None),
+        (
+            {
+                "$defs": {"ready": _READY_CONSTANT},
+                "anyOf": [{"$ref": "#/$defs/ready"}, {"type": "array"}],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        ({"oneOf": [_CONST_CHOICE, _READY_OBJECT]}, _OBJECT, True, None),
+        (
+            {"anyOf": [{**_READY_CONSTANT, "enum": [{}]}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        ({"type": ["object", "array"], "const": {}}, _OBJECT, True, _OBJECT),
+        ({"type": ["object", "array"], "const": []}, _OBJECT, True, None),
+        (_ENUM_CHOICE, _OBJECT, True, _OBJECT),
+        (_ENUM_CHOICE, None, True, None),
+        (_ENUM_CHOICE, _OBJECT, False, None),
+        ({**_ENUM_CHOICE, "required": ["id"]}, _OBJECT, True, None),
+        (
+            {"oneOf": [_ENUM_CHOICE, {"type": "null"}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"oneOf": [_ENUM_CHOICE, _READY_OBJECT]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"anyOf": [{**_READY_OBJECT, "required": ["id"]}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"anyOf": [{"type": "object"}, {"type": "array", "enum": [[]]}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"oneOf": [{"type": ["array", "null"], "const": []}, {"type": "object"}]},
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"anyOf": [{"type": ["object", "array"], "enum": [[]]}, {"type": "array"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        ({"oneOf": [{"type": "array"}, {"type": "object"}]}, _OBJECT, True, _OBJECT),
+        ({"oneOf": [{"type": "array"}, {"type": "object"}]}, None, True, None),
+        ({"oneOf": [{"type": "object"}, {"type": "object"}]}, _OBJECT, True, None),
+        (_TAGGED_CHOICE, _OBJECT, True, _OBJECT),
+        (_TAGGED_CHOICE, None, True, None),
+        (_TAGGED_CHOICE, _OBJECT, False, None),
+        (
+            {"oneOf": [_tagged_object("a"), _tagged_object("b"), _tagged_object("a")]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"oneOf": [_tagged_object("a"), _tagged_object("b", required=False)]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                "oneOf": [
+                    {"enum": [{"items": [1]}, {"items": [True]}]},
+                    {"enum": [{"items": [1.0]}]},
+                    {"type": "array"},
+                ],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,  # Only the boolean matches exactly one branch.
+        ),
+        (
+            {
+                "$defs": {"status": {"enum": ["ready"]}},
+                "anyOf": [
+                    {
+                        **_READY_OBJECT,
+                        "properties": {"status": {"$ref": "#/$defs/status"}},
+                    },
+                    {"type": "array"},
+                ],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "$schema": "http://json-schema.org/draft-04/schema#",
+                "type": ["object", "array"],
+                "properties": {"n": {"type": "integer"}},
+                "anyOf": [
+                    {"enum": [{"n": 1.0}]},
+                    {"enum": [{"n": 1}]},
+                    {"type": "array"},
+                ],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "$defs": {"ready": _READY_OBJECT},
+                "anyOf": [{"$ref": "#/$defs/ready"}, {"type": "array"}],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                # This dialect ignores prefixItems, including its value.
+                "prefixItems": None,
+                "definitions": {"ready": _READY_OBJECT},
+                "anyOf": [{"$ref": "#/definitions/ready"}, {"type": "array"}],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "$defs": {"unused": _READY_OBJECT},
+                "anyOf": [{"type": "array"}, {"type": "null"}],
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        ({"oneOf": [_tagged_object(1), _tagged_object(1.0)]}, _OBJECT, True, None),
+        (
+            {"oneOf": [_tagged_object(True, type="integer"), _tagged_object(1)]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                "oneOf": [
+                    _tagged_object(True, type="boolean"),
+                    _tagged_object(1.0, type="integer"),
+                    _tagged_object(None, type=["string", "null"]),
+                ]
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {
+                "title": "Decisions",
+                "anyOf": [
+                    {"type": "object", "properties": {"decision": {"type": "string"}}},
+                    {"type": "array", "items": {"type": "object"}},
+                ],
+            },
+            _OBJECT,
+            True,
+            _OBJECT,
+        ),
+        (
+            {"anyOf": [{"type": "array", "items": {"type": "object"}}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {"not": {"type": "object"}, "oneOf": [{"type": "object"}]},
+            _OBJECT,
+            True,
+            None,
+        ),
+    ],
+)
+async def test_dispatch_respects_saved_object_mode_for_compatible_roots(
+    preflight_dispatch, contract, saved, supported, expected
+):
+    h = preflight_dispatch
+    h.state.json_mode_supported[json_mode_cache_key(h.assistant)] = supported
+    h.step = _step(output_type="json", output_contract=contract)
+    h.prepared.effective_prompt = _prompt_for_output_format(
+        output_type="json", output_contract=contract, prompt="Explain."
+    )
+    h.assistant.completion_model_kwargs = ModelKwargs(response_format=saved)
+
+    await preview_step_execution_context(
+        step=h.step, state=h.state, prepared=h.prepared, deps=h.deps
+    )
+    await complete_step_execution(
+        step=h.step, run=_run(), state=h.state, prepared=h.prepared, deps=h.deps
+    )
+
+    h.transport.assert_awaited_once()
+    sent = h.transport.await_args.kwargs
+    assert sent.get("response_format") == expected
+    assert "Follow this JSON Schema" in json.dumps(sent["messages"])
+    fallback = h.prepared.completion_call.capability_fallback_model_kwargs
+    assert (fallback is None) == (expected is None)
+    if fallback is not None:
+        assert fallback.response_format is None
+
+
+@pytest.mark.asyncio
+async def test_saved_object_hint_is_shared_by_contract_but_not_across_runs(
+    preflight_dispatch, monkeypatch
+):
+    h = preflight_dispatch
+    probe = AsyncMock(side_effect=[True, False, False])
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.check_object_alternative", probe
+    )
+    key = json_mode_cache_key(h.assistant)
+    h.state.json_mode_supported[key] = True
+
+    async def plan(contract, state):
+        return (
+            await resolve_json_response_format_plan(
+                step=_step(output_type="json", output_contract=contract),
+                assistant=h.assistant,
+                state=state,
+            )
+        ).response_format
+
+    assert await plan(_ENUM_CHOICE, h.state) is None
+    h.assistant.completion_model_kwargs = ModelKwargs(response_format=_OBJECT)
+    assert await plan({"type": "array"}, h.state) is None
+    assert (await plan({"type": "object"}, h.state))["type"] == "json_schema"
+    h.state.json_schema_rejected_models.add(key)
+    assert await plan({"type": "object"}, h.state) == _OBJECT
+    assert await plan({"type": ["array", "object"], "enum": [[]]}, h.state) is None
+    assert await plan({"allOf": [{"enum": [[]]}]}, h.state) is None
+    reference = {
+        "$defs": {"choice": {"type": "object"}},
+        "anyOf": [{"$ref": "#/$defs/choice"}, {"type": "array"}],
+    }
+    assert await plan(reference, h.state) == _OBJECT
+    probe.assert_not_awaited()
+
+    assert await plan(_ENUM_CHOICE, h.state) == _OBJECT
+    assert await plan(dict(_ENUM_CHOICE), h.state) == _OBJECT
+    probe.assert_awaited_once_with(_ENUM_CHOICE)
+    h.state.json_mode_supported[key] = False
+    assert await plan(_ENUM_CHOICE, h.state) is None
+    h.state.json_mode_supported[key] = True
+    changed = {**_ENUM_CHOICE, "required": ["id"]}
+    assert await plan(changed, h.state) is None
+    assert await plan(changed, h.state) is None
+    assert await plan(_ENUM_CHOICE, _state()) is None
+    assert probe.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_saved_object_hints_share_one_deadline_and_cancelled_waiters_leave_no_result(
+    preflight_dispatch, monkeypatch
+):
+    h = preflight_dispatch
+    h.assistant.completion_model_kwargs = ModelKwargs(response_format=_OBJECT)
+    h.state.json_mode_supported[json_mode_cache_key(h.assistant)] = True
+    started = asyncio.Event()
+
+    async def slow_probe(schema):
+        started.set()
+        await asyncio.Event().wait()
+
+    probe = AsyncMock(side_effect=slow_probe)
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.check_object_alternative", probe
+    )
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.OBJECT_ALTERNATIVE_TIMEOUT_SECONDS",
+        0.1,
+    )
+
+    async def plan(contract):
+        return await resolve_json_response_format_plan(
+            step=_step(output_type="json", output_contract=contract),
+            assistant=h.assistant,
+            state=h.state,
+        )
+
+    first = asyncio.create_task(plan(_ENUM_CHOICE))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    waiter = asyncio.create_task(plan(_ENUM_CHOICE))
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert not h.state.object_format_proofs
+    assert (await first).response_format is None
+    assert (await plan({**_ENUM_CHOICE, "title": "second"})).response_format is None
+    assert (await plan(_ALL_OF_CHOICE)).response_format is None
+    probe.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_rejected_saved_list_schema_falls_back_once_per_run(preflight_dispatch):
+    h = preflight_dispatch
+    schema = {"type": "array", "items": {"type": "string"}}
+    h.step = _step(output_type="json", output_contract=schema)
+    h.prepared.effective_prompt = _prompt_for_output_format(
+        output_type="json", output_contract=schema, prompt="Explain."
+    )
+    h.assistant.completion_model_kwargs = ModelKwargs(
+        response_format={
+            "type": "json_schema",
+            "json_schema": {"name": "list", "schema": schema},
+        }
+    )
+    response = h.transport.return_value
+    response.choices[0].message.content = '["A"]'
+    h.transport.side_effect = [
+        ProviderCapabilityRejectedException(
+            "Response format unsupported",
+            capability="response_format",
+            retry_without_capability_safe=True,
+            code="provider_capability_rejected",
+        ),
+        response,
+    ]
+
+    await complete_step_execution(
+        step=h.step, run=_run(), state=h.state, prepared=h.prepared, deps=h.deps
+    )
+    first, fallback = h.transport.await_args_list
+    assert first.kwargs["response_format"]["type"] == "json_schema"
+    assert fallback.kwargs.get("response_format") is None
+    assert "Follow this JSON Schema" in json.dumps(fallback.kwargs["messages"])
+    following = await build_prepared_completion_call(
+        step=_step(step_order=2, output_type="json", output_contract=schema),
+        state=h.state,
+        prepared=h.prepared,
+    )
+    assert following.preferred_model_kwargs.response_format is None
+    assert following.effective_prompt == h.prepared.effective_prompt
+    later_object = await resolve_json_response_format_plan(
+        step=_step(
+            step_order=3, output_type="json", output_contract={"type": "object"}
+        ),
+        state=h.state,
+        assistant=h.assistant,
+    )
+    assert later_object.response_format == {"type": "json_object"}
 
 
 @pytest.mark.asyncio
@@ -650,7 +1260,7 @@ async def test_flow_explicit_output_reserve_reaches_dispatch(
         "eneo.completion_models.infrastructure.adapters.tenant_model_adapter.measure_provider_input_reserve",
         lambda *args, **kwargs: TokenCount(tokens=100, source=TokenCountSource.LITELLM),
     )
-    h.prepared.completion_call = build_prepared_completion_call(
+    h.prepared.completion_call = await build_prepared_completion_call(
         step=h.step,
         state=h.state,
         prepared=h.prepared,
@@ -1036,7 +1646,8 @@ def test_detect_native_json_output_support_uses_litellm_model_name(
     ],
 )
 @pytest.mark.parametrize("array_root", [False, True])
-def test_prepared_json_call_includes_nested_output_schema(
+@pytest.mark.asyncio
+async def test_prepared_json_call_includes_nested_output_schema(
     provider, model, array_root, monkeypatch
 ):
     monkeypatch.setattr(
@@ -1089,7 +1700,7 @@ def test_prepared_json_call_includes_nested_output_schema(
         llm_files=[],
     )
 
-    call = build_prepared_completion_call(
+    call = await build_prepared_completion_call(
         step=_step(output_type="json", output_contract=schema),
         state=_state(),
         prepared=prepared,
@@ -1187,7 +1798,6 @@ _REF_CONTRACT: dict[str, Any] = {
 }
 
 _SCHEMA = "json_schema"
-_OBJECT = {"type": "json_object"}
 
 # What the request carries today for each contract family, and for none of them is it
 # `strict: true`: the schema goes out as authored with strict False, or the plain JSON
@@ -1234,7 +1844,8 @@ _CONTRACT_FAMILIES = {
 
 
 @pytest.mark.parametrize(("route", "family"), list(_EXPECTED_RESPONSE_FORMAT))
-def test_prepared_json_call_response_format_per_route_and_contract_family(
+@pytest.mark.asyncio
+async def test_prepared_json_call_response_format_per_route_and_contract_family(
     route, family, monkeypatch
 ):
     provider = "openai" if route == "openai-unknown-model" else route
@@ -1272,7 +1883,7 @@ def test_prepared_json_call_response_format_per_route_and_contract_family(
         llm_files=[],
     )
 
-    call = build_prepared_completion_call(
+    call = await build_prepared_completion_call(
         step=_step(output_type="json", output_contract=contract),
         state=_state(),
         prepared=prepared,
@@ -1508,7 +2119,7 @@ async def test_complete_step_execution_falls_back_when_json_mode_rejected(
         apply_output_cap=AsyncMock(return_value=('{"ok": true}', [])),
     )
 
-    prepared.completion_call = build_prepared_completion_call(
+    prepared.completion_call = await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,
@@ -1567,7 +2178,7 @@ async def test_complete_step_execution_falls_back_when_json_mode_rejected(
 
     if with_schema:
         next_step = _step(step_order=2, output_type="json", output_contract=schema)
-        prepared.completion_call = build_prepared_completion_call(
+        prepared.completion_call = await build_prepared_completion_call(
             step=next_step, state=state, prepared=prepared
         )
         assistant.get_response.side_effect = None
@@ -1610,7 +2221,7 @@ async def test_prepared_model_parameters_equal_completion_adapter_kwargs() -> No
         diagnostics=[],
         llm_files=[],
     )
-    completion_call = build_prepared_completion_call(
+    completion_call = await build_prepared_completion_call(
         step=_step(output_type="text"),
         state=_state(),
         prepared=prepared,
@@ -1706,7 +2317,7 @@ async def test_complete_step_execution_strips_known_unsupported_stored_response_
         apply_output_cap=AsyncMock(return_value=('{"ok": true}', [])),
     )
 
-    prepared.completion_call = build_prepared_completion_call(
+    prepared.completion_call = await build_prepared_completion_call(
         step=step,
         state=state,
         prepared=prepared,
@@ -3043,7 +3654,8 @@ async def test_complete_step_execution_does_not_force_json_object_for_array_docu
             },
         },
     )
-    original_kwargs = MagicMock(name="original_kwargs")
+    # This case has no stored format. A mock attribute otherwise simulates one.
+    original_kwargs = MagicMock(name="original_kwargs", response_format=None)
     assistant = MagicMock()
     assistant.get_prompt_text.return_value = ""
     assistant.completion_model_kwargs = original_kwargs
@@ -3891,6 +4503,89 @@ def test_build_output_payload_merges_output_payload_extensions():
     }
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"type": "json_object"},
+        {
+            "type": "json_schema",
+            "json_schema": {"name": "old", "schema": {"type": "object"}},
+        },
+        # Python considers True and 1 equal. JSON Schema distinguishes them.
+        {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "flags",
+                "schema": {"type": "array", "items": {"enum": [True]}},
+            },
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_array_contract_drops_incompatible_stored_formats(monkeypatch, stored):
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.detect_native_json_output_support",
+        lambda assistant: True,
+    )
+    assistant = MagicMock()
+    assistant.completion_model = None
+    assistant.completion_model_kwargs = ModelKwargs(response_format=stored)
+    plan = await resolve_json_response_format_plan(
+        step=_step(
+            output_type="json",
+            output_contract={"type": "array", "items": {"enum": [1]}},
+        ),
+        assistant=assistant,
+        state=_state(),
+    )
+    assert plan.response_format is None
+    assert plan.strip_stored_response_format
+    assert not plan.fallback_call_possible
+    text_plan = await resolve_json_response_format_plan(
+        step=_step(output_type="text"), assistant=assistant, state=_state()
+    )
+    assert not text_plan.strip_stored_response_format
+
+
+@pytest.mark.parametrize(
+    "support, rejected, strip",
+    [
+        (None, False, False),
+        (True, False, False),
+        (False, False, True),
+        (True, True, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_matching_saved_schema_survives_unless_unsupported(
+    monkeypatch, support, rejected, strip
+):
+    monkeypatch.setattr(
+        "eneo.flows.runtime.step_execution_runtime.detect_native_json_output_support",
+        lambda assistant: support,
+    )
+    contract = {"type": "array", "items": {"type": "string"}}
+    assistant = MagicMock()
+    assistant.completion_model = None
+    assistant.completion_model_kwargs = ModelKwargs(
+        response_format={
+            "type": "json_schema",
+            "json_schema": {"name": "same", "schema": contract},
+        },
+    )
+    state = _state()
+    if rejected:
+        state.json_schema_rejected_models.add(json_mode_cache_key(assistant))
+    plan = await resolve_json_response_format_plan(
+        step=_step(output_type="json", output_contract=contract),
+        assistant=assistant,
+        state=state,
+    )
+    expected = None if strip else assistant.completion_model_kwargs.response_format
+    assert plan.response_format == expected
+    assert plan.strip_stored_response_format is strip
+
+
 def test_json_mode_cache_key_uses_provider_name_and_id():
     assistant = SimpleNamespace(
         completion_model=SimpleNamespace(
@@ -4417,7 +5112,8 @@ async def test_reduced_cap_terminal_reason_controls_flow_consumption(
     ],
     ids=["offered", "no-longer-offered"],
 )
-def test_flow_step_sends_the_stored_settings_its_model_accepts(
+@pytest.mark.asyncio
+async def test_flow_step_sends_the_stored_settings_its_model_accepts(
     stored: ModelKwargs, expected: ModelKwargs, omitted: bool
 ) -> None:
     assistant = MagicMock()
@@ -4448,7 +5144,7 @@ def test_flow_step_sends_the_stored_settings_its_model_accepts(
     with patch(
         "eneo.completion_models.infrastructure.tenant_model_capabilities.logger"
     ) as logger:
-        call = build_prepared_completion_call(
+        call = await build_prepared_completion_call(
             step=_step(output_type="text"), state=_state(), prepared=prepared
         )
 

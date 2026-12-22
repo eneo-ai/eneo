@@ -90,11 +90,13 @@ const START_HEADINGS = { 1: "h1", 2: "h2", 3: "h3" } as const;
 export function StartState({
   partner,
   composer,
+  showDescription = true,
   headingLevel = 1
 }: {
   partner: ChatPartner;
   /** The centred composer; absent where the view docks it. */
   composer?: ReactNode;
+  showDescription?: boolean;
   /** 1 on a chat page; lower inside a page that has its own h1. */
   headingLevel?: StartHeadingLevel;
 }) {
@@ -134,12 +136,14 @@ export function StartState({
                 ))
               : displayPartnerName(partner, t)}
           </StartHeading>
-          <p className="text-ax-text-secondary max-w-xl text-base">
-            {personal
-              ? t("chat_start_subtitle")
-              : partner.description?.trim() ||
-                t("chat_start_ask", { name: displayPartnerName(partner, t) })}
-          </p>
+          {showDescription && (
+            <p className="text-ax-text-secondary max-w-xl text-base">
+              {personal
+                ? t("chat_start_subtitle")
+                : partner.description?.trim() ||
+                  t("chat_start_ask", { name: displayPartnerName(partner, t) })}
+            </p>
+          )}
           <ConsultedSpecialists partner={partner} />
         </div>
 

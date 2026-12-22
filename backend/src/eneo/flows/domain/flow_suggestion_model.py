@@ -324,6 +324,15 @@ def read_premises(reads: Sequence[StepRead]) -> list[dict[str, object]]:
     return sorted((read_premise(read) for read in reads), key=canonical_json_hash)
 
 
+def measured_runs(total: int, held: int | None = None) -> str:
+    """Only runs with relevant evidence count. Newer runs may be missing."""
+    if total == 1:
+        return "In the measured run"
+    if held is None:
+        return f"Across {total} measured runs"
+    return f"In {held} of {total} measured runs"
+
+
 def make_suggestion(
     code: FlowSuggestionCode,
     *,
@@ -574,6 +583,7 @@ __all__ = [
     "exact_expression",
     "join_descriptions",
     "make_suggestion",
+    "measured_runs",
     "read_payload",
     "run_form_field_roles",
     "step_reads",

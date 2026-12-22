@@ -11,9 +11,23 @@ import { flowPermissions, makeFlow } from "./flow-fixtures";
 import { flowKeys, type FlowPublic } from "./flows-api";
 import { FlowPage } from "./flow-page";
 
+const searchParams = vi.hoisted(() => new URLSearchParams());
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }));
 const api = vi.hoisted(() => ({
-  GET: vi.fn(async (path: string) => {
+  GET: vi.fn(async (path: string, init?: { params?: { path?: { assistant_id?: string } } }) => {
+    if (path === "/api/v1/flows/{id}/assistants/{assistant_id}/") {
+      const { makeAssistant } = await import("./editor/testing/fixtures");
+      return {
+        data: makeAssistant({ id: init?.params?.path?.assistant_id }),
+        response: new Response()
+      };
+    }
+    if (path === "/api/v1/flows/{id}/suggestions/") {
+      return {
+        data: { flow_id: "flow-1", draft_revision: 4, items: [] },
+        response: new Response()
+      };
+    }
     if (path === "/api/v1/flows/{id}/runs/") {
       return {
         data: {
@@ -51,7 +65,10 @@ const api = vi.hoisted(() => ({
     }
     return { data: undefined, response: new Response() };
   }),
-  POST: vi.fn(),
+  POST: vi.fn(async (path: string) => {
+    if (path !== "/api/v1/flows/{id}/authoring-chat/") throw new Error(`Unexpected POST ${path}`);
+    return { error: {}, response: new Response(null, { status: 503 }) };
+  }),
   PATCH: vi.fn(),
   PUT: vi.fn(),
   DELETE: vi.fn()
@@ -61,7 +78,7 @@ vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/lib/navigation", () => ({
   useRouter: () => router,
   usePathname: () => "/",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => searchParams,
   useSpaceSegments: () => []
 }));
 vi.mock("@/features/spaces/use-space", async () => {
@@ -298,6 +315,31 @@ describe("FlowPage on a phone", () => {
     expect(actions).toEqual(["Spara", "Avbryt"]);
   });
 
+  it("keeps a phone retention edit until the dialog closes when the screen grows", async () => {
+    renderPhonePage(
+      {
+        run_history_retention: {
+          state: "configured",
+          source: "space",
+          effective_days: 90,
+          contributors: { space: { days: 90 }, flow: null }
+        }
+      },
+      ["flows_view", "flows_run", "retention_manage"]
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Inställningar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ändra gallring" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ändra gallring" });
+    const days = await within(dialog).findByRole("textbox", { name: "Flödets gallringstid" });
+    fireEvent.change(days, { target: { value: "37" } });
+
+    act(() => setViewport("tablet-portrait"));
+    expect(screen.getByRole("dialog", { name: "Ändra gallring" })).toBe(dialog);
+    expect(within(dialog).getByDisplayValue("37")).toBe(days);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+    expect(await screen.findByRole("tab", { name: "Definition" })).toBeTruthy();
+  });
+
   it("tells someone who may not change the retention who does, and offers no change", async () => {
     renderPhonePage({
       run_history_retention: {
@@ -317,18 +359,57 @@ describe("FlowPage on a phone", () => {
     ).toBeTruthy();
   });
 
-  it("offers no editing, only where it is done", async () => {
+  it.each([null, 2])(
+    "opens the workspace only on request and keeps it through rotation (version %s)",
+    async (version) => {
+      renderPhonePage({ published_version: version });
+      const open = await screen.findByRole("button", {
+        name: "Öppna arbetsytan",
+        description: "Du hittar flödesassistenten under Chatten och stegen under Definition."
+      });
+      expect(screen.queryByRole("tab")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Publicera|Exportera/ })).toBeNull();
+      open.focus();
+      fireEvent.click(open);
+      expect(await screen.findByRole("tab", { name: "Definition", selected: true })).toBeTruthy();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }))
+      );
+      const chat = screen.getByRole("tab", { name: "Chatten" });
+      fireEvent.click(chat);
+      act(() => setViewport("phone-landscape"));
+      act(() => setViewport("tablet-portrait"));
+      act(() => setViewport("phone"));
+      expect(screen.getByRole("tab", { name: "Chatten", selected: true })).toBe(chat);
+      expect(api.PATCH).not.toHaveBeenCalled();
+      const posts = api.POST.mock.calls.map(([path]) => path);
+      expect(posts).not.toContain("/api/v1/flows/{id}/publish/");
+      expect(posts).not.toContain("/api/v1/flows/{id}/runs/");
+      expect(posts).not.toContain("/api/v1/conversations/");
+      expect(router.push).not.toHaveBeenCalled();
+      expect(router.replace).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps the run form mounted when turning a phone after opening the workspace", async () => {
     renderPhonePage();
-    await screen.findByRole("heading", { level: 1, name: "Medborgarbrev" });
-    expect(screen.queryByRole("tab")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Publicera|Exportera/ })).toBeNull();
-    expect(screen.getByText("Redigera flödet på dator.")).toBeTruthy();
-    cleanup();
+    fireEvent.click(await screen.findByRole("button", { name: "Öppna arbetsytan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Kör flödet" }));
+    const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
+    const name = await within(dialog).findByLabelText(/^Namn i listan över körningar/);
+    fireEvent.change(name, { target: { value: "Budgetmötet" } });
+    act(() => setViewport("phone-landscape"));
+    expect(screen.getByRole("dialog", { name: "Kör Medborgarbrev" })).toBe(dialog);
+    expect(within(dialog).getByDisplayValue("Budgetmötet")).toBe(name);
+  });
+
+  it("offers no workspace to someone without edit access", async () => {
     renderPhonePage({
       permissions: flowPermissions({ can_edit: false, can_run: true, can_view_runs: true })
     });
     await screen.findByRole("heading", { level: 1, name: "Medborgarbrev" });
-    expect(screen.queryByText("Redigera flödet på dator.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Öppna arbetsytan" })).toBeNull();
+    expect(screen.queryByText(/flödesassistenten/)).toBeNull();
   });
 
   it("opens the start form from the docked button", async () => {
@@ -380,9 +461,10 @@ describe("FlowPage on a phone", () => {
       </Suspense>,
       { queryClient, appContext: testAppContext({ permissions: ["flows_view", "flows_run"] }) }
     );
-    // The workspace, with its tabs.
+    // Looking at the chat without starting a draft still allows the phone dock.
     await screen.findByRole("heading", { level: 1, name: "Medborgarbrev" });
-    expect(screen.getAllByRole("tab").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("tab", { name: "Chatten" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Definition" }));
     fireEvent.click(screen.getByRole("button", { name: "Kör flödet" }));
     const dialog = await screen.findByRole("dialog", { name: "Kör Medborgarbrev" });
     fireEvent.change(await within(dialog).findByLabelText(/^Namn i listan över körningar/), {
@@ -396,13 +478,17 @@ describe("FlowPage on a phone", () => {
     expect(
       (within(dialog).getByLabelText(/^Namn i listan över körningar/) as HTMLInputElement).value
     ).toBe("Budgetmötet");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stäng ändå" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Kör flödet" }))
+    );
   });
 
   it("says a flow that is not published cannot be run, and does not offer to", async () => {
     renderPhonePage({ published_version: null });
-    expect(
-      await screen.findByText("Flödet är inte publicerat och kan inte köras ännu.")
-    ).toBeTruthy();
+    expect(await screen.findByText("Flödet måste publiceras innan det går att köra.")).toBeTruthy();
+    expect(screen.getByText("Utkast")).toBeTruthy();
     expect(screen.queryByText(/^Publicerad/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Kör flödet" })).toBeNull();
   });

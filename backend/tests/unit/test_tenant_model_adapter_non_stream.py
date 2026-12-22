@@ -48,6 +48,9 @@ class _FakeMCPProxy:
         del prefixed_tool_name
         return False
 
+    def round_refusals(self, tool_names) -> dict[int, str]:
+        return {}
+
     def requires_confirmation(self, prefixed_tool_name: str) -> bool:
         del prefixed_tool_name
         return False

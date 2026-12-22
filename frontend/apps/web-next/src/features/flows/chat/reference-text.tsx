@@ -34,7 +34,7 @@ export function ReferenceText({
         ) : interactive ? (
           <ReferencePillButton key={index} reference={part} />
         ) : (
-          <ReferencePill key={index} reference={part} />
+          <ReferencePill key={index} reference={part} wrap />
         )
       )}
     </>

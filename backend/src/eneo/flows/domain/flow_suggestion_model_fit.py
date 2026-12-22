@@ -39,6 +39,7 @@ from eneo.flows.domain.flow_suggestion_model import (
     FlowSuggestionImpact,
     SuggestionStep,
     make_suggestion,
+    measured_runs,
     uses_completion_model,
 )
 
@@ -164,7 +165,7 @@ def _suggestion(
             "held_runs": len(held),
         },
         message=(
-            f"In {len(held)} of the last {len(versions)} runs, step "
+            f"{measured_runs(len(versions), len(held))}, step "
             f"{step.step_order} asked its model for {effort} reasoning effort to "
             f"write a JSON result, and each call took at most {peak_input} input "
             f"tokens ({_percent(share)} of the model's limit) and wrote at most "

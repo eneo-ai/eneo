@@ -3,6 +3,7 @@ import type { components } from "@/lib/api/schema";
 import {
   isJsonObject,
   objectOf,
+  type FlowStep,
   type InputType,
   type JsonObject,
   type OutputMode,
@@ -37,7 +38,7 @@ export type InputBindingsState =
   { status: "valid"; question: string; sourceRefs: SourceRef[] } | { status: "unsupported" };
 
 const BINDING_KEYS = new Set(["question", "source_refs"]);
-const STEP_REF = /^step_(\d+)$/;
+const STEP_REF = /^step_(\p{Decimal_Number}+)$/u;
 
 export function readInputBindings(bindings: unknown): InputBindingsState {
   if (bindings === null || bindings === undefined) {
@@ -92,9 +93,29 @@ export function newSourceRef(
   return { stepRef: `step_${stepOrder}`, output, fieldPath, raw };
 }
 
-export function sourceRefStepOrder(ref: Pick<SourceRef, "stepRef">): number | null {
+// Unicode decimal digits occur in consecutive sets of ten, sometimes adjacent.
+function decimalDigit(digit: string): string {
+  const point = digit.codePointAt(0)!;
+  let start = point;
+  while (/\p{Decimal_Number}/u.test(String.fromCodePoint(start - 1))) start--;
+  return String((point - start) % 10);
+}
+
+/** Like source_ref_step_order: a decimal order wins over a name, even with leading zeros. */
+export function sourceRefStepOrder(
+  ref: Pick<SourceRef, "stepRef">,
+  ordered: readonly FlowStep[] = []
+): number | null {
   const match = STEP_REF.exec(ref.stepRef);
-  return match ? Number(match[1]) : null;
+  if (!match) {
+    const named = ordered.find((step) => step.user_description?.trim() === ref.stepRef);
+    return named?.step_order ?? null;
+  }
+  const digits = match[1]!.replace(/[^0-9]/gu, decimalDigit);
+  // Python's default int conversion limit also counts leading zeros.
+  if (digits.length > 4300) return null;
+  const order = Number(digits);
+  return Number.isSafeInteger(order) ? order : null;
 }
 
 /** True when the step has an underlag that replaces its input source. */

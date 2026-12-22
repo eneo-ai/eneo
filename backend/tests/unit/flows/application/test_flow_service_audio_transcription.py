@@ -313,6 +313,32 @@ def _word_flow(bindings: dict[str, str]) -> Flow:
     )
 
 
+async def test_draft_reports_missing_document_service_without_contacting_it(
+    monkeypatch,
+):
+    from eneo.flows.runtime import document_runtime_preflight as runtime
+
+    flow = _word_flow({"namn": "", "datum": ""})
+    probe = AsyncMock()
+    monkeypatch.setattr(runtime, "ensure_document_runtime", probe)
+    monkeypatch.setattr(runtime, "configured", lambda: False)
+
+    _, missing = await _publish_blockers(flow)
+    assert [b.code for b in missing] == ["flow_document_runtime_required"]
+    _, both = await _publish_blockers(_word_flow({}))
+    assert both[0].code == missing[0].code
+    assert any("missing bindings" in str(issue) for issue in both[1:])
+    _, text_only = await _publish_blockers(
+        flow.model_copy(update={"steps": flow.steps[:1]})
+    )
+    assert not text_only
+
+    monkeypatch.setattr(runtime, "configured", lambda: True)
+    _, ready = await _publish_blockers(flow)
+    assert not ready
+    probe.assert_not_awaited()
+
+
 async def test_a_word_field_without_a_binding_blocks_publishing():
     flow = _word_flow({"namn": "{{ step_1.output.text }}"})
 

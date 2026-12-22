@@ -45,6 +45,8 @@ export type PageHeaderProps = {
   breadcrumbs?: readonly PageHeaderCrumb[];
   /** Page-level actions (buttons, save status), right-aligned; wraps on narrow screens. */
   actions?: React.ReactNode;
+  /** Adjust how the actions wrap with the title on a narrow page. */
+  actionsClassName?: string;
   /** Legacy actions slot — same as `actions`, which wins when both are set. */
   children?: React.ReactNode;
   /** `data-tour` anchor for the guided tour. */
@@ -88,6 +90,7 @@ export function PageHeader({
   isDescriptionHiddenOnPhone = false,
   breadcrumbs,
   actions,
+  actionsClassName,
   children,
   tour,
   isTitleHiddenOnPhone = false,
@@ -157,7 +160,8 @@ export function PageHeader({
           <div
             className={cn(
               "flex flex-wrap items-center gap-2",
-              isTitleHiddenOnPhone && "phone:contents"
+              isTitleHiddenOnPhone && "phone:contents",
+              actionsClassName
             )}
           >
             {actionSlot}

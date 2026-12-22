@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconTile } from "@/components/composites/icon-tile";
 import { RefreshError } from "@/components/composites/query-state";
 import { StatusLabel } from "@/components/composites/status-label";
+import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import { pollEvery } from "@/lib/api/query";
 import { toastApiError } from "@/lib/api/toast";
@@ -14,7 +15,8 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { ToolCallRecord } from "@/features/chat/side-panel/message-tool-calls";
 import { isFlowsToolCall } from "./flows-tool-call";
-import { CancelRunButton } from "../runs/run-actions";
+import { CancelRunButton, runActions } from "../runs/run-actions";
+import type { FlowPublic } from "../editor/step-types";
 import { RunFailure } from "../runs/run-failure";
 import { formatSeconds } from "../runs/run-format";
 import { RunLiveProgress } from "../runs/run-live-progress";
@@ -47,23 +49,19 @@ export function startedRunId(
   return typeof runId === "string" && runId ? runId : null;
 }
 
+type CardFlow = Pick<FlowPublic, "id" | "name" | "permissions" | "published_version">;
+
 /** The chat's card for a tool call: the run card for a run the chat started, nothing for other calls. */
 export function flowRunCardFor(
   call: ToolCallRecord,
-  flow: { id: string; name: string },
+  flow: CardFlow,
   spaceRouteId: string,
   onAskChat?: (text: string) => void
 ): ReactNode {
   const runId = startedRunId(call);
   if (!runId) return null;
   return (
-    <FlowRunCard
-      flowId={flow.id}
-      flowName={flow.name}
-      runId={runId}
-      spaceRouteId={spaceRouteId}
-      onAskChat={onAskChat}
-    />
+    <FlowRunCard flow={flow} runId={runId} spaceRouteId={spaceRouteId} onAskChat={onAskChat} />
   );
 }
 
@@ -89,19 +87,19 @@ function resultText(run: RunDetail | undefined): string | null {
  * one place a run's content can still change.
  */
 export function FlowRunCard({
-  flowId,
-  flowName,
+  flow,
   runId,
   spaceRouteId,
   onAskChat
 }: {
-  flowId: string;
-  flowName: string;
+  flow: CardFlow;
   runId: string;
   spaceRouteId: string;
   onAskChat?: (text: string) => void;
 }) {
   const t = useTranslations();
+  const { can, user } = useAppContext();
+  const { id: flowId, name: flowName } = flow;
   const announce = useAnnounce();
   const { copy } = useClipboard({ announce: t("copied_to_clipboard") });
   const [clock] = useState(() => createPollClock());
@@ -134,6 +132,21 @@ export function FlowRunCard({
     })
   );
   const steps = progress.data ? runStepViews(progress.data.graph, null) : [];
+  // A transient error alone does not make a retry possible. Use the same
+  // version, starter and completed-prefix checks as the run page.
+  const canRetry =
+    summary &&
+    detail.data?.error?.retryable &&
+    !detail.data.error.details?.tool_call_possible &&
+    runActions(
+      summary,
+      {
+        canRun: can("flows_run") && flow.permissions.can_run,
+        userId: user.id,
+        publishedVersion: flow.published_version
+      },
+      { steps }
+    ).retry;
 
   useEffect(() => {
     if (status && lastStatus.current && lastStatus.current !== status) {
@@ -243,6 +256,7 @@ export function FlowRunCard({
       {status === "failed" && detail.data?.error ? (
         <RunFailure
           error={detail.data.error}
+          rerunOffered={Boolean(canRetry && onAskChat)}
           stepName={(order) => steps.find((step) => step.order === order)?.label ?? null}
         />
       ) : null}
@@ -262,7 +276,7 @@ export function FlowRunCard({
             onClick={() => void copy(text)}
           />
         ) : null}
-        {onAskChat && status === "failed" && detail.data?.error?.retryable ? (
+        {onAskChat && canRetry ? (
           <Button
             size="sm"
             variant="ghost"

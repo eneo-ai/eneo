@@ -195,11 +195,12 @@ or wrong, the evidence names the step. Look for:
 ## Let the suggestions point out waste
 
 The flow editor checks the draft for data that moves more than it needs to,
-and says so on the step it is about. A step card with suggestions ends in a
-line such as **2 suggestions · 1 can be fixed** (**2 förslag · 1 kan
-åtgärdas**); open it to see them, the most important first, each marked
-**High**, **Medium** or **Low** (**Hög**, **Medel**, **Låg**). A step you open
-for editing shows its suggestions at the top. Suggestions never block
+and says so on the step it is about. A step card shows the number of suggestions
+and how many you can fix. Select **2 suggestions** (**2 förslag**), for
+example, to see both in order of impact. Each is marked
+**High impact**, **Medium impact** or **Low impact** (**Stor påverkan**,
+**Medelstor påverkan**, **Liten påverkan**). A step you open for editing
+shows its suggestions at the top. Suggestions never block
 publishing, and nothing changes until you choose it.
 
 From the draft alone, the suggestions find:
@@ -221,14 +222,19 @@ From the draft alone, the suggestions find:
 
 What you can do with a suggestion:
 
-- **Fix** (**Åtgärda**) appears when Eneo can make the change itself, such as
-  removing the line that reads an answer a second time. **Fix all**
-  (**Åtgärda alla**), at the top of the step list, makes every such change
-  after a confirmation that lists them step by step. A fix is an ordinary
-  change to the draft, saved and recorded in the audit log like one made in
-  the editor; a fix that an earlier one made unnecessary is skipped. While
-  the step you are editing has unsaved changes, **Fix** waits until you save
-  or undo them.
+- **Review** (**Granska**) shows the number of proposed changes, for example
+  **Review 2 changes** (**Granska 2 ändringar**). Open it to see them by
+  step. For a duplicate read, check which reference will be removed and
+  how the step will still receive its input. Choose **Save to draft**
+  (**Spara i utkastet**) to confirm. If the draft or the list changes,
+  the dialog says the review is out of date and nothing was saved.
+  Choose **Close** (**Stäng**) and review any remaining changes.
+- **Fix now** (**Åtgärda direkt**) on a single suggestion saves that change
+  in the draft immediately. If you have unsaved edits in the step, save or
+  undo those first. Neither action publishes the flow. Eneo records fixes
+  in the audit log and tells you if an earlier fix caused it to skip a
+  later one. Repetition can affect what the model emphasizes. Try the same
+  input again and restore the reference if the result is worse.
 - **Ask the assistant** (**Fråga assistenten**) puts a prepared question
   about the suggestion in the flow chat, without sending it. Use it for a
   change that needs judgment, such as which fields a step really uses.
@@ -247,13 +253,21 @@ draft has, with **Show the suggestions** (**Visa förslagen**) to go to them.
 Hidden suggestions do not count, and none of them stops you from publishing.
 
 With the permission to view flow traces, **Include the latest runs**
-(**Räkna med de senaste körningarna**) measures the suggestions over the
-flow's ten latest finished runs. A measured suggestion then says what it
-costs, such as "Costs about 1,800 tokens per run, measured in 8 runs of
-version 3", and notes when the step has changed since those runs. The most
-expensive come first. The summary says how many runs were counted
-(**Based on 8 runs**), and how many were left out because you may not see
-them. Runs also show what the draft alone cannot:
+(**Räkna med de senaste körningarna**) checks up to ten recent finished
+runs with step attempts. The summary shows how many runs were included and
+how many you could not access. Each suggestion uses the runs with relevant
+evidence for that step. They can span several versions. The editor shows
+the latest version in that sample and flags a step that has changed since.
+
+Token estimates use available counts. Fewer runs may contribute to an
+estimate than to the suggestion itself. For example, the
+editor estimates the cost of a duplicate read from its share of the input
+size. Some instructions remain even after you remove the duplicate. Two
+suggestions may also refer to the same text. To find the actual difference,
+compare recorded usage and result quality on the same files before and
+after a change.
+
+Runs can also reveal issues that the draft alone cannot show.
 
 - **The same text through two steps.** Two inputs of a step carried
   identical text, although they come from different steps.

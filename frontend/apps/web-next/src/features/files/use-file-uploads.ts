@@ -11,20 +11,11 @@ export type FileUpload = {
   name: string;
   size: number;
   mimetype: string;
-  /** When the picked file was last changed; tells a re-pick of the same file apart. */
-  lastModified?: number;
+  /** The preview's local file, so a draft can recognise the same selection. */
+  source?: File;
   uploading: boolean;
   previewUrl?: string;
-  /**
-   * The file was already on the server (sent earlier in the conversation) and
-   * is attached again without an upload. Removing it only leaves the list;
-   * the stored file stays.
-   */
-  reused?: boolean;
 };
-
-/** A file on the server that a picked file is attached as, instead of being uploaded again. */
-export type ExistingUpload = { id: string };
 
 /**
  * Thrown by `awaitUploads` when the awaited files will never all be ready:
@@ -78,9 +69,8 @@ export function useFileUploads({ previews = false } = {}) {
     }
   }
 
-  /** Lets go of a file this form owned; one it only reused stays on the server. */
   function forget(file: FileUpload) {
-    if (file.fileId && !file.reused) void deleteFile(file.fileId);
+    if (file.fileId) void deleteFile(file.fileId);
   }
 
   // Pending requests finish so their returned IDs can be deleted. Aborting
@@ -95,7 +85,7 @@ export function useFileUploads({ previews = false } = {}) {
       for (const watcher of [...waiting]) watcher();
       releasePreviews(abandoned);
       for (const file of abandoned) {
-        if (file.fileId && !file.reused)
+        if (file.fileId)
           void deleteUploadedFile(file.fileId).catch(() => {
             console.error("Could not delete an abandoned temporary upload");
           });
@@ -109,9 +99,8 @@ export function useFileUploads({ previews = false } = {}) {
       name: file.name,
       size: file.size,
       mimetype: file.type,
-      lastModified: file.lastModified,
       uploading: true,
-      ...(previews ? { previewUrl: URL.createObjectURL(file) } : {})
+      ...(previews ? { source: file, previewUrl: URL.createObjectURL(file) } : {})
     };
   }
 
@@ -148,18 +137,6 @@ export function useFileUploads({ previews = false } = {}) {
         toastApiError(error, t, { fileName: file.name });
       }
     }
-  }
-
-  /** Attaches a file the server already has, as a finished upload that is never deleted from here. */
-  function reuse(file: File, existing: ExistingUpload) {
-    if (!mounted.current) return;
-    const entry: FileUpload = {
-      ...entryFor(file),
-      fileId: existing.id,
-      uploading: false,
-      reused: true
-    };
-    replace([...owned.current, entry]);
   }
 
   /**
@@ -239,5 +216,5 @@ export function useFileUploads({ previews = false } = {}) {
     replace([...taken, ...owned.current.filter((file) => !keys.has(file.key))]);
   }
 
-  return { files, current, add, reuse, awaitUploads, remove, discard, detach, restore };
+  return { files, current, add, awaitUploads, remove, discard, detach, restore };
 }
