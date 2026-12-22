@@ -202,4 +202,37 @@ describe("ChatService answers left behind", () => {
     // A second request could be answered after the user has moved on again.
     expect(list.mock.calls.map(([asked]) => asked.chatPartner.id)).toEqual(["assistant-2"]);
   });
+
+  it.each([
+    ["switched to", (chat: ChatService) => chat.changeChatPartner(partner("assistant-2"))],
+    [
+      "opened with its page",
+      (chat: ChatService) =>
+        chat.init({
+          eneo: {} as never,
+          chatPartner: partner("assistant-2"),
+          initialHistory: { items: [{ id: "session-2" }], count: 1, total_count: 1 } as never
+        })
+    ]
+  ])("keeps the list of an assistant %s before the left one's is answered", async (_, open) => {
+    const list = listing("session-2");
+    let answerLate = () => {};
+    const late = { items: [{ id: "session-1" }], count: 1, total_count: 9, next_cursor: "more" };
+    list.mockReturnValueOnce(new Promise((resolve) => (answerLate = () => resolve(late))));
+    const chat = chatService(stillWriting(), {}, list);
+
+    const answer = chat.askQuestion("Hej", [], undefined, false, new AbortController());
+    await vi.waitFor(() => expect(chat.currentConversation.id).toBe("session-1"));
+    chat.newConversation();
+    await answer;
+    expect(list).toHaveBeenCalledOnce();
+
+    open(chat);
+    const shown = () => chat.loadedConversations.map(({ id }) => id);
+    await vi.waitFor(() => expect(shown()).toEqual(["session-2"]));
+    answerLate();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(shown()).toEqual(["session-2"]);
+    expect(chat.hasMoreConversations).toBe(false);
+  });
 });
