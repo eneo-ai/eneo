@@ -52,6 +52,7 @@ from eneo.events import (
 )
 from eneo.main.config import get_settings
 from eneo.main.exceptions import ValidationException
+from eneo.observability.error_log import log_error
 from eneo.users.user import UserInDB
 
 
@@ -242,8 +243,11 @@ class BaseModelMigrationService:
                 )
 
         except ValidationException as ve:
-            self.logger.warning(
-                f"Migration validation rejected: {ve}",
+            log_error(
+                self.logger,
+                logging.WARNING,
+                "Migration validation rejected",
+                error=ve,
                 extra={
                     "from_model_id": str(from_model_id),
                     "to_model_id": str(to_model_id),
@@ -251,13 +255,15 @@ class BaseModelMigrationService:
             )
             raise
         except Exception as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Error validating models",
                 extra={
                     "from_model_id": str(from_model_id),
                     "to_model_id": str(to_model_id),
-                    "error": str(e),
                 },
+                error=e,
             )
             raise ValidationException(
                 "Model validation failed: unable to verify model availability."
@@ -409,9 +415,12 @@ class BaseModelMigrationService:
         except ValidationException:
             raise
         except SQLAlchemyError as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Database error during model migration",
-                extra={"migration_id": str(migration_id), "error": str(e)},
+                extra={"migration_id": str(migration_id)},
+                error=e,
             )
             # Known gap: if the error aborted the surrounding transaction, this
             # "failed" history UPDATE runs in a poisoned session and itself
@@ -440,9 +449,12 @@ class BaseModelMigrationService:
                 f"Migration failed due to database error: {str(e)}"
             )
         except Exception as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Unexpected error during model migration",
-                extra={"migration_id": str(migration_id), "error": str(e)},
+                extra={"migration_id": str(migration_id)},
+                error=e,
             )
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             await self.history_repo.update_migration_history(
