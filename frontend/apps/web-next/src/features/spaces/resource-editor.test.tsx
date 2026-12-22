@@ -306,6 +306,44 @@ it("acknowledges a return to the submitted value during a save", async () => {
   expect(announce.mock.calls).toEqual([["Alla ändringar sparade"]]);
 });
 
+it.each([
+  ["assistants", "assistant-name"],
+  ["apps", "app-name"],
+  ["group-chats", "group-chat-name"]
+] as const)(
+  "shows the name of %s as it was saved, without the spaces around it",
+  async (kind, id) => {
+    const { save } = show(kind);
+    const request = Promise.withResolvers<ReturnType<typeof ok>>();
+    save.mockImplementationOnce(() => request.promise);
+    change(id, ` ${original.name} `);
+    fireEvent.click(saveButton());
+    change(id, original.name);
+    await act(async () => request.resolve(ok(original)));
+    await waitFor(() => expect(beforeUnload()).toBe(false));
+    expect(announce.mock.calls).toEqual([["Alla ändringar sparade"]]);
+
+    change(id, `${original.name} `);
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(beforeUnload()).toBe(false));
+    expect(field(id).value).toBe(original.name);
+  }
+);
+
+it("announces the save when a field outside it is changed and changed back", async () => {
+  const { save } = show("group-chats");
+  const request = Promise.withResolvers<ReturnType<typeof ok>>();
+  save.mockImplementationOnce(() => request.promise);
+  change("group-chat-name", "Ny grupp");
+  fireEvent.click(saveButton());
+  const mentions = screen.getAllByRole("switch")[0]!;
+  fireEvent.click(mentions);
+  fireEvent.click(mentions);
+  await act(async () => request.resolve(ok({ ...original, name: "Ny grupp" })));
+  await waitFor(() => expect(beforeUnload()).toBe(false));
+  expect(announce.mock.calls).toEqual([["Alla ändringar sparade"]]);
+});
+
 it.each([original.prompt.text, "Helt ny text"])(
   "keeps '%s' unsaved when an older save lands",
   async (latest) => {
