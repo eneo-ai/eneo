@@ -58,8 +58,13 @@ env:
   OPENAI_API_KEY: test-api-key
 
 jobs:
+  # Start audits alongside scope detection. Browser stacks need the lockfile
+  # verdict, while the independent source scan is required by the final gate.
+  dependencies:
+    uses: ./.github/workflows/dependency-audit.yml
+
   security:
-    uses: ./.github/workflows/security.yml
+    uses: ./.github/workflows/source-scan.yml
     with:
       base_sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
 
@@ -468,7 +473,7 @@ jobs:
 
   frontend-e2e:
     name: Svelte E2E
-    needs: changes
+    needs: [changes, dependencies]
     if: needs.changes.outputs.frontend_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -601,7 +606,7 @@ jobs:
   # when their app, shared frontend inputs, or the backend changes.
   frontend-web-next-e2e:
     name: Frontend E2E (web-next) ${{ matrix.leg }}
-    needs: changes
+    needs: [changes, dependencies]
     if: needs.changes.outputs.web_next_e2e == 'true'
     runs-on: ubuntu-24.04
     # Legs take 20-24 minutes, but a route walk that hits its 15-minute test limit
@@ -907,6 +912,7 @@ jobs:
     needs:
       - changes
       - security
+      - dependencies
       - backend-quality
       - backend-tests
       - frontend-shared
