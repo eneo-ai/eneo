@@ -1,3 +1,5 @@
+import { inspectJsonTokens } from "./json-tokens";
+
 export type JsonInputKey = "json" | "structured";
 export type JsonValueInput = Record<string, unknown> | unknown[];
 
@@ -17,60 +19,6 @@ function tooLarge(text: string, maxBytes: number) {
   return text.length > maxBytes || encoder.encode(text).length > maxBytes;
 }
 
-// Compare decimal values as written and as they would be sent. Ignore notation
-// (1.20e1 and 12 are equal), but catch rounding and underflow to zero.
-function decimal(text: string) {
-  const [mantissa = "", exponent = "0"] = text.replace(/^-/, "").split(/[Ee]/);
-  const [whole = "", fraction = ""] = mantissa.split(".");
-  const digits = (whole + fraction).replace(/^0+/, "");
-  if (!digits) return "0";
-  let end = digits.length;
-  while (digits[end - 1] === "0") end--;
-  const significant = digits.slice(0, end);
-  const power = Number(exponent) - fraction.length + digits.length - significant.length;
-  return significant + "e" + power;
-}
-
-function safeNumber(text: string) {
-  const value = Number(text);
-  if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
-    return false;
-  return decimal(text) === decimal(String(value));
-}
-
-// JSON.parse has already checked the grammar. Inspect the original tokens
-// because parsing drops earlier duplicate keys and rounds numbers. A string
-// followed by a colon is a key. Escaped spellings must compare by decoded value.
-function inspect(raw: string): Problem | undefined {
-  const stack: (Set<string> | null)[] = [];
-  const tokens = /"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\]]|-?\d[\d.eE+-]*/g;
-  for (const [token, colon] of raw.matchAll(tokens)) {
-    switch (token[0]) {
-      case "{":
-      case "[":
-        if (stack.length === MAX_DEPTH) return "depth";
-        stack.push(token === "{" ? new Set() : null);
-        break;
-      case "}":
-      case "]":
-        stack.pop();
-        break;
-      case '"': {
-        const text: string = JSON.parse(colon ? token.slice(0, -colon.length) : token);
-        if (text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) return "unicode";
-        if (colon) {
-          const keys = stack.at(-1);
-          if (keys?.has(text)) return "duplicate";
-          keys?.add(text);
-        }
-        break;
-      }
-      default:
-        if (!safeNumber(token)) return "number";
-    }
-  }
-}
-
 export function parseStructuredInput(raw: string): Result {
   if (tooLarge(raw, MAX_JSON_SOURCE_BYTES)) return { problem: "source" };
   if (!raw.trim()) return { problem: "required" };
@@ -81,7 +29,7 @@ export function parseStructuredInput(raw: string): Result {
     return { problem: "syntax" };
   }
   if (value === null || typeof value !== "object") return { problem: "shape" };
-  const problem = inspect(raw);
-  if (problem) return { problem };
+  const problem = inspectJsonTokens(raw, { maxDepth: MAX_DEPTH });
+  if (problem) return { problem: problem === "precision" ? "number" : problem };
   return { value };
 }
