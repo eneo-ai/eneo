@@ -1,4 +1,4 @@
-import type { Root } from "hast";
+import type { Nodes, Root } from "hast";
 import { toText } from "hast-util-to-text";
 import rehypeStringify from "rehype-stringify";
 import remarkParse from "remark-parse";
@@ -24,6 +24,7 @@ export function renderAnswerForClipboard(markdown: string): {
   html: () => Promise<string>;
 } {
   const tree = clipboardParser.runSync(clipboardParser.parse(markdown), markdown) as Root;
+  dropTableLayoutSpace(tree);
   return {
     // Read before formulas are typeset, so a plain-text paste holds each once.
     plainText: toText(tree).trim(),
@@ -34,6 +35,23 @@ export function renderAnswerForClipboard(markdown: string): {
       return finish.stringify(finish.runSync(structuredClone(tree)) as Root);
     }
   };
+}
+
+const TABLE_PARTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+
+/**
+ * Removes the line breaks between a table's rows and cells. A browser ignores
+ * them, but `toText` writes each as a space, which would put one before every
+ * cell but the first in a pasted table.
+ */
+function dropTableLayoutSpace(node: Nodes): void {
+  if (!("children" in node)) return;
+  if (node.type === "element" && TABLE_PARTS.has(node.tagName)) {
+    node.children = node.children.filter(
+      (child) => child.type !== "text" || child.value.trim() !== ""
+    );
+  }
+  node.children.forEach(dropTableLayoutSpace);
 }
 
 /**
