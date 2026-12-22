@@ -193,8 +193,26 @@ bun run screenshots:pr after http://localhost:4173/
 
 In each browser window, navigate to the scenario, then press Enter in the
 terminal. Append `--ready '[data-testid="preview"]'` with a selector specific
-to a pre-seeded state for unattended capture. Inspect the temporary PNGs
-before attaching them in GitHub. The command never uploads or commits files.
+to a pre-seeded state for unattended capture. The command never uploads or
+commits files.
+
+Inspect the temporary PNGs before attaching them. The repository is public and
+`gh` cannot undo an upload. With write access and GitHub CLI 2.99 or later, put
+the local paths in the table of a file holding the full PR description, for
+example `![Before](/tmp/eneo-pr-a/desktop-before.png)`, then run:
+
+```sh
+gh pr edit <number> --body-file pr-body.md \
+  --attach /tmp/eneo-pr-a/desktop-before.png \
+  --attach /tmp/eneo-pr-b/desktop-after.png \
+  --attach /tmp/eneo-pr-a/mobile-before.png \
+  --attach /tmp/eneo-pr-b/mobile-after.png
+```
+
+`gh` uploads the images and replaces each path with its GitHub URL.
+`gh pr create` accepts the same flags. A failed upload can leave the remaining
+local paths in the description, so check it afterwards. Without write access or
+a recent `gh`, drag the files into the table on GitHub instead.
 
 The **UI screenshots** reminder checks the PR description when a human PR is
 ready for review. It gives advice only. It cannot verify the content of images

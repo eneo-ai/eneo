@@ -19,8 +19,11 @@ Otherwise:
    or mocked model answers. Match the table's viewports, mobile touch, Swedish
    locale, light theme and disabled animations. Use the same fixtures for both
    revisions. Follow local supervision rules for the server and browser.
-3. Inspect all four images for wrong states, clipped content and sensitive data.
-   Attach only reviewed PNGs when authorized to update the PR. If upload is
-   unavailable, provide local paths and flag the missing attachments. Never
-   put local paths, private URLs or placeholder images in the PR. Preserve
-   other sections when refreshing the comparison.
+3. Inspect all four images for wrong states, clipped content and sensitive data
+   before any upload. The repository is public and an upload cannot be undone.
+4. When authorized to update the PR, attach the reviewed PNGs with
+   `gh pr edit --body-file ... --attach ...` as shown in the workflow. Start
+   from the current PR description to preserve other sections. Read it back
+   and confirm that all four cells hold GitHub URLs. If upload is unavailable,
+   provide local paths to the user and flag the missing attachments. Never
+   leave local paths, private URLs or placeholder images in the published PR.
