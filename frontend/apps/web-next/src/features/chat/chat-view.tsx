@@ -581,6 +581,24 @@ function ConversationView({
     sessionId && isExportableDocument(file) && documents.versionsOf(file.id).length > 0
       ? documentExport(sessionId, file.id)
       : null;
+  const last = messages.at(-1);
+  const liveCalls = useMemo(
+    () => (busy && last?.role === "assistant" ? messageToolCalls(last) : []),
+    [busy, last]
+  );
+  const liveFiles = useMemo(
+    () => (busy && last?.role === "assistant" ? messageGeneratedFiles(last) : []),
+    [busy, last]
+  );
+  // A file joins the conversation in the backend only when the answer that
+  // makes it is complete. A version saved before that is refused, and the
+  // assistant may still revise the file, so it cannot be edited until then.
+  // A question just sent is busy before the messages, drawn at intervals, list
+  // it: the last one is then still the answer before, whose files stay editable.
+  const [answered, setAnswered] = useState(last?.id);
+  if (!busy && last?.id !== answered) setAnswered(last?.id);
+  const isBeingAnswered = (file: PreviewFile) =>
+    last?.id !== answered && liveFiles.some((live) => live.id === file.id);
   // A reader's edit of such a document is saved as its next version, which
   // joins the answer that holds the version it was edited from, as the
   // backend has stored it, so the documents update without a reload.
@@ -589,6 +607,7 @@ function ConversationView({
   // panel has moved on: the document stays editable in between.
   const saverOf = (file: PreviewFile): DocumentSaver | null =>
     sessionId &&
+    !isBeingAnswered(file) &&
     (isExportableDocument(file) || generatedPreviewKind(file) === "pptx") &&
     (documents.versionsOf(file.id).length > 0 ||
       panel.savedContentOf(file) !== null ||
@@ -619,15 +638,6 @@ function ConversationView({
     if (busy) panel.beginAnswer();
     else panel.endDraft();
   }, [busy, panel]);
-  const last = messages.at(-1);
-  const liveCalls = useMemo(
-    () => (busy && last?.role === "assistant" ? messageToolCalls(last) : []),
-    [busy, last]
-  );
-  const liveFiles = useMemo(
-    () => (busy && last?.role === "assistant" ? messageGeneratedFiles(last) : []),
-    [busy, last]
-  );
   // The newest document being written: actual text as it arrives.
   const liveDraft = useMemo(() => {
     for (let index = liveCalls.length - 1; index >= 0; index--) {
@@ -1348,6 +1358,7 @@ function ConversationView({
         versionsOf={versionsOf}
         exportOf={exportOf}
         saverOf={saverOf}
+        isBeingAnswered={isBeingAnswered}
         latestActivity={latestActivity}
         layout={layout}
         activity={

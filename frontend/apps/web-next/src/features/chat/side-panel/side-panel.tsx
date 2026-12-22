@@ -131,6 +131,8 @@ export type SidePanelProps = {
   exportOf: (file: PreviewFile) => DocumentExport | null;
   /** How a reader's edit of a file is saved, for a document that can be edited; null for any other file. */
   saverOf: (file: PreviewFile) => DocumentSaver | null;
+  /** Whether the answer that makes a file is still being written; the file can be edited after that. */
+  isBeingAnswered?: (file: PreviewFile) => boolean;
   activity: ActivityOccupant | null;
   /** The latest answer's activity, for the switcher; null when there is none to show. */
   latestActivity: { detail: string; open: () => void } | null;
@@ -164,6 +166,7 @@ export function SidePanel({
   versionsOf,
   exportOf,
   saverOf,
+  isBeingAnswered,
   activity,
   latestActivity,
   layout,
@@ -419,6 +422,7 @@ export function SidePanel({
                   versionsOf={versionsOf}
                   exportOf={exportOf}
                   saverOf={saverOf}
+                  isBeingAnswered={isBeingAnswered}
                   switcher={switcher}
                   maximise={maximise}
                   narrow={narrow}

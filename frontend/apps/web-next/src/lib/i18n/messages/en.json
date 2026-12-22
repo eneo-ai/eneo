@@ -4255,6 +4255,7 @@
   "file_quote_remove": "Remove the quote",
   "file_quote_show": "Show in {name}",
   "file_preview_writing": "Being written",
+  "file_preview_editable_after_answer": "Can be edited when the answer is finished",
   "file_preview_untitled_document": "Document",
   "file_preview_older_version": "Older version",
   "file_preview_show_latest": "Show latest",

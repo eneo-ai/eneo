@@ -4255,6 +4255,7 @@
   "file_quote_remove": "Ta bort citatet",
   "file_quote_show": "Visa i {name}",
   "file_preview_writing": "Skrivs just nu",
+  "file_preview_editable_after_answer": "Kan redigeras när svaret är klart",
   "file_preview_untitled_document": "Dokument",
   "file_preview_older_version": "Äldre version",
   "file_preview_show_latest": "Visa senaste",

@@ -13,6 +13,8 @@ import { queuePartnerUpdate } from "./partner-updates";
 
 const probe = vi.hoisted(() => ({
   sent: [] as string[],
+  /** The answer being written, for a test to add to and end. */
+  live: null as null | ReadableStreamDefaultController<unknown>,
   /** The room the conversation and the panel share; null leaves no room beside it. */
   width: 1400 as number | null,
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
@@ -50,6 +52,7 @@ vi.mock("@/lib/chat/transport", () => ({
       return new ReadableStream({
         start(controller) {
           controller.enqueue({ type: "start", messageId: "live-1" });
+          probe.live = controller;
         }
       });
     },
@@ -113,6 +116,7 @@ Range.prototype.getBoundingClientRect = () => new DOMRect();
 afterEach(cleanup);
 beforeEach(() => {
   probe.sent = [];
+  probe.live = null;
   // A draft left in the composer by one test is not the next one's.
   sessionStorage.clear();
   localStorage.clear();
@@ -628,4 +632,49 @@ it("keeps the field open when a save takes the place of the version on show", as
   expect(
     within(screen.getByRole("log")).getAllByRole("button", { name: "Ladda ner Demo.pptx" })
   ).toHaveLength(1);
+});
+
+// The backend has the file in the conversation only when the answer is
+// complete: a version saved before that would be refused.
+it("lets a presentation be edited once the answer that makes it is complete", async () => {
+  const save = vi.fn<NonNullable<typeof probe.save>>(async () => savedId);
+  probe.save = save;
+  renderChat();
+  ask("Gör en till");
+  await waitFor(() => expect(probe.live).not.toBeNull());
+  const call = { toolCallId: "call-1", toolName: "create_presentation", dynamic: true };
+  const made = { ...deck, id: uploadId, name: "Ny.pptx", created_at: "2026-10-01T09:00:00Z" };
+  await act(async () => {
+    for (const chunk of [
+      {
+        type: "tool-input-available",
+        ...call,
+        input: {},
+        providerMetadata: { eneo: { purpose: "file_creation" } }
+      },
+      {
+        type: "file",
+        url: "/files/ny",
+        mediaType: made.mimetype,
+        providerMetadata: { eneo: { ...made, tool_call_id: "call-1" } }
+      },
+      { type: "tool-output-available", toolCallId: "call-1", output: "", dynamic: true }
+    ])
+      probe.live!.enqueue(chunk);
+  });
+
+  // It opens by itself, to be read.
+  expect(await screen.findByText("Kan redigeras när svaret är klart")).toBeTruthy();
+  await screen.findByRole("button", { name: "Nästa bild" });
+  expect(screen.queryByRole("button", { name: "Fält 1 Start" })).toBeNull();
+
+  await act(async () => {
+    probe.live!.enqueue({ type: "finish" });
+    probe.live!.close();
+  });
+  await screen.findByRole("button", { name: "Fält 1 Start" });
+  expect(screen.queryByText("Kan redigeras när svaret är klart")).toBeNull();
+  await retitle("Ny rubrik");
+  await savedByItself();
+  expect(save.mock.calls.map(([from]) => from)).toEqual([uploadId]);
 });

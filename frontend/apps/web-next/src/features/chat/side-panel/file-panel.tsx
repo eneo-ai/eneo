@@ -52,6 +52,7 @@ export function FilePanel({
   versionsOf,
   exportOf,
   saverOf,
+  isBeingAnswered,
   switcher,
   maximise,
   narrow
@@ -63,6 +64,8 @@ export function FilePanel({
   exportOf: (file: PreviewFile) => DocumentExport | null;
   /** How a reader's edit of a file is saved, for a document that can be edited; null for any other file. */
   saverOf: (file: PreviewFile) => DocumentSaver | null;
+  /** Whether the answer that makes a file is still being written; the file can be edited after that. */
+  isBeingAnswered?: (file: PreviewFile) => boolean;
   switcher: PanelSwitcher | null;
   maximise: PanelMaximise | null;
   /** Shown as a sheet over the conversation, where there is less room. */
@@ -135,6 +138,8 @@ export function FilePanel({
   const editable =
     !!saver && !!file && !draft && (autosaved ? !later || saving : whole && !later && !saving);
   const autosaves = editable && autosaved;
+  // Said, so that a document that cannot be edited yet does not seem broken.
+  const editableSoon = !!file && !latest && (autosaved || whole) && !!isBeingAnswered?.(file);
   const latestSaver = useRef(saver);
   useLayoutEffect(() => {
     latestSaver.current = saver;
@@ -439,6 +444,10 @@ export function FilePanel({
           <p className="text-ax-text-accent flex items-center gap-1.5 text-xs">
             <span aria-hidden="true" className="bg-ax-accent size-1.5 shrink-0 rounded-full" />
             {t("file_preview_writing")}
+          </p>
+        ) : editableSoon ? (
+          <p className="text-ax-text-secondary truncate text-xs">
+            {t("file_preview_editable_after_answer")}
           </p>
         ) : autosaves && panel.saveState ? (
           <p
