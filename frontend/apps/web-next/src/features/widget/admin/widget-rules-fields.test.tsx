@@ -151,6 +151,17 @@ describe("WidgetRulesFields", () => {
     const saved = (days: number) =>
       expect.objectContaining({ privacy: expect.objectContaining({ retention_days: days }) });
 
+    it("uses the API default when the stored period is absent", () => {
+      const start = widget({ status: "active", privacy: {}, access_review: null });
+      const autosave = new WidgetAutosave(start, vi.fn());
+      renderInApp(<Rules autosave={autosave} />);
+      const { retention } = governedFields();
+      expect((retention as HTMLInputElement).value).toBe("30");
+      fireEvent.change(retention, { target: { value: "14" } });
+      expect(screen.getByRole("alert").textContent).toContain("raderas permanent");
+      expect(autosave.hasPending).toBe(false);
+    });
+
     it("waits for confirmation on a widget that has been live", async () => {
       const { autosave, save, retention } = shorten("paused");
       expect(screen.getByRole("alert").textContent).toContain("raderas permanent");

@@ -14,6 +14,7 @@
   import { untrack } from "svelte";
   import { blockerLabel } from "./blockers";
   import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
+  import { retentionChange, widgetRetentionDays } from "@eneo/eneo-js/widgets/publication";
   import { MAX_ALLOWED_ORIGINS, parseOrigins } from "@eneo/eneo-js/widgets/origins";
   import { restoreWidgetFocus } from "./restoreWidgetFocus";
   import { TextDraft } from "./textDraft.svelte";
@@ -29,8 +30,9 @@
   let { autosave, policy, canPublish }: Props = $props();
 
   const widget = $derived(autosave.widget);
+  const savedRetention = $derived(widgetRetentionDays(widget));
   const singleTurn = $derived(
-    widget.privacy.retention_days === 0 ||
+    savedRetention === 0 ||
       policy?.max_retention_days === 0 ||
       widget.access_review?.retention_days === 0
   );
@@ -86,21 +88,16 @@
     rangeErrors = rest;
     apply(value);
   }
-  // The next cleanup deletes what a shorter period no longer keeps, so the field
-  // holds the value until that is confirmed. A draft has had no visitors.
   let shorterRetention = $state<number | null>(null);
   // Not while another value is typed: leaving the field for Cancel would save that one.
   const asksRetention = $derived(
     shorterRetention !== null && pendingNumbers.retention === String(shorterRetention)
   );
   function commitRetention(days: number) {
-    const kept = Math.min(
-      widget.privacy.retention_days ?? 0,
-      widget.access_review?.retention_days ?? Infinity
-    );
-    if (widget.status === "draft" || days >= kept) {
+    const change = retentionChange(widget, days);
+    if (change !== "confirm") {
       releaseRetention();
-      privacy({ retention_days: days });
+      if (change === "save") privacy({ retention_days: days });
       return;
     }
     shorterRetention = days;
@@ -226,7 +223,7 @@
 </script>
 
 <div class="grid gap-6">
-  {#if !autosave.unsaved && review && (review.retention_days !== widget.privacy.retention_days || review.daily_token_budget !== widget.limits.daily_token_budget || review.bot_protection !== widget.bot_protection)}
+  {#if !autosave.unsaved && review && (review.retention_days !== savedRetention || review.daily_token_budget !== widget.limits.daily_token_budget || review.bot_protection !== widget.bot_protection)}
     <p class="bg-secondary rounded-lg px-3 py-2 text-sm">
       {m.widget_admin_effective_values({
         days: String(review.retention_days),
@@ -437,8 +434,8 @@
             disabled={governedLocked}
             min={policy?.min_retention_days ?? 0}
             max={policy?.max_retention_days ?? 3650}
-            value={pendingNumbers["retention"] ?? widget.privacy.retention_days}
-            oninput={typedNumber("retention", widget.privacy.retention_days)}
+            value={pendingNumbers["retention"] ?? savedRetention}
+            oninput={typedNumber("retention", savedRetention)}
             aria-invalid={!!retentionProblem}
             aria-describedby={governed(
               describedBy("retention", "widget-retention-help", retentionProblem)
