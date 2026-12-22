@@ -10,6 +10,7 @@ the base; this class supplies only the completion-specific parts:
   - usage-stats recalculation after a successful migration
 """
 
+import logging
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from eneo.completion_models.presentation.completion_model_models import (
 from eneo.database.affected_rows import affected_row_count
 from eneo.database.tables.ai_models_table import CompletionModels
 from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.completion_models.domain.completion_model_repo import (
@@ -236,8 +238,11 @@ class CompletionModelMigrationService(BaseModelMigrationService):
                 return (True, False)
             return (False, True)
         except Exception as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Usage-stats recalculation failed, manual recalculation required",
-                extra={"migration_id": str(migration_id), "error": str(e)},
+                error=e,
+                extra={"migration_id": str(migration_id)},
             )
             return (False, True)

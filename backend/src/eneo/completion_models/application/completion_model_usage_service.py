@@ -29,6 +29,7 @@ from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import Spaces, SpacesCompletionModels
 from eneo.database.tables.users_table import Users
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.completion_models.domain.completion_model_repo import (
@@ -113,7 +114,9 @@ class CompletionModelUsageService:
                 decoded = base64.b64decode(cursor).decode("utf-8")
                 cursor_data = json.loads(decoded)
             except Exception as e:
-                self.logger.warning(f"Invalid cursor format: {e}")
+                log_error(
+                    self.logger, logging.WARNING, "Invalid cursor format", error=e
+                )
                 cursor_data = None
 
         # Define entity types to query
@@ -274,8 +277,11 @@ class CompletionModelUsageService:
             return summaries
 
         except Exception as e:
-            logger.error(
-                f"Error in get_all_models_usage_summary: {str(e)}", exc_info=True
+            log_error(
+                logger,
+                logging.ERROR,
+                "Error in get_all_models_usage_summary",
+                error=e,
             )
             raise
 
@@ -590,27 +596,27 @@ class CompletionModelUsageService:
             )
 
         except SQLAlchemyError as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Database error while updating usage stats incrementally",
                 extra={
                     "tenant_id": str(tenant_id),
                     "model_id": str(model_id),
-                    "error": str(e),
-                    "error_type": "database",
                 },
-                exc_info=True,
+                error=e,
             )
             raise
         except Exception as e:
-            self.logger.error(
+            log_error(
+                self.logger,
+                logging.ERROR,
                 "Unexpected error while updating usage stats incrementally",
                 extra={
                     "tenant_id": str(tenant_id),
                     "model_id": str(model_id),
-                    "error": str(e),
-                    "error_type": "unexpected",
                 },
-                exc_info=True,
+                error=e,
             )
             raise
 
@@ -674,15 +680,15 @@ class CompletionModelUsageService:
 
             except Exception as e:
                 failed_count += 1
-                self.logger.error(
+                log_error(
+                    self.logger,
+                    logging.ERROR,
                     f"Failed to recalculate stats for model {model_id} (tenant {tenant_id})",
                     extra={
                         "tenant_id": str(tenant_id),
                         "model_id": str(model_id),
-                        "error": str(e),
-                        "error_type": type(e).__name__,
                     },
-                    exc_info=True,
+                    error=e,
                 )
                 # Continue with other models even if one fails
                 continue
@@ -757,15 +763,15 @@ class CompletionModelUsageService:
 
             except Exception as e:
                 failed_count += 1
-                self.logger.error(
+                log_error(
+                    self.logger,
+                    logging.ERROR,
                     f"Failed to recalculate stats for model {model_id} (tenant {tenant_id})",
                     extra={
                         "tenant_id": str(tenant_id),
                         "model_id": str(model_id),
-                        "error": str(e),
-                        "error_type": type(e).__name__,
                     },
-                    exc_info=True,
+                    error=e,
                 )
                 # Continue with other models even if one fails
                 continue
