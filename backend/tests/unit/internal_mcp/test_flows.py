@@ -1313,6 +1313,7 @@ _COMPOSE_SOURCES = [
             "stays literal",
         ),
         (_COMPOSE_QUESTION, _COMPOSE_SOURCES, "appear twice"),
+        ("{{ föregående_steg }}", _COMPOSE_SOURCES[1:], "appear twice"),
         (
             _COMPOSE_QUESTION,
             [{**_COMPOSE_SOURCES[0], "label": "Bilaga"}],
@@ -1347,6 +1348,7 @@ async def test_compose_explains_how_to_fix_the_layout_before_saving(
         {"question": _COMPOSE_QUESTION + "\nBilaga: {{ step_1.output.text }}"},
         {"source_refs": _COMPOSE_SOURCES},
         {"question": "{{ step_1.output.text }}", "source_refs": _COMPOSE_SOURCES[1:]},
+        {"question": "{{ föregående_steg }}", "source_refs": _COMPOSE_SOURCES[:1]},
         {
             "question": '{"example":"{Plats}"}\nBehåll {Plats}\n{Annat}\n{{step_2.output.text}}',
             "source_refs": [{**_COMPOSE_SOURCES[0], "label": "Plats"}],
@@ -2929,6 +2931,15 @@ async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purp
     assert "sketch_flow" not in {tool.name for tool in off.tools}
 
 
+async def test_sketch_trims_spaces_before_returning_labels(monkeypatch):
+    _reading_chat(monkeypatch)
+    step = {"name": " Läs  ", "sources": [0], "purpose": " Läs dokumentet. "}
+    result = await flows.sketch_flow(None, [step])
+    assert result.structuredContent == {
+        "steps": [{"name": "Läs", "sources": [0], "purpose": "Läs dokumentet."}]
+    }
+
+
 @pytest.mark.parametrize(
     "name",
     ["Step-by-step check", "Model-based test", "Flow-based test", "Tool-assisted edit"],
@@ -2945,6 +2956,9 @@ async def test_sketch_keeps_hyphenated_names_and_purposes(monkeypatch, name):
     "change",
     [
         {"name": "Läs"},
+        {"name": " Läs "},
+        {"name": "  "},
+        {"purpose": "  "},
         {"sources": [2]},
         {"sources": [-1]},
         {"sources": [1, 1]},

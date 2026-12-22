@@ -299,7 +299,9 @@ export function runInputReads(
       ? flow.steps.find(
           (step) =>
             step.input_source === "flow_input" &&
-            step.input_type === "text" &&
+            (step.input_type === "text" ||
+              step.input_type === "any" ||
+              step.input_type === "json") &&
             step.output_mode !== "template_fill" &&
             !sendsRunResult(step) &&
             !hasUnderlag(step.input_bindings)

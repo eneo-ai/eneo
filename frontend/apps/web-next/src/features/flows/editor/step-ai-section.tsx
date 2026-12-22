@@ -1,7 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
@@ -36,7 +35,13 @@ import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { formatBytes } from "@/lib/format";
-import { Anchor, EditorSection, FieldMessage, problemStatus } from "./editor-fields";
+import {
+  Anchor,
+  StepNumberInput,
+  EditorSection,
+  FieldMessage,
+  problemStatus
+} from "./editor-fields";
 import { TemplateTextArea } from "./reference-text-area";
 import { useRecordUpload } from "./editor-uploads";
 import type { FieldProblems } from "./field-problems";
@@ -117,7 +122,8 @@ function ModelSettings({
       );
     }
     return (
-      <NumberInput
+      <StepNumberInput
+        reveal={() => setMoreOpen(true)}
         key={name}
         label={modelKwargLabel(name, t)}
         value={typeof current === "number" ? current : null}
@@ -153,7 +159,7 @@ function ModelSettings({
             status={problemStatus(problem)}
           />
           {behaviour === "custom" && (
-            <NumberInput
+            <StepNumberInput
               label={t("temperature")}
               value={typeof kwargs.temperature === "number" ? kwargs.temperature : null}
               onChange={(value) => set("temperature", value ?? null)}

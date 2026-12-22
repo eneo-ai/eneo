@@ -1,4 +1,3 @@
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useQuery } from "@tanstack/react-query";
@@ -6,7 +5,7 @@ import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { executionLimitsQueryOptions } from "./editor-api";
-import { Anchor, problemStatus } from "./editor-fields";
+import { Anchor, StepNumberInput, problemStatus } from "./editor-fields";
 import type { FieldProblems } from "./field-problems";
 import { isJsonObject, type JsonObject, type StepConfig } from "./step-types";
 
@@ -129,7 +128,8 @@ export function StepAdvancedSection({
       >
         <div className="flex flex-col gap-4 pt-3">
           <Anchor formId={formId} anchor="timeout_seconds">
-            <NumberInput
+            <StepNumberInput
+              reveal={() => setIsOpen(true)}
               label={t("flow_step_editor_timeout")}
               description={[
                 t("flow_step_editor_timeout_description"),

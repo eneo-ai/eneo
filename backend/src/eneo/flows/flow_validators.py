@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from pydantic import ValidationError
 
+from eneo.flows.application.flow_run_input_requirements import analyze_run_inputs
 from eneo.flows.citation_sidecar import (
     CITATION_MODE_INLINE_INREF_SIDECAR,
     CITATION_MODE_OFF,
@@ -82,7 +83,6 @@ from eneo.flows.flow_metadata import (
 )
 from eneo.flows.flow_review_policy import parse_flow_step_review_policy
 from eneo.flows.flow_run_input_envelope import FLOW_INPUT_TRANSCRIPTION_KEY
-from eneo.flows.flow_run_input_requirements import analyze_run_inputs
 from eneo.flows.flow_run_redaction import is_sensitive_key
 from eneo.flows.flow_validators_form import (
     validate_form_schema,

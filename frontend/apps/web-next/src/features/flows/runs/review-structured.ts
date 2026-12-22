@@ -1,3 +1,5 @@
+import { safeJsonNumber } from "./json-tokens";
+
 /**
  * A form for a paused JSON step's output, built from the step's output
  * contract (a JSON Schema snapshot on the checkpoint): objects as their
@@ -9,9 +11,44 @@
  */
 
 export type ReviewValue =
-  string | number | boolean | null | ReviewValue[] | { [key: string]: ReviewValue };
+  string | number | boolean | null | ReviewNumber | ReviewValue[] | { [key: string]: ReviewValue };
 
 export type ReviewSchema = Record<string, unknown>;
+
+/** Keep a number's spelling through incomplete edits, including in list rows.
+ * A copy can still recover invalid text. Submission checks the problem first. */
+export class ReviewNumber {
+  readonly text: string;
+  readonly value: number | null;
+  readonly problem: "number" | "precision" | "integer" | "minimum" | "maximum" | null;
+
+  constructor(text: string, schema: ReviewSchema = {}, locale?: string) {
+    this.text = text;
+    const token = locale === "sv" ? text.trim().replace(",", ".") : text.trim();
+    const value = token ? Number(token) : null;
+    this.value = value;
+    if (value === null) this.problem = null;
+    else if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(token)) this.problem = "number";
+    else if (!safeJsonNumber(token, value)) this.problem = "precision";
+    else if (schema.type === "integer" && !Number.isInteger(value)) this.problem = "integer";
+    else if (typeof schema.minimum === "number" && value < schema.minimum) this.problem = "minimum";
+    else if (typeof schema.maximum === "number" && value > schema.maximum) this.problem = "maximum";
+    else this.problem = null;
+  }
+
+  toJSON() {
+    return this.problem ? this.text : this.value;
+  }
+}
+
+export function hasInvalidReviewNumber(value: ReviewValue | undefined): boolean {
+  if (value instanceof ReviewNumber) return value.problem !== null;
+  if (typeof value === "number")
+    return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
+  return (
+    value !== null && typeof value === "object" && Object.values(value).some(hasInvalidReviewNumber)
+  );
+}
 
 export type FieldKind =
   "object" | "array" | "string" | "number" | "boolean" | "enum" | "readonly" | "unsupported";
@@ -27,7 +64,12 @@ export function schemaOf(value: unknown): ReviewSchema {
 export function isReviewObject(
   value: ReviewValue | undefined
 ): value is { [key: string]: ReviewValue } {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    !(value instanceof ReviewNumber)
+  );
 }
 
 /** Whether the value is plain JSON data (no functions, no non-finite numbers). */
@@ -70,7 +112,7 @@ export function fieldKind(schema: ReviewSchema, value?: ReviewValue, depth = 0):
           : type === "string"
             ? typeof value === "string"
             : type === "number" || type === "integer"
-              ? typeof value === "number" || value === null
+              ? typeof value === "number" || value instanceof ReviewNumber || value === null
               : type === "boolean"
                 ? typeof value === "boolean" || value === ""
                 : true;
@@ -184,6 +226,8 @@ export function valuesEqual(
   left: ReviewValue | undefined,
   right: ReviewValue | undefined
 ): boolean {
+  if (left instanceof ReviewNumber) return valuesEqual(left.toJSON(), right);
+  if (right instanceof ReviewNumber) return left === right.toJSON();
   if (left === right) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
     return (

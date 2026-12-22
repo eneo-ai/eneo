@@ -1308,13 +1308,19 @@ def _check_compose_bindings(
     Match {label} only as a whole line or after a plain heading on that
     line. Braces inside prose and JSON may be part of the desired text.
     """
-    from eneo.flows.flow_variable_definitions import variable_path_segments
+    from eneo.flows.flow_variable_definitions import (
+        PREVIOUS_STEP_TEXT_ALIAS,
+        variable_path_segments,
+    )
     from eneo.flows.input_binding_contract_rules import (
         InputBindingContractError,
         question_binding,
         source_ref_bindings,
     )
-    from eneo.flows.variable_resolver import iter_template_expressions
+    from eneo.flows.variable_resolver import (
+        iter_template_expressions,
+        runtime_step_alias,
+    )
 
     if changes.get("output_mode", saved.get("output_mode")) != "compose_text":
         return
@@ -1329,10 +1335,12 @@ def _check_compose_bindings(
     if not refs:
         return
 
-    reads = {
-        "{{ " + ".".join(variable_path_segments(expression)) + " }}"
-        for expression in iter_template_expressions(question)
-    }
+    reads = set()
+    for expression in iter_template_expressions(question):
+        path = variable_path_segments(expression)
+        if path == [PREVIOUS_STEP_TEXT_ALIAS] and step_order > 1:
+            path = [runtime_step_alias(step_order - 1), "output", "text"]
+        reads.add("{{ " + ".".join(path) + " }}")
     placeholders = {
         match[1]
         for line in question.splitlines()
@@ -3131,7 +3139,7 @@ async def sketch_flow(
                 TextContent(
                     type="text",
                     text=(
-                        "Steps shown. Nothing saved. Do not list the steps again. "
+                        "Sketch created. Nothing saved. Do not list the steps again. "
                         "Briefly explain the outcome and any assumptions about review or handoff."
                     ),
                 )
