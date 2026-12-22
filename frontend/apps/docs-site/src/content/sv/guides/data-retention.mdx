@@ -1,6 +1,6 @@
 ---
 title: Gallring
-translationSource: guides/data-retention.mdx@92fe5c67e0e1
+translationSource: guides/data-retention.mdx@6e8fbd7897fd
 ---
 
 # Gallring
@@ -95,7 +95,7 @@ gallringsinställning):
 - **Svelte-appen:** **Delat**, ytan, **Inställningar**, **Säkerhet &
   Integritet**, **Gallring av konversationshistorik**. Slå på **Åsidosätt
   policy**, ange dagarna (1 till 2555), **Spara ändringar**.
-- **React-appen (beta):** **Delat**, ytan, **Inställningar**, **Säkerhet och
+- **React-appen:** **Delat**, ytan, **Inställningar**, **Säkerhet och
   integritet**, **Gallring av konversationshistorik**. Tomt betyder **Ingen
   gräns**. Värdet sparas när du lämnar fältet.
 - **API:** `PATCH /api/v1/spaces/{space_id}/` med
@@ -109,7 +109,7 @@ assistent eller app ger inte i sig rätt att ändra dess gallringstid):
   **Åtgärder**, **Redigera**, **Säkerhet & Integritet**, **Gallring av
   konversationshistorik**. Slå på **Åsidosätt policy**, ange dagarna, **Spara
   ändringar**.
-- **React-appen (beta):** ytan, **Assistenter** (eller **Appar**),
+- **React-appen:** ytan, **Assistenter** (eller **Appar**),
   **Redigera**, **Säkerhet och integritet**, **Gallring av
   konversationshistorik**. Tomt följer ytan.
 - **API:** `POST /api/v1/assistants/{assistant_id}/` eller
@@ -128,8 +128,7 @@ tas nya samtal bort efter svaret. Se
 **Granskningsloggen** (1 till 2555 dagar): i Svelte-appen **Administratör →
 Granskningsloggar**, ange skälet till åtkomsten, och öppna sedan
 **Gallringspolicy** på fliken **Loggar** och klicka på **Redigera**;
-**Administratör → Inställningar → Gallringspolicy → Ändra** i React-appen
-(beta); eller `PUT /api/v1/audit/retention-policy` med
+**Administratör → Inställningar → Gallringspolicy → Ändra** i React-appen; eller `PUT /api/v1/audit/retention-policy` med
 `{"retention_days": 365}`.
 
 En borttagning går inte att ångra, så kontrollera en kortare tid innan du

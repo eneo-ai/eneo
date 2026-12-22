@@ -7,7 +7,7 @@ This guide covers setting up Eneo for development and testing using the DevConta
 ## Quick Overview
 
 - **Development Port**: `8123` (Backend API)
-- **Frontend Port**: `3000`
+- **Frontend Port**: `3101` for React, `3000` for Svelte maintenance
 - **Recommended Setup**: VS Code DevContainer
 - **Time to Setup**: ~10 minutes
 
@@ -38,6 +38,10 @@ When VS Code opens:
 > **Note:** If you don't see the notification, install the "Dev Containers" extension from the VS Code marketplace (`ms-vscode-remote.remote-containers`), then reload VS Code.
 
 ### Step 3: Configure Environment
+
+New Dev Containers prepare React automatically. If you have existing environment
+files, check the [React proxy and browser session settings](../frontend/apps/web-next/README.md#vite-dev-server).
+For Svelte maintenance use [the workspace commands](../frontend/README.md#local-dev-server).
 
 Generate an encryption key before saving provider credentials in the admin UI:
 
@@ -95,7 +99,7 @@ uv run worker
 ## Verify Installation
 
 1. **Access the Application**
-   - Frontend: http://localhost:3000
+   - Frontend: http://localhost:3101
    - Backend API Docs: http://localhost:8123/docs
 
 2. **Login with Default Credentials**
@@ -212,7 +216,7 @@ This safely applies any new database migrations without losing data.
 
 Check if ports are already in use:
 ```bash
-lsof -i :3000   # Frontend
+lsof -i :3101   # Frontend
 lsof -i :8123   # Backend (development)
 lsof -i :5432   # PostgreSQL
 lsof -i :6379   # Redis
