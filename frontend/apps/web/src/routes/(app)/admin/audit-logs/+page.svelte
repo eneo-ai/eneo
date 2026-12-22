@@ -130,6 +130,8 @@
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own query string
       await goto(`/admin/audit-logs${window.location.search}`, { invalidateAll: true });
       useClientSideData = false;
+      resumeExport?.();
+      resumeExport = undefined;
     } catch (error) {
       console.error("Failed to create audit access session:", error);
       // Error will be shown by the form component
@@ -172,6 +174,7 @@
   let exportProcessedRecords = $state(0);
   let exportTotalRecords = $state(0);
   let pollTimer: ReturnType<typeof setTimeout>;
+  let resumeExport: (() => void) | undefined; // set while an export waits for a new access session
   let _isInitializingFromUrl = false; // Flag to prevent auto-apply during URL initialization
 
   // Retention policy state - initialize from server data
@@ -698,9 +701,13 @@
         }
       } catch (err) {
         clearTimeout(pollTimer);
+        if (hasAccessEnded(err)) {
+          resumeExport = poll;
+          return;
+        }
         isExporting = false;
         exportStatus = "failed";
-        if (!hasAccessEnded(err)) exportError = m.audit_export_status_error();
+        exportError = m.audit_export_status_error();
       }
     };
 
@@ -1547,8 +1554,11 @@
                   <button
                     aria-label={m.audit_remove_filter({ filter: dateFilterLabel })}
                     onclick={() => {
-                      dateRange = { start: undefined, end: undefined };
-                      activePreset = null;
+                      const { from_date, to_date } = chosenFilters();
+                      if (from_date === listFilters.from_date && to_date === listFilters.to_date) {
+                        dateRange = { start: undefined, end: undefined };
+                        activePreset = null;
+                      }
                       removeFilter({ from_date: undefined, to_date: undefined });
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-blue-100 dark:hover:bg-blue-900"
@@ -1590,7 +1600,7 @@
                   <button
                     aria-label={m.audit_remove_filter({ filter: userFilterLabel })}
                     onclick={() => {
-                      clearUserFilter();
+                      if (selectedUser?.id === listFilters.actor_id) clearUserFilter();
                       removeFilter({ actor_id: undefined });
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-green-100 dark:hover:bg-green-900"
@@ -1611,7 +1621,9 @@
                   <button
                     aria-label={m.audit_remove_filter({ filter: listFilters.search })}
                     onclick={() => {
-                      if (searchScope === "entity") clearSearch();
+                      if (searchScope === "entity" && searchQuery === listFilters.search) {
+                        clearSearch();
+                      }
                       removeFilter({ search: undefined });
                     }}
                     class="rounded-full p-0.5 transition-all duration-150 hover:scale-110 hover:bg-amber-100 dark:hover:bg-amber-900"
