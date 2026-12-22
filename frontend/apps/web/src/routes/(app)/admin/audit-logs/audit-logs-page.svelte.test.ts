@@ -161,8 +161,39 @@ describe("the filters in use", () => {
     await page.getByRole("option", { name: "bo@example.com" }).click();
     await expect.element(chip("user-1")).toBeVisible();
 
+    // Taking the user off the list leaves the one who is chosen but not applied.
+    await chip("user-1").click();
+    await expect.element(chip("user-1")).not.toBeInTheDocument();
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
+
     await press(m.audit_apply_filters());
     await expect.element(chip("bo@example.com")).toBeVisible();
+  });
+
+  test("a cross leaves a search and a period that are chosen but not applied", async () => {
+    const period = { from_date: "2026-11-01", to_date: "2026-11-11" };
+    opened.search = "?search=faktura&from_date=2026-11-01&to_date=2026-11-11";
+    openPage({ ...noFilters, ...period, search: "faktura" });
+    await userEvent.fill(searchField(), "kontrakt");
+    await press(m.audit_date_7d());
+
+    await searchChip().click();
+    await expect.element(searchChip()).not.toBeInTheDocument();
+    await expect.element(searchField()).toHaveValue("kontrakt");
+    await chip("2026-11-01 – 2026-11-10").click();
+    await expect.element(chip("2026-11-01 – 2026-11-10")).not.toBeInTheDocument();
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
+    await expect
+      .element(page.getByRole("button", { name: m.audit_date_7d(), exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a cross empties the field that held the filter", async () => {
+    opened.search = "?search=faktura";
+    openPage({ ...noFilters, search: "faktura" });
+    await expect.element(searchField()).toHaveValue("faktura");
+    await searchChip().click();
+    await expect.element(searchField()).toHaveValue("");
   });
 
   test("the latest of two quick changes decides, also when it is answered first", async () => {
@@ -192,6 +223,27 @@ test("a filter the server refuses can be taken away, and the log is shown", asyn
   expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
 });
 
+async function giveReason() {
+  await page.getByLabelText(m.audit_access_reason_label()).click();
+  await page.getByRole("option", { name: m.audit_reason_compliance_review() }).click();
+  await userEvent.fill(
+    page.getByRole("textbox", { name: m.audit_access_description_label() }),
+    "Kontrollerar en faktura"
+  );
+  await press(m.audit_access_submit());
+}
+
+test("an export that runs when access ends goes on after a new reason", async () => {
+  audit.exportStatus.mockRejectedValueOnce(new EneoError("Session ended", "SERVER", 401, 0));
+  openPage();
+  await exportButton().click();
+  await giveReason();
+  await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+  await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(2);
+  expect(audit.exportStatus).toHaveBeenLastCalledWith({ job_id: "job-1" });
+  expect(audit.requestExport).toHaveBeenCalledOnce();
+});
+
 describe("an export that is refused", () => {
   test("says so and can be tried again", async () => {
     audit.requestExport.mockRejectedValueOnce(new Error("offline"));
@@ -219,13 +271,7 @@ describe("an export that is refused", () => {
         await press(m.audit_apply_filters());
       }
 
-      await page.getByLabelText(m.audit_access_reason_label()).click();
-      await page.getByRole("option", { name: m.audit_reason_compliance_review() }).click();
-      await userEvent.fill(
-        page.getByRole("textbox", { name: m.audit_access_description_label() }),
-        "Kontrollerar en faktura"
-      );
-      await press(m.audit_access_submit());
+      await giveReason();
       await expect.element(exportButton()).toBeVisible();
       expect(goto).toHaveBeenCalledExactlyOnceWith(
         "/admin/audit-logs?page=1&page_size=100&search=faktura",

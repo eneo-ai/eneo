@@ -150,8 +150,10 @@ function LogsTab() {
       <ExportDialog
         open={showExport && !isGated}
         onOpenChange={setShowExport}
-        filters={filters}
-        isListLoading={isPlaceholderData}
+        filters={logsQuery.isError ? null : filters}
+        isListLoading={
+          logsQuery.isPending || isPlaceholderData || search.draft.trim() !== filters.search
+        }
       />
     </>
   );

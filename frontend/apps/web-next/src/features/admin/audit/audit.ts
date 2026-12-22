@@ -15,7 +15,7 @@ export type AuditExportFormat = NonNullable<ExportJobRequest["format"]>;
 
 export const AUDIT_PAGE_SIZE = 100;
 /** The server refuses a shorter search in the log. */
-const MIN_LOG_SEARCH_LENGTH = 3;
+export const MIN_LOG_SEARCH_LENGTH = 3;
 export const AUDIT_LOGS_KEY = ["audit-logs"];
 export const AUDIT_CONFIG_KEY = ["audit-config"];
 export const AUDIT_ACTION_CONFIG_KEY = ["audit-action-config"];
@@ -40,6 +40,12 @@ export function categoryLabel(t: (key: string) => string, category: CategoryType
   return t(`audit_category_${category}`);
 }
 
+export function auditSearchTooShort(value: string) {
+  // Count Unicode code points like the API, including for non-BMP characters.
+  const length = Array.from(value.trim()).length;
+  return length > 0 && length < MIN_LOG_SEARCH_LENGTH;
+}
+
 /** The filters as the server takes them, the same for the list and its export. */
 function serverFilters(filters: AuditFilters) {
   const search = filters.search.trim();
@@ -48,7 +54,7 @@ function serverFilters(filters: AuditFilters) {
     to_date: filters.to_date || undefined,
     actor_id: filters.userId || undefined,
     actions: filters.actions.length > 0 ? filters.actions : undefined,
-    search: search.length >= MIN_LOG_SEARCH_LENGTH ? search : undefined
+    search: auditSearchTooShort(search) ? undefined : search || undefined
   };
 }
 
@@ -68,7 +74,9 @@ export function auditLogsQueryOptions(api: EneoClient, filters: AuditFilters) {
 export function auditExportRequest(
   filters: AuditFilters,
   format: AuditExportFormat
-): ExportJobRequest {
+): ExportJobRequest | null {
+  // Dropping a visible search would silently broaden the export.
+  if (auditSearchTooShort(filters.search)) return null;
   return { ...serverFilters(filters), format };
 }
 
