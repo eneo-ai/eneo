@@ -3,7 +3,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Info, RefreshCw } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { blockingError, ListError, RefreshError } from "@/components/composites/
 import { StatusLabel } from "@/components/composites/status-label";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
-import { EneoApiError } from "@/lib/api/errors";
+import { EneoApiError, isFinalError } from "@/lib/api/errors";
 import { hasAnswered, pollEvery } from "@/lib/api/query";
 import { isFocusLost, useFocusRescue } from "@/lib/focus-rescue";
 import { usePhoneScreen } from "@/lib/hooks/use-media-match";
@@ -81,7 +81,7 @@ import {
   type RunSummary
 } from "./runs-api";
 import { useNowAt } from "./use-now-at";
-import { useShownRead } from "./use-shown-read";
+import { useRunRead, useShownRead } from "./use-shown-read";
 
 type Notice = RunActionNotice;
 
@@ -430,7 +430,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   // would bring back one render per poll. Coming back to the tab or reconnecting
   // reads it again (`runProgressQueryOptions` says what it reads once the run has
   // finished).
-  const progress = useQuery({
+  const progress = useRunRead({
     ...runProgressQueryOptions(flowId, runId),
     // One clock: while the run moves, it follows what the run shows; once the run has finished, it
     // follows the result sent after it, its status alone, until it has landed or was given up.
@@ -463,7 +463,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   if (firstSignature === null && signature !== null) setFirstSignature(signature);
   const readSignature = shown ? signature : firstSignature;
   const detail = useShownRead(
-    useQuery({
+    useRunRead({
       ...runDetailQueryOptions(browserApi, flowId, runId, readSignature ?? ""),
       enabled: readSignature !== null
     })
@@ -475,13 +475,13 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   // Keep the detail and open review on their existing keys to preserve edits.
   const filesRevision = progress.data?.status.input_files_revision;
   const steps = useShownRead(
-    useQuery({
+    useRunRead({
       ...runStepsQueryOptions(flowId, runId, readSignature ?? "", settled, filesRevision),
       enabled: readSignature !== null
     })
   );
   const awaitingReview = progress.data ? isAwaitingReview(progress.data.status.status) : false;
-  const review = useQuery({
+  const review = useRunRead({
     ...activeReviewQueryOptions(flowId, runId, signature ?? ""),
     enabled: awaitingReview
   });
@@ -506,7 +506,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     showRunStep(order);
   }
   // "Send again" and a review's decision turn at their deadline, not at the next poll.
-  const now = useNowAt([
+  const { now, refresh: refreshClock } = useNowAt([
     summary?.dispatch_next_attempt_at,
     awaitingReview ? review.data?.expires_at : null
   ]);
@@ -542,7 +542,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     lastStatus.current = status;
   }, [announce, status, t]);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: runKeys.run(flowId, runId) });
+  const runKey = runKeys.run(flowId, runId);
   const [refreshing, setRefreshing] = useState(false);
   // Reads everything on the page again, the audited content and the transcripts
   // included: the person asked. The run's graph is the exception while a finished
@@ -552,11 +552,14 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await Promise.all([
-        refresh(),
-        queryClient.invalidateQueries({ queryKey: runKeys.transcripts(flowId, runId) })
-      ]);
-      announce(t("flow_run_more_refreshed"));
+      const results = await Promise.allSettled(
+        [runKey, runKeys.transcripts(flowId, runId)].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }, { throwOnError: true })
+        )
+      );
+      if (results.every((result) => result.status === "fulfilled")) {
+        announce(t("flow_run_more_refreshed"));
+      }
     } finally {
       setRefreshing(false);
     }
@@ -565,7 +568,7 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
   const redispatch = useMutation({
     mutationFn: (run: RunSummary) => redispatchRun(flowId, run),
     onSuccess: (answer) => {
-      void refresh();
+      void queryClient.invalidateQueries({ queryKey: runKey });
       setNotice(
         answer.redispatched_count > 0
           ? { status: "success", title: t("flow_runs_redispatch_done") }
@@ -782,9 +785,12 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
 
   // The run is not there: a wrong id, or removed, also while the page is open. Reading it
   // again cannot bring it back, so the page says so instead of offering a retry.
-  const gone = [progress, detail, steps].some(
-    (read) => read.error instanceof EneoApiError && read.error.status === 404
-  );
+  // A final refusal also withdraws already visible content on a failed refresh.
+  const unavailable = [progress, detail, steps, ...(awaitingReview ? [review] : [])].find((read) =>
+    isFinalError(read.error)
+  )?.error;
+  const gone = unavailable instanceof EneoApiError;
+  const denied = gone && (unavailable.status === 401 || unavailable.status === 403);
   // Gone under an open page, the focused control went with it: the message takes the focus.
   const goneRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -800,8 +806,10 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
         >
           <EmptyState
             headingLevel={1}
-            title={t("flow_run_gone_title")}
-            description={t("flow_run_gone_description")}
+            title={denied ? t("permission_denied") : t("flow_run_gone_title")}
+            description={
+              denied ? t("flow_error_flow_run_access_denied") : t("flow_run_gone_description")
+            }
             actions={
               <Button
                 label={t("flow_run_gone_back")}
@@ -946,22 +954,23 @@ export function FlowRunPage({ flowId, runId }: { flowId: string; runId: string }
                 onRetry={() => void review.refetch()}
                 isRetrying={review.isFetching}
               />
-            ) : awaitingReview && review.data ? (
-              <ReviewPanel
-                key={`${review.data.id}:${review.data.revision}`}
-                checkpoint={review.data}
-                transcript={reviewTranscript}
-                mayReview={can("flows_manage")}
-                now={now}
-                onStale={(message) =>
-                  setNotice({
-                    status: "warning",
-                    title: t("flow_runs_review_stale_title"),
-                    description: message
-                  })
-                }
-              />
             ) : null}
+            <ReviewPanel
+              key={runId}
+              headingRef={headingRef}
+              checkpoint={awaitingReview ? review.data : null}
+              transcript={reviewTranscript}
+              mayReview={can("flows_manage")}
+              now={now}
+              onExpired={refreshClock}
+              onStale={(message) =>
+                setNotice({
+                  status: "warning",
+                  title: t("flow_runs_review_stale_title"),
+                  description: message
+                })
+              }
+            />
             {actionsAfterReview ? actions : null}
             <Section
               title={t("flow_runs_result_heading")}

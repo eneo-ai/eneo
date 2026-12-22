@@ -183,7 +183,8 @@ _INPUT_BINDINGS_SHAPE = (
     ' output_contract, dotted for a nested field: "sak.diarienummer"),'
     " label (written before the value) and, in a compose_text step,"
     ' item_template ("{titel}: {text}" for each item of a list field).'
-    " A step that reads two fields of step 1's json result: "
+    " Text bindings render null as blank. If the step needs the entire previous"
+    " JSON, omit input_bindings in add_step. To select two fields from a larger result: "
     + _example(INPUT_BINDINGS_EXAMPLES["fields"])
     + ". A step that reads the whole text of step 1: "
     + _example(INPUT_BINDINGS_EXAMPLES["text"])
@@ -1546,6 +1547,12 @@ async def _step_edit(
             f"Step {step.step_order}: put assistant_changes beside changes, "
             "not inside it. Keep step fields in changes and retry the full request."
         )
+    if "review" in changes:
+        raise BadRequestException(
+            f"Step {step.step_order}: omit changes.review. For a saved step use "
+            'changes.review_policy with mode "edit" or "view", or null to remove '
+            "review. Retry the full request."
+        )
     fields = set(_step_fields())
     if set(changes) - fields:
         raise BadRequestException(
@@ -2850,8 +2857,25 @@ async def review_run(
 class SketchStep(TypedDict):
     name: Annotated[str, Field(min_length=1, max_length=64)]
     sources: Annotated[list[int], Field(min_length=1, max_length=20)]
-    purpose: Annotated[str, Field(min_length=1, max_length=120)]
-    review: NotRequired[bool]
+    purpose: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=120,
+            description="One short action, about 10 words.",
+        ),
+    ]
+    review: NotRequired[
+        Annotated[
+            bool,
+            Field(
+                description=(
+                    "Omit unless the user or flow requires a pause for human review "
+                    "of this result. A handoff alone does not require review."
+                )
+            ),
+        ]
+    ]
 
 
 _Sketch = Annotated[list[SketchStep], Field(min_length=1, max_length=20)]
@@ -2885,6 +2909,24 @@ _SKETCH_ID = re.compile(
 )
 
 
+def _sketch_validation_message(exc: ValidationError) -> str:
+    # Only expose known fields and their length limits, never submitted values.
+    limits = []
+    for error in exc.errors(include_input=False, include_context=False):
+        if error["type"] != "string_too_long":
+            continue
+        match error["loc"]:
+            case (int() as index, ("name" | "purpose") as field):
+                limits.append(f"Step {index + 1}, {field}: {error['msg']}.")
+    messages = limits[:MAX_LISTED]
+    if len(messages) < exc.error_count():
+        messages.append(
+            "Use 1–20 steps with name (1–64 chars), sources (integer list), "
+            "purpose (1–120 chars) and optional review (boolean)."
+        )
+    return " ".join(messages)
+
+
 @_tool(_READS, closed=True)
 async def sketch_flow(
     ctx: Context,
@@ -2893,17 +2935,17 @@ async def sketch_flow(
     """Show an interactive unsaved workflow proposal when asked for a sketch,
     preview or flowchart. Never edit or run in the same turn. Ordered steps:
     sources are 0 for input or earlier step numbers starting at 1 (50 links total).
-    Use unique short names, plain purpose and review=true for human review.
+    Use unique short names. Set review=true on the result a person must
+    check or edit, e.g. extract (review=true) then PDF. Omit steps just for
+    entering input or confirming that result. Use one step for sections of
+    one text. Show what is ready to share without assuming delivery.
     No personal data, IDs, links or secrets."""
 
     async def operation(container, chat, request):
         try:
             proposal = _SKETCH.validate_python(steps, strict=True)
-        except ValidationError:
-            raise BadRequestException(
-                "Use 1–20 steps with name (1–64 chars), sources (integer list), "
-                "purpose (1–120 chars) and optional review (boolean)."
-            ) from None
+        except ValidationError as exc:
+            raise BadRequestException(_sketch_validation_message(exc)) from None
         names: set[str] = set()
         links = 0
         for number, step in enumerate(proposal, 1):
@@ -2943,8 +2985,8 @@ async def sketch_flow(
                 TextContent(
                     type="text",
                     text=(
-                        "Proposal prepared. No changes saved. Summarize its purpose, "
-                        "assumptions, review and recipients without repeating the step list."
+                        "Sketch created. Nothing saved. Do not list the steps again. "
+                        "Briefly explain the outcome and any assumptions about review or handoff."
                     ),
                 )
             ],

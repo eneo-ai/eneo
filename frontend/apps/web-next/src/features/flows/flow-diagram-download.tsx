@@ -14,12 +14,12 @@ import { printDiagram } from "./flow-diagram-print";
 type Props = {
   diagram: FlowDiagram;
   image: FlowDiagram;
-  geometry: ReturnType<typeof diagramLayout>;
+  direction: "LR" | "TB";
   proposal: boolean;
   refreshing?: boolean;
 };
 
-export function DiagramDownload({ diagram, image, geometry, proposal, refreshing }: Props) {
+export function DiagramDownload({ diagram, image, direction, proposal, refreshing }: Props) {
   const t = useTranslations();
   const excerpt = diagram !== image;
   const download = (format: "svg" | "print" | "json") => {
@@ -42,10 +42,7 @@ export function DiagramDownload({ diagram, image, geometry, proposal, refreshing
       excerpt ? forExport(image) : model,
       t("flows_diagram_resources")
     );
-    const svg = diagramSvg(
-      picture,
-      picture === image ? geometry : diagramLayout(picture, geometry.direction)
-    );
+    const svg = diagramSvg(picture, diagramLayout(picture, direction));
     if (format === "print") {
       if (!printDiagram(model, svg, t, excerpt ? image.description : undefined))
         toast.error(t("flows_diagram_print_blocked"));

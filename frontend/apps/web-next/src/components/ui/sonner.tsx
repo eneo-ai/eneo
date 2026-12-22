@@ -36,7 +36,9 @@ import { TOAST_DURATION_MS } from "@/lib/toast";
  */
 const Toaster = ({ ...props }: ToasterProps) => {
   const t = useTranslations();
-  const { theme = "system" } = useTheme();
+  // Let the app watch the system theme once. Sonner keeps its own listener
+  // after each dialog toaster unmounts when given "system".
+  const { resolvedTheme } = useTheme();
   const modal = useTopModalDialog();
   useLiveRegionsIn(modal);
   const pageToaster = useRef<HTMLElement>(null);
@@ -47,7 +49,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
   const toaster = (ref: React.Ref<HTMLElement>) => (
     <Sonner
       ref={ref}
-      theme={theme as ToasterProps["theme"]}
+      theme={resolvedTheme === "dark" ? "dark" : "light"}
       className="toaster group"
       containerAriaLabel={t("notifications")}
       closeButton

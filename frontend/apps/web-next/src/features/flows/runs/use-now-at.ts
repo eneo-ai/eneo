@@ -9,9 +9,16 @@ const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
  * comes due: what a screen compares with a deadline flips exactly at it,
  * and nothing renders again in between.
  */
-export function useNowAt(deadlines: readonly (string | null | undefined)[]): number {
-  const [now, setNow] = useState(() => Date.now());
+export function useNowAt(deadlines: readonly (string | null | undefined)[]) {
   const key = deadlines.map((deadline) => deadline ?? "").join("\n");
+  const [schedule, setSchedule] = useState(key);
+  const [now, setNow] = useState(Date.now);
+  // A read can bring back a deadline that elapsed while controls were hidden.
+  // Refresh the clock before committing any decisions for the new schedule.
+  if (schedule !== key) {
+    setSchedule(key);
+    setNow(Date.now);
+  }
   useEffect(() => {
     const due = key
       .split("\n")
@@ -29,5 +36,6 @@ export function useNowAt(deadlines: readonly (string | null | undefined)[]): num
     arm();
     return () => clearTimeout(timer);
   }, [key]);
-  return now;
+  // An action may observe the deadline before the scheduled callback runs.
+  return { now, refresh: () => setNow(Date.now) };
 }

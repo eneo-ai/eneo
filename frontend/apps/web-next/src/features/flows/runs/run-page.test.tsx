@@ -21,7 +21,7 @@ import {
   makeRunStep,
   makeRunSummary
 } from "./run-fixtures";
-import type { RunDetail, RunSummary } from "./runs-api";
+import { runKeys, type RunDetail, type RunSummary } from "./runs-api";
 
 const state = vi.hoisted(() => ({
   announce: vi.fn(),
@@ -116,17 +116,17 @@ function calls(route: string) {
 
 /** Holds the answers to `route` (asked as usual) until the returned function is called. */
 function holdAnswers(route: string) {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const get = state.stub.client.GET;
-  const spy = vi.spyOn(state.stub.client, "GET").mockImplementation((path, init) => {
-    const answer = get(path, init);
-    return `GET ${path}` === route ? gate.then(() => answer) : answer;
+  const [method] = route.split(" ");
+  if (method !== "GET" && method !== "PATCH" && method !== "POST")
+    throw new Error(`Unsupported route: ${route}`);
+  const gate = Promise.withResolvers<void>();
+  const request = state.stub.client[method];
+  const spy = vi.spyOn(state.stub.client, method).mockImplementation((path, init) => {
+    const answer = request(path, init);
+    return `${method} ${path}` === route ? gate.promise.then(() => answer) : answer;
   });
   onTestFinished(() => spy.mockRestore());
-  return release;
+  return gate.resolve;
 }
 
 /** Answers `route` (asked as usual) `ms` after it is asked; for fake timers. */
@@ -1533,6 +1533,49 @@ describe("FlowRunPage", () => {
     expect(calls(STATUS)).toHaveLength(3);
   });
 
+  it("keeps the chat result hidden after the run page is denied its steps", async () => {
+    answerRun(makeRunSummary());
+    const queryClient = testQueryClient();
+    const flow = makeFlow({ published_version: 3 });
+    queryClient.setQueryData(flowKeys.flow(flow.id), flow);
+    queryClient.setQueryData(["spaces", "space-1"], makeSpace({}));
+    const card = <FlowRunCard flow={flow} runId="run-1" spaceRouteId="space-1" />;
+    const page = (
+      <Suspense>
+        <FlowRunPage flowId="flow-1" runId="run-1" />
+      </Suspense>
+    );
+    const { rerender } = renderInApp(card, {
+      queryClient,
+      appContext: testAppContext({ permissions: ["flows_view", "flows_run"] })
+    });
+    const result = "Beslutet är fattat.";
+    await screen.findByText(result);
+    expect(calls(STEPS)).toHaveLength(0);
+
+    // Status and detail are fresh. Only the page requests the steps.
+    for (const status of [403, 503]) {
+      state.routes[STEPS] = () => ({ status, body: { message: "Unavailable" } });
+      rerender(page);
+      await screen.findByRole("heading", { name: messages.permission_denied });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      rerender(card);
+      expect(screen.queryByText(result)).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.copy })).toBeNull();
+      expect(screen.getByText(messages.permission_denied)).toBeTruthy();
+    }
+    expect(calls(STEPS)).toHaveLength(2);
+    expect(calls(DETAIL)).toHaveLength(1);
+
+    answerRun(makeRunSummary());
+    rerender(page);
+    await screen.findByText(result);
+    rerender(card);
+    expect(screen.getByText(result)).toBeTruthy();
+    expect(screen.getByRole("button", { name: messages.copy })).toBeTruthy();
+    expect(calls(STEPS)).toHaveLength(3);
+  });
+
   it("follows a moving run from the chat's card to its page without reading it again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const running = makeRunSummary({ status: "running", finished_at: null, revision: 2 });
@@ -2206,14 +2249,201 @@ describe("FlowRunPage", () => {
       state.routes[REVIEW] = () => ({ body: checkpoint });
     }
 
-    it("approves the reviewer's correction and lets the run go on", async () => {
+    it("blocks lossy numeric fields and duplicate JSON keys before saving or approving", async () => {
+      answerReview(
+        makeCheckpoint({
+          output_type: "json",
+          output_contract: {
+            type: "object",
+            properties: { row: { type: "object", properties: { id: { type: "integer" } } } }
+          },
+          current_payload_json: { structured: { row: { id: 1 } } }
+        })
+      );
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Id" });
+      fireEvent.change(field, { target: { value: "9007199254740993" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_save }));
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("9007199254740993");
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.change(field, { target: { value: "42" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_show_json }));
+      const json = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: messages.flow_run_review_json_payload
+      });
+      expect(JSON.parse(json.value)).toEqual({ row: { id: 42 } });
+      const duplicate = '{"row":{"approved":false,"approved":true}}';
+      fireEvent.change(json, { target: { value: duplicate } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      expect(document.activeElement).toBe(json);
+      expect(json.value).toBe(duplicate);
+      expect(screen.getByText(messages.flow_runs_review_duplicate)).toBeTruthy();
+      expect(
+        calls("PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/")
+      ).toHaveLength(0);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+    });
+
+    it("blocks incomplete JSON and preserves it exactly through a conflicting refresh", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const checkpoint = makeCheckpoint({
+        output_type: "json",
+        output_contract: {
+          type: "object",
+          properties: { punkter: { type: "array", items: { type: "string" } } }
+        },
+        current_payload_json: { structured: { punkter: ["A"] } },
+        original_payload_json: { structured: { punkter: ["A"] } }
+      });
+      answerReview(checkpoint);
+      renderRun(["flows_view", "flows_manage"]);
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.flow_run_review_show_json })
+      );
+      const field = screen.getByRole("textbox", { name: messages.flow_run_review_json_payload });
+      const raw = '  { "punkter": [\n  "B",  ';
+      fireEvent.change(field, { target: { value: raw } });
+      expect(
+        screen.queryByRole("button", { name: messages.flow_run_extras_review_approve_only })
+      ).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      expect(
+        calls("PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/")
+      ).toHaveLength(0);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+
+      answerReview({
+        ...checkpoint,
+        revision: 2,
+        state: "edited",
+        current_payload_json: { structured: { punkter: ["C"] } }
+      });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.flow_runs_review_copy_draft })
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(raw));
+    });
+
+    it("keeps a confirmed decision closed across a failed refresh and a return to the run", async () => {
       answerReview();
-      state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
-        () => ({ body: makeCheckpoint({ revision: 2, state: "edited" }) });
+      const { rerender } = renderRun(["flows_view", "flows_manage"]);
+      const approve = await screen.findByRole("button", {
+        name: messages.flow_runs_review_approve
+      });
+      state.routes[REVIEW] = () => ({ status: 503, body: { message: "Later" } });
+      state.routes[STATUS] = state.routes[REVIEW]!;
       state.routes[
         "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
       ] = () => ({
-        body: { checkpoint: makeCheckpoint({ state: "resumed" }), run: makeRunSummary() }
+        body: {
+          checkpoint: makeCheckpoint({ revision: 2, state: "resumed" }),
+          run: makeRunSummary()
+        }
+      });
+      fireEvent.click(approve);
+      await screen.findByText(messages.query_error_refresh_title);
+      expect(screen.queryByRole("group", { name: messages.flow_runs_review_actions })).toBeNull();
+      expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+
+      rerender(<Suspense />);
+      rerender(
+        <Suspense>
+          <FlowRunPage flowId="flow-1" runId="run-1" />
+        </Suspense>
+      );
+      await screen.findByText(messages.query_error_refresh_title);
+      expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+      expect(screen.queryByRole("group", { name: messages.flow_runs_review_actions })).toBeNull();
+      expect(screen.getByText(messages.flow_runs_review_approved)).toBeTruthy();
+    });
+
+    it("requires another decision when the saved content differs from what was approved", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText<HTMLTextAreaElement>(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
+        () => ({
+          body: makeCheckpoint({
+            state: "edited",
+            revision: 2,
+            current_payload_json: { text: "Annan text" }
+          })
+        });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await screen.findByDisplayValue("Annan text");
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+      expect(screen.getByRole("button", { name: messages.flow_runs_review_approve })).toBeTruthy();
+    });
+
+    it("never approves a conflicting revision after a lost edit response", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText<HTMLTextAreaElement>(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      const patch = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+      state.routes[patch] = () => ({ status: 503, body: { message: "Later" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await waitFor(() => expect(calls(patch)).toHaveLength(1));
+      answerReview(
+        makeCheckpoint({
+          state: "edited",
+          revision: 3,
+          current_payload_json: { text: "Annan text" }
+        })
+      );
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await screen.findByText(messages.flow_runs_review_conflict_title);
+      expect(screen.getByText("Min rättning")).toBeTruthy();
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+      expect(screen.queryByRole("button", { name: messages.flow_runs_review_approve })).toBeNull();
+    });
+
+    it("approves the reviewer's correction and lets the run go on", async () => {
+      answerReview();
+      state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
+        () => ({
+          body: makeCheckpoint({
+            revision: 2,
+            state: "edited",
+            current_payload_json: { text: "Hej Anna, tack för ditt brev. Vi återkommer." }
+          })
+        });
+      state.routes[
+        "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+      ] = () => ({
+        body: {
+          checkpoint: makeCheckpoint({ revision: 4, state: "resumed" }),
+          run: makeRunSummary()
+        }
       });
       const { container } = renderRun(["flows_view", "flows_manage"]);
 
@@ -2243,6 +2473,812 @@ describe("FlowRunPage", () => {
       expect(
         (approve?.init as { params?: { header?: Record<string, string> } }).params?.header
       ).toEqual({ "Idempotency-Key": "review-approve:checkpoint-1:2" });
+    });
+
+    it.each(["same save", "local edit", "newer revision"])(
+      "approves only the unchanged save when refresh beats the edit response (%s)",
+      async (scenario) => {
+        const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+        const approve =
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/";
+        const saved = makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Min rättning" }
+        });
+        answerReview();
+        state.routes[edit] = () => ({ body: saved });
+        state.routes[approve] = () => ({
+          body: {
+            checkpoint: makeCheckpoint({ ...saved, revision: 4, state: "resumed" }),
+            run: makeRunSummary()
+          }
+        });
+        const release = holdAnswers(edit);
+        renderRun(["flows_view", "flows_manage"]);
+        const field = await screen.findByLabelText(/^Stegets text/);
+        fireEvent.change(field, { target: { value: "Min rättning" } });
+        fireEvent.click(
+          screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+        );
+        await waitFor(() => expect(calls(edit)).toHaveLength(1));
+
+        answerReview({ ...saved, revision: scenario === "newer revision" ? 3 : 2 });
+        fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+        await screen.findByRole("button", { name: messages.flow_run_extras_review_approve_only });
+        expect(calls(approve)).toHaveLength(0);
+        if (scenario === "local edit") {
+          fireEvent.change(field, { target: { value: "Ny rättning" } });
+        }
+        await act(async () => release());
+
+        if (scenario === "same save") {
+          await waitFor(() =>
+            expect(state.announce).toHaveBeenCalledWith(messages.flow_runs_review_approved)
+          );
+          expect(calls(approve).map(({ init }) => init.body)).toEqual([
+            { expected_checkpoint_revision: 2 }
+          ]);
+          expect(screen.queryByText(messages.flow_runs_review_check_again)).toBeNull();
+        } else {
+          await screen.findByText(messages.flow_runs_review_check_again);
+          expect(calls(approve)).toHaveLength(0);
+          if (scenario === "local edit") {
+            expect(screen.getByDisplayValue("Ny rättning")).toBeTruthy();
+          }
+        }
+      }
+    );
+
+    it.each([false, true])(
+      "retries approval from the saved revision after a lost response (edit again: %s)",
+      async (editAgain) => {
+        const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+        const approve =
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/";
+        answerReview();
+        state.routes[edit] = () => ({
+          body: makeCheckpoint({
+            revision: calls(edit).length + 1,
+            state: "edited",
+            current_payload_json: { text: calls(edit).length === 1 ? "Hej Anna" : "Hej Bo" }
+          })
+        });
+        state.routes[approve] = () => ({ status: 503, body: { message: "Busy" } });
+        renderRun(["flows_view", "flows_manage"]);
+        const field = await screen.findByLabelText<HTMLTextAreaElement>(/^Stegets text/);
+        fireEvent.change(field, { target: { value: "Hej Anna" } });
+        fireEvent.click(
+          screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+        );
+
+        expect(
+          await screen.findByText(messages.flow_runs_review_approval_unconfirmed)
+        ).toBeTruthy();
+        await waitFor(() =>
+          expect(
+            screen
+              .getByRole("button", { name: messages.flow_runs_review_approve })
+              .getAttribute("aria-busy")
+          ).not.toBe("true")
+        );
+        expect(field.value).toBe("Hej Anna");
+        expect(screen.queryByRole("button", { name: messages.flow_runs_review_save })).toBeNull();
+        expect(state.announce).not.toHaveBeenCalledWith(messages.flow_runs_review_approved);
+
+        state.routes[approve] = () => ({
+          body: {
+            checkpoint: makeCheckpoint({ revision: 4, state: "resumed" }),
+            run: makeRunSummary()
+          }
+        });
+        if (editAgain) fireEvent.change(field, { target: { value: "Hej Bo" } });
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: editAgain
+              ? messages.flow_runs_review_approve_changed
+              : messages.flow_runs_review_approve
+          })
+        );
+        await waitFor(() =>
+          expect(state.announce).toHaveBeenCalledWith(messages.flow_runs_review_approved)
+        );
+        expect(calls(edit)).toHaveLength(editAgain ? 2 : 1);
+        if (editAgain) {
+          expect(calls(edit)[1]?.init.body).toEqual({
+            edited_value: "Hej Bo",
+            expected_checkpoint_revision: 2
+          });
+        }
+        expect(calls(approve).map(({ init }) => init)).toMatchObject(
+          [2, editAgain ? 3 : 2].map((revision) => ({
+            body: { expected_checkpoint_revision: revision },
+            params: { header: { "Idempotency-Key": `review-approve:checkpoint-1:${revision}` } }
+          }))
+        );
+      }
+    );
+
+    it("requires loading another reviewer's edit before approval even without local edits", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      await screen.findByLabelText(/^Stegets text/);
+      answerReview(
+        makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Annan rättning" }
+        })
+      );
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await screen.findByText(messages.flow_runs_review_conflict_title);
+      expect(screen.queryByRole("button", { name: messages.flow_runs_review_approve })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: messages.flow_run_extras_review_approve_only })
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_load_saved }));
+      expect(screen.getByLabelText<HTMLTextAreaElement>(/^Stegets text/).value).toBe(
+        "Annan rättning"
+      );
+      expect(screen.getByRole("button", { name: messages.flow_runs_review_approve })).toBeTruthy();
+    });
+
+    it("keeps a rejection reason for reconsideration only on the same checkpoint", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const reject = { name: messages.flow_runs_review_reject };
+      fireEvent.click(await screen.findByRole("button", reject));
+      fireEvent.change(screen.getByLabelText(/^Varför avvisar du/), {
+        target: { value: "Fel mottagare" }
+      });
+      answerReview(
+        makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Annan rättning" }
+        })
+      );
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.flow_runs_review_load_saved })
+      );
+      fireEvent.click(screen.getByRole("button", reject));
+      expect(screen.getByLabelText<HTMLTextAreaElement>(/^Varför avvisar du/).value).toBe(
+        "Fel mottagare"
+      );
+
+      answerReview(
+        makeCheckpoint({ id: "checkpoint-2", current_payload_json: { text: "Nästa svar" } })
+      );
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await screen.findByDisplayValue("Nästa svar");
+      fireEvent.click(screen.getByRole("button", reject));
+      expect(screen.getByLabelText<HTMLTextAreaElement>(/^Varför avvisar du/).value).toBe("");
+      expect(
+        calls("POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/reject/")
+      ).toHaveLength(0);
+    });
+
+    it("keeps a local edit separate until the reviewer explicitly loads the new version", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      answerReview(
+        makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Annan rättning" }
+        })
+      );
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      expect(await screen.findByText(messages.flow_runs_review_conflict_title)).toBeTruthy();
+      expect(screen.getByText("Min rättning")).toBeTruthy();
+      expect(screen.queryByRole("group", { name: messages.flow_runs_review_actions })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_copy_draft }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("Min rättning"));
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_load_saved }));
+      expect(screen.getByLabelText<HTMLTextAreaElement>(/^Stegets text/).value).toBe(
+        "Annan rättning"
+      );
+      expect(document.activeElement).toBe(screen.getByLabelText(/^Stegets text/));
+      expect(screen.getByRole("button", { name: messages.flow_runs_review_approve })).toBeTruthy();
+    });
+
+    it("adopts a separate save immediately even if the follow-up read is older", async () => {
+      answerReview();
+      const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+      state.routes[edit] = () => ({
+        body: makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Sparad version" }
+        })
+      });
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText<HTMLTextAreaElement>(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Sparad version " } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_save }));
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(2));
+      await waitFor(() => expect(field.value).toBe("Sparad version"));
+      expect(screen.queryByRole("button", { name: messages.flow_runs_review_save })).toBeNull();
+      expect(screen.queryByText(messages.flow_runs_review_conflict_title)).toBeNull();
+    });
+
+    it("keeps an undo to the original text made while the correction is being saved", async () => {
+      answerReview();
+      const edit = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+      const saved = makeCheckpoint({
+        revision: 2,
+        state: "edited",
+        current_payload_json: { text: "Min rättning" }
+      });
+      state.routes[edit] = () => ({ body: saved });
+      const release = holdAnswers(edit);
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText<HTMLTextAreaElement>(/^Stegets text/);
+      const original = field.value;
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_save }));
+      await waitFor(() => expect(calls(edit)).toHaveLength(1));
+      expect(calls(edit)[0]?.init.body).toEqual({
+        edited_value: "Min rättning",
+        expected_checkpoint_revision: 1
+      });
+      expect(field.disabled || field.readOnly).toBe(false);
+      fireEvent.change(field, { target: { value: original } });
+      answerReview(saved);
+      await act(async () => release());
+
+      await screen.findByRole("button", { name: messages.flow_runs_review_save });
+      expect(screen.getByLabelText<HTMLTextAreaElement>(/^Stegets text/).value).toBe(original);
+      expect(screen.queryByText(messages.flow_runs_review_conflict_title)).toBeNull();
+    });
+
+    it("keeps a copy without offering to approve a correction after someone else approves", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      answerReview(makeCheckpoint({ revision: 2, state: "approved" }));
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      expect(
+        await screen.findByRole("button", { name: messages.flow_runs_review_resume })
+      ).toBeTruthy();
+      expect(screen.getByDisplayValue<HTMLTextAreaElement>("Min rättning").readOnly).toBe(true);
+      expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+      expect(screen.queryByText(messages.flow_runs_review_conflict_title)).toBeNull();
+      expect(
+        screen.getByRole("button", { name: messages.flow_runs_review_copy_draft })
+      ).toBeTruthy();
+    });
+
+    it("keeps each closed review's exact text without switching the selected copy", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const step = (order: number) =>
+        makeCheckpoint({
+          id: `checkpoint-${order}`,
+          step_order: order,
+          step_label: `Underlag ${order}`,
+          current_payload_json: { text: `Svar ${order}` }
+        });
+      answerReview(step(1));
+      const { queryClient, container } = renderRun(["flows_view", "flows_manage"]);
+      const close = async (order: number, value: string) => {
+        fireEvent.change(await screen.findByDisplayValue(`Svar ${order}`), { target: { value } });
+        answerReview(step(order + 1));
+        await act(() =>
+          queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+        );
+        await screen.findByDisplayValue(`Svar ${order + 1}`);
+      };
+      const first = "  Första raden\nBehåll mellanrum  ";
+      const second = "Andra raden\n  Behåll också denna";
+      (await screen.findByDisplayValue("Svar 1")).focus();
+      await close(1, first);
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Granska steg 2: Underlag 2" })
+      );
+      const copy = screen.getByRole("button", { name: messages.flow_runs_review_copy_draft });
+      copy.focus();
+      await close(2, second);
+      expect(document.activeElement).toBe(copy);
+      expect(screen.getByRole("button", { name: "Kopiera texten för steg 1" })).toBe(copy);
+      expect(screen.getByRole("button", { name: "Godkänn steg 3 och fortsätt" })).toBeTruthy();
+      await expectNoAxeViolations(container);
+      fireEvent.click(copy);
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(first));
+      const select = screen.getByRole("combobox", { name: messages.flow_runs_review_copy_select });
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: "Steg 2: Underlag 2" }));
+      await close(3, "Tredje rättningen");
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Din ändring för steg 2").value).toBe(
+        second
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Kopiera texten för steg 2" }));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(second));
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: "Steg 3: Underlag 3" }));
+      expect(screen.getByDisplayValue("Tredje rättningen")).toBeTruthy();
+    });
+
+    it("keeps distinct corrections if the same checkpoint returns after a missing read", async () => {
+      const checkpoint = makeCheckpoint({ attempt_no: 2 });
+      answerReview(checkpoint);
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const read = async (value: typeof checkpoint | null) => {
+        state.routes[REVIEW] = () => ({ body: value });
+        await act(() =>
+          queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+        );
+      };
+      for (const text of ["Uppgift A", "Uppgift B"]) {
+        await read(checkpoint);
+        fireEvent.change(await screen.findByLabelText(/^Stegets text/), {
+          target: { value: text }
+        });
+        await read(null);
+        await screen.findByDisplayValue("Uppgift A");
+      }
+      const select = await screen.findByRole("combobox", {
+        name: messages.flow_runs_review_copy_select
+      });
+      expect(select.closest('[role="alert"]')).toBeNull();
+      fireEvent.click(select);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Steg 2: Skriv svar, försök 2, kopia 2" })
+      );
+      expect(
+        screen.getByLabelText<HTMLTextAreaElement>("Din ändring för steg 2, försök 2, kopia 2")
+          .value
+      ).toBe("Uppgift B");
+      expect(
+        screen.getByRole("button", { name: "Kopiera texten för steg 2, försök 2, kopia 2" })
+      ).toBeTruthy();
+    });
+
+    it("keeps the previous review's local copy when the next review fails to load", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      answerReview();
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      const queryKey = runKeys.progress("flow-1", "run-1");
+
+      // Another reviewer let the run continue to its next review.
+      answerRun(makeRunSummary({ status: "running", finished_at: null, revision: 4 }));
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey });
+      });
+      await screen.findByRole("button", { name: messages.flow_runs_review_copy_draft });
+      const waiting = makeRunSummary({ status: "awaiting_review", finished_at: null, revision: 5 });
+      answerRun(waiting, makeRunDetail({ ...waiting, result: null }));
+      state.routes[REVIEW] = () => ({ status: 503, body: { message: "Busy" } });
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey });
+      });
+
+      await screen.findByText(messages.flow_runs_review_failed_to_load);
+      expect(screen.queryByRole("group", { name: messages.flow_runs_review_actions })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_copy_draft }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("Min rättning"));
+    });
+
+    it("keeps the original correction available to copy after expiry and the run moving on", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      answerReview(makeCheckpoint({ expires_at: new Date(Date.now() + 3000).toISOString() }));
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      const unsaved = "Min rättning\n  Behåll  ";
+      fireEvent.change(field, { target: { value: unsaved } });
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      expect(screen.getByText(messages.flow_runs_review_expired_title)).toBeTruthy();
+      expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+      expect(
+        screen.getByRole("button", { name: messages.flow_runs_review_copy_draft })
+      ).toBeTruthy();
+      answerRun(makeRunSummary({ status: "cancelled" }));
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: runKeys.run("flow-1", "run-1") });
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(screen.queryByText(messages.flow_runs_review_expired_title)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_copy_draft }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(unsaved));
+    });
+
+    it("recognizes a saved correction after losing the save response without approving it", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Rättat svar" } });
+      state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
+        () => ({ status: 503, body: { message: "Lost" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+      answerReview(
+        makeCheckpoint({
+          revision: 2,
+          state: "edited",
+          current_payload_json: { text: "Rättat svar" }
+        })
+      );
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await screen.findByRole("button", { name: messages.flow_runs_review_approve });
+      expect(screen.queryByText(messages.flow_runs_review_conflict_title)).toBeNull();
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+    });
+
+    it.each([403, 404])("withdraws the cached review on a %s refresh", async (status) => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Min rättning" } });
+      state.routes[REVIEW] = () => ({ status, body: { message: "Denied" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      await waitFor(() => expect(field.isConnected).toBe(false));
+      expect(screen.queryByText("Min rättning")).toBeNull();
+      expect(screen.queryByText("Hej Anna, tack för ditt brev.")).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.flow_runs_review_approve })).toBeNull();
+    });
+
+    it("keeps a denied detail hidden across a progress change until that read succeeds", async () => {
+      answerReview();
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      await screen.findByLabelText(/^Stegets text/);
+      const run = runKeys.run("flow-1", "run-1");
+      state.routes[DETAIL] = () => ({ status: 403, body: { message: "Denied" } });
+      await act(() => queryClient.invalidateQueries({ queryKey: run }));
+      await screen.findByRole("heading", { name: messages.permission_denied });
+
+      answerRun(makeRunSummary({ status: "running", revision: 10, finished_at: null }));
+      state.routes[DETAIL] = () => ({ status: 503, body: { message: "Busy" } });
+      const release = holdAnswers(DETAIL);
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: runKeys.progress("flow-1", "run-1") })
+      );
+      await waitFor(() => expect(calls(DETAIL)).toHaveLength(3));
+      const denied = screen.getByRole("heading", { name: messages.permission_denied });
+      release();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(denied.isConnected).toBe(true);
+      expect(screen.queryByRole("heading", { name: messages.flow_runs_steps_heading })).toBeNull();
+
+      answerRun(makeRunSummary({ status: "running", revision: 10, finished_at: null }));
+      await act(() => queryClient.invalidateQueries({ queryKey: run }));
+      expect(
+        await screen.findByRole("heading", { name: messages.flow_runs_steps_heading })
+      ).toBeTruthy();
+    });
+
+    it("checks the deadline at submit even when the background timer has not fired", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const due = Date.now() + 60_000;
+      answerReview(makeCheckpoint({ expires_at: new Date(due).toISOString() }));
+      renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Egen text före tidsgränsen" } });
+      const approve = screen.getByRole("button", {
+        name: messages.flow_runs_review_approve_changed
+      });
+      vi.setSystemTime(due + 1);
+      fireEvent.click(approve);
+      await screen.findByText(messages.flow_runs_review_expired_title);
+      expect(approve.isConnected).toBe(false);
+      expect(
+        screen.getByDisplayValue<HTMLTextAreaElement>("Egen text före tidsgränsen").readOnly
+      ).toBe(true);
+      expect(
+        calls("PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/")
+      ).toHaveLength(0);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+    });
+
+    it("keeps an edit saved at the deadline without sending a late approval", async () => {
+      answerReview();
+      const saved = makeCheckpoint({
+        state: "edited",
+        revision: 2,
+        expires_at: "2020-01-01T00:00:00Z",
+        current_payload_json: { text: "Rättat" }
+      });
+      state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
+        () => {
+          answerReview(saved);
+          return { body: saved };
+        };
+      renderRun(["flows_view", "flows_manage"]);
+      fireEvent.change(await screen.findByLabelText(/^Stegets text/), {
+        target: { value: "Rättat" }
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await screen.findByText(messages.flow_runs_review_expired_title);
+      expect(
+        calls(
+          "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
+        )
+      ).toHaveLength(0);
+      expect(
+        screen.queryByRole("button", { name: messages.flow_runs_review_copy_draft })
+      ).toBeNull();
+    });
+
+    it("withholds an expired edit until the pending checkpoint read succeeds", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      answerReview(makeCheckpoint({ expires_at: new Date(Date.now() + 3000).toISOString() }));
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Tidsbegränsad rättning" } });
+      const release = holdAnswers(REVIEW);
+      const pending = queryClient.resetQueries({ queryKey: runKeys.reviews("flow-1", "run-1") });
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(2));
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      expect(screen.queryByDisplayValue("Tidsbegränsad rättning")).toBeNull();
+      release();
+      await act(() => pending);
+      const local = await screen.findByDisplayValue<HTMLTextAreaElement>("Tidsbegränsad rättning");
+      expect(local.readOnly).toBe(true);
+      expect(screen.queryByRole("group", { name: messages.flow_runs_review_actions })).toBeNull();
+    });
+
+    it("preserves a draft while a new progress key confirms the same checkpoint", async () => {
+      answerReview();
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Egen rättning" } });
+      const release = holdAnswers(REVIEW);
+      state.routes[STATUS] = () => ({
+        body: makeRunSummary({ status: "awaiting_review", finished_at: null, revision: 10 })
+      });
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: runKeys.progress("flow-1", "run-1") })
+      );
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(2));
+      expect(
+        screen.queryByRole("button", { name: messages.flow_runs_review_approve_changed })
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: messages.flow_runs_review_copy_draft })
+      ).toBeNull();
+      release();
+      expect(await screen.findByDisplayValue("Egen rättning")).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      ).toBeTruthy();
+    });
+
+    it.each([403, 404])(
+      "offers a local copy after write %s only once read access is confirmed",
+      async (status) => {
+        answerReview();
+        renderRun(["flows_view", "flows_manage"]);
+        const field = await screen.findByLabelText(/^Stegets text/);
+        fireEvent.change(field, { target: { value: "Behåll min rättning" } });
+        const patch = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+        state.routes[patch] = () => ({ status, body: { message: "Denied" } });
+        const release = holdAnswers(REVIEW);
+        fireEvent.click(
+          screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+        );
+        await waitFor(() => expect(calls(REVIEW)).toHaveLength(2));
+        await waitFor(() => expect(screen.queryByDisplayValue("Behåll min rättning")).toBeNull());
+        release();
+        const copy = await screen.findByDisplayValue<HTMLTextAreaElement>("Behåll min rättning");
+        expect(copy.readOnly).toBe(true);
+        expect(
+          screen.getByRole("button", { name: messages.flow_runs_review_copy_draft })
+        ).toBeTruthy();
+        expect(
+          screen.queryByRole("button", { name: messages.flow_runs_review_approve })
+        ).toBeNull();
+        expect(calls(patch)).toHaveLength(1);
+      }
+    );
+
+    it("withdraws only the affected copy when an earlier write is denied late", async () => {
+      answerReview(makeCheckpoint({ id: "previous", step_order: 1 }));
+      const { queryClient } = renderRun(["flows_view", "flows_manage"]);
+      fireEvent.change(await screen.findByLabelText(/^Stegets text/), {
+        target: { value: "En tidigare rättning" }
+      });
+      answerReview();
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+      );
+      await screen.findByDisplayValue("En tidigare rättning");
+      const first = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(first, { target: { value: "Första ändringen" } });
+      const patch = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+      state.routes[patch] = () => ({ status: 403, body: { message: "Denied" } });
+      const release = holdAnswers(patch);
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_save }));
+      await waitFor(() => expect(calls(patch)).toHaveLength(1));
+
+      answerReview(
+        makeCheckpoint({ id: "checkpoint-2", current_payload_json: { text: "Nästa svar" } })
+      );
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: runKeys.reviews("flow-1", "run-1") })
+      );
+      const second = await screen.findByDisplayValue("Nästa svar");
+      fireEvent.change(second, { target: { value: "Andra ändringen" } });
+      expect(calls(REVIEW)).toHaveLength(3);
+      const select = screen.getByRole("combobox", { name: messages.flow_runs_review_copy_select });
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: "Steg 2: Skriv svar" }));
+      screen.getByDisplayValue("Första ändringen").focus();
+      const finish = holdAnswers(REVIEW);
+      release();
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(4));
+      await waitFor(() => expect(screen.queryByDisplayValue("Andra ändringen")).toBeNull());
+      expect(screen.queryByDisplayValue("Första ändringen")).toBeNull();
+      expect(select.isConnected).toBe(false);
+      expect(document.activeElement).toBe(screen.getByDisplayValue("En tidigare rättning"));
+      finish();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(await screen.findByDisplayValue("Andra ändringen")).toBeTruthy();
+      expect(screen.queryByDisplayValue("Första ändringen")).toBeNull();
+      expect(screen.getByRole("button", { name: messages.flow_runs_review_save })).toBeTruthy();
+    });
+
+    it("does not restore a refused correction on remount when its refresh failed", async () => {
+      answerReview();
+      const { queryClient, rerender } = renderRun(["flows_view", "flows_manage"]);
+      const field = await screen.findByLabelText(/^Stegets text/);
+      fireEvent.change(field, { target: { value: "Egen rättning" } });
+      const patch = "PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/";
+      state.routes[patch] = () => ({ status: 403, body: { message: "Denied" } });
+      state.routes[REVIEW] = () => ({ status: 503, body: { message: "Busy" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_approve_changed })
+      );
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(2));
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(field.isConnected).toBe(false);
+      rerender(<Suspense />);
+      rerender(
+        <Suspense>
+          <FlowRunPage flowId="flow-1" runId="run-1" />
+        </Suspense>
+      );
+      await waitFor(() => expect(calls(REVIEW)).toHaveLength(3));
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+      expect(screen.queryByDisplayValue("Egen rättning")).toBeNull();
+      expect(screen.getByText(messages.flow_runs_review_failed_to_load)).toBeTruthy();
+      answerReview();
+      await act(() => queryClient.invalidateQueries({ queryKey: runKeys.run("flow-1", "run-1") }));
+      expect(await screen.findByLabelText(/^Stegets text/)).toBeTruthy();
+      expect(screen.queryByDisplayValue("Egen rättning")).toBeNull();
+    });
+
+    it("keeps an initial detail refusal across a remount and a failed retry", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      answerReview();
+      state.routes[DETAIL] = () => ({ status: 403, body: { message: "Denied" } });
+      const { queryClient, rerender } = renderRun(["flows_view", "flows_manage"]);
+      await screen.findByRole("heading", { name: messages.permission_denied });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      rerender(<Suspense />);
+
+      // Only the detail has no data. Its retry must not reveal the cached review or steps.
+      state.routes[DETAIL] = () => ({ status: 503, body: { message: "Busy" } });
+      const release = holdAnswers(DETAIL);
+      rerender(
+        <Suspense>
+          <FlowRunPage flowId="flow-1" runId="run-1" />
+        </Suspense>
+      );
+      await waitFor(() => expect(calls(DETAIL)).toHaveLength(2));
+      function expectDenied() {
+        expect(screen.getByRole("heading", { name: messages.permission_denied })).toBeTruthy();
+        expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+        expect(
+          screen.queryByRole("heading", { name: messages.flow_runs_steps_heading })
+        ).toBeNull();
+      }
+      expectDenied();
+      const back = screen.getByRole("link", { name: messages.flow_run_gone_back });
+      back.focus();
+      await act(async () => {
+        release();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(queryClient.isFetching()).toBe(0);
+      expectDenied();
+      expect(document.activeElement).toBe(back);
+
+      answerReview();
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: runKeys.run("flow-1", "run-1") });
+      });
+      expect(await screen.findByLabelText(/^Stegets text/)).toBeTruthy();
+      expect(calls(DETAIL)).toHaveLength(3);
+    });
+
+    it.each([
+      { route: REVIEW, status: 403 },
+      { route: DETAIL, status: 404 },
+      { route: STEPS, status: 403 },
+      { route: STATUS, status: 404 }
+    ])(
+      "keeps the run hidden after a $status then a 503 from $route until it answers",
+      async ({ route, status }) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        answerReview();
+        const { queryClient, rerender } = renderRun(["flows_view", "flows_manage"]);
+        const field = await screen.findByLabelText(/^Stegets text/);
+        const heading = status === 403 ? messages.permission_denied : messages.flow_run_gone_title;
+        async function refresh() {
+          await act(async () => {
+            await queryClient.invalidateQueries({ queryKey: runKeys.run("flow-1", "run-1") });
+            await vi.advanceTimersByTimeAsync(10);
+          });
+        }
+
+        state.routes[route] = () => ({ status, body: { message: "Denied" } });
+        await refresh();
+        expect(field.isConnected).toBe(false);
+        const back = screen.getByRole("link", { name: messages.flow_run_gone_back });
+        back.focus();
+
+        state.routes[route] = () => ({ status: 503, body: { message: "Busy" } });
+        await refresh();
+        expect(calls(route)).toHaveLength(3);
+        expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+        expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+        expect(document.activeElement).toBe(back);
+
+        // Leaving and reopening this run shares the cache but no component state.
+        rerender(<Suspense />);
+        rerender(
+          <Suspense>
+            <FlowRunPage flowId="flow-1" runId="run-1" />
+          </Suspense>
+        );
+        await act(() => vi.advanceTimersByTimeAsync(100));
+        expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+        expect(screen.queryByLabelText(/^Stegets text/)).toBeNull();
+
+        answerReview();
+        await refresh();
+        expect(screen.getByLabelText(/^Stegets text/)).toBeTruthy();
+        expect(screen.queryByRole("heading", { name: heading })).toBeNull();
+      }
+    );
+
+    it("does not announce success when the reviewer cannot refresh the checkpoint", async () => {
+      answerReview();
+      renderRun(["flows_view", "flows_manage"]);
+      await screen.findByRole("region", { name: "Granska steg 2: Skriv svar" });
+      state.routes[REVIEW] = () => ({ status: 503, body: { message: "Busy" } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_run_more_refresh }));
+      expect(await screen.findByText(messages.query_error_refresh_title)).toBeTruthy();
+      await waitFor(() =>
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", { name: messages.flow_run_more_refresh })
+            .disabled
+        ).toBe(false)
+      );
+      expect(state.announce).not.toHaveBeenCalledWith(messages.flow_run_more_refreshed);
     });
 
     it("keeps the reviewer's unsaved correction when the review cannot be read again", async () => {
@@ -2323,10 +3359,29 @@ describe("FlowRunPage", () => {
         })
       );
       state.routes["PATCH /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/"] =
-        () => ({ body: makeCheckpoint({ revision: 2 }) });
+        () => ({
+          body: makeCheckpoint({
+            revision: 2,
+            state: "edited",
+            output_type: "json",
+            current_payload_json: {
+              structured: {
+                speakers: [
+                  { label: "SPEAKER_00", name: "Anna", confidence: "high", evidence: "Hälsar" },
+                  { label: "SPEAKER_01", name: "Bo", confidence: "low", evidence: "" }
+                ]
+              }
+            }
+          })
+        });
       state.routes[
         "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/approve-and-continue/"
-      ] = () => ({ body: { checkpoint: makeCheckpoint(), run: makeRunSummary() } });
+      ] = () => ({
+        body: {
+          checkpoint: makeCheckpoint({ revision: 3, state: "resumed" }),
+          run: makeRunSummary()
+        }
+      });
       const { container } = renderRun(["flows_view", "flows_manage"]);
 
       const panel = await screen.findByRole("region", { name: "Granska steg 2: Skriv svar" });
@@ -2370,6 +3425,38 @@ describe("FlowRunPage", () => {
       expect(document.activeElement).toBe(
         within(panel).getByRole("button", { name: messages.flow_runs_review_reject })
       );
+    });
+
+    it("retains a correction and a later change to the reason when rejecting", async () => {
+      answerReview();
+      const reject =
+        "POST /api/v1/flows/{id}/runs/{run_id}/review-checkpoints/{checkpoint_id}/reject/";
+      const closed = makeCheckpoint({ state: "rejected", revision: 2 });
+      state.routes[reject] = () => ({ body: closed });
+      const release = holdAnswers(reject);
+      renderRun(["flows_view", "flows_manage"]);
+      const text = "  Ändrad mottagare\nBekräfta först  ";
+      fireEvent.change(await screen.findByLabelText(/^Stegets text/), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: messages.flow_runs_review_reject }));
+      const reason = screen.getByLabelText(/^Varför avvisar du/);
+      expect(screen.getByText(messages.flow_runs_review_reject_unsaved)).toBeTruthy();
+      fireEvent.change(reason, { target: { value: "Fel adress" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.flow_runs_review_reject_confirm })
+      );
+      await waitFor(() => expect(calls(reject)).toHaveLength(1));
+      expect(calls(reject)[0]?.init.body).toEqual({
+        expected_checkpoint_revision: 1,
+        reason: "Fel adress"
+      });
+      fireEvent.change(reason, { target: { value: "Kontrollera adressen" } });
+      answerReview(closed);
+      release();
+      const local = await screen.findByLabelText<HTMLTextAreaElement>("Din ändring för steg 2");
+      expect(local.value).toBe(
+        text + "\n\n" + messages.flow_runs_review_reject_reason + "\nKontrollera adressen"
+      );
+      expect(local.readOnly).toBe(true);
     });
 
     it("asks for a reason before rejecting", async () => {
@@ -2441,7 +3528,10 @@ describe("FlowRunPage", () => {
         })
       });
       await comeBack();
-      await waitFor(() => expect(text()).toBe("Hej Anna, vi återkommer."));
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.flow_runs_review_load_saved })
+      );
+      expect(text()).toBe("Hej Anna, vi återkommer.");
       expect(calls(STEPS)).toHaveLength(2);
 
       // So does approving it without letting the run go on.
@@ -2515,6 +3605,30 @@ describe("FlowRunPage", () => {
       expect(screen.getByText(messages.flow_runs_review_expired_title)).toBeTruthy();
       expect(screen.queryByRole("button", { name: messages.flow_runs_review_approve })).toBeNull();
       expect(calls(REVIEW).length + calls(STATUS).length).toBe(reads);
+    });
+
+    it("closes an open rejection when the deadline passes", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      answerReview(makeCheckpoint({ expires_at: new Date(Date.now() + 1_000).toISOString() }));
+      renderRun(["flows_view", "flows_manage"]);
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.flow_runs_review_reject })
+      );
+      const confirm = { name: messages.flow_runs_review_reject_confirm };
+      fireEvent.change(screen.getByLabelText(/^Varför avvisar du/), {
+        target: { value: "Fel adressat" }
+      });
+      expect(screen.getByRole("button", confirm)).toBeTruthy();
+
+      await act(() => vi.advanceTimersByTimeAsync(1_100));
+      expect(screen.getByText(messages.flow_runs_review_expired_title)).toBeTruthy();
+      expect(screen.queryByRole("button", confirm)).toBeNull();
+      expect(screen.queryByLabelText(/^Varför avvisar du/)).toBeNull();
+      expect(screen.getByDisplayValue<HTMLTextAreaElement>("Fel adressat").readOnly).toBe(true);
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.textContent).toContain(
+        messages.flow_runs_review_expired_title
+      );
     });
 
     it("shows the output to someone who may not review, and says who can", async () => {

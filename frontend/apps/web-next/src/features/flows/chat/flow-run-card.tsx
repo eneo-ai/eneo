@@ -1,6 +1,6 @@
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { useAnnounce, useClipboard } from "@astryxdesign/core/hooks";
-import { useQuery } from "@tanstack/react-query";
 import { Check, CircleAlert, Copy, Play } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -9,8 +9,10 @@ import { RefreshError } from "@/components/composites/query-state";
 import { StatusLabel } from "@/components/composites/status-label";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
+import { EneoApiError, isFinalError } from "@/lib/api/errors";
 import { pollEvery } from "@/lib/api/query";
 import { toastApiError } from "@/lib/api/toast";
+import { isFocusLost } from "@/lib/focus-rescue";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { ToolCallRecord } from "@/features/chat/side-panel/message-tool-calls";
@@ -34,8 +36,8 @@ import {
 import { stepTitle } from "../runs/run-steps";
 import { RunText } from "../runs/run-text";
 import { runProgressQueryOptions, type RunProgress } from "../runs/run-progress-read";
-import { runDetailQueryOptions, type RunDetail } from "../runs/runs-api";
-import { useShownRead } from "../runs/use-shown-read";
+import { runDetailQueryOptions, runKeys, type RunDetail } from "../runs/runs-api";
+import { useRunRead, useRunRefusal, useShownRead } from "../runs/use-shown-read";
 
 /** The tools of the flow chat that start a run: a new one, or a failed one again. */
 const RUN_STARTING_TOOLS = new Set(["run_flow", "retry_run"]);
@@ -104,11 +106,13 @@ export function FlowRunCard({
   const { copy } = useClipboard({ announce: t("copied_to_clipboard") });
   const [clock] = useState(() => createPollClock());
   const lastStatus = useRef<string | null>(null);
+  const cardFocused = useRef(false);
+  const unavailableCard = useRef<HTMLElement>(null);
 
   // The content-free status and graph, polled while the run moves (the
   // run page's own read, so the two never read twice). A finished run's
   // result, sent after it, is followed on its page, not here.
-  const progress = useQuery({
+  const progress = useRunRead({
     ...runProgressQueryOptions(flowId, runId),
     refetchInterval: pollEvery<RunProgress>((data) =>
       data
@@ -126,11 +130,15 @@ export function FlowRunCard({
   // The audited detail (the result, the error, what it used): read once the
   // run has ended, and again only if it moved; a failed read again keeps it.
   const detail = useShownRead(
-    useQuery({
+    useRunRead({
       ...runDetailQueryOptions(browserApi, flowId, runId, signature ?? ""),
       enabled: signature !== null && settled
     })
   );
+  // Only the run page reads the steps. Its refusal also covers this cached result.
+  const stepsRefusal = useRunRefusal(runKeys.steps(flowId, runId, signature ?? ""));
+  const unavailable =
+    [progress, detail].find((read) => isFinalError(read.error))?.error ?? stepsRefusal;
   const steps = progress.data ? runStepViews(progress.data.graph, null) : [];
   // A transient error alone does not make a retry possible. Use the same
   // version, starter and completed-prefix checks as the run page.
@@ -149,14 +157,35 @@ export function FlowRunCard({
     ).retry;
 
   useEffect(() => {
+    if (unavailable) {
+      if (cardFocused.current && isFocusLost()) unavailableCard.current?.focus();
+      cardFocused.current = false;
+      lastStatus.current = null;
+      return;
+    }
     if (status && lastStatus.current && lastStatus.current !== status) {
       announce(t("flow_runs_status_now", { status: t(runStatusView(status).labelKey) }));
     }
     lastStatus.current = status;
-  }, [announce, status, t]);
+  }, [announce, status, t, unavailable]);
 
   const href = runHref(spaceRouteId, flowId, runId);
   const label = t("flows_run_card_title", { flow: flowName });
+  if (unavailable instanceof EneoApiError) {
+    const denied = unavailable.status === 401 || unavailable.status === 403;
+    return (
+      <section aria-label={label} ref={unavailableCard} tabIndex={-1}>
+        <Banner
+          role="alert"
+          status="error"
+          title={denied ? t("permission_denied") : t("flow_run_gone_title")}
+          description={
+            denied ? t("flow_error_flow_run_access_denied") : t("flow_run_gone_description")
+          }
+        />
+      </section>
+    );
+  }
   const view = status ? runStatusView(status) : null;
   const text = status === "completed" ? resultText(detail.data) : null;
   const tokens = tokenTotal(
@@ -174,6 +203,12 @@ export function FlowRunCard({
   return (
     <section
       aria-label={label}
+      onFocusCapture={() => {
+        cardFocused.current = true;
+      }}
+      onBlurCapture={() => {
+        cardFocused.current = false;
+      }}
       className="border-ax-border bg-ax-sunken rounded-ax-container flex w-full flex-col gap-3 border p-3.5 font-sans"
     >
       <div className="flex items-center gap-2.5">

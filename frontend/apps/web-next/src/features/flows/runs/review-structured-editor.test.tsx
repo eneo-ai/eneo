@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/lib/i18n/messages/sv.json";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
+import type { StructuredDraft } from "./review-draft";
 import type { ReviewValue } from "./review-structured";
 import { StructuredReviewEditor } from "./review-structured-editor";
 
@@ -28,18 +29,21 @@ function Editor({
   onChange
 }: {
   start: ReviewValue;
-  onChange?: (value: ReviewValue) => void;
+  onChange?: (draft: StructuredDraft) => void;
 }) {
-  const [value, setValue] = useState<ReviewValue>(start);
+  const [draft, setDraft] = useState<StructuredDraft>({
+    kind: "structured",
+    schema: contract,
+    value: start
+  });
   return (
     <StructuredReviewEditor
       id="editor"
-      schema={contract}
-      value={value}
+      draft={draft}
       original={original}
       problem={null}
       onChange={(next) => {
-        setValue(next);
+        setDraft(next);
         onChange?.(next);
       }}
     />
@@ -70,7 +74,7 @@ describe("StructuredReviewEditor", () => {
     expect(screen.getByRole("textbox", { name: /Ort/ })).toBeTruthy();
   });
 
-  it("edits the whole value as JSON, taking it only while it reads as JSON", () => {
+  it("keeps incomplete JSON in the draft and allows fields again after repair", () => {
     const changed = vi.fn();
     renderInApp(<Editor start={original} onChange={changed} />);
 
@@ -78,20 +82,47 @@ describe("StructuredReviewEditor", () => {
     const json = screen.getByRole("textbox", { name: messages.flow_run_review_json_payload });
     fireEvent.change(json, { target: { value: '{"beslut": "Avslag"' } });
     expect(screen.getByText(messages.flow_run_review_payload_invalid)).toBeTruthy();
-    expect(changed).not.toHaveBeenCalled();
-
-    fireEvent.change(json, {
-      target: { value: '{"beslut": "Avslag", "ort": "Sundsvall", "punkter": [{"text": "a"}]}' }
-    });
     expect(changed).toHaveBeenLastCalledWith({
-      beslut: "Avslag",
-      ort: "Sundsvall",
-      punkter: [{ text: "a" }]
+      kind: "structured",
+      schema: contract,
+      jsonText: '{"beslut": "Avslag"'
     });
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_show_fields }));
+    expect(json.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_show_original }));
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_back_to_edit }));
+    const restored = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: messages.flow_run_review_json_payload
+    });
+    expect(restored.value).toBe('{"beslut": "Avslag"');
+
+    const jsonText = '{"beslut": "Avslag", "ort": "Sundsvall", "punkter": [{"text": "a"}]}';
+    fireEvent.change(restored, { target: { value: jsonText } });
+    expect(changed).toHaveBeenLastCalledWith({ kind: "structured", schema: contract, jsonText });
     fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_show_fields }));
     expect((screen.getByRole("textbox", { name: /Beslut/ }) as HTMLTextAreaElement).value).toBe(
       "Avslag"
     );
+  });
+
+  it("shows a newer saved value in an open JSON view without producing an edit", () => {
+    const changed = vi.fn();
+    const editor = (beslut: string) => (
+      <StructuredReviewEditor
+        id="editor"
+        draft={{ kind: "structured", schema: contract, value: { ...original, beslut } }}
+        problem={null}
+        onChange={changed}
+      />
+    );
+    const { rerender } = renderInApp(editor("Bifall"));
+    fireEvent.click(screen.getByRole("button", { name: messages.flow_run_review_show_json }));
+    rerender(editor("Avslag"));
+    const json = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: messages.flow_run_review_json_payload
+    });
+    expect(JSON.parse(json.value)).toEqual({ ...original, beslut: "Avslag" });
+    expect(changed).not.toHaveBeenCalled();
   });
 
   it("puts a long description behind a help button and keeps a short one under its field", () => {

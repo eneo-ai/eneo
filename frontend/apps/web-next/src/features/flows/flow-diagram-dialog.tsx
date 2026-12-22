@@ -2,9 +2,10 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
+import { VStack } from "@astryxdesign/core/VStack";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
-import { Workflow } from "lucide-react";
+import { UserRoundCheck, Workflow } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslations } from "use-intl";
@@ -215,7 +216,12 @@ export function SketchOutline({
   ask?: (question: string) => void;
 }) {
   const t = useTranslations();
-  const labels = new Map(diagram.nodes.map((node) => [node.id, node.lines[0]]));
+  const labels = new Map(
+    diagram.nodes.map((node) => [
+      node.id,
+      node.kind === "source" ? t("flows_sketch_material_source") : node.lines[0]
+    ])
+  );
   const steps = diagram.nodes
     .filter((node) => node.kind === "step")
     .map((node) => ({
@@ -226,21 +232,24 @@ export function SketchOutline({
         .join(", ")
     }));
   return (
-    <div className="flex flex-col items-start gap-2">
+    <VStack gap={3} className="min-w-0">
       <Text weight="semibold">{diagram.title}</Text>
-      <ol className="list-decimal space-y-2 ps-5 text-sm">
+      <ol className="m-0 list-decimal space-y-4 ps-5 text-sm marker:font-semibold">
         {steps.map(({ node, sources }) => (
-          <li key={node.id} className="break-words">
+          <li key={node.id} className="ps-1 wrap-anywhere">
             <Text weight="semibold">{node.lines[1]}</Text>
-            {node.details?.review && (
-              <Text display="block" weight="medium" size="sm">
-                {node.details.review}
+            <VStack gap={1} className="mt-1">
+              {node.explanation && <Text>{node.explanation}</Text>}
+              <Text type="supporting" size="sm">
+                {t("flows_sketch_from", { sources })}
               </Text>
-            )}
-            {node.explanation && <Text display="block">{node.explanation}</Text>}
-            <Text type="supporting" display="block" size="sm">
-              {t("flows_sketch_from", { sources })}
-            </Text>
+              {node.details?.review && (
+                <div className="flex items-start gap-1.5">
+                  <UserRoundCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+                  <Text weight="medium">{node.details.review}</Text>
+                </div>
+              )}
+            </VStack>
           </li>
         ))}
       </ol>
@@ -252,18 +261,22 @@ export function SketchOutline({
             button={{ label: t("flows_diagram_ask_step"), size: "sm" }}
             items={steps.map(({ node, sources }) => ({
               label: node.lines.join(" · "),
-              onClick: () =>
-                ask(
-                  t("flows_diagram_ask_question", {
-                    order: node.order!,
-                    name: node.lines[1]!,
-                    sources
-                  })
-                )
+              onClick: (event) => {
+                const question = t("flows_diagram_ask_question", {
+                  order: node.order!,
+                  name: node.lines[1]!,
+                  sources
+                });
+                // Astryx presents the menu as a modal sheet on touch screens.
+                // The composer is inert until the sheet releases focus.
+                const sheet = event.currentTarget.closest("dialog[open]");
+                if (sheet) sheet.addEventListener("close", () => ask(question), { once: true });
+                else ask(question);
+              }
             }))}
           />
         )}
       </div>
-    </div>
+    </VStack>
   );
 }

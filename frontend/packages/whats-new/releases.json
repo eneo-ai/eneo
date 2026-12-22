@@ -203,8 +203,8 @@
             "sv": "Följ ett flöde från underlag till resultat"
           },
           "body": {
-            "en": "In the new web app, ask for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps to follow the data, export an image or JSON description, or print an explanation. If Try again fails, copy any unsaved text before choosing Reload page.",
-            "sv": "I den nya webbappen kan du be om en skiss eller stänga av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen för att följa informationen, hämta en bild eller en beskrivning i JSON eller skriva ut en förklaring. Om Försök igen inte hjälper, kopiera osparad text innan du väljer Ladda om sidan."
+            "en": "In the new web app, ask for a sketch or turn off Flow sketches under Tools for text replies. Choose Show diagram beside the steps to export or print the diagram, and use All steps to follow connections in large flows. If Try again fails, copy any unsaved text before choosing Reload page.",
+            "sv": "I den nya webbappen kan du be om en skiss eller stänga av Flödesskisser under Verktyg för att få svar i text. Välj Visa diagram vid stegen för att exportera eller skriva ut diagrammet och Alla steg för att följa kopplingar i stora flöden. Om Försök igen inte hjälper, kopiera osparad text innan du väljer Ladda om sidan."
           }
         },
         {
@@ -292,12 +292,28 @@
           "type": "fixed",
           "area": "spaces",
           "title": {
-            "en": "Keep typing when you split the screen on a tablet",
-            "sv": "Fortsätt skriva i delad vy på surfplattan"
+            "en": "Keep your answer to the flow assistant",
+            "sv": "Behåll ditt svar till flödesassistenten"
           },
           "body": {
-            "en": "In the new web app, your unsent answer to the flow assistant stays in place when you narrow the window. You can switch to the flow’s steps and return to the chat without losing your text.",
-            "sv": "I den nya webbappen finns ditt oskickade svar till flödesassistenten kvar när du gör fönstret smalare. Du kan också växla till flödets steg och tillbaka till chatten utan att förlora texten."
+            "en": "In the new web app, your answer stays in place when you narrow the window or switch to the flow’s steps. If you try to send a separate message, you can keep answering instead. After an error, you can see when trying again will use Ask mode. Cancelling a waiting retry keeps your draft.",
+            "sv": "I den nya webbappen finns ditt svar kvar när du gör fönstret smalare eller växlar till flödets steg. Om du försöker skicka ett annat meddelande kan du fortsätta svara i stället. Efter ett fel ser du om ett nytt försök görs i läget Fråga. Du behåller utkastet om du avbryter ett väntande försök."
+          }
+        },
+        {
+          "id": "flow-review-retry",
+          "permissions": {
+            "allOf": ["flows_manage"]
+          },
+          "type": "fixed",
+          "area": "spaces",
+          "title": {
+            "en": "Keep your corrections during a flow review",
+            "sv": "Behåll dina rättelser när du granskar ett flöde"
+          },
+          "body": {
+            "en": "In the new web app, you can retry an interrupted approval without saving the same edit twice. If another reviewer changes the result, copy your edits before loading the new version. You can also copy unsaved text from each closed step before leaving the page.",
+            "sv": "I den nya webbappen kan du försöka godkänna ett steg igen efter ett avbrott utan att spara samma ändring två gånger. Om någon annan ändrar resultatet kan du kopiera din text innan du läser in den nya versionen. Du kan också kopiera osparad text från varje avslutat steg innan du lämnar sidan."
           }
         },
         {

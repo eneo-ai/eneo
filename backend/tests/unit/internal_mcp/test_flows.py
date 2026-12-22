@@ -832,7 +832,7 @@ def _changing_chat(
     saved_step.model_dump.side_effect = lambda *, mode, include: (
         {"user_description": "Steg 2"} if "user_description" in include else {}
     )
-    read = MagicMock(id=_DRAFT_IDS[1], assistant_id=_DRAFT_IDS[3])
+    read = MagicMock(id=_DRAFT_IDS[1], assistant_id=_DRAFT_IDS[3], step_order=2)
     read.model_dump.return_value = {}
     monkeypatch.setattr(
         flow_authoring_operations,
@@ -1622,11 +1622,13 @@ async def test_add_step_offers_kinds_and_closed_values_in_its_schema():
     (values, _null) = schema["properties"]["values"]["anyOf"]
     assert values["additionalProperties"] is False
     assert "instruction" in values["properties"]
+    assert "exactly one of example, output_contract" in (tool.description or "")
+    contract = values["properties"]["output_contract"]["description"]
+    assert "root type as object or array, never null" in contract
+    assert "each nullable field, even a required field" in contract
     # Its parts are inline, so the shape reads without references.
     upload = values["properties"]["upload"]["anyOf"][0]
     # An upload is given in the words its saved configuration has.
-    assert "output_contract" in values["properties"]
-    assert "exactly one of example, output_contract" in (tool.description or "")
     assert set(upload["properties"]) == {
         "input_format",
         "required",
@@ -2008,6 +2010,25 @@ async def test_a_misplaced_assistant_change_explains_how_to_retry_the_whole_edit
     assert refused, text
     assert "assistant_changes" in text and "beside changes" in text
     assert "MARKOR-X" not in text
+    save.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tool", ["update_step", "update_steps"])
+async def test_review_on_a_saved_step_points_to_the_policy_without_saving(
+    monkeypatch, tool
+):
+    save = _changing_chat(monkeypatch, before="Läs.", after="Läs.")
+    edit = {
+        "step_id": str(_DRAFT_IDS[1]),
+        "changes": {"review": {"mode": "private-value"}},
+    }
+    arguments = edit if tool == "update_step" else {"edits": [edit]}
+
+    refused, text = await _through_the_server(tool, expected_revision=4, **arguments)
+
+    assert refused, text
+    assert "Step 2" in text and "changes.review_policy" in text
+    assert "private-value" not in text
     save.assert_not_awaited()
 
 
@@ -2582,6 +2603,15 @@ async def test_sketch_is_an_opt_in_read_with_a_compact_receipt(monkeypatch, purp
     assert "sketch_flow" not in {tool.name for tool in off.tools}
 
 
+async def test_sketch_trims_spaces_before_returning_labels(monkeypatch):
+    _reading_chat(monkeypatch)
+    step = {"name": " Läs  ", "sources": [0], "purpose": " Läs dokumentet. "}
+    result = await flows.sketch_flow(None, [step])
+    assert result.structuredContent == {
+        "steps": [{"name": "Läs", "sources": [0], "purpose": "Läs dokumentet."}]
+    }
+
+
 @pytest.mark.parametrize(
     "name",
     ["Step-by-step check", "Model-based test", "Flow-based test", "Tool-assisted edit"],
@@ -2598,6 +2628,9 @@ async def test_sketch_keeps_hyphenated_names_and_purposes(monkeypatch, name):
     "change",
     [
         {"name": "Läs"},
+        {"name": " Läs "},
+        {"name": "  "},
+        {"purpose": "  "},
         {"sources": [2]},
         {"sources": [-1]},
         {"sources": [1, 1]},
@@ -2636,6 +2669,39 @@ async def test_invalid_sketch_is_refused_without_echoing_arguments(monkeypatch, 
     assert result.isError
     assert "private-value" not in result.content[0].text
     assert not result.structuredContent
+
+
+async def test_long_sketch_labels_report_each_position_and_limit_without_values(
+    monkeypatch,
+):
+    _reading_chat(monkeypatch)
+
+    refused, text = await _through_the_server(
+        "sketch_flow",
+        steps=[
+            {"name": "Å" * 65, "sources": [0], "purpose": "Läs mejlet."},
+            {"name": "Granska", "sources": [1], "purpose": "Ö" * 121},
+        ],
+    )
+
+    assert refused, text
+    message = json.loads(text)["message"]
+    assert "Step 1, name" in message and "64" in message
+    assert "Step 2, purpose" in message and "120" in message
+    assert "Å" not in message and "Ö" not in message
+
+
+async def test_long_label_does_not_hide_other_sketch_errors(monkeypatch):
+    _reading_chat(monkeypatch)
+    refused, text = await _through_the_server(
+        "sketch_flow",
+        steps=[{"name": "Läs", "sources": "private-value", "purpose": "Ö" * 121}],
+    )
+
+    assert refused, text
+    message = json.loads(text)["message"]
+    assert "Step 1, purpose" in message and "sources (integer list)" in message
+    assert "private-value" not in text
 
 
 async def test_a_turn_in_ask_mode_gets_no_tool_that_changes_the_flow():
@@ -3782,6 +3848,7 @@ def _configured_flows(examples):
         _step(
             1,
             input_type="document",
+            review_policy=examples["editable_review"],
             input_config={
                 "runtime_input": examples["runtime_input"],
                 "long_material": examples["long_material"],
@@ -3802,7 +3869,7 @@ def _configured_flows(examples):
     deliveries = [
         [
             _step(1, input_source="http_get", input_type="json", input_config=request),
-            _step(2),
+            _step(2, review_policy=examples["approval_review"]),
             _step(
                 3,
                 output_mode="http_post",
@@ -3869,7 +3936,8 @@ def test_each_configuration_example_is_saved_and_published():
         assert all("HTTP_MISSING_AUTH" in str(refusal) for refusal in publish), publish
 
 
-def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes():
+@pytest.mark.parametrize("review", ["editable_review", "approval_review"])
+def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes(review):
     from eneo.flows.domain.step_kinds import (
         FlowStepKind,
         StepKindValues,
@@ -3882,6 +3950,7 @@ def test_an_example_shown_as_a_value_of_add_step_is_a_value_it_takes():
         {
             "instruction": "Läs.",
             "upload": examples["runtime_input"],
+            "review": examples[review],
             "long_material": examples["long_material"],
         }
     )

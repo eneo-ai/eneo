@@ -1,4 +1,14 @@
-import { formFits, schemaOf, type ReviewSchema, type ReviewValue } from "./review-structured";
+import { inspectJsonTokens } from "./json-tokens";
+import {
+  formFits,
+  hasInvalidReviewNumber,
+  ReviewNumber,
+  isReviewObject,
+  isReviewValue,
+  schemaOf,
+  type ReviewSchema,
+  type ReviewValue
+} from "./review-structured";
 import type { ReviewCheckpoint } from "./runs-api";
 
 /**
@@ -24,6 +34,12 @@ export type DraftSpeaker = {
   rest: Record<string, unknown>;
 };
 
+/** Keep exactly one source of truth, including incomplete text typed in the JSON view. */
+export type StructuredDraft = {
+  kind: "structured";
+  schema: ReviewSchema;
+} & ({ value: ReviewValue; jsonText?: never } | { jsonText: string; value?: never });
+
 export type ReviewDraft =
   | { kind: "text"; text: string }
   /** A speaker mapping (`{ speakers: [{ label, name, … }] }`): one name per speaker. */
@@ -31,7 +47,7 @@ export type ReviewDraft =
   /** A flat JSON object: one control per field. */
   | { kind: "fields"; fields: DraftField[] }
   /** Nested JSON the step's output contract describes: a form built from the contract. */
-  | { kind: "structured"; schema: ReviewSchema; value: ReviewValue }
+  | StructuredDraft
   /** Any other JSON value: edited as JSON text. */
   | { kind: "json"; text: string }
   /** A document step (PDF, Word): reviewed as its file, never edited. */
@@ -97,16 +113,42 @@ export function reviewDraftOf(
 
 export type EditedValue = string | Record<string, unknown> | unknown[];
 
-/** Why the working copy cannot be sent: a field that is not a number, or text that is not JSON. */
-export type DraftProblem = { field: string | null; reason: "number" | "json" | "json_kind" };
+/** Why the working copy cannot be sent: invalid fields or JSON that cannot be sent intact. */
+export type DraftProblem = {
+  field: string | null;
+  reason: "number" | "json" | "json_kind" | "precision" | "duplicate" | "nested_number";
+};
 
-function fieldValue(field: DraftField): { ok: true; value: Scalar } | { ok: false } {
+/** The raw editor and the decision must agree on what can be submitted. */
+export function readReviewJson(
+  text: string
+):
+  | { ok: true; value: ReviewValue[] | Record<string, ReviewValue> }
+  | { ok: false; problem: DraftProblem } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, problem: { field: null, reason: "json" } };
+  }
+  if (!isReviewValue(parsed)) return { ok: false, problem: { field: null, reason: "json" } };
+  if (!Array.isArray(parsed) && !isReviewObject(parsed)) {
+    return { ok: false, problem: { field: null, reason: "json_kind" } };
+  }
+  const reason = inspectJsonTokens(text);
+  if (reason) return { ok: false, problem: { field: null, reason } };
+  return { ok: true, value: parsed };
+}
+
+function fieldValue(
+  field: DraftField
+): { ok: true; value: Scalar } | { ok: false; reason: "number" | "precision" } {
   const text = field.value.trim();
   switch (field.kind) {
     case "number": {
-      if (!text) return { ok: true, value: null };
-      const number = Number(text);
-      return Number.isFinite(number) ? { ok: true, value: number } : { ok: false };
+      const number = new ReviewNumber(text);
+      if (number.problem === "precision") return { ok: false, reason: "precision" };
+      return number.problem ? { ok: false, reason: "number" } : { ok: true, value: number.value };
     }
     case "boolean":
       return { ok: true, value: field.value === "true" };
@@ -141,28 +183,22 @@ export function editedValueOf(
         }
       };
     case "fields": {
-      const value: Record<string, Scalar> = {};
+      const value: Record<string, Scalar> = Object.create(null);
       for (const field of draft.fields) {
         const parsed = fieldValue(field);
-        if (!parsed.ok) return { ok: false, problem: { field: field.name, reason: "number" } };
+        if (!parsed.ok) return { ok: false, problem: { field: field.name, reason: parsed.reason } };
         value[field.name] = parsed.value;
       }
       return { ok: true, value };
     }
     case "structured":
-      return { ok: true, value: draft.value as EditedValue };
-    case "json": {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(draft.text);
-      } catch {
-        return { ok: false, problem: { field: null, reason: "json" } };
+      if (draft.jsonText !== undefined) return readReviewJson(draft.jsonText);
+      if (hasInvalidReviewNumber(draft.value)) {
+        return { ok: false, problem: { field: null, reason: "nested_number" } };
       }
-      if (typeof parsed !== "object" || parsed === null) {
-        return { ok: false, problem: { field: null, reason: "json_kind" } };
-      }
-      return { ok: true, value: parsed as EditedValue };
-    }
+      return readReviewJson(JSON.stringify(draft.value));
+    case "json":
+      return readReviewJson(draft.text);
     case "file":
       return { ok: false, problem: { field: null, reason: "json_kind" } };
   }
@@ -193,6 +229,9 @@ export function draftChanged(
   draft: ReviewDraft,
   checkpoint: Pick<ReviewCheckpoint, "output_type" | "current_payload_json" | "output_contract">
 ): boolean {
+  if (draft.kind === "structured" && draft.jsonText !== undefined) {
+    return draft.jsonText !== JSON.stringify(checkpoint.current_payload_json?.structured, null, 2);
+  }
   return JSON.stringify(draft) !== JSON.stringify(reviewDraftOf(checkpoint));
 }
 

@@ -1,15 +1,26 @@
 import { Graph, layout, type EdgeLabel, type GraphLabel, type NodeLabel } from "@dagrejs/dagre";
-import { getBezierPath, Position } from "@xyflow/react";
+import {
+  type DiagramBand,
+  MARGIN,
+  LABEL_WIDTH,
+  LABEL_HEIGHT,
+  RANK_GAP,
+  portSpan,
+  routeConnections
+} from "./flow-diagram-routes";
 import { MODES, modeValue } from "@/theme/contrast-math";
 import { eneoTheme } from "@/theme/eneo";
 import type { FlowDiagram } from "./flow-diagram";
 
-const NODE_WIDTH = 248;
-const GAP = 40;
-const MARGIN = 16;
 const LINE_HEIGHT = 20;
-const LABEL_WIDTH = 112;
-const LABEL_HEIGHT = 24;
+
+// The overview has a short title, the step view has room for formats.
+// The standard layout also fits the complete, wrapped text of an export.
+const cardSizes = {
+  step: { width: 304, step: 116, other: 64 },
+  TB: { width: 192, step: 176, other: 160 },
+  LR: { width: 144, step: 192, other: 110 }
+};
 
 // Use the same breaks on screen and in the standalone image, without needing
 // a canvas or the user's fonts. Split a long compound word by code point.
@@ -48,24 +59,33 @@ function wrap(text: string, limit: number): string[] {
 }
 
 /** One set of geometry for the interactive view and its SVG export. */
-export function diagramLayout(diagram: FlowDiagram, direction: "TB" | "LR" = "TB") {
+export function diagramLayout(
+  diagram: FlowDiagram,
+  direction: "TB" | "LR" = "TB",
+  scope: "standard" | "step" | "overview" = "standard"
+) {
+  const card = scope === "standard" ? null : cardSizes[scope === "overview" ? direction : "step"];
+  const cardWidth = card?.width ?? 248;
+  const gap = scope === "step" ? 20 : 40;
   const vertical = direction === "TB";
   const axis = vertical ? "y" : "x";
   const cross = vertical ? "x" : "y";
   const graph = new Graph<GraphLabel, NodeLabel, EdgeLabel>().setGraph({
     rankdir: direction,
-    nodesep: GAP,
-    ranksep: 64,
+    nodesep: gap,
+    ranksep: RANK_GAP,
     edgesep: 28,
     marginx: MARGIN,
     marginy: MARGIN
   });
-  const boxes = diagram.nodes.map(({ id, kind, lines }) => {
+  const boxes = diagram.nodes.map(({ id, kind, lines, details }) => {
     const wrapped = lines.flatMap((line) => wrap(line, 24));
     const text = wrapped.length * LINE_HEIGHT;
-    const height = kind === "step" ? Math.max(88, text + 52) : Math.max(54, text + 28);
-    graph.setNode(id, { width: NODE_WIDTH, height });
-    return { id, kind, lines: wrapped, width: NODE_WIDTH, height };
+    const stepHeight = details?.review ? 116 : 88;
+    const natural = kind === "step" ? Math.max(stepHeight, text + 52) : Math.max(54, text + 28);
+    const height = card ? card[kind === "step" ? "step" : "other"] : natural;
+    graph.setNode(id, { width: cardWidth, height });
+    return { id, kind, lines: wrapped, width: cardWidth, height, row: false };
   });
   for (const { source, target, label } of diagram.edges) {
     graph.setEdge(
@@ -80,103 +100,59 @@ export function diagramLayout(diagram: FlowDiagram, direction: "TB" | "LR" = "TB
   layout(graph, {
     constraints: steps.slice(1).map((node, index) => ({ left: steps[index]!.id, right: node.id }))
   });
-  // Keep Dagre's ranks and order. Center each rank as a group, reserving
-  // equal space for siblings even when their names wrap differently.
+  // Dagre orders the real cards. Its invisible waypoints must not push
+  // a chain of steps alternately to the left and right.
   const ranks = new Map<number, typeof boxes>();
-  const depth = (id: string) => graph.node(id)[axis]!;
-  const across = (id: string) => graph.node(id)[cross]!;
   for (const box of boxes) {
-    const rank = ranks.get(depth(box.id)) ?? [];
+    const depth = graph.node(box.id)[axis]!;
+    const rank = ranks.get(depth) ?? [];
     rank.push(box);
-    ranks.set(depth(box.id), rank);
+    ranks.set(depth, rank);
   }
-  const slots = new Map<string, number>();
-  let span = 0;
-  for (const rank of ranks.values()) {
-    rank.sort((a, b) => across(a.id) - across(b.id));
-    const height = Math.max(...rank.map((box) => box.height));
-    const pitch = (vertical ? NODE_WIDTH : height) + GAP;
-    span = Math.max(span, rank.length * pitch - GAP);
-    rank.forEach((box, index) => {
-      if (box.kind === "step") box.height = height;
-      slots.set(box.id, (index - (rank.length - 1) / 2) * pitch);
-    });
-  }
-  // Only straighten a long edge through an open lane. Labels and detours
-  // need the space allocated to them by Dagre, so retain its layout intact.
-  const centered = diagram.edges.every(({ source, target, label }) => {
-    if (label) return false;
-    if (graph.edge(source, target).points!.length === 3) return true;
-    const lane = slots.get(source)!;
-    return (
-      lane === slots.get(target) &&
-      boxes.every(
-        (box) =>
-          depth(box.id) <= depth(source) ||
-          depth(box.id) >= depth(target) ||
-          Math.abs(slots.get(box.id)! - lane) >= (vertical ? box.width : box.height) / 2 + 12
+  const labeled = new Set(diagram.edges.filter((e) => e.label).map((e) => e.target));
+  const cards = new Map<string, DiagramBand>();
+  let cursor = MARGIN;
+  for (const [, rank] of [...ranks].sort(([a], [b]) => a - b)) {
+    rank.sort((a, b) => graph.node(a.id)[cross]! - graph.node(b.id)[cross]!);
+    const capacity = Math.max(
+      ...rank.map(({ id }) =>
+        portSpan(Math.max(graph.inEdges(id)!.length, graph.outEdges(id)!.length))
       )
     );
-  });
+    // Keep a tall fan of sources from shrinking the whole selection to fit.
+    // Neighbours share the phone row. The centre keeps its full details.
+    const crowded = scope === "step" && rank.length >= 3;
+    const rows = crowded && !vertical;
+    const width = Math.max(crowded && vertical ? 192 : cardWidth, vertical ? capacity : 0);
+    const height = rows
+      ? Math.max(48, capacity)
+      : Math.max(...rank.map((box) => box.height), vertical ? 0 : capacity);
+    const span = vertical ? width : height;
+    // Leave enough uninterrupted line for an HTTP header label even when
+    // both endpoints are adjacent. Other edges use the same gap.
+    if (rank.some((box) => labeled.has(box.id)))
+      cursor += RANK_GAP + (vertical ? LABEL_HEIGHT : LABEL_WIDTH);
+    const end = cursor + (vertical ? height : width);
+    rank.forEach((box, i) => {
+      box.width = width;
+      box.height = height;
+      box.row = rows;
+      const center = (i - (rank.length - 1) / 2) * (span + (rows ? 8 : gap));
+      cards.set(box.id, { center, span, start: cursor, end });
+    });
+    cursor = end + RANK_GAP;
+  }
+  const { middle, edges } = routeConnections(diagram.edges, cards, vertical);
   const nodes = boxes.map((box) => {
-    const center = graph.node(box.id);
-    if (centered) center[cross] = MARGIN + span / 2 + slots.get(box.id)!;
-    // In a routed LR layout, growing boxes vertically could cover a detour.
-    if (centered || vertical) center.height = box.height;
-    else box.height = center.height;
-    return { ...box, x: center.x! - box.width / 2, y: center.y! - box.height / 2 };
+    const { center, span, start } = cards.get(box.id)!;
+    const side = middle + center - span / 2;
+    return { ...box, x: vertical ? side : start, y: vertical ? start : side };
   });
-  // Separate arrowheads on a shared face, in the order of the other ends.
-  const port = (id: string, neighbors: string[], other: string) => {
-    if (!centered || neighbors.length < 2) return 0;
-    const side = Math.sign(across(other) - across(id));
-    if (!side) return 0;
-    const group = neighbors
-      .filter((node) => Math.sign(across(node) - across(id)) === side)
-      .sort((a, b) => side * (across(a) - across(b)));
-    return (side * (group.indexOf(other) + 1) * (vertical ? 40 : 16)) / group.length;
-  };
-  const edges = diagram.edges.map((edge) => {
-    const { source, target } = edge;
-    const from = graph.node(source);
-    const to = graph.node(target);
-    const route = graph.edge(source, target);
-    const start = port(source, graph.successors(source)!, target);
-    const end = port(target, graph.predecessors(target)!, source);
-    const sourceX = from.x! + (vertical ? start : from.width / 2);
-    const sourceY = from.y! + (vertical ? from.height / 2 : start);
-    const targetX = to.x! + (vertical ? end : -to.width / 2);
-    const targetY = to.y! + (vertical ? -to.height / 2 : end);
-    const direct = centered || (route.points!.length === 3 && !edge.label);
-    const path = direct
-      ? getBezierPath({
-          sourceX,
-          sourceY,
-          sourcePosition: vertical ? Position.Bottom : Position.Right,
-          targetX,
-          targetY,
-          targetPosition: vertical ? Position.Top : Position.Left
-        })[0]
-      : [
-          `M${sourceX},${sourceY}`,
-          `L${sourceX + (vertical ? 0 : 12)},${sourceY + (vertical ? 12 : 0)}`,
-          ...route.points!.slice(1, -1).map(({ x, y }) => `L${x},${y}`),
-          `L${targetX - (vertical ? 0 : 12)},${targetY - (vertical ? 12 : 0)}`,
-          `L${targetX},${targetY}`
-        ].join(" ");
-    return {
-      ...edge,
-      id: `${source}-${target}`,
-      path,
-      targetDepth: depth(target),
-      labelX: route.x ?? (sourceX + targetX) / 2,
-      labelY: route.y ?? (sourceY + targetY) / 2
-    };
-  });
+  const size = Math.max(2 * MARGIN, cursor - RANK_GAP + MARGIN);
   return {
     direction,
-    width: centered && vertical ? span + 2 * MARGIN : graph.graph().width!,
-    height: centered && !vertical ? span + 2 * MARGIN : graph.graph().height!,
+    width: vertical ? 2 * middle : size,
+    height: vertical ? size : 2 * middle,
     nodes,
     edges
   };
@@ -206,6 +182,48 @@ const palette = {
 };
 
 type DiagramLayout = ReturnType<typeof diagramLayout>;
+
+// Keep a selected step readable as the canvas changes size. The overview
+// and playback (both endpoints of each path) have their own framing.
+export function diagramFocus(
+  nodes: { id: string }[] | undefined,
+  geometry: Pick<DiagramLayout, "width" | "height">,
+  width: number,
+  height: number
+) {
+  return nodes?.length === 1 && geometry.width <= width && geometry.height <= height
+    ? undefined
+    : nodes;
+}
+
+// React Flow's fitView measures cards only. A bypass (or its label) can
+// extend beyond the outermost card even on a short, single-column flow.
+export function diagramBounds(geometry: DiagramLayout, nodes?: { id: string }[]) {
+  if (!nodes?.length) {
+    return {
+      x: MARGIN,
+      y: MARGIN,
+      width: geometry.width - 2 * MARGIN,
+      height: geometry.height - 2 * MARGIN
+    };
+  }
+  const ids = new Set(nodes.map(({ id }) => id));
+  const boxes = geometry.nodes.filter(({ id }) => ids.has(id));
+  let x = Math.min(...boxes.map((box) => box.x));
+  let y = Math.min(...boxes.map((box) => box.y));
+  let right = Math.max(...boxes.map((box) => box.x + box.width));
+  let bottom = Math.max(...boxes.map((box) => box.y + box.height));
+  for (const edge of geometry.edges) {
+    if (!ids.has(edge.source) || !ids.has(edge.target)) continue;
+    const dx = edge.label ? LABEL_WIDTH / 2 : 0;
+    const dy = edge.label ? LABEL_HEIGHT / 2 : 0;
+    x = Math.min(x, edge.labelX - dx);
+    right = Math.max(right, edge.labelX + dx);
+    y = Math.min(y, edge.labelY - dy);
+    bottom = Math.max(bottom, edge.labelY + dy);
+  }
+  return { x, y, width: right - x, height: bottom - y };
+}
 
 // Follow the actual data path. Parallel inputs arrive together, and a
 // delivery can feed a final sending step even though it has no step number.

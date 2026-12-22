@@ -230,6 +230,17 @@ returns `410`. Clients must not treat the preview as complete text.
 
 A run can pause at `awaiting_review`. The runtime then exposes an active review checkpoint that a consumer app can edit, approve, reject, and resume. Initial execution still creates one run for the whole published flow; a failed run can later be retried, which creates a child run that reuses the completed steps and executes from the first unfinished step.
 
+In the new web app, saving a correction and approving it are separate operations.
+If the correction was saved but approval could not be confirmed, check the
+run status. Choose **Approve and continue** again only if the same step is
+still waiting for your approval. If another step is waiting, review its
+output separately before deciding.
+If another reviewer changes the result, choose **Load saved version** and
+check the new content before deciding. To keep your own correction, choose
+**Copy my edit** first. If the review closes while you are typing, copy any
+unsaved text before leaving the page. If you have edits from several
+steps, choose a step to see and copy its text. A copy does not change the run.
+
 After an edited JSON result is resumed, later steps that read the reviewed result receive the edited content they select. An AI step that reads it directly is also instructed which of the values it reads the reviewer changed or removed, and to keep them rather than restore them from other parts of its input; this is an instruction to the model, not a guarantee of what it writes. The instruction names only the source step, binding, selection and the path of each change inside the selected value, and only for the selections the step reads: never a value, never a replaced value, and a removed key only when the step's output contract declares it (otherwise only its container is named). Numbers are compared by value, so `100.0` sent back as `100` is not a change, and an approval without a change adds nothing. Too many changes for one step fail that step with `typed_io_input_too_large` before any model call, as does a run whose reviewed results exceed the read limit. Not told (unmeasured): a step that reads a speaker-naming result as text, section and summarize calls, speaker-naming calls, and a step that reads a later, transformed result.
 
 For audio-first workflows such as meeting transcript summaries or employee review notes, the intended runtime path is **completed upload first, then one published Flow run**:
@@ -883,7 +894,9 @@ the mode before sending your message. Nothing is sent automatically.
 
 In the new web app, a message sent in **Fråga** cannot edit your draft
 even if another tab switches to **Redigera**. **Try again** (**Försök igen**)
-keeps that limit. When you reopen a conversation with an unanswered
+below the error keeps that limit. If **Show details** (**Visa detaljer**)
+is available, you can check the technical details without resending the
+message. When you reopen a conversation with an unanswered
 message, retrying also leaves the draft unchanged. If Eneo puts your
 question back in the message box, sending that text unchanged still uses
 **Fråga**. Once you edit the text, the selected mode applies.
@@ -920,6 +933,12 @@ In Ask mode, **Ask about a step** (**Fråga om ett steg**) inserts an editable
 follow-up question. Review it before sending. To build the proposal, request
 that change in a new message in Edit.
 
+You can choose an option, type your own answer to a follow-up question or
+do both. **Answer** sends only the answer on the card. A question inserted
+from a sketch stays in the message box. If you try to send a separate message
+while you have an answer in progress, choose **Keep answering** to return to
+the card or **Send only the message** to discard the answer.
+
 The **Activity** (**Aktivitet**) count describes how the assistant answered.
 The numbered steps in the sketch describe the proposed flow. If the
 assistant asks a question first, an action marked **Not run** (**Kördes
@@ -947,9 +966,10 @@ the run actually started before requesting another one.
 
 **Check the configured flow.** In the new web app, editors can select
 **Show diagram** (**Visa diagram**) beside the steps. Numbers show
-execution order. Arrows show what each step reads. Choose **Follow a step**
-(**Följ ett steg**) or select a box to trace its sources and see which
-steps use its result. The diagram describes the revision shown in the
+execution order. Arrows show what each step reads. Select a box to trace
+its sources and see which steps use its result. In a short flow you can
+also choose **Follow a step** (**Följ ett steg**).
+The diagram describes the revision shown in the
 editor. It does not show what happened in a run. Use the step list for
 details or if a diagram is unavailable.
 
@@ -959,7 +979,7 @@ Step 4 runs after step 3, but it does not read the Word document.
 ![Configured flow in which step 2 supplies both the Word and PDF steps for delivery.](/images/flows/configured-flow.png)
 
 Select a step to see its connections and known input and output formats.
-Choose **Detailed** (**Detaljerad**) to see these on all steps. A sketch
+Choose **Detailed** (**Detaljerad**) to see more information in the boxes. A sketch
 shows proposed connections without confirmed formats. In a configured
 flow, check the selected step for processing, review and connected resources.
 HTTP and MCP labels show which connections are configured. The counts
@@ -970,18 +990,27 @@ On a phone the diagram reads from top to bottom in
 portrait and from left to right in landscape. You can change direction,
 pan, zoom and fit the view to the diagram.
 
-Select a step and choose **Animate** (**Animera**) to follow its incoming
-and outgoing arrows. A long diagram opens at the first step. For a full
-diagram, choose **Simple** (**Enkel**) if available, then **Fit diagram to view**
-(**Visa hela diagrammet**) to clear the selection. Choose **Animate** to follow all the arrows.
-**Stop** (**Stoppa**) ends the animation. These controls are
-hidden when reduced motion is enabled. Playing the animation never
-runs the flow.
+Longer flows open at the first step. Choose **All steps** (**Alla steg**)
+to find a step by name and see what it reads. On a phone in portrait,
+sources sit above the selected step and recipients below it. The picture
+shows up to six connections. The lists below it include every connection
+for that step.
 
-For a densely connected flow, the picture shows up to two incoming
-and two outgoing connections for the selected step. The lists below the picture show
-all its connections. Select a source or a destination there to bring it
-into view, even when it is outside the picture.
+If the whole diagram fits, choose **Show full flow** (**Visa hela flödet**)
+beside the selected step or, in compact layouts, under **All steps**.
+Zoom in to read
+names or choose **Back to step** (**Tillbaka till steget**) to return to
+the same step. Selecting a different box opens that step and its connections.
+
+If the diagram is too large to show in full, the overview is unavailable.
+Choose **All steps** to find any step, then use the lists below the picture
+to follow all its connections. The picture shows up to two incoming and
+two outgoing connections at a time.
+
+Choose **Animate** (**Animera**) to follow the arrows into and out of a step,
+or play all the arrows in the overview. **Stop** (**Stoppa**) ends the
+animation. These controls are hidden when reduced motion is enabled.
+Playing the animation never runs the flow.
 
 Open **Export** (**Exportera**) to share an explanation. The files use
 step numbers and omit custom names, proposed names, instructions and

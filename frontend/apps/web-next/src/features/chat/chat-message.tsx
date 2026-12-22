@@ -320,15 +320,7 @@ function GeneratedFiles({
   );
 }
 
-/**
- * "Assistenten tänker…" before any step or text has streamed in. Not a live
- * region: the view announces the finished answer instead (the spinner's own
- * status role is hidden).
- */
-/**
- * The badge reads as thinking by default; a question still waiting for its
- * attachments to upload says what it waits for instead.
- */
+/** Show what is still pending before dispatch. The chat view announces it. */
 function ThinkingStatus({ label }: { label?: string }) {
   const t = useTranslations();
   return (
@@ -953,7 +945,7 @@ export function PendingAnswer({
   status
 }: {
   assistant: AssistantIdentity;
-  /** What is waited for, when it is not the model: the question's uploads. */
+  /** Uploads or a settings save can delay dispatch. */
   status?: string;
 }) {
   return (

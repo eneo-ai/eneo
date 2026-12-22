@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ThemeProvider } from "next-themes";
 import { useState } from "react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +50,25 @@ it("finds open dialogs without watching every DOM change on the page", () => {
     document.body,
     expect.objectContaining({ subtree: true })
   );
+});
+
+it("reuses the app's colour scheme when a dialog mounts a toaster", async () => {
+  const view = (open: boolean) => (
+    <ThemeProvider defaultTheme="system" enableSystem>
+      <Toaster />
+      <Dialog open={open}>
+        <DialogContent>
+          <DialogTitle>Granska</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    </ThemeProvider>
+  );
+  const { rerender } = renderInApp(view(false));
+  const media = vi.spyOn(window, "matchMedia");
+  rerender(view(true));
+  const dialog = await screen.findByRole("dialog", { name: "Granska" });
+  await within(dialog).findByRole("region", { name: /Aviseringar/ });
+  expect(media).not.toHaveBeenCalledWith(expect.stringContaining("prefers-color-scheme"));
 });
 
 it("leaves no toaster or toast behind for the next test", async () => {

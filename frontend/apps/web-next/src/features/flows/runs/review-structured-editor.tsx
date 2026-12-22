@@ -1,15 +1,16 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible, LazyCollapsible } from "@/components/astryx/collapsible";
 import { IconButton } from "@astryxdesign/core/IconButton";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { TextInput } from "@/components/astryx/text-input";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Trash2 } from "lucide-react";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { useId, useState } from "react";
 import { flushSync } from "react-dom";
 import { focusFirstControl } from "./run-form-fields";
 import { JsonValue } from "./run-json";
+import { readReviewJson, type DraftProblem, type StructuredDraft } from "./review-draft";
 import {
   changedPaths,
   emptyValue,
@@ -17,6 +18,8 @@ import {
   fieldDescription,
   fieldKind,
   fieldLabel,
+  hasInvalidReviewNumber,
+  ReviewNumber,
   isReviewObject,
   isReviewValue,
   itemPreview,
@@ -338,6 +341,45 @@ function ScalarField({
   );
 }
 
+export function draftProblemText(problem: DraftProblem, t: ReturnType<typeof useTranslations>) {
+  switch (problem.reason) {
+    case "number":
+      return t("flow_runs_review_field_number", { field: problem.field ?? "" });
+    case "precision":
+      return t("flow_runs_review_precision");
+    case "duplicate":
+      return t("flow_runs_review_duplicate");
+    case "nested_number":
+      return t("flow_runs_review_nested_number");
+    case "json":
+      return t("flow_runs_review_json_invalid");
+    case "json_kind":
+      return t("flow_runs_review_json_kind");
+  }
+}
+
+function numberMessage(
+  edit: ReviewNumber,
+  schema: ReviewSchema,
+  label: string,
+  t: ReturnType<typeof useTranslations>
+) {
+  switch (edit.problem) {
+    case "number":
+      return t("flow_runs_review_field_number", { field: label });
+    case "precision":
+      return t("flow_runs_review_precision");
+    case "integer":
+      return t("flow_admin_problem_integer");
+    case "minimum":
+      return t("flow_runs_review_minimum", { limit: String(schema.minimum) });
+    case "maximum":
+      return t("flow_runs_review_maximum", { limit: String(schema.maximum) });
+    case null:
+      return null;
+  }
+}
+
 function ScalarControl({
   schema,
   value,
@@ -350,6 +392,7 @@ function ScalarControl({
   kind: Exclude<ReturnType<typeof fieldKind>, "object" | "array">;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   switch (kind) {
     case "string": {
       const text = typeof value === "string" ? value : "";
@@ -364,20 +407,31 @@ function ScalarControl({
         />
       );
     }
-    case "number":
+    case "number": {
+      // NumberInput rounds before onChange. Keep the digits for the same
+      // precision check as raw JSON, even in an unfinished decimal.
+      const edit =
+        value instanceof ReviewNumber
+          ? value
+          : new ReviewNumber(
+              String(value ?? "").replace(".", locale === "sv" ? "," : "."),
+              schema,
+              locale
+            );
+      const message = numberMessage(edit, schema, label, t);
       return (
-        <NumberInput
+        <TextInput
           label={label}
           description={description}
-          value={typeof value === "number" ? value : null}
-          onChange={onChange}
+          inputMode="decimal"
+          value={edit.text}
+          onChange={(text) => onChange(new ReviewNumber(text, schema, locale))}
           hasClear
-          isIntegerOnly={schema.type === "integer"}
-          min={typeof schema.minimum === "number" ? schema.minimum : null}
-          max={typeof schema.maximum === "number" ? schema.maximum : null}
+          status={message ? { type: "error", message } : undefined}
           width="100%"
         />
       );
+    }
     case "boolean":
       return (
         <Selector
@@ -427,111 +481,93 @@ function ScalarControl({
   }
 }
 
-type EditorView = "fields" | "json" | "original";
-
 /**
- * The paused step's JSON output as a form built from its output contract:
- * nested objects open and close, lists get rows to add and remove (within
- * the contract's bounds), and each scalar gets the control its type asks
- * for. Fields the contract does not name and parts the form cannot edit
- * are kept as they are. A field that differs from `original` (the step's
- * own output, before any review changed it) is marked, with its previous
- * value behind a disclosure; "Visa original" shows that output read-only,
- * and "Visa som JSON" edits the whole value as JSON text, which reaches the
- * draft only while it reads as JSON. A long description sits behind a
- * help button. `problem` is a refusal that names no field.
+ * A form built from the output contract, with a raw JSON view and a read-only
+ * original. Both editors read the same draft. Switching views never edits it,
+ * so a new checkpoint replaces the displayed value even in the JSON view.
  */
 export function StructuredReviewEditor({
   id,
-  schema,
-  value,
+  draft,
   original,
   problem,
   onChange
 }: {
   id: string;
-  schema: ReviewSchema;
-  value: ReviewValue;
+  draft: StructuredDraft;
   original?: unknown;
   problem: string | null;
-  onChange: (value: ReviewValue) => void;
+  onChange: (draft: StructuredDraft) => void;
 }) {
   const t = useTranslations();
-  const [view, setView] = useState<EditorView>("fields");
-  const [jsonText, setJsonText] = useState("");
-  const [jsonInvalid, setJsonInvalid] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [showJson, setShowJson] = useState(false);
+  const { schema, jsonText } = draft;
+  const parsed = jsonText === undefined ? null : readReviewJson(jsonText);
+  const value = parsed?.ok ? parsed.value : draft.value;
+  const invalid =
+    parsed && !parsed.ok
+      ? parsed.problem.reason === "json"
+        ? t("flow_run_review_payload_invalid")
+        : draftProblemText(parsed.problem, t)
+      : null;
+  const message = invalid ?? problem;
   const before = original !== undefined && isReviewValue(original) ? original : undefined;
-  const changed = before !== undefined ? changedPaths(before, value) : NO_CHANGES;
-
-  function editJson(text: string) {
-    setJsonText(text);
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!isReviewValue(parsed)) throw new Error("not JSON data");
-      setJsonInvalid(false);
-      onChange(parsed);
-    } catch {
-      setJsonInvalid(true);
-    }
-  }
+  const viewingOriginal = showOriginal && before !== undefined;
+  const viewingJson = !viewingOriginal && (showJson || !!invalid);
 
   return (
-    <div id={id} className="flex min-w-0 flex-col gap-3">
+    <div id={viewingJson ? undefined : id} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {before !== undefined ? (
           <Button
             label={
-              view === "original"
+              viewingOriginal
                 ? t("flow_run_review_back_to_edit")
                 : t("flow_run_review_show_original")
             }
             size="sm"
-            onClick={() => setView(view === "original" ? "fields" : "original")}
+            onClick={() => setShowOriginal(!showOriginal)}
           />
         ) : null}
-        {view !== "original" ? (
+        {!viewingOriginal ? (
           <Button
-            label={
-              view === "json" ? t("flow_run_review_show_fields") : t("flow_run_review_show_json")
-            }
+            label={viewingJson ? t("flow_run_review_show_fields") : t("flow_run_review_show_json")}
             size="sm"
-            onClick={() => {
-              if (view === "json") {
-                setView("fields");
-                setJsonInvalid(false);
-                return;
-              }
-              setJsonText(JSON.stringify(value, null, 2));
-              setView("json");
-            }}
+            isDisabled={!!invalid || hasInvalidReviewNumber(draft.value)}
+            onClick={() => setShowJson(!viewingJson)}
           />
         ) : null}
       </div>
-      {view === "original" && before !== undefined ? (
+      {viewingOriginal ? (
         <>
           <p className="text-ax-text-secondary text-sm">{t("flow_run_review_original_help")}</p>
+          {problem ? (
+            <p tabIndex={-1} className="text-ax-error text-sm">
+              {problem}
+            </p>
+          ) : null}
           <JsonValue value={before} />
         </>
-      ) : view === "json" ? (
-        <>
-          {problem ? <p className="text-ax-error text-sm">{problem}</p> : null}
+      ) : viewingJson ? (
+        <div id={id}>
           <TextArea
             label={t("flow_run_review_json_payload")}
-            value={jsonText}
-            onChange={editJson}
+            value={jsonText ?? JSON.stringify(value, null, 2)}
+            onChange={(jsonText) => onChange({ kind: "structured", schema, jsonText })}
             rows={14}
-            status={
-              jsonInvalid
-                ? { type: "error", message: t("flow_run_review_payload_invalid") }
-                : undefined
-            }
+            status={message ? { type: "error", message } : undefined}
             width="100%"
           />
-        </>
+        </div>
       ) : (
         <>
           <p className="text-ax-text-secondary text-sm">{t("flow_run_extras_review_form_hint")}</p>
-          {problem ? <p className="text-ax-error text-sm">{problem}</p> : null}
+          {problem ? (
+            <p tabIndex={-1} className="text-ax-error text-sm">
+              {problem}
+            </p>
+          ) : null}
           <StructuredField
             schema={schema}
             value={value}
@@ -539,8 +575,10 @@ export function StructuredReviewEditor({
             depth={0}
             path=""
             original={before}
-            changed={changed}
-            onChange={onChange}
+            changed={
+              before !== undefined && value !== undefined ? changedPaths(before, value) : NO_CHANGES
+            }
+            onChange={(value) => onChange({ kind: "structured", schema, value })}
           />
         </>
       )}
