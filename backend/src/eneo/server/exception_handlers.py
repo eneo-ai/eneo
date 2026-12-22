@@ -619,13 +619,23 @@ def add_exception_handlers(app: FastAPI):
                 details = None
 
             if status_code >= 500:
-                logger.error(
-                    "%s %s → %d: %s",
+                # The response may carry details for the caller. The log only
+                # needs a stable diagnostic, even for a mapped exception.
+                hint = (
+                    " (check ENCRYPTION_KEY)"
+                    if error_code == ErrorCodes.ENCRYPTION_NOT_CONFIGURED
+                    else ""
+                )
+                log_error(
+                    logger,
+                    logging.ERROR,
+                    "%s %s → %d%s",
                     request.method,
                     request.url.path,
                     status_code,
-                    message,
-                    extra={"details": details, "error_code": error_code},
+                    hint,
+                    error=exc,
+                    extra={"error_code": error_code},
                 )
             else:
                 # A refusal's message can repeat what was sent, such as an

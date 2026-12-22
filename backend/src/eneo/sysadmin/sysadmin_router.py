@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta
 from typing import Annotated, cast
 from uuid import UUID
@@ -69,6 +70,7 @@ from eneo.main.exceptions import (
 from eneo.main.logging import get_logger
 from eneo.main.models import DeleteResponse, PaginatedResponse
 from eneo.observability.debug_toggle import DebugFlag, get_debug_flag, set_debug_flag
+from eneo.observability.error_log import log_error
 from eneo.scim.schemas.token import ScimTokenCreatedResponse, ScimTokenStatusResponse
 from eneo.server import protocol
 from eneo.server.dependencies.container import (
@@ -97,7 +99,10 @@ from eneo.users.user import (
     UserSysAdminView,
     UserUpdatePublic,
 )
-from eneo.worker.usage_stats_tasks import recalculate_tenant_usage_stats_direct
+from eneo.worker.usage_stats_tasks import (
+    recalculate_all_tenants_usage_stats,
+    recalculate_tenant_usage_stats,
+)
 
 logger = get_logger(__name__)
 
@@ -1049,31 +1054,35 @@ async def recalculate_tenant_usage_statistics(
     logger.info(f"Recalculating usage statistics for tenant {tenant_id}")
 
     try:
-        # Use the worker task function which handles the complexity
-        success = await recalculate_tenant_usage_stats_direct(container, tenant_id)
-
-        if success:
-            return {
-                "message": f"Usage statistics recalculation completed successfully for tenant {tenant_id}",
-                "tenant_id": str(tenant_id),
-                "success": True,
-            }
-        else:
+        result = await recalculate_tenant_usage_stats(container, tenant_id)
+        if result is None:
             raise HTTPException(
                 status_code=404, detail=f"Tenant {tenant_id} not found or not active"
             )
+        return {
+            "message": (
+                f"Usage statistics recalculation completed successfully for tenant {tenant_id}"
+                if result.success
+                else f"Usage statistics recalculation for tenant {tenant_id}: "
+                f"{result.updated} models updated, {result.failed} failed"
+            ),
+            "tenant_id": str(tenant_id),
+            "success": result.success,
+        }
 
     except HTTPException:
         # Preserve the explicit 404 above; only unexpected errors become 500.
         raise
     except Exception as e:
-        logger.error(
-            f"Error recalculating usage statistics for tenant {tenant_id}: {str(e)}",
-            exc_info=True,
+        log_error(
+            logger,
+            logging.ERROR,
+            f"Error recalculating usage statistics for tenant {tenant_id}",
+            error=e,
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Error recalculating usage statistics for tenant {tenant_id}: {str(e)}",
+            detail=f"Error recalculating usage statistics for tenant {tenant_id}",
         )
 
 
@@ -1100,9 +1109,6 @@ async def recalculate_all_tenants_usage_statistics(
     logger.info("Recalculating usage statistics for all tenants")
 
     try:
-        # Use the worker task function which handles the complexity
-        from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
-
         success = await recalculate_all_tenants_usage_stats(container)
 
         if success:
@@ -1117,14 +1123,14 @@ async def recalculate_all_tenants_usage_statistics(
             }
 
     except Exception as e:
-        logger.error(
-            f"Error in recalculate_all_tenants_usage_statistics endpoint: {str(e)}",
-            exc_info=True,
+        log_error(
+            logger,
+            logging.ERROR,
+            "Error in recalculate_all_tenants_usage_statistics endpoint",
+            error=e,
         )
-        from fastapi import HTTPException
-
         raise HTTPException(
-            status_code=500, detail=f"Error recalculating usage statistics: {str(e)}"
+            status_code=500, detail="Error recalculating usage statistics"
         )
 
 
@@ -1255,21 +1261,21 @@ async def migrate_completion_model_for_tenant(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             f"Error migrating completion model for tenant {tenant_id}",
             extra={
                 "tenant_id": str(tenant_id),
                 "from_model_id": str(model_id),
                 "to_model_id": str(migration_request.to_model_id),
-                "error": str(e),
-                "error_type": type(e).__name__,
             },
-            exc_info=True,
+            error=e,
         )
 
         raise HTTPException(
             status_code=500,
-            detail=f"Error migrating completion model for tenant {tenant_id}: {str(e)}",
+            detail=f"Error migrating completion model for tenant {tenant_id}",
         )
 
 
@@ -1416,15 +1422,15 @@ async def migrate_completion_model_for_all_tenants(
                 )
 
             except Exception as e:
-                logger.error(
+                log_error(
+                    logger,
+                    logging.ERROR,
                     f"Error migrating completion model for tenant {tenant.id}",
                     extra={
                         "tenant_id": str(tenant.id),
                         "tenant_name": getattr(tenant, "name", "unknown"),
-                        "error": str(e),
-                        "error_type": type(e).__name__,
                     },
-                    exc_info=True,
+                    error=e,
                 )
                 failed_migrations += 1
                 migration_results.append(
@@ -1432,7 +1438,7 @@ async def migrate_completion_model_for_all_tenants(
                         "tenant_id": str(tenant.id),
                         "tenant_name": getattr(tenant, "name", "unknown"),
                         "success": False,
-                        "error": str(e),
+                        "error": "Model migration failed",
                         "migrated_count": 0,
                     }
                 )
@@ -1458,19 +1464,19 @@ async def migrate_completion_model_for_all_tenants(
         }
 
     except Exception as e:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             "Error in migrate_completion_model_for_all_tenants endpoint",
             extra={
                 "from_model_id": str(model_id),
                 "to_model_id": str(migration_request.to_model_id),
-                "error": str(e),
-                "error_type": type(e).__name__,
             },
-            exc_info=True,
+            error=e,
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Error migrating completion model for all tenants: {str(e)}",
+            detail="Error migrating completion model for all tenants",
         )
 
 
