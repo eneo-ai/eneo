@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import { LoadingState } from "@/components/composites/loading-state";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { PageHeader } from "@/components/composites/page-header";
+import { PageSaveBar } from "@/components/composites/page-save-bar";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { useAppContext } from "@/components/providers/app-context";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -543,7 +544,7 @@ function StoragePolicyEditor({
       </SettingsGroup>
 
       {canEdit && dirty && (
-        <div className="bg-card sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 shadow-lg">
+        <PageSaveBar>
           <p className="text-sm font-medium">{t("storage_settings_unsaved_changes")}</p>
           <div className="flex gap-2">
             <Button variant="outline" disabled={interactionUnavailable} onClick={discard}>
@@ -553,7 +554,7 @@ function StoragePolicyEditor({
               {saving ? t("storage_settings_saving") : t("storage_settings_save")}
             </Button>
           </div>
-        </div>
+        </PageSaveBar>
       )}
 
       <ConfirmDialogControlled

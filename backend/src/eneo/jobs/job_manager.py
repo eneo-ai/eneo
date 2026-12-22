@@ -18,7 +18,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from eneo.jobs.job_models import Task
 from eneo.jobs.job_serialization import deserialize_job, serialize_job
-from eneo.jobs.task_models import TaskParams
+from eneo.jobs.task_models import SharePointImport, TaskParams
 from eneo.main.config import get_settings
 from eneo.main.exceptions import NotReadyException
 from eneo.main.logging import get_logger
@@ -111,14 +111,29 @@ class JobManager:
     async def enqueue(self, task: Task, job_id: UUID, params: TaskParams) -> Job | None:
         return await self._enqueue(task, job_id, params)
 
-    async def redispatch_app(self, job_id: UUID, params: TaskParams) -> Job | None:
-        """Re-offer a locked, durably unstarted app job under the original ID."""
+    async def _discard_unstarted_result(self, job_id: UUID) -> None:
+        """Only for a locked QUEUED row with validated durable instructions.
+
+        An older worker may have cached an ARQ error for an unknown function
+        or parameter type. Leave active deliveries and queue deduplication
+        intact. The database claim still arbitrates a late delivery.
+        """
         if self._redis is None:
             raise NotReadyException("Job manager is not initialized!")
-        # An older worker can retain a failed ARQ result for an unknown function.
-        # The locked PostgreSQL row proves that no compatible worker started it.
         await self._redis.delete(result_key_prefix + str(job_id))
+
+    async def redispatch_app(self, job_id: UUID, params: TaskParams) -> Job | None:
+        await self._discard_unstarted_result(job_id)
         return await self.enqueue(Task.RUN_APP, job_id, params)
+
+    async def redispatch_knowledge(
+        self, task: Task, job_id: UUID, params: TaskParams
+    ) -> Job | None:
+        if task == Task.PULL_SHAREPOINT_CONTENT and isinstance(
+            params, SharePointImport
+        ):
+            await self._discard_unstarted_result(job_id)
+        return await self.enqueue(task, job_id, params)
 
     async def enqueue_jobless(self, task: Task) -> None:
         """Queue a task that takes no parameters."""

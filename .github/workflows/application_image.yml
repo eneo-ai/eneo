@@ -131,8 +131,8 @@ jobs:
           IMAGE: ghcr.io/eneo-ai/eneo-${{ inputs.component }}@${{ steps.reuse.outputs.digest || steps.build.outputs.digest }}
         run: |
           docker run --rm --read-only --network none --entrypoint node "$IMAGE" -e '
-            const [major, minor, patch] = process.versions.node.split(".").map(Number);
-            if (major !== 22 || minor < 23 || (minor === 23 && patch < 5)) {
+            const [major, minor] = process.versions.node.split(".").map(Number);
+            if (major !== 22 || minor < 24) {
               throw new Error(`Unpatched frontend Node runtime: ${process.versions.node}`);
             }
             console.log(JSON.stringify(process.versions));

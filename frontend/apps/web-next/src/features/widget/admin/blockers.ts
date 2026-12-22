@@ -35,8 +35,6 @@ export function blockerLabel(code: string, t: Translate): string {
       return t("widget_admin_blocker_no_specialists");
     case "external_tools_not_allowed":
       return t("widget_admin_blocker_external_tools_not_allowed");
-    case "allowed_origin_too_broad":
-      return t("widget_admin_blocker_origin_too_broad");
     default:
       return code;
   }

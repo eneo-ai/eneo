@@ -16,8 +16,15 @@ code was ambiguous it was changed and the change is called out.
 
 `frontend/apps/web-next/package.json` pins exact versions (no caret):
 
-- `ai` **6.0.291**
-- `@ai-sdk/react` **3.0.294**
+- `ai` **6.0.339**
+- `@ai-sdk/react` **3.0.342**
+
+Changing conversations remounts `ChatView`. An answer in the previous
+conversation must still be able to finish and get a title without updating
+the new view. [`@ai-sdk/react` 3.0.343](https://github.com/vercel/ai/commit/380f2e1)
+started stopping hook-owned chats on unmount. Before upgrading
+past 3.0.342, preserve that lifetime and run the conversation-switch test
+in `src/features/chat/chat-page.test.tsx`.
 
 Every statement below about client behaviour ("the SDK throws…", "status
 becomes…") was verified against these versions. See
@@ -52,7 +59,7 @@ message's text parts (joined with `\n`) and the per-send options
 
 | Field                     | Type                                       | Notes                                                                                       |
 | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `question`                | `string`                                   | The user's text.                                                                            |
+| `question`                | `string`                                   | The user's text, or `""` when sending only files.                                           |
 | `stream`                  | `true`                                     | Always `true` on this path.                                                                 |
 | `files`                   | `{ id: string }[]`                         | Uploaded attachment ids (defaults to `[]`).                                                 |
 | `session_id`              | `string \| null`                           | Continue a conversation.                                                                    |
@@ -417,7 +424,9 @@ What `useChat` ends in, verified against the pinned versions:
 
 Cancel semantics decided here: **a cancel is only ever initiated by the
 client** (`stop()`); the backend has no "abort" part and a server-side
-interruption is a failure. The SDK never retries or resubmits on any of
+interruption is a failure. In the mid-stream cancellation fixture, the pinned
+SDK is already `ready` when `await chat.stop()` resolves. The composer watches
+`status` directly to enable Send. The SDK never retries or resubmits on any of
 these outcomes (`sendAutomaticallyWhen` unset; `onFinish` is informational).
 "Försök igen" is an explicit new `sendMessage` by the user.
 

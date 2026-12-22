@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from eneo.audit.domain.actor_types import ActorType
-from eneo.widgets.domain.visitor import WidgetVisitorContext
+from eneo.widgets.domain.visitor import WidgetVisitorContext, WidgetVisitorScope
 
 if TYPE_CHECKING:
     from eneo.users.user import UserInDB
@@ -36,7 +36,7 @@ class ScopedMcpClaims(BaseModel):
     aud: str
     assistant_id: UUID
     mcp_server_id: UUID | None = None
-    widget_visitor: WidgetVisitorContext | None = None
+    widget_visitor: WidgetVisitorScope | None = None
 
 
 class JWTMeta(BaseModel):

@@ -11,8 +11,6 @@ export type WidgetToolStep = {
   label: string;
   /** The label without its query, for the line that sums up several steps. */
   summary: string;
-  /** The one argument worth showing, e.g. a timezone or a query; null when none reads well. */
-  detail: string | null;
   serverName: string;
   /**
    * The external server to credit ("via TimeMCP"); null for Eneo's own tools
@@ -80,31 +78,6 @@ export function humanizeToolName(toolName: string, title?: string | null): strin
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const DETAIL_KEYS = [
-  "query",
-  "q",
-  "search",
-  "timezone",
-  "location",
-  "url",
-  "path",
-  "name",
-  "title",
-  "id"
-];
-const DETAIL_MAX = 48;
-
-/** The most telling string argument of a call, shortened for a chip. */
-export function argumentDetail(args: Record<string, unknown> | null | undefined): string | null {
-  if (!args) return null;
-  const candidates = [...DETAIL_KEYS.map((key) => args[key]), ...Object.values(args)].filter(
-    (value): value is string => typeof value === "string" && value.trim().length > 0
-  );
-  const value = candidates[0]?.trim();
-  if (!value) return null;
-  return value.length > DETAIL_MAX ? `${value.slice(0, DETAIL_MAX - 1)}…` : value;
-}
-
 /** The signed-in chat's labels for a built-in call, through its metadata shape. */
 function builtinLabels(
   call: ToolCall,
@@ -134,7 +107,7 @@ function builtinLabels(
 /**
  * The steps a visitor sees for an answer's tool calls, in call order. Eneo's
  * own tools and capability calls keep their localized labels (which already
- * carry the query); external tools get their catalog title and one argument.
+ * carry the query). Other external tools show their catalog title only.
  */
 export function widgetToolSteps(
   message: ConversationMessage,
@@ -174,7 +147,7 @@ export function widgetToolSteps(
         toolCallId: call.tool_call_id ?? undefined,
         label: presentation.label,
         summary: summary.label,
-        detail: null,
+
         serverName: presentation.server ?? call.server_name,
         via: null,
         status
@@ -185,7 +158,7 @@ export function widgetToolSteps(
       toolCallId: call.tool_call_id ?? undefined,
       label,
       summary: label,
-      detail: argumentDetail(args),
+
       serverName: call.server_name,
       via: call.server_name,
       status

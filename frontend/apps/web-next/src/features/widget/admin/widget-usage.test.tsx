@@ -2,7 +2,7 @@
 import { screen } from "@testing-library/react";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
-import type { Widget } from "./autosave";
+import { reviewedWidget } from "./org/fixtures";
 
 const api = vi.hoisted(() => ({ GET: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
@@ -25,6 +25,8 @@ it("labels each row with the calendar day the API sent", async () => {
         {
           day: "2026-11-04",
           questions: 3,
+          preview_questions: 1,
+          preview_tokens: 100,
           input_tokens: 120,
           output_tokens: 40,
           blocked_budget: 0,
@@ -34,21 +36,14 @@ it("labels each row with the calendar day the API sent", async () => {
         }
       ],
       budget_used_today: 0,
+      reserved_today: 0,
+      budget_allows_question: true,
+      next_reservation: 8000,
       daily_token_budget: 500000
     },
     response: new Response("{}")
   });
-  renderInApp(
-    <WidgetUsage
-      widget={
-        {
-          id: "w1",
-          limits: { daily_token_budget: 500000 },
-          updated_at: "2026-11-04T08:00:00Z"
-        } as unknown as Widget
-      }
-    />
-  );
+  renderInApp(<WidgetUsage widget={reviewedWidget({ updated_at: "2026-11-04T08:00:00Z" })} />);
   const expected = new Intl.DateTimeFormat("sv-SE", {
     weekday: "short",
     day: "numeric",

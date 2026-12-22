@@ -5,13 +5,19 @@
   unit on any screen.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Eneo, WidgetOverview, WidgetOverviewItem } from "@eneo/eneo-js";
+  import { externalToolServers } from "@eneo/eneo-js/widgets/access-review";
+  import WidgetAccessReview from "./WidgetAccessReview.svelte";
+  import WidgetActivation from "./WidgetActivation.svelte";
   import { invalidateAll } from "$app/navigation";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
+  import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
-  import { Badge } from "$lib/components/ui/badge/index.js";
+  import WidgetPublicationDialog from "./WidgetPublicationDialog.svelte";
+  import { restoreWidgetFocus } from "./restoreWidgetFocus";
+  import WidgetStatusBadge from "./WidgetStatusBadge.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import { blockerLabel } from "./blockers";
@@ -29,23 +35,43 @@
 
   let { overview, eneo }: Props = $props();
 
-  // Pausing a live widget is the kill switch, so it asks first; resuming and
-  // activating are safe to do straight away. The list is reloaded afterwards.
+  let review = $state.raw<WidgetOverviewItem | null>(null);
   let toPause = $state<WidgetOverviewItem | null>(null);
+  const lockingPause = $derived(toPause?.status === "paused");
   let busyId = $state<string | null>(null);
 
-  async function run(item: WidgetOverviewItem, action: "pause" | "activate") {
+  let opener: HTMLElement | null = null;
+  let actionId: string;
+
+  function openAction(button: HTMLElement, item: WidgetOverviewItem, action: "pause" | "activate") {
+    // Safari can dispatch a click without moving focus to its button.
+    opener = button;
+    actionId = item.id;
+    button.focus({ preventScroll: true });
+    if (action === "pause") toPause = item;
+    else review = item;
+  }
+
+  function updatedItem() {
+    // A changed status replaces the button. With the active filter on, the
+    // entire card can disappear when a widget is paused.
+    return (
+      document.getElementById(`widget-overview-title-${actionId}`) ??
+      document.getElementById("widget-overview-only-active")
+    );
+  }
+
+  async function pause(item: WidgetOverviewItem) {
     busyId = item.id;
     try {
-      if (action === "pause") await eneo.widgets.pause({ id: item.id });
-      else await eneo.widgets.activate({ id: item.id });
-      toPause = null;
-      await invalidateAll();
+      await eneo.widgets.pause({ id: item.id });
+      try {
+        await invalidateAll();
+      } finally {
+        toPause = null;
+      }
     } catch (error) {
-      toastWidgetError(
-        error,
-        action === "pause" ? m.widget_admin_could_not_pause() : m.widget_admin_could_not_activate()
-      );
+      toastWidgetError(error, m.widget_admin_could_not_pause());
     } finally {
       busyId = null;
     }
@@ -61,29 +87,14 @@
     onlyActive ? overview.items.filter((item) => item.status === "active") : overview.items
   );
 
-  function statusLabel(item: WidgetOverviewItem) {
-    switch (item.status) {
-      case "active":
-        return m.widget_admin_status_active();
-      case "paused":
-        return m.widget_admin_status_paused();
-      case "archived":
-        return m.widget_admin_status_archived();
-      default:
-        return m.widget_admin_status_draft();
-    }
-  }
-
   function widgetHref(item: WidgetOverviewItem) {
-    return localizeHref(`/spaces/${item.space_id}/assistants/${item.target_id}/widget`);
-  }
-
-  function externalTools(item: WidgetOverviewItem): string[] {
-    return item.external_tools ?? [];
+    return localizeHref(
+      `/spaces/${item.space_id}/assistants/${item.target_id}/widget?widget=${item.id}`
+    );
   }
 
   function blockedReason(item: WidgetOverviewItem): string {
-    const reasons = (item.activation_blockers ?? []).map(blockerLabel);
+    const reasons = item.activation_blockers.map(blockerLabel);
     return reasons.join(", ");
   }
 
@@ -95,62 +106,74 @@
 
 <div class="flex flex-col gap-4">
   {#if overview.items.length > 0}
-    <div class="flex items-center justify-end gap-2">
+    <div class="flex items-center justify-end gap-2 pr-3">
       <Label for="widget-overview-only-active">{m.widget_admin_overview_only_active()}</Label>
       <Switch id="widget-overview-only-active" bind:checked={onlyActive} />
     </div>
   {/if}
 
-  {#if items.some((item) => item.status === "draft" || item.status === "paused")}
-    <p id="widget-overview-specialists" class="text-secondary text-sm">
-      {m.widget_admin_visitor_access_specialists()}
+  {#if items.some((item) => item.status === "draft" || isWidgetPaused(item.status))}
+    <p id="widget-overview-activation" class="text-secondary text-sm">
+      {items.some((item) => item.access_review?.approval_required)
+        ? m.widget_admin_external_tools_note()
+        : m.widget_admin_visitor_access_specialists()}
     </p>
   {/if}
 
   {#if overview.items.length === 0}
     <p class="text-secondary text-sm">{m.widget_admin_overview_empty()}</p>
   {:else}
-    <ul class="grid gap-4 xl:grid-cols-2" aria-label={m.widget_admin_overview_caption()}>
+    <ul
+      class="grid grid-cols-1 gap-4 xl:grid-cols-2"
+      aria-label={m.widget_admin_overview_caption()}
+    >
       {#each items as item (item.id)}
+        {@const servers = item.status === "archived" ? [] : externalToolServers(item.access_review)}
         <li>
           <Card.Root class="h-full">
-            <Card.Header class="border-b">
-              <Card.Title>
-                <h2 class="flex flex-wrap items-center gap-2">
+            <Card.Header class="flex flex-wrap justify-between gap-3 border-b wrap-anywhere">
+              <div class="grid min-w-0 flex-1 basis-52 gap-1">
+                <Card.Title>
+                  <h2
+                    id={`widget-overview-title-${item.id}`}
+                    tabindex="-1"
+                    class="flex flex-wrap items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
+                    {#if item.status === "archived"}
+                      {item.name}
+                    {:else}
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
+                      <a class="underline-offset-2 hover:underline" href={widgetHref(item)}
+                        >{item.name}</a
+                      >
+                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {/if}
+                    <WidgetStatusBadge status={item.status} />
+                  </h2>
+                </Card.Title>
+                <Card.Description>
+                  {item.space_name ?? "–"} · {item.assistant_name ?? "–"} ·
+                  {item.allowed_origins.length === 1
+                    ? m.widget_admin_overview_origins_one()
+                    : m.widget_admin_overview_origins({
+                        count: number.format(item.allowed_origins.length)
+                      })}
+                </Card.Description>
+              </div>
+              {#if item.status !== "archived"}
+                <Card.Action class="min-w-0">
                   <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
-                  <a class="underline-offset-2 hover:underline" href={widgetHref(item)}
-                    >{item.name}</a
+                  <a
+                    class="text-accent-stronger inline-flex items-center gap-1 text-sm underline underline-offset-2"
+                    href={widgetHref(item)}
+                    aria-label={m.widget_admin_overview_open({ name: item.name })}
                   >
+                    {m.widget_admin_open()}
+                    <ArrowRight class="size-4 shrink-0" aria-hidden="true" />
+                  </a>
                   <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                  <Badge
-                    variant={item.status === "active"
-                      ? "default"
-                      : item.status === "paused"
-                        ? "destructive"
-                        : "outline"}>{statusLabel(item)}</Badge
-                  >
-                </h2>
-              </Card.Title>
-              <Card.Description>
-                {item.space_name ?? "–"} · {item.assistant_name ?? "–"} ·
-                {item.allowed_origins.length === 1
-                  ? m.widget_admin_overview_origins_one()
-                  : m.widget_admin_overview_origins({
-                      count: number.format(item.allowed_origins.length)
-                    })}
-              </Card.Description>
-              <Card.Action>
-                <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
-                <a
-                  class="text-accent-default inline-flex items-center gap-1 text-sm underline-offset-2 hover:underline"
-                  href={widgetHref(item)}
-                  aria-label={m.widget_admin_overview_open({ name: item.name })}
-                >
-                  {m.widget_admin_open()}
-                  <ArrowRight class="size-4" aria-hidden="true" />
-                </a>
-                <!-- eslint-enable svelte/no-navigation-without-resolve -->
-              </Card.Action>
+                </Card.Action>
+              {/if}
             </Card.Header>
             <Card.Content class="flex flex-col gap-4">
               {#if item.status === "active" && blockedReason(item)}
@@ -159,13 +182,26 @@
                   {m.widget_admin_overview_active_issues({ reasons: blockedReason(item) })}
                 </p>
               {/if}
-              {#if externalTools(item).length > 0}
-                <!-- The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call. -->
-                <p class="text-secondary text-sm">
-                  {m.widget_admin_overview_external_tools({
-                    servers: externalTools(item).join(", ")
-                  })}
-                </p>
+              {#if item.status !== "archived"}
+                {#if servers.length > 0}
+                  <!-- The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call. -->
+                  <p class="text-secondary text-sm">
+                    {m.widget_admin_overview_external_tools({
+                      servers: servers.join(", ")
+                    })}
+                  </p>
+                {/if}
+                <details>
+                  <summary class="pointer-coarse:min-h-11 cursor-pointer text-sm font-medium"
+                    >{m.widget_admin_review_access()}</summary
+                  >
+                  <div class="mt-2">
+                    <p class="text-secondary mb-2 text-sm">
+                      {m.widget_admin_visitor_access_description()}
+                    </p>
+                    <WidgetAccessReview widget={item} />
+                  </div>
+                </details>
               {/if}
               <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
                 <div>
@@ -236,11 +272,18 @@
                   <div
                     class={[
                       "h-full rounded-full",
-                      budgetPercent(item) >= 90 ? "bg-negative-default" : "bg-accent-default"
+                      !item.budget_allows_question || budgetPercent(item) >= 90
+                        ? "bg-negative-default"
+                        : "bg-accent-default"
                     ]}
                     style:width="{budgetPercent(item)}%"
                   ></div>
                 </div>
+                {#if item.status === "active" && !item.budget_allows_question}<p
+                    class="text-warning-stronger text-sm"
+                  >
+                    {m.widget_admin_overview_budget_stopped()}
+                  </p>{/if}
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -254,13 +297,25 @@
                   <div
                     role="group"
                     aria-label={m.widget_admin_overview_actions({ name: item.name })}
+                    class="flex flex-wrap items-center gap-2"
                   >
+                    {#if item.status === "paused"}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busyId === item.id}
+                        onclick={(event) => openAction(event.currentTarget, item, "pause")}
+                      >
+                        <LockKeyhole aria-hidden="true" data-icon="inline-start" />
+                        {m.widget_admin_lock_pause()}
+                      </Button>
+                    {/if}
                     {#if item.status === "active"}
                       <Button
                         variant="outline"
                         size="sm"
                         disabled={busyId === item.id}
-                        onclick={() => (toPause = item)}
+                        onclick={(event) => openAction(event.currentTarget, item, "pause")}
                       >
                         <Pause aria-hidden="true" data-icon="inline-start" />
                         {m.widget_admin_pause()}
@@ -273,18 +328,18 @@
                         disabled={busyId === item.id || reason !== ""}
                         aria-describedby={reason
                           ? `widget-overview-blocked-${item.id}`
-                          : "widget-overview-specialists"}
-                        onclick={() => run(item, "activate")}
+                          : "widget-overview-activation"}
+                        onclick={(event) => openAction(event.currentTarget, item, "activate")}
                       >
                         <Play aria-hidden="true" data-icon="inline-start" />
-                        {item.status === "paused"
+                        {isWidgetPaused(item.status)
                           ? m.widget_admin_resume()
                           : m.widget_admin_activate()}
                       </Button>
                       {#if reason}
                         <p
                           id={`widget-overview-blocked-${item.id}`}
-                          class="text-warning-stronger mt-1 text-xs"
+                          class="text-warning-stronger w-full text-xs"
                         >
                           {m.widget_admin_overview_blocked({ reasons: reason })}
                         </p>
@@ -301,25 +356,46 @@
   {/if}
 </div>
 
-<AlertDialog.Root open={toPause !== null} onOpenChange={(open) => !open && (toPause = null)}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>
-        {m.widget_admin_overview_pause_title({ name: toPause?.name ?? "" })}
-      </AlertDialog.Title>
-      <AlertDialog.Description
-        >{m.widget_admin_overview_pause_description()}</AlertDialog.Description
-      >
-    </AlertDialog.Header>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel disabled={busyId !== null}>{m.cancel()}</AlertDialog.Cancel>
-      <AlertDialog.Action
-        disabled={busyId !== null}
-        onclick={(event) => {
-          event.preventDefault();
-          if (toPause) void run(toPause, "pause");
-        }}>{m.widget_admin_pause()}</AlertDialog.Action
-      >
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
+{#if review}
+  {@const selected = review}
+  <WidgetActivation
+    widget={selected}
+    close={() => {
+      void restoreWidgetFocus(opener, updatedItem);
+      review = null;
+    }}
+    latest={async () => {
+      // The tenant administrator may not be a member of this space.
+      const current = await eneo.widgets.overview();
+      return current.items.find((item) => item.id === selected.id) ?? null;
+    }}
+    reload={invalidateAll}
+    confirm={async () => {
+      if (!selected.access_review) return;
+      await eneo.widgets.activate({
+        id: selected.id,
+        revision: selected.revision,
+        access_fingerprint: selected.access_review.fingerprint
+      });
+      await invalidateAll();
+    }}
+  />
+{/if}
+
+<WidgetPublicationDialog
+  open={toPause !== null}
+  title={lockingPause
+    ? m.widget_admin_overview_lock_pause_title({ name: toPause?.name ?? "" })
+    : m.widget_admin_overview_pause_title({ name: toPause?.name ?? "" })}
+  description={lockingPause
+    ? m.widget_admin_overview_lock_pause_description()
+    : m.widget_admin_overview_pause_description()}
+  confirmLabel={lockingPause ? m.widget_admin_lock_pause() : m.widget_admin_pause()}
+  loading={busyId !== null}
+  focusAfterClose={() => (opener?.isConnected ? opener : updatedItem())}
+  close={() => (toPause = null)}
+  confirm={() => {
+    if (toPause) void pause(toPause);
+  }}
+  destructive
+/>

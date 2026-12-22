@@ -4,7 +4,7 @@ import { saveUrl } from "@/features/files/signed-file-url";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { API_BASE, apiFetch } from "@/lib/api/base";
 import { browserApi } from "@/lib/api/browser";
@@ -63,15 +63,19 @@ function IconPreview({ url }: { url: string }) {
 }
 
 /**
- * Avatar upload/remove against the icons endpoint; `onSave` persists the new
+ * Avatar upload/remove against the icons endpoint. The caller receives the new
  * icon id on the owning resource (assistant, group chat, ...), and the server
  * deletes the icon that id replaced.
  */
 export function IconField({
   iconId,
+  disabled = false,
+  onUploading,
   onSave
 }: {
   iconId: string | null | undefined;
+  disabled?: boolean;
+  onUploading?: (uploading: boolean) => void;
   onSave: (iconId: string | null) => Promise<unknown>;
 }) {
   const t = useTranslations();
@@ -82,9 +86,16 @@ export function IconField({
   const [busy, setBusy] = useState<"upload" | "remove" | null>(null);
 
   const icon = iconUrl(iconId);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function replaceIcon(file: File) {
-    if (busy) return;
+    if (busy || disabled) return;
     if (!ICON_TYPES.includes(file.type)) {
       toast.error(t("avatar_invalid_type"));
       return;
@@ -94,21 +105,24 @@ export function IconField({
       return;
     }
     setBusy("upload");
+    onUploading?.(true);
     let uploaded: string | undefined;
     try {
       uploaded = (await uploadIcon(file)).id;
-      await onSave(uploaded);
+      if (!mounted.current && onUploading) await releaseIcon(uploaded);
+      else await onSave(uploaded);
     } catch {
       // Nothing shows an upload whose id could not be saved, and nothing else would delete it.
       if (uploaded) await releaseIcon(uploaded);
       toast.error(t("avatar_upload_failed"));
     } finally {
+      onUploading?.(false);
       setBusy(null);
     }
   }
 
   async function removeIcon() {
-    if (busy) return;
+    if (busy || disabled) return;
     setBusy("remove");
     try {
       await onSave(null);
@@ -146,6 +160,7 @@ export function IconField({
       />
       <Button
         ref={uploadButton}
+        disabled={disabled}
         variant="outline"
         size="sm"
         aria-busy={busy === "upload" || undefined}
@@ -159,6 +174,7 @@ export function IconField({
         <Button
           variant="ghost"
           size="sm"
+          disabled={disabled}
           aria-busy={busy === "remove" || undefined}
           onClick={() => void removeIcon()}
         >

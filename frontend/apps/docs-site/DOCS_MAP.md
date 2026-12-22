@@ -59,7 +59,7 @@ Page paths are relative to `frontend/apps/docs-site/src/content/`. Swedish trans
 
 ## Knowledge, retrieval, MCP and skills
 
-React beta answer presentation and copying
+React answer presentation and copying
 (`frontend/apps/web-next/src/components/ai-elements/**`,
 `frontend/apps/web-next/src/features/chat/copy-assistant-answer.ts`,
 `frontend/packages/markdown-math/**`) are documented in

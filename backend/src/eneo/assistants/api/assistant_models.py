@@ -112,6 +112,14 @@ class GroupWithEmbeddingModel(GroupInDBBase):
 
 
 # Models
+class SpecialistInstructions(BaseModel):
+    """Fixed English instructions added by Eneo when consulting specialists."""
+
+    consultation: str
+    source_reading: str
+    specialist: str
+
+
 class AssistantSpecialistInput(ModelId):
     """A specialist to consult, with an optional description for the orchestrator."""
 
@@ -468,6 +476,14 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
             "answering, limited to those in the same list. Filled in a space's "
             "application list; empty where an assistant is embedded elsewhere. "
             "Consulting needs a model that supports tool calling."
+        ),
+    )
+    configured_specialist_ids: list[UUID] | None = Field(
+        default=None,
+        description=(
+            "Saved links, including readable drafts, for interactive editors in "
+            "the space applications list. Null when configuration is not exposed. "
+            "Use specialist_ids for ordinary chat."
         ),
     )
 

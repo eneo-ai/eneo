@@ -193,11 +193,9 @@ export async function orOn404<T, F>(read: Promise<T>, fallback: F): Promise<T | 
 }
 
 /**
- * Backend error code → i18n message key. Mirrors the SvelteKit app's
- * getErrorMessage mapping; codes without an entry fall back to the backend's
- * English message. When the backend adds a code, add the `eneo_error_{code}`
- * key to src/lib/i18n/extra/{en,sv}.json (or the Svelte catalogs), run
- * `bun run i18n:convert`, and add the entry below.
+ * Codes without an entry fall back to the backend's English message.
+ * Add new `eneo_error_{code}` keys to src/lib/i18n/messages/{en,sv}.json
+ * and map the code below.
  */
 const ERROR_MESSAGE_KEYS: Record<number, string> = {
   // Authorization & authentication
@@ -279,7 +277,9 @@ const ERROR_REASON_MESSAGE_KEYS = new Map<string, string>([
   ["provider_model_not_found", "provider_failure_model_not_found"],
   ["provider_rejected_request", "provider_failure_rejected_request"],
   ["provider_error", "eneo_error_9010"],
-  ["stream_error", "chat_answer_failed_internal"]
+  ["stream_error", "chat_answer_failed_internal"],
+  // Refused before anything is saved: no specialist of the assistant is usable by this user.
+  ["no_available_specialists", "chat_answer_failed_no_available_specialists"]
 ]);
 
 export function getErrorMessageForReason(

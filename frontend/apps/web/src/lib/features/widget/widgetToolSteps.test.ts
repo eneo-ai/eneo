@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationMessage } from "@eneo/eneo-js";
 import {
-  argumentDetail,
   groupToolSteps,
   creditedServers,
   humanizeToolName,
@@ -55,17 +54,8 @@ describe("humanizeToolName", () => {
   });
 });
 
-describe("argumentDetail", () => {
-  it("picks the telling argument and shortens long ones", () => {
-    expect(argumentDetail({ format: "24h", timezone: "Asia/Tokyo" })).toBe("Asia/Tokyo");
-    expect(argumentDetail({ limit: 5 })).toBeNull();
-    expect(argumentDetail({ query: "x".repeat(80) })?.length).toBe(48);
-    expect(argumentDetail(null)).toBeNull();
-  });
-});
-
 describe("widgetToolSteps", () => {
-  it("labels external tools by name with one argument as detail", () => {
+  it("labels external tools without exposing their arguments", () => {
     const [step] = widgetToolSteps(message([time("c1", "Asia/Tokyo")]), {
       streaming: false,
       working: false
@@ -73,7 +63,7 @@ describe("widgetToolSteps", () => {
     expect(step).toMatchObject({
       label: "Get current time",
       summary: "Get current time",
-      detail: "Asia/Tokyo",
+
       serverName: "TimeMCP",
       via: "TimeMCP",
       status: "complete"
@@ -96,7 +86,7 @@ describe("widgetToolSteps", () => {
     expect(step).toMatchObject({
       label: 'tool_search_knowledge_query_done {"query":"kaffe rekommendationer tips"}',
       summary: "tool_search_knowledge_done",
-      detail: null,
+
       via: null
     });
   });
@@ -105,7 +95,7 @@ describe("widgetToolSteps", () => {
     const [step] = widgetToolSteps(message([search()]), { streaming: false, working: false });
     expect(step.label).toContain("tool_web_search_query_done");
     expect(step.summary).toBe("tool_web_search_done");
-    expect(step.detail).toBeNull();
+    expect(step).not.toHaveProperty("detail");
     expect(step.serverName).not.toBe("Safe Search");
     expect(step.via).toBeNull();
   });
@@ -149,7 +139,7 @@ describe("groupToolSteps", () => {
     );
     const groups = groupToolSteps(steps);
     expect(groups.map((group) => group.steps.length)).toEqual([2, 1, 1]);
-    expect(groups[0].steps.map((step) => step.detail)).toEqual(["UTC", "Asia/Tokyo"]);
+    expect(JSON.stringify(groups)).not.toContain("Asia/Tokyo");
     // The web search label already says where it looked.
     expect(creditedServers(steps)).toEqual(["TimeMCP"]);
   });

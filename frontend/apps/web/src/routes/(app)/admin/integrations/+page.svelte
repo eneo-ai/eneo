@@ -32,6 +32,12 @@
 
   let showSharePointConfigDialog = writable(false);
   let showDeleteAppDialog = writable(false);
+  let deleteRevision = $state<string>();
+
+  function requestDelete(revision: string) {
+    deleteRevision = revision;
+    $showDeleteAppDialog = true;
+  }
   let sharePointConfigStatus = $state<"loading" | "configured" | "not_configured" | "error">(
     "loading"
   );
@@ -151,7 +157,9 @@
                             <DropdownMenu.Content align="end">
                               <DropdownMenu.Item
                                 variant="destructive"
-                                onclick={() => ($showDeleteAppDialog = true)}
+                                onclick={() =>
+                                  sharePointConfig &&
+                                  requestDelete(sharePointConfig.configuration_revision)}
                               >
                                 <Trash2 aria-hidden="true" />
                                 {m.delete_sharepoint_app()}
@@ -230,6 +238,11 @@
 
 <SharePointAppConfigDialog
   openController={showSharePointConfigDialog}
-  onDeleteRequested={() => ($showDeleteAppDialog = true)}
+  onDeleteRequested={requestDelete}
 />
-<SharePointAppDeleteDialog openController={showDeleteAppDialog} onDeleted={handleAppDeleted} />
+<SharePointAppDeleteDialog
+  openController={showDeleteAppDialog}
+  revision={deleteRevision}
+  onDeleted={handleAppDeleted}
+  onConflict={loadSharePointStatus}
+/>

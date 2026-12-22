@@ -18,18 +18,25 @@
   type Props = {
     addSpecialist: (specialist: Specialist) => void;
     availableSpecialists: Specialist[];
+    /** Whether viewers would miss this assistant because it is a draft. */
+    isDraft?: (id: string) => boolean;
   };
 
-  const { addSpecialist, availableSpecialists }: Props = $props();
+  const { addSpecialist, availableSpecialists, isDraft = () => false }: Props = $props();
   const uid = $props.id();
 
   let selected = $state<Specialist | undefined>();
   let user_description = $state("");
   let isOpen = $state(false);
 
-  const selectedHandle = $derived(
-    availableSpecialists.find(({ id }) => id === selected?.id)?.handle
-  );
+  function optionLabel({ id, handle }: Specialist) {
+    return isDraft(id) ? m.specialist_option_draft({ name: handle }) : handle;
+  }
+
+  const selectedLabel = $derived.by(() => {
+    const specialist = availableSpecialists.find(({ id }) => id === selected?.id);
+    return specialist && optionLabel(specialist);
+  });
 </script>
 
 <Dialog.Root bind:open={isOpen}>
@@ -57,12 +64,12 @@
                 availableSpecialists.find((specialist) => specialist.id === id) ?? selected)}
           >
             <Select.Trigger id={`${uid}-specialist`} class="w-full">
-              {selectedHandle ?? m.ui_select_placeholder()}
+              {selectedLabel ?? m.ui_select_placeholder()}
             </Select.Trigger>
             <Select.Content>
               {#each availableSpecialists as specialist (specialist.id)}
-                <Select.Item value={specialist.id} label={specialist.handle}>
-                  {specialist.handle}
+                <Select.Item value={specialist.id} label={optionLabel(specialist)}>
+                  {optionLabel(specialist)}
                 </Select.Item>
               {:else}
                 <Select.Item

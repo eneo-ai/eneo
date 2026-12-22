@@ -50,6 +50,7 @@ export function PublishDialog({
   pending,
   publishHint,
   assistantId,
+  notices,
   onConfirm
 }: {
   open: boolean;
@@ -60,6 +61,7 @@ export function PublishDialog({
   /** Extra hint shown below the description when publishing (not unpublishing). */
   publishHint?: string;
   assistantId?: string;
+  notices?: readonly string[];
   onConfirm: () => void;
 }) {
   const t = useTranslations();
@@ -77,6 +79,7 @@ export function PublishDialog({
       confirmLabel={pending ? t("loading") : action}
       variant={published ? "destructive" : "default"}
       pending={pending}
+      notices={notices}
       onConfirm={onConfirm}
     >
       {open && assistantId && (
