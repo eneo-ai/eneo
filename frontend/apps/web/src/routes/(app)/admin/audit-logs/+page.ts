@@ -29,13 +29,16 @@ export const load = async (event) => {
     search: params.get("search") || undefined
   };
 
+  // Fetched in parallel with the list. It needs no access session, so its failure
+  // says nothing about whether one is missing.
+  const retention = eneo.audit.getRetentionPolicy().catch((err: unknown) => {
+    console.error("Failed to fetch retention policy:", err);
+    return null;
+  });
+
   try {
-    // Fetch audit logs and retention policy in parallel
     // Session cookie (if present) is automatically sent with request
-    const [response, retentionPolicy] = await Promise.all([
-      eneo.audit.list({ page, page_size, ...filters }),
-      eneo.audit.getRetentionPolicy()
-    ]);
+    const response = await eneo.audit.list({ page, page_size, ...filters });
 
     return {
       filters,
@@ -46,7 +49,7 @@ export const load = async (event) => {
       total_pages: response.total_pages || 0,
       hasSession: true, // Successfully loaded logs = valid session
       error: null,
-      retentionPolicy
+      retentionPolicy: await retention
     };
   } catch (error: unknown) {
     // Check if error is 401 (no session/justification required)
@@ -56,14 +59,6 @@ export const load = async (event) => {
     // Only log actual errors, not expected auth challenges
     if (!needsJustification) {
       console.error("Failed to load audit logs:", error);
-    }
-
-    // Fetch retention policy separately (doesn't require session)
-    let retentionPolicy = null;
-    try {
-      retentionPolicy = await eneo.audit.getRetentionPolicy();
-    } catch (err) {
-      console.error("Failed to fetch retention policy:", err);
     }
 
     return {
@@ -77,7 +72,7 @@ export const load = async (event) => {
       // failure the toolbar stays, so a filter the server refuses can be changed.
       hasSession: !needsJustification,
       error: needsJustification ? null : "Failed to load audit logs. Please try again.",
-      retentionPolicy
+      retentionPolicy: await retention
     };
   }
 };
