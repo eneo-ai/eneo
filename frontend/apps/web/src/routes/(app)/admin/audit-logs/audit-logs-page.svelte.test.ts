@@ -130,6 +130,16 @@ describe("the filters in use", () => {
     expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
   });
 
+  test("an action from an older address can be applied again and exported", async () => {
+    opened.search = "?action=%20user_created";
+    openPage({ ...noFilters, actions: ["user_created"] });
+    await press(m.audit_apply_filters());
+    await expect.element(exportButton()).toBeEnabled();
+    await exportButton().click();
+    const applied = { ...noFilters, actions: ["user_created"] };
+    expect(audit.requestExport).toHaveBeenCalledExactlyOnceWith({ ...applied, format: "csv" });
+  });
+
   test("the user in the address stays when another filter goes or is added", async () => {
     opened.search = "?actor_id=user-1&actions=user_created";
     const filters = { ...noFilters, actor_id: "user-1", actions: ["user_created"] };
