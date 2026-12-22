@@ -261,3 +261,60 @@ run("PowerPoint: an image in a full-page slot fills the slide behind its text", 
   expect(slideXml).toMatch(/<a:srcRect [^>]*t="\d+"/);
   expect(slideXml).toContain(`<a:ext cx="${width}" cy="${height}"/>`);
 });
+
+run("PowerPoint: text is measured at the size its template gives it, wherever that is said", async () => {
+  const base = await runtime().create(builtin);
+  // The title of the layout "1.4" says no size of its own here, as in most
+  // templates: it comes from the master's title, or its title style.
+  const said = async (where: "title" | "style" | "layout", points: number) => {
+    const zip = await JSZip.loadAsync(base);
+    const write = async (path: string, change: (xml: string) => string) => {
+      const xml = await zip.file(path)!.async("string");
+      const changed = change(xml);
+      expect(changed).not.toBe(xml);
+      zip.file(path, changed);
+    };
+    const size = `sz="${points * 100}"`;
+    await write("ppt/slideLayouts/slideLayout4.xml", (xml) =>
+      xml.replace(/(name="Title"[\s\S]*?<a:defRPr )sz="\d+"/, where === "layout" ? `$1${size}` : "$1"),
+    );
+    if (where !== "layout") {
+      await write("ppt/slideMasters/slideMaster1.xml", (xml) =>
+        where === "style"
+          ? xml.replace(/(<p:titleStyle>[\s\S]*?<a:defRPr [^>]*?)sz="\d+"/, `$1${size}`)
+          : xml.replace(
+              /(<p:ph type="title"[\s\S]*?)<a:lstStyle\s*\/>/,
+              `$1<a:lstStyle><a:lvl1pPr><a:defRPr ${size}/></a:lvl1pPr></a:lstStyle>`,
+            ),
+      );
+    }
+    const template = { ...ref, filename: "brand.pptx" };
+    const r = runtime(await zip.generateAsync({ type: "nodebuffer" }));
+    const { template_version, layouts } = (await r.inspect({
+      template,
+      layout_ids: ["1.4"],
+    })) as {
+      template_version: string;
+      layouts: { slots: Record<string, { approx_chars: number }> }[];
+    };
+    return {
+      chars: layouts[0]!.slots["0"]!.approx_chars,
+      create: (text: string) =>
+        r.create({
+          filename: "deck",
+          template,
+          template_version,
+          slides: [{ id: "one", layout: "1.4", fields: [{ slot: 0, text }] }],
+        }),
+    };
+  };
+  const heading = "En rubrik som är lite längre än de flesta";
+  for (const where of ["layout", "title", "style"] as const) {
+    const [large, small] = await Promise.all([said(where, 72), said(where, 16)]);
+    expect(large.chars).toBeLessThan(small.chars);
+    // Too large for its place: refused, not run over the slide's edge.
+    await expect(large.create(heading)).rejects.toThrow("Text too long");
+    // Smaller than was guessed before: accepted, as there is room for it.
+    await small.create(`${heading}. ${heading}. ${heading}`);
+  }
+});

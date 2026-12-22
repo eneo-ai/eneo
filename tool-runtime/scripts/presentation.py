@@ -295,10 +295,27 @@ def allowed(p):
 
 
 def size(p):
-    styles = p.element.xpath(".//a:lstStyle/a:lvl1pPr/a:defRPr/@sz")
-    if styles:
-        return int(styles[0]) / 100
-    return 32 if p.placeholder_format.type in (PH.TITLE, PH.CENTER_TITLE) else 20
+    """The text size a layout's placeholder gives its first level, in points.
+
+    PowerPoint looks in the placeholder, then in the master's placeholder of
+    the same kind and last in the master's text styles; most templates only
+    say it in one of the latter two.
+    """
+    title = p.placeholder_format.type in (PH.TITLE, PH.CENTER_TITLE)
+    master = p.part.slide_layout.slide_master
+    # A master has one title and one body; everything but a title follows the body.
+    kinds = (PH.TITLE, PH.CENTER_TITLE) if title else (PH.BODY, PH.OBJECT)
+    own = "./p:txBody/a:lstStyle/a:lvl1pPr/a:defRPr/@sz"
+    found = p.element.xpath(own)
+    for q in master.placeholders:
+        if not found and q.placeholder_format.type in kinds:
+            found = q.element.xpath(own)
+    if not found:
+        style = "p:titleStyle" if title else "p:bodyStyle"
+        found = master.element.xpath(
+            f"./p:txStyles/{style}/a:lvl1pPr/a:defRPr/@sz"
+        )
+    return int(found[0]) / 100 if found else 32 if title else 20
 
 
 def describe(p):
