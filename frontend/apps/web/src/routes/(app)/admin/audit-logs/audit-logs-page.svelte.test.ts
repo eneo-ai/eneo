@@ -59,7 +59,7 @@ const noFilters = {
 };
 const address = location.href;
 
-function openPage(filters: object = noFilters, logs = [log]) {
+function openPage(filters: object = noFilters, logs = [log], error: string | null = null) {
   const { container } = render(AuditLogsPage, {
     data: {
       filters,
@@ -69,7 +69,7 @@ function openPage(filters: object = noFilters, logs = [log]) {
       page_size: 100,
       total_pages: 3,
       hasSession: true,
-      error: null,
+      error,
       retentionPolicy: { retention_days: 1 }
     }
   } as never);
@@ -181,6 +181,15 @@ describe("the filters in use", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await expect.element(chip(getActionLabel("user_deleted"))).not.toBeInTheDocument();
   });
+});
+
+test("a filter the server refuses can be taken away, and the log is shown", async () => {
+  openPage({ ...noFilters, search: "ab" }, [], "refused");
+  await expect.element(page.getByText(m.audit_error_loading())).toBeVisible();
+  await chip("ab").click();
+  await expect.element(page.getByText(log.description)).toBeVisible();
+  await expect.element(page.getByText(m.audit_error_loading())).not.toBeInTheDocument();
+  expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
 });
 
 describe("an export that is refused", () => {

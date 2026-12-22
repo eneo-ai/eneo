@@ -2344,9 +2344,9 @@ async def test_refused_consultation_costs_no_budget():
         (
             True,
             "failed",
-            {"outcome": "failed", "reason": "attachments_too_large_for_specialist"},
-            "Attachments do not fit the specialist's model: "
-            "AttachmentsTooLargeException at ",
+            {"outcome": "failed", "reason": "context_too_large_for_specialist"},
+            "Prompt and files do not fit the specialist's model: "
+            "ContextTooLargeException at ",
         ),
         (
             False,
@@ -2356,7 +2356,7 @@ async def test_refused_consultation_costs_no_budget():
         ),
     ],
 )
-async def test_attachments_that_do_not_fit_are_not_a_refused_access(
+async def test_a_context_that_does_not_fit_is_not_a_refused_access(
     too_large: bool, status: str, result: dict[str, str], line: str
 ):
     """The model learns why, so its answer can say it; the log tells them apart."""
@@ -2464,7 +2464,7 @@ async def test_a_file_too_large_for_the_specialist_is_explained_to_the_parent(
     assert "Use the IT evidence." not in str(requests)
     told = json.loads(str(answered[-1]["content"]))
     assert told["outcome"] == "failed"
-    assert told["reason"] == "attachments_too_large_for_specialist"
+    assert told["reason"] == "context_too_large_for_specialist"
     saved = turn.history.complete_question_with_answer.call_args.kwargs["consultations"]
     assert [consultation.status for consultation in saved] == ["failed"]
 

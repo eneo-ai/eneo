@@ -7484,6 +7484,7 @@
   "chat_error_invalid": "Meddelandet kunde inte skickas.",
   "chat_error_server": "Tjänsten kunde inte svara just nu. Försök igen om en stund.",
   "chat_error_connection_lost": "Anslutningen bröts innan svaret var klart. Kontrollera uppkopplingen och försök igen.",
+  "chat_error_show_details": "Visa detaljer",
   "chat_error_details_label": "Tekniska detaljer",
   "chat_error_detail_status": "HTTP-status {status}",
   "chat_error_detail_code": "Felkod {code}",
