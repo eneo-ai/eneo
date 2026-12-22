@@ -212,6 +212,15 @@ _UNAVAILABLE_CANDIDATE: tuple[type[Exception], ...] = (
     ObjectContentError,
 )
 
+# What the model is told when its revision of a presentation came too late.
+_NEWER_PRESENTATION = (
+    "The presentation was not saved and nothing is attached: a newer version of it "
+    "exists. If you made that version in this answer, revise it instead. Otherwise "
+    "the user has edited the presentation meanwhile, or asked about an older "
+    "version: say that the change was not made, and that it can be made on the "
+    "latest version if they ask again."
+)
+
 _IMAGE_EXTENSIONS = {
     "image/jpeg": "jpeg",
     "image/png": "png",
@@ -792,7 +801,8 @@ class AssistantService:
         """Persist a tool-produced image or document as a generated file.
 
         Returns None for a document the file store refuses (wrong format,
-        active content, too large): the answer continues without it.
+        active content, too large, a presentation that has moved on): the
+        answer continues without it, and ``image.refusal`` tells the model.
         """
         if self.user.active_widget is not None:
             # A widget visitor owns no files: the file is dropped (the model
@@ -824,6 +834,11 @@ class AssistantService:
                     "Rejected a generated document from %s: %s",
                     image.mcp_tool_name,
                     exc,
+                )
+                image.refusal = (
+                    _NEWER_PRESENTATION
+                    if getattr(exc, "reason", None) == "presentation_newer_version"
+                    else f"{image.filename} could not be saved and is not attached. {exc}"
                 )
                 return None
         extension = _extension_for_mime(image.mime_type)

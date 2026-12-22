@@ -14,6 +14,7 @@ from eneo.assistants.assistant_service import (
     _attach_generated_file_ids,
 )
 from eneo.files.file_models import File, FileType
+from eneo.files.generated_documents import GeneratedDocumentRejected
 from eneo.questions.question import ToolCallInfo
 from tests.fixtures import TEST_USER
 
@@ -46,6 +47,31 @@ async def test_generated_image_is_saved_with_matching_extension(mime_type, exten
     service.file_service.save_image_from_bytes.assert_awaited_once_with(
         b"\x89PNG", name=f"generated_image.{extension}", mimetype=mime_type
     )
+
+
+@pytest.mark.parametrize(
+    ("rejection", "told"),
+    [
+        (
+            GeneratedDocumentRejected(
+                "A newer presentation exists.", reason="presentation_newer_version"
+            ),
+            "a newer version of it exists",
+        ),
+        (GeneratedDocumentRejected("Package declares macros"), "Package declares"),
+    ],
+)
+async def test_a_document_that_is_not_kept_says_why_for_the_model(rejection, told):
+    service = _service()
+    service.file_service.save_generated_document.side_effect = rejection
+    document = GeneratedFile(
+        data=b"PK", mime_type="application/x", filename="Plan.pptx", tool_call_id="c1"
+    )
+
+    assert await service._save_generated_image(document) is None
+
+    assert document.refusal is not None
+    assert told in document.refusal
 
 
 def test_generated_file_ids_are_attached_to_their_tool_call():
