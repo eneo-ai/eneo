@@ -15,6 +15,7 @@ def _assistant(attachments: list[SimpleNamespace], inline: dict[object, bool]) -
     return SimpleNamespace(
         enabled_capabilities=[],
         document_template=None,
+        presentation_template=None,
         name="Case support",
         prompt=None,
         completion_model=None,
