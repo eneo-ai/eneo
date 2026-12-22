@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -17,9 +16,7 @@ def _service_with_count(count: int = 3) -> CompletionModelUsageService:
     result = MagicMock()
     result.scalar_one.return_value = count
     session.execute.return_value = result
-    return CompletionModelUsageService(
-        session=session, completion_model_repo=AsyncMock()
-    )
+    return CompletionModelUsageService(session=session)
 
 
 @pytest.mark.asyncio
@@ -82,18 +79,19 @@ async def test_details_forward_cursor_data(method_name: str, entity_type: str):
 @pytest.mark.asyncio
 async def test_failed_model_log_keeps_context_without_driver_text():
     session = MagicMock()
-    row = SimpleNamespace(id=uuid4(), name="model")
+    session.flush = AsyncMock()
+    model_id = uuid4()
     models = MagicMock()
-    models.fetchall.return_value = [row]
-    session.execute = AsyncMock(side_effect=[models, chained_error()])
-    service = CompletionModelUsageService(
-        session=session, completion_model_repo=AsyncMock()
-    )
+    models.all.return_value = [model_id]
+    session.scalars = AsyncMock(return_value=models)
+    session.execute = AsyncMock(side_effect=chained_error())
+    service = CompletionModelUsageService(session=session)
     tenant_id = uuid4()
 
     with emitted() as records:
-        await service.recalculate_all_usage_stats_in_transaction(tenant_id)
+        outcome = await service.recalculate_all_usage_stats(tenant_id)
 
+    assert (outcome.updated, outcome.failed) == (0, 1)
     [record] = logged_errors(records)
-    assert (record.tenant_id, record.model_id) == (str(tenant_id), str(row.id))
+    assert (record.tenant_id, record.model_id) == (str(tenant_id), str(model_id))
     assert SENTINEL not in OTELJSONFormatter().format(record)

@@ -227,16 +227,19 @@ class CompletionModelMigrationService(BaseModelMigrationService):
         from_model_id: UUID,
     ) -> tuple[bool, bool]:
         threshold = self.settings.migration_auto_recalc_threshold
+        # Recoverable statistics errors must not roll back a successful move.
+        await self.session.flush()
         try:
-            await self.usage_service.update_usage_stats_incremental(
-                tenant_id, from_model_id
-            )
-            if migrated_count <= threshold:
-                await self.usage_service.recalculate_all_usage_stats_in_transaction(
+            async with self.session.begin_nested():
+                await self.usage_service.update_usage_stats_incremental(
+                    tenant_id, from_model_id
+                )
+                if migrated_count > threshold:
+                    return (False, True)
+                outcome = await self.usage_service.recalculate_all_usage_stats(
                     tenant_id
                 )
-                return (True, False)
-            return (False, True)
+            return (outcome.success, not outcome.success)
         except Exception as e:
             log_error(
                 self.logger,

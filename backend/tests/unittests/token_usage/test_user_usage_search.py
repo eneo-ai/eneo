@@ -13,11 +13,13 @@ from eneo.database.tables.help_assistant_runs_table import HelpAssistantRuns
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.users_table import Users
+from eneo.main.exceptions import NotFoundException
 from eneo.token_usage.infrastructure.user_token_usage_analyzer import (
     UserTokenUsageAnalyzer,
 )
 
 TENANT = UUID(int=1)
+SYSTEM_ACCOUNT = UUID(int=400)
 START = datetime(2026, 9, 1)
 END = datetime(2026, 10, 1)
 
@@ -30,7 +32,7 @@ def analyzer(monkeypatch):
     # external database or ORM relationship fixtures are involved.
     tables = {}
     for model, names in [
-        (Users, ["id", "username", "email", "tenant_id"]),
+        (Users, ["id", "username", "email", "tenant_id", "is_system_user"]),
         (Sessions, ["id", "user_id"]),
         (
             Questions,
@@ -87,6 +89,7 @@ def analyzer(monkeypatch):
                     tenant_id=TENANT,
                     username="needle_account" if index == 0 else f"person-{index:02d}",
                     email=f"person-{index}@example.com",
+                    is_system_user=False,
                 )
             )
             connection.execute(
@@ -112,7 +115,13 @@ def analyzer(monkeypatch):
             connection.execute(
                 tables[Users]
                 .insert()
-                .values(id=user_id, username=username, email=email, tenant_id=tenant_id)
+                .values(
+                    id=user_id,
+                    username=username,
+                    email=email,
+                    tenant_id=tenant_id,
+                    is_system_user=False,
+                )
             )
             connection.execute(
                 tables[AppRuns]
@@ -136,6 +145,17 @@ def analyzer(monkeypatch):
                 created_at=START,
                 num_tokens_input=2,
                 num_tokens_output=0,
+            )
+        )
+        connection.execute(
+            tables[Users]
+            .insert()
+            .values(
+                id=SYSTEM_ACCOUNT,
+                username="system+1",
+                email="system+1@eneo.local",
+                tenant_id=TENANT,
+                is_system_user=True,
             )
         )
         session = AsyncMock(spec=AsyncSession)
@@ -193,3 +213,27 @@ async def test_no_matches_returns_an_empty_result_and_zero_count(analyzer):
     result = await analyzer.get_user_token_usage(TENANT, START, END, search="absent")
     assert result.users == []
     assert result.total_users == 0
+
+
+async def test_a_person_without_usage_in_the_period_has_zero_usage(analyzer):
+    person_without_username = UUID(int=200)
+    before = datetime(2026, 1, 1)
+
+    summary = await analyzer.get_single_user_summary(
+        TENANT, person_without_username, before, before
+    )
+
+    assert summary.user_id == person_without_username
+    assert summary.username == summary.email == "needle_app@example.com"
+    assert (summary.total_tokens, summary.total_requests) == (0, 0)
+    assert summary.models_used == []
+
+
+@pytest.mark.parametrize(
+    ("tenant_id", "user_id"),
+    [(UUID(int=2), UUID(int=100)), (TENANT, SYSTEM_ACCOUNT)],
+    ids=["person-of-another-tenant", "system-account"],
+)
+async def test_only_the_tenants_own_people_have_a_summary(analyzer, tenant_id, user_id):
+    with pytest.raises(NotFoundException):
+        await analyzer.get_single_user_summary(tenant_id, user_id, START, END)

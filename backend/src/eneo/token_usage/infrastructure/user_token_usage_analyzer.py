@@ -9,6 +9,7 @@ from eneo.database.tables.help_assistant_runs_table import HelpAssistantRuns
 from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.users_table import Users
+from eneo.main.exceptions import NotFoundException
 from eneo.token_usage.domain.token_usage_models import (
     ModelTokenUsage,
     TokenUsageSummary,
@@ -354,7 +355,8 @@ class UserTokenUsageAnalyzer:
             end_date: The end date for the analysis period
 
         Returns:
-            A UserTokenUsage object for the specific user
+            A UserTokenUsage object for the specific user, with zero usage when
+            the user has none in the period
         """
         logger.info(
             f"Getting single user summary for user {user_id} in tenant {tenant_id}"
@@ -368,8 +370,8 @@ class UserTokenUsageAnalyzer:
         result = await self.session.execute(query)
         row = result.first()
 
-        if not row:
-            raise ValueError(f"User with ID {user_id} not found in tenant {tenant_id}")
+        if row is None:
+            return await self._get_user_without_usage(tenant_id, user_id)
 
         # Get model breakdown for this user
         model_breakdown = await self._get_user_model_breakdown(
@@ -378,7 +380,7 @@ class UserTokenUsageAnalyzer:
 
         return UserTokenUsage(
             user_id=row.user_id,
-            username=row.username,
+            username=row.username or row.email,
             email=row.email,
             total_input_tokens=row.input_tokens or 0,
             total_output_tokens=row.output_tokens or 0,
@@ -396,6 +398,29 @@ class UserTokenUsageAnalyzer:
                 )
                 for model in model_breakdown.models
             ],
+        )
+
+    async def _get_user_without_usage(
+        self, tenant_id: "UUID", user_id: "UUID"
+    ) -> UserTokenUsage:
+        result = await self.session.execute(
+            select(Users.id, Users.username, Users.email)
+            .where(Users.tenant_id == tenant_id)
+            .where(Users.id == user_id)
+            .where(Users.is_system_user.is_(False))
+        )
+        row = result.first()
+        if row is None:
+            raise NotFoundException("User not found")
+
+        return UserTokenUsage(
+            user_id=row.id,
+            username=row.username or row.email,
+            email=row.email,
+            total_input_tokens=0,
+            total_output_tokens=0,
+            total_requests=0,
+            models_used=[],
         )
 
     async def _get_user_model_breakdown(
