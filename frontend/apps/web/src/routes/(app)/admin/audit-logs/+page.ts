@@ -6,6 +6,11 @@ export const ssr = false;
 
 type ActionType = components["schemas"]["ActionType"];
 
+function actionNames(value: string | null): string[] {
+  const names = value?.split(",").map((name) => name.trim()) ?? [];
+  return names.filter(Boolean);
+}
+
 export const load = async (event) => {
   const { eneo } = await event.parent();
 
@@ -13,16 +18,13 @@ export const load = async (event) => {
   const page = parseInt(params.get("page") || "1");
   const page_size = parseInt(params.get("page_size") || "100");
   // Older addresses name a single `action`.
-  const action = params.get("action");
-  const actions = (params.get("actions") || (action !== "all" ? action : null))
-    ?.split(",")
-    .map((name) => name.trim())
-    .filter(Boolean) as ActionType[] | undefined;
+  const older = actionNames(params.get("action")).filter((name) => name !== "all");
+  const actions = [actionNames(params.get("actions")), older].find((names) => names.length > 0);
   // The page exports with these as well, so the file holds what the list shows.
   const filters = {
     from_date: params.get("from_date") || undefined,
     to_date: params.get("to_date") || undefined,
-    actions: actions?.length ? actions : undefined,
+    actions: actions as ActionType[] | undefined,
     actor_id: params.get("actor_id") || undefined,
     search: params.get("search") || undefined
   };
@@ -71,7 +73,9 @@ export const load = async (event) => {
       page: 1,
       page_size: 100,
       total_pages: 0,
-      hasSession: false, // No valid session
+      // Only a missing session is answered by giving a reason. After any other
+      // failure the toolbar stays, so a filter the server refuses can be changed.
+      hasSession: !needsJustification,
       error: needsJustification ? null : "Failed to load audit logs. Please try again.",
       retentionPolicy
     };
