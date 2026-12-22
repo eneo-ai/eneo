@@ -117,7 +117,7 @@ async def transcription(job_id: UUID, params: Transcription, container: Containe
 async def redispatch_durable_knowledge_jobs(container: Container) -> None:
     session = cast(AsyncSession, container.session())
     async with session.begin():
-        await redispatch_stale_jobs(session, enqueue=job_manager.enqueue)
+        await redispatch_stale_jobs(session, enqueue=job_manager.redispatch_knowledge)
 
 
 @worker.cron_job(manages_own_session=True)

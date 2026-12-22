@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
-import { assistantQueryOptions, type Assistant } from "./use-assistant";
+import { useUpdateAssistant, assistantQueryOptions, type Assistant } from "./use-assistant";
 import { MaterialHandling } from "./material-handling";
 
 const api = vi.hoisted(() => ({ POST: vi.fn() }));
@@ -19,14 +21,20 @@ function show(references = true, supportsTools = true) {
   queryClient.setQueryData(["assistants", "assistant"], initial);
   function Page() {
     const { data } = useSuspenseQuery(assistantQueryOptions(api as never, "assistant"));
-    return <MaterialHandling assistant={data} modelSupportsTools={supportsTools} />;
+    const update = useUpdateAssistant(data.id);
+    return (
+      <ResourceEditor save={update.mutateAsync}>
+        <MaterialHandling assistant={data} modelSupportsTools={supportsTools} />
+        <EditorSaveBar />
+      </ResourceEditor>
+    );
   }
   renderInApp(<Page />, {
     queryClient,
     appContext: testAppContext({ settings: { file_references_enabled: references } })
   });
 }
-it("shows persisted modes and retries a failed change through assistant autosave", async () => {
+it("shows persisted modes and retries a failed change through the editor", async () => {
   api.POST.mockRejectedValueOnce(new Error("failed")).mockImplementation(async (_path, init) => ({
     data: { ...initial, ...init.body },
     response: new Response("{}")
@@ -34,13 +42,17 @@ it("shows persisted modes and retries a failed change through assistant autosave
   show();
   expect((screen.getByRole("radio", { name: "Vid behov" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(screen.getByRole("radio", { name: "Inför varje svar" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Försök igen" }));
+  expect(api.POST).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await screen.findByText("Kunde inte spara ändringarna");
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(2));
   expect(api.POST).toHaveBeenLastCalledWith(
     "/api/v1/assistants/{id}/",
     expect.objectContaining({ body: { knowledge_mode: "inject" } })
   );
   fireEvent.click(screen.getByRole("radio", { name: "Läs in direkt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() =>
     expect(api.POST).toHaveBeenLastCalledWith(
       "/api/v1/assistants/{id}/",

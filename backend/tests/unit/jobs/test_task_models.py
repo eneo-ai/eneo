@@ -4,7 +4,15 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from eneo.jobs.task_models import ResourceTaskParams, TaskParams, task_actor
+from eneo.jobs.job_models import Task
+from eneo.jobs.task_models import (
+    ResourceTaskParams,
+    SharePointImport,
+    TaskParams,
+    build_dispatch_envelope,
+    task_actor,
+    validate_dispatch_envelope,
+)
 
 
 def _person():
@@ -151,3 +159,34 @@ def test_a_spaces_own_job_names_its_organisation_and_nobody_else():
     ):
         with pytest.raises(ValidationError):
             TaskParams(acting_space_id=space_id, **extra)
+
+
+@pytest.mark.parametrize("owner", ["person", "service", "space"])
+def test_saved_instructions_run_only_for_the_owner_on_the_job_row(owner):
+    person_id, principal_id, space_id = uuid4(), uuid4(), uuid4()
+    actors = {
+        "person": {"user_id": person_id},
+        "service": {
+            "service_principal_id": principal_id,
+            "api_key_id": uuid4(),
+            "tenant_id": uuid4(),
+        },
+        "space": {"acting_space_id": space_id, "tenant_id": uuid4()},
+    }
+    rows = {
+        "person": {"user_id": person_id},
+        "service": {"user_id": None, "service_principal_id": principal_id},
+        "space": {"user_id": None, "acting_space_id": space_id},
+    }
+    task = Task.PULL_SHAREPOINT_CONTENT
+    params = SharePointImport(
+        id=uuid4(), integration_knowledge_id=uuid4(), **actors[owner]
+    )
+    saved = build_dispatch_envelope(task, params).model_dump(mode="json")
+
+    assert validate_dispatch_envelope(saved, task=task, **rows[owner]).params == params
+    for other in rows.keys() - {owner}:
+        with pytest.raises(ValueError):
+            validate_dispatch_envelope(saved, task=task, **rows[other])
+    with pytest.raises(ValueError):
+        validate_dispatch_envelope(saved, task=task, user_id=None)

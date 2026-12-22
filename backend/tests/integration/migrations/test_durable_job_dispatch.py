@@ -16,11 +16,16 @@ from testcontainers.postgres import PostgresContainer
 from alembic import command
 from alembic.config import Config
 from eneo.jobs.durable_dispatch import stale_dispatch_statement
+from eneo.jobs.job_repo import timed_out_sharepoint_imports_statement
 
 pytestmark = [pytest.mark.integration, pytest.mark.migration_isolation]
 
 _PREVIOUS_REVISION = "202607281340"
+_STAGING_REVISION = "202607291000"
+_BEFORE_IMPORTS = "202612201000"
+_IMPORTS_REVISION = "202612201100"
 _INDEX = "ix_jobs_durable_dispatch"
+_IMPORTS_INDEX = "ix_jobs_durable_dispatch_with_imports"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -51,7 +56,7 @@ def _alembic_config(database_url: str) -> Config:
     return config
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def migration_database() -> Generator[tuple[str, Config], None, None]:
     postgres = PostgresContainer(
         image="pgvector/pgvector:pg16",
@@ -106,43 +111,66 @@ def _wait_for_downgrade_barrier(connection: psycopg2.extensions.connection) -> N
     raise AssertionError("Downgrade did not reach the index-drop barrier")
 
 
-def test_durable_dispatch_migration_round_trip_and_query_plan(
+def test_sharepoint_dispatch_round_trip_and_prepared_plans(
     migration_database: tuple[str, Config],
 ) -> None:
     database_url, config = migration_database
+    command.upgrade(config, _BEFORE_IMPORTS)
+    assert _INDEX in _job_schema(database_url)[1]
 
+    command.upgrade(config, _IMPORTS_REVISION)
+    _, indexes = _job_schema(database_url)
+    assert _IMPORTS_INDEX in indexes and _INDEX not in indexes
+
+    # The queries read every owner column of a job, so they are planned on
+    # the newest schema.
     command.upgrade(config, "head")
-    columns, indexes = _job_schema(database_url)
-    assert {"dispatch_envelope", "dispatch_attempted_at"} <= columns
-    assert _INDEX in indexes
-
+    now = datetime.now(timezone.utc)
+    statements = (
+        (stale_dispatch_statement(now), _IMPORTS_INDEX),
+        (
+            timed_out_sharepoint_imports_statement(before=now, limit=100),
+            "ix_jobs_staging_cleanup",
+        ),
+    )
     connection = psycopg2.connect(database_url.replace("+psycopg2", ""))
     try:
         with connection.cursor() as cursor:
             cursor.execute("SET enable_seqscan = off")
             cursor.execute("SET plan_cache_mode = force_generic_plan")
-            production_query = stale_dispatch_statement(datetime.now(timezone.utc))
-            compiled_query = production_query.compile(
-                dialect=postgresql.dialect(paramstyle="numeric_dollar"),
-                compile_kwargs={"render_postcompile": True},
-            )
-            assert compiled_query.positiontup is not None
-            values = [
-                compiled_query.params[name] for name in compiled_query.positiontup
-            ]
-            prepared_types = ", ".join(_prepared_type(value) for value in values)
-            cursor.execute(
-                f"PREPARE durable_dispatch_plan ({prepared_types}) AS {compiled_query}"
-            )
-            execute_params = ", ".join(["%s"] * len(values))
-            cursor.execute(
-                f"EXPLAIN EXECUTE durable_dispatch_plan ({execute_params})",
-                values,
-            )
-            plan = "\n".join(str(row[0]) for row in cursor.fetchall())
-        assert _INDEX in plan
+            for query, index in statements:
+                compiled = query.compile(
+                    dialect=postgresql.dialect(paramstyle="numeric_dollar"),
+                    compile_kwargs={"render_postcompile": True},
+                )
+                assert compiled.positiontup is not None
+                values = [compiled.params[name] for name in compiled.positiontup]
+                types = ", ".join(_prepared_type(value) for value in values)
+                cursor.execute(f"PREPARE dispatch_plan ({types}) AS {compiled}")
+                args = ", ".join(["%s"] * len(values))
+                cursor.execute(f"EXPLAIN EXECUTE dispatch_plan ({args})", values)
+                plan = "\n".join(str(row[0]) for row in cursor.fetchall())
+                assert index in plan, plan
+                cursor.execute("DEALLOCATE dispatch_plan")
     finally:
         connection.close()
+
+    command.downgrade(config, _BEFORE_IMPORTS)
+    _, indexes = _job_schema(database_url)
+    assert _INDEX in indexes and _IMPORTS_INDEX not in indexes
+    command.upgrade(config, _IMPORTS_REVISION)
+    assert _IMPORTS_INDEX in _job_schema(database_url)[1]
+
+
+def test_durable_dispatch_migration_round_trip(
+    migration_database: tuple[str, Config],
+) -> None:
+    database_url, config = migration_database
+
+    command.upgrade(config, _STAGING_REVISION)
+    columns, indexes = _job_schema(database_url)
+    assert {"dispatch_envelope", "dispatch_attempted_at"} <= columns
+    assert _INDEX in indexes
 
     pending_job_id = uuid4()
     connection = psycopg2.connect(database_url.replace("+psycopg2", ""))
@@ -207,7 +235,7 @@ def test_durable_dispatch_migration_round_trip_and_query_plan(
     assert "dispatch_attempted_at" not in columns
     assert _INDEX not in indexes
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _STAGING_REVISION)
     columns, indexes = _job_schema(database_url)
     assert {"dispatch_envelope", "dispatch_attempted_at"} <= columns
     assert _INDEX in indexes
@@ -218,7 +246,7 @@ def test_downgrade_excludes_a_concurrent_durable_insert(
 ) -> None:
     database_url, config = migration_database
     sync_database_url = database_url.replace("+psycopg2", "")
-    command.upgrade(config, "head")
+    command.upgrade(config, _STAGING_REVISION)
     writer_job_id = uuid4()
     barrier_key = 2_026_072_816
 
@@ -307,7 +335,7 @@ def test_downgrade_excludes_a_concurrent_durable_insert(
             cursor.execute("SELECT pg_advisory_unlock(%s)", (barrier_key,))
         barrier.close()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _STAGING_REVISION)
     assert downgrade_error is None
     assert isinstance(writer_error, psycopg2.errors.LockNotAvailable)
 

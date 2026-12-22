@@ -1,13 +1,15 @@
 # Eneo Production Deployment
 
-Quick deployment reference for Eneo using Docker Compose.
+The reference Docker Compose stack serves React by default on new installations.
+New frontend features are available in React only. Svelte remains available for
+existing deployments and rollback while it is phased out.
 
 > **First time deploying?** See the [Full Deployment Guide](../DEPLOYMENT.md) for detailed explanations and troubleshooting.
 
 ## Files in This Directory
 
 - `docker-compose.yml` - Complete production stack (Traefik, frontend, backend, worker, tools runtime, PostgreSQL, Redis)
-- `docker-compose.web-next.yml` - Optional React/Vite beta served by the existing backend; see [parallel frontend deployment](https://docs.eneo.ai/dev/guides/deployment#run-the-react-beta-alongside-the-existing-app)
+- `docker-compose.web-next.yml` - Optional second React host for installations keeping Svelte on the main host. See [parallel frontend deployment](https://docs.eneo.ai/dev/guides/deployment#run-the-react-beta-alongside-the-existing-app)
 - `docker-compose.object-content.yml` - Optional bundled SeaweedFS profile
 - `docker-compose.without-tools.yml` - Optional overlay that omits the tools runtime (see [TOOL_RUNTIME.md](TOOL_RUNTIME.md))
 - `setup.py` - Generates the missing tools runtime token in `.env`, preserving existing settings

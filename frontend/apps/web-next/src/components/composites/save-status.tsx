@@ -17,13 +17,15 @@ const SetStatusContext = createContext<((key: string, status: SaveStatus | null)
 );
 const StatusMapContext = createContext<Readonly<Record<string, TrackedStatus>>>({});
 
-/**
- * Aggregates the live save status of every autosaving field on the page. Pages
- * autosave per field, so this powers two things: the header indicator
- * (Saving… / All saved / Couldn't save) and a beforeunload guard that warns
- * while there is dirty local state, an in-flight save, or a failed save.
- */
-export function SaveStatusProvider({ children }: { children: React.ReactNode }) {
+/** Collect field statuses for the header. Editors with a route blocker
+ * already cover reload and tab close through their leave confirmation. */
+export function SaveStatusProvider({
+  children,
+  warnBeforeUnload = true
+}: {
+  children: React.ReactNode;
+  warnBeforeUnload?: boolean;
+}) {
   const [statuses, setStatuses] = useState<Record<string, TrackedStatus>>({});
 
   const setStatus = useCallback((key: string, status: SaveStatus | null) => {
@@ -47,13 +49,17 @@ export function SaveStatusProvider({ children }: { children: React.ReactNode }) 
   );
 
   // Catch full reloads / tab close while local state may not be durably saved.
-  useBeforeUnloadWarning(guarded);
+  useBeforeUnloadWarning(warnBeforeUnload && guarded);
 
   return (
     <SetStatusContext.Provider value={setStatus}>
       <StatusMapContext.Provider value={statuses}>{children}</StatusMapContext.Provider>
     </SetStatusContext.Provider>
   );
+}
+
+export function useSaveStatuses() {
+  return useContext(StatusMapContext);
 }
 
 /** Report a field's save status to the header. Returns null outside a provider. */

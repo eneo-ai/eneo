@@ -49,14 +49,12 @@ ARG BUILDKIT_SBOM_SCAN_STAGE=true
 COPY --from=oven/bun:1.4.4 /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /repo
 
-# Frozen workspace installation needs every member manifest and its patches.
+# Install the Vite app and widget loader from the shared lockfile.
 COPY --from=web package.json bun.lock bunfig.toml ./
 COPY --from=web apps/web-next/package.json apps/web-next/package.json
-COPY --from=web apps/web/package.json apps/web/package.json
-COPY --from=web apps/docs-site/package.json apps/docs-site/package.json
 COPY --from=web packages ./packages
 COPY --from=web patches ./patches
-RUN bun install --frozen-lockfile --ignore-scripts
+RUN bun install --frozen-lockfile --ignore-scripts --filter @eneo/web-next --filter @eneo/widget-loader
 
 COPY --from=web apps/web-next ./apps/web-next
 WORKDIR /repo/apps/web-next

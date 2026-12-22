@@ -24,7 +24,7 @@ from eneo.integration.infrastructure.content_service.types import (
 )
 from eneo.integration.infrastructure.detached_tasks import run_after_commit
 from eneo.jobs.job_models import JobInDb, Task
-from eneo.jobs.task_models import task_actor
+from eneo.jobs.task_models import SharePointImport, task_actor
 from eneo.main.exceptions import (
     BadRequestException,
     NotFoundException,
@@ -115,7 +115,6 @@ class _ImportContext:
     embedding_model: "EmbeddingModel"
     token: "SimpleToken | OauthToken"
     token_id: UUID | None
-    tenant_app_id: UUID | None
 
 
 @dataclass(frozen=True)
@@ -343,7 +342,6 @@ class IntegrationKnowledgeService:
                 embedding_model=embedding_model,
                 token=SimpleToken(access_token=access_token),
                 token_id=None,
-                tenant_app_id=connection.tenant_app.id,
             )
         oauth_token = await self.oauth_token_repo.one(
             user_integration_id=user_integration_id
@@ -360,7 +358,6 @@ class IntegrationKnowledgeService:
             embedding_model=embedding_model,
             token=oauth_token,
             token_id=oauth_token.id,
-            tenant_app_id=None,
         )
 
     async def _import(
@@ -435,17 +432,10 @@ class IntegrationKnowledgeService:
             )
         else:
             task = Task.PULL_SHAREPOINT_CONTENT
-            params = SharepointContentTaskParam(
+            params = SharePointImport(
                 **task_actor(self.user),
                 id=user_integration_id,
-                token_id=context.token_id,
-                tenant_app_id=context.tenant_app_id,
                 integration_knowledge_id=knowledge.id,
-                site_id=site_id_value,
-                drive_id=drive_id_value,
-                folder_id=folder_id,
-                folder_path=folder_path,
-                resource_type=resource_type,
             )
         job = await self.job_service.queue_job(
             task=task, name=name, task_params=params, enqueue=False
@@ -455,6 +445,42 @@ class IntegrationKnowledgeService:
                 context, knowledge, key=key, is_onedrive=resource_type == "onedrive"
             )
         return knowledge, job, _PendingDispatch(task, job.id, params)
+
+    async def resolve_sharepoint_import(
+        self, request: SharePointImport
+    ) -> SharepointContentTaskParam:
+        """Recheck the original importer's access when a committed import starts.
+
+        The source may have disappeared or changed connections while queued.
+        A replacement OAuth token on the same connection is valid.
+        """
+        self.user_integration_service.require_active_sync_user(request)
+        knowledge = await self.integration_knowledge_repo.one(
+            id=request.integration_knowledge_id
+        )
+        if (
+            knowledge.tenant_id != self.user.tenant_id
+            or knowledge.user_integration.id != request.id
+        ):
+            raise NotFoundException("SharePoint import no longer exists")
+        access = await self.space_repo.get_space_access_facts(knowledge.space_id)
+        connection = await self.user_integration_service.get_authorized_integration(
+            request.id, space=access
+        )
+        if connection.integration.integration_type != "sharepoint":
+            raise BadRequestException("Expected a SharePoint connection")
+        token_id = None
+        if connection.tenant_app is None:
+            token = await self.oauth_token_repo.one(user_integration_id=request.id)
+            if not token.is_sharepoint:
+                raise BadRequestException("Expected a SharePoint token")
+            token_id = token.id
+        return SharepointContentTaskParam.for_knowledge(
+            knowledge,
+            actor=task_actor(self.user),
+            token_id=token_id,
+            tenant_app_id=connection.tenant_app.id if connection.tenant_app else None,
+        )
 
     async def _link_subscription_on_import(
         self,
@@ -861,17 +887,11 @@ class IntegrationKnowledgeService:
         job = await self.job_service.queue_job(
             task=Task.PULL_SHAREPOINT_CONTENT,
             name=knowledge.name,
-            task_params=SharepointContentTaskParam(
-                **task_actor(self.user),
-                id=user_integration.id,
+            task_params=SharepointContentTaskParam.for_knowledge(
+                knowledge,
+                actor=task_actor(self.user),
                 token_id=token_id,
                 tenant_app_id=tenant_app_id,
-                integration_knowledge_id=knowledge.id,
-                site_id=knowledge.site_id,
-                drive_id=knowledge.drive_id,
-                folder_id=knowledge.folder_id,
-                folder_path=knowledge.folder_path,
-                resource_type=resource_type,
             ),
             after_commit=True,
         )

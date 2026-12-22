@@ -97,6 +97,10 @@ test("edits, restores and deletes real prompt history and validates, previews an
       r.request().postDataJSON().prompt?.text === "First native instructions"
   );
   await dialog.getByRole("button", { name: "Återställ denna version" }).click();
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   const saved: Assistant = await (await restored).json();
   expect(saved.prompt?.description).toMatch(/^Återställd prompt från /);
   await expect(page.locator("#assistant-prompt")).toHaveValue("First native instructions");
@@ -125,8 +129,12 @@ test("edits, restores and deletes real prompt history and validates, previews an
     mimeType: "text/plain",
     buffer: Buffer.from("not an image")
   });
-  await expect(page.getByText(/Endast PNG, JPEG och WebP/)).toBeVisible();
+  const invalidType = page.getByRole("listitem").filter({ hasText: /Endast PNG, JPEG och WebP/ });
+  await expect(invalidType).toBeVisible();
   expect(uploads).toHaveLength(0);
+  // The error stays until dismissed and can cover Save on a phone.
+  await invalidType.getByRole("button", { name: "Stäng aviseringen" }).click();
+  await expect(invalidType).toHaveCount(0);
   const avatarSaved = page.waitForResponse(
     (r) =>
       r.url().includes(path) &&
@@ -141,6 +149,10 @@ test("edits, restores and deletes real prompt history and validates, previews an
       "base64"
     )
   });
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   expect((await avatarSaved).ok()).toBe(true);
   expect(uploads).toHaveLength(1);
   await page.getByRole("button", { name: "Visa avatar" }).click();
@@ -248,6 +260,10 @@ test("keeps manual provenance clear when returning during a pending save", async
   try {
     await field.fill("Manual B");
     await field.blur();
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     await writing;
     const returned = page.waitForResponse(
       (response) =>
@@ -258,6 +274,12 @@ test("keeps manual provenance clear when returning during a pending save", async
     await field.fill("Original A");
     await field.blur();
     release();
+    await expect(page.getByText("Sparar…").filter({ visible: true })).toHaveCount(0);
+    await expect(field).toHaveValue("Original A");
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     const response = await returned;
     expect(response.ok()).toBe(true);
     expect(response.request().postDataJSON().prompt).toEqual({

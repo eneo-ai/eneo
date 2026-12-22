@@ -764,7 +764,8 @@ function ConversationView({
    * the server (`awaitUploads`), or is withdrawn if they never are.
    */
   function sendQuestion(question: string, resendFiles?: SentFiles, fromComposer = false) {
-    if (!question || sending || usage.willExceedContext) return;
+    // The composer validates new drafts. A retry already has the original text and files.
+    if (sending || usage.willExceedContext) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
