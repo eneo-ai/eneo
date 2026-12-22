@@ -19,6 +19,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from eneo.flows.application.flow_run_input_requirements import published_run_inputs
 from eneo.flows.application.flow_suggestion_service import suggestion_flow
 from eneo.flows.domain.canonical_json_hash import json_values_differ
 from eneo.flows.domain.flow import Flow
@@ -29,7 +30,6 @@ from eneo.flows.domain.flow_suggestion_model import (
 )
 from eneo.flows.flow_metadata import FlowFormSchemaParseMode, parse_flow_form_schema
 from eneo.flows.flow_run_contract_service import run_form_json_keys
-from eneo.flows.flow_run_input_requirements import published_run_inputs
 from eneo.flows.flow_validators_template import (
     orphaned_template_bindings,
     unbound_template_fields,

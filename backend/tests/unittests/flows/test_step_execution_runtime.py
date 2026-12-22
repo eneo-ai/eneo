@@ -564,6 +564,26 @@ _OPEN_CHOICE = {
         ({"type": "array", "items": {"type": "object"}}, _OBJECT, True, None),
         ({"anyOf": [{"type": "array"}, {"type": "null"}]}, _OBJECT, True, None),
         ({"anyOf": [{"type": "object"}, {"type": "array"}]}, _OBJECT, True, _OBJECT),
+        (
+            {
+                "type": ["object", "array"],
+                "anyOf": [{"type": "object", "required": ["id"]}, {"type": "array"}],
+                "additionalProperties": False,
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
+        (
+            {
+                "type": ["object", "array"],
+                "oneOf": [_ANSWER_OBJECT, {"type": "array"}],
+                "maxProperties": 0,
+            },
+            _OBJECT,
+            True,
+            None,
+        ),
         (_OPEN_CHOICE, _OBJECT, True, _OBJECT),
         (_OPEN_CHOICE, None, True, None),
         (_OPEN_CHOICE, _OBJECT, False, None),
@@ -664,6 +684,7 @@ _OPEN_CHOICE = {
         (_CONST_CHOICE, _OBJECT, True, _OBJECT),
         (_CONST_CHOICE, None, True, None),
         (_CONST_CHOICE, _OBJECT, False, None),
+        ({**_CONST_CHOICE, "required": ["status"]}, _OBJECT, True, _OBJECT),
         ({**_CONST_CHOICE, "required": ["id"]}, _OBJECT, True, None),
         (
             {

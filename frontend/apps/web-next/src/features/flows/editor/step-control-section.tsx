@@ -1,5 +1,4 @@
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
@@ -8,7 +7,7 @@ import { useTranslations } from "use-intl";
 import { LoadingState } from "@/components/composites/loading-state";
 import { useSpace } from "@/features/spaces/use-space";
 import { knownClassifications, levelName } from "./classification-names";
-import { Anchor, EditorSection, problemStatus } from "./editor-fields";
+import { Anchor, StepNumberInput, EditorSection, problemStatus } from "./editor-fields";
 import { securityClassificationsQueryOptions } from "./editor-api";
 import { describeSaveError, type FieldProblems } from "./field-problems";
 import {
@@ -75,7 +74,7 @@ function Review({
         </Text>
       )}
       {choice !== "none" && (
-        <NumberInput
+        <StepNumberInput
           label={t("flow_step_editor_review_expiry")}
           description={t("flow_step_editor_review_expiry_description")}
           value={expires === null ? null : Math.round((expires / HOUR) * 100) / 100}
