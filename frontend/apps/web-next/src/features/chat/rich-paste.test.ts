@@ -80,12 +80,13 @@ describe("formatted text pasted into the composer", () => {
     expect(htmlToMarkdown(html('Se <a href="https://example.org/policy">policyn</a>'))).toBe(
       "Se [policyn](https://example.org/policy)"
     );
-    // Bold is the sender's own where the letters are not an editor's.
+    // Bold is the sender's own unless both the letters and the lines are an editor's.
+    const prose = '<span style="font-weight: bold">Dela inte</span> detta.';
     expect(
-      htmlToMarkdown(
-        '<div style="font-family: Arial;white-space: pre;"><span style="font-weight: bold">Dela inte</span> detta.</div>'
-      )
+      htmlToMarkdown(`<div style="font-family: Arial;white-space: pre;">${line(prose)}</div>`)
     ).toBe("**Dela inte** detta.");
+    expect(htmlToMarkdown(html(prose))).toBe("**Dela inte** detta.");
+    expect(htmlToMarkdown(html(line(prose)))).toBe("**Dela inte** detta.");
   });
 
   it("keeps the lines and the indentation of a code block", () => {
