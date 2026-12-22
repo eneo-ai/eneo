@@ -51,7 +51,16 @@ backend/.release-please-manifest.json
 
 # Claude Code configuration
 CLAUDE.md
-.claude/
+# Share only Eneo skill links at the root. Keep real directories, local
+# settings and nested Claude workspaces private.
+**/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/eneo-engineering-quality
+!/.claude/skills/eneo-architecture
+!/.claude/skills/eneo-testing
+!/.claude/skills/eneo-pr-workflow
+/.claude/skills/*/
 .specify/
 .devcontainer/claude-config/
 .code/
