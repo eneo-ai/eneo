@@ -162,13 +162,16 @@ from testcontainers.redis import RedisContainer
 from alembic import command
 from alembic.config import Config
 from eneo.database.database import sessionmanager
-from eneo.main.config import Settings, reset_settings, set_settings
+from eneo.main.config import Settings, get_settings, reset_settings, set_settings
 from eneo.main.container.container import Container
-from eneo.server.main import get_application
 from init_db import add_tenant_user, create_salt_and_hashed_password
 from tests.database_reset import reset_populated_tables
 from tests.fixtures import mint_v2_api_key
 from tests.integration import safe_method_tripwire
+from tests.integration.shared_application import (
+    application_for,
+    exempt_live_objects_from_gc,
+)
 
 # Detect if we're in a devcontainer environment
 # If POSTGRES_HOST is set to 'db', we're likely in the devcontainer
@@ -382,8 +385,6 @@ def settings_singleton_restored(override_settings_for_session):
     migration modules override that fixture with a no-op that yields nothing,
     so the check does not apply to them.
     """
-    from eneo.main.config import get_settings
-
     installed = override_settings_for_session
     yield
     if installed is not None:
@@ -400,8 +401,6 @@ def sharepoint_webhook_configured():
     Test settings carry neither; without them the subscription service skips
     every subscription, which a local ``backend/.env`` would otherwise hide.
     """
-    from eneo.main.config import get_settings
-
     original = get_settings()
     set_settings(
         original.model_copy(
@@ -587,6 +586,7 @@ async def setup_database(
             assert users[0].tenant_id is not None
             print(f"✓ Test user created: {users[0].email}")
 
+    exempt_live_objects_from_gc()
     yield deployment_policy_seed
 
     # Cleanup
@@ -678,7 +678,10 @@ async def cleanup_database(
 @pytest.fixture
 async def app(setup_database):
     """
-    Create a FastAPI application instance with test settings.
+    Provide the FastAPI application for the installed settings.
+
+    The application is built once per process and handed out without what earlier
+    tests added to it, see shared_application.py; its startup runs per test.
     Note: sessionmanager is already initialized by setup_database,
     so the app lifespan will use the same connection.
     """
@@ -686,7 +689,7 @@ async def app(setup_database):
     # sessionmanager is a singleton, it should use the same instance.
     # We DON'T use lifespan_context because it would close the sessionmanager
     # on exit, which we need for cleanup_database fixture.
-    application = get_application()
+    application = application_for(get_settings())
     # Every GET the tests send must be side-effect free or declare its effect.
     get_violations: list[str] = []
     application.add_middleware(
@@ -714,7 +717,7 @@ async def app(setup_database):
     finally:
         # Full shutdown closes the session manager needed by cleanup_database.
         # Release the new process-owned byte-plane clients independently so
-        # every function-scoped application gets a fresh runtime without leaks.
+        # every test gets a fresh runtime without leaks.
         stop_recording()
         await object_content_runtime.stop()
     if get_violations:
