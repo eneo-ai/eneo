@@ -574,6 +574,23 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style, settled):
         field["image"] = digest(data)
 
 
+def write_notes(prs, slide, text):
+    notes = slide.notes_slide
+    if notes.notes_text_frame is None:
+        # The template's notes page has no text box to copy, and so no place
+        # for one either: the lower half of the page, as PowerPoint has it.
+        page = prs.part._element.find(qn("p:notesSz"))
+        width, height = int(page.get("cx")), int(page.get("cy"))
+        shapes = notes.shapes
+        shapes._spTree.add_placeholder(
+            shapes._next_shape_id, "Notes", PH.BODY, "horz", "quarter", 1
+        )
+        box = notes.notes_placeholder
+        box.left, box.top = width // 10, height // 2
+        box.width, box.height = width * 8 // 10, height * 4 // 10
+    notes.notes_text_frame.text = text
+
+
 def process(folder, job):
     original = folder / "source"
     revision = job.get("revision", False)
@@ -731,7 +748,7 @@ def process(folder, job):
                     problems.append(dict(slide=n, slot=field["slot"], kind=exc.kind))
         add_managed(slide, layout, first + n - 1)
         if s.get("notes"):
-            slide.notes_slide.notes_text_frame.text = s["notes"]
+            write_notes(prs, slide, s["notes"])
     if errors:
         raise Invalid("\n".join(errors)[:4000], problems=problems[:50])
     # The snapshot is the native master/layout tree in this version. The

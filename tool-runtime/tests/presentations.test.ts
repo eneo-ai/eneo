@@ -542,3 +542,18 @@ run("PowerPoint: an edit is not refused for a slide it leaves as it is", async (
     details: [{ slide: 1, slot: 1, kind: "text_too_long" }],
   });
 });
+
+run("PowerPoint: speaker notes are kept when the template's notes page has no text box", async () => {
+  const template = await brand({
+    "ppt/notesMasters/notesMaster1.xml": (xml) =>
+      xml.replace(/<p:sp>(?:(?!<\/p:sp>)[\s\S])*<p:ph type="body"(?:(?!<\/p:sp>)[\s\S])*<\/p:sp>/, ""),
+  });
+  const { deck, read } = await template.create([{ ...title, notes: "Säg detta" }]);
+  const notes = await read("ppt/notesSlides/notesSlide1.xml");
+  expect(notes).toContain("Säg detta");
+  // It inherits no place from the notes page, so it has one of its own.
+  expect(notes).toMatch(/<p:ph type="body"[\s\S]*?<a:ext cx="[1-9]\d+" cy="[1-9]\d+"\/>/);
+  expect(await runtime(deck).inspect({ revises: ref })).toMatchObject({
+    slides: [{ notes: "Säg detta" }],
+  });
+});
