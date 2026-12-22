@@ -55,6 +55,7 @@ function config(overrides: Partial<TenantSharePointAppPublic> = {}): TenantShare
     id: "app-1",
     tenant_id: "tenant-1",
     client_id: "12345678-1234-1234-1234-123456789012",
+    configuration_revision: "11111111-2222-4333-8444-555555555555",
     client_secret_masked: "********xyz",
     tenant_domain: "kommunen.onmicrosoft.com",
     is_active: true,

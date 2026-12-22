@@ -2004,6 +2004,7 @@
   "integration_status_not_configured": "Not Configured",
   "integration_status_error": "Status unavailable",
   "sharepoint_config_load_error": "The SharePoint configuration could not be loaded.",
+  "sharepoint_configuration_changed": "The SharePoint connection changed. Reopen settings and review the connection before continuing.",
   "sharepoint_config_saved": "SharePoint configuration saved.",
   "sharepoint_secret_updated": "Client secret updated.",
   "sharepoint_app_deleted": "The SharePoint integration was deleted.",

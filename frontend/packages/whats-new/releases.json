@@ -111,6 +111,19 @@
           }
         },
         {
+          "id": "sharepoint-import-recovery",
+          "type": "fixed",
+          "area": "knowledge",
+          "title": {
+            "en": "Resume SharePoint imports after an interruption",
+            "sv": "Återuppta SharePoint-importer efter avbrott"
+          },
+          "body": {
+            "en": "Eneo tries again if a queued SharePoint import fails to start. If the first import times out, the source shows how to retry. If change tracking cannot start, Eneo can retry a full sync up to three times, and you can choose Full Sync to try sooner.",
+            "sv": "Eneo försöker igen om en köad SharePoint-import inte startar. Om den första importen tar för lång tid kan du se på källan hur du startar om den. Om det inte går att börja följa ändringar kan Eneo göra upp till tre nya försök, och du kan välja Fullständig synk för att försöka direkt."
+          }
+        },
+        {
           "id": "sharepoint-imported-documents",
           "type": "new",
           "area": "knowledge",
@@ -224,8 +237,8 @@
             "sv": "Kontrollera SharePoint-inloggningen och logga in igen"
           },
           "body": {
-            "en": "Under Administration › Integrations, a health list shows whether the SharePoint sign-in, change notifications and connection still work, with Microsoft's error, guidance and the fix next to each check. A service account can be signed in again with one button, keeping the configuration and all imported knowledge.",
-            "sv": "Under Administration › Integrationer visar en hälsolista om SharePoint-inloggningen, ändringsaviseringarna och anslutningen fortfarande fungerar, med Microsofts fel, en vägledning och åtgärden bredvid varje kontroll. Ett tjänstekonto kan loggas in igen med en knapp, och konfigurationen och all importerad kunskap behålls."
+            "en": "Under Administration › Integrations, check the SharePoint sign-in, change notifications and connection. Sign in again with a service account to clear a sign-in error and keep your imported knowledge. If the connection changes while you have its settings open, Eneo asks you to review it again before saving or deleting it.",
+            "sv": "Under Administration › Integrationer kan du kontrollera SharePoint-inloggningen, ändringsaviseringarna och anslutningen. Logga in med tjänstekontot igen för att lösa ett inloggningsfel och behålla importerad kunskap. Om anslutningen ändras medan du har inställningarna öppna ber Eneo dig att kontrollera den igen innan du sparar eller tar bort den."
           },
           "showMe": {
             "href": "/admin/integrations",

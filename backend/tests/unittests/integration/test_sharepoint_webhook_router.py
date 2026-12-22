@@ -153,7 +153,7 @@ def _notification(subscription_id: str = "sub-known") -> dict[str, object]:
     }
 
 
-def _knowledge_rows(count: int):
+def _connected_sources(api, count: int):
     rows = []
     for _ in range(count):
         knowledge = MagicMock()
@@ -165,6 +165,8 @@ def _knowledge_rows(count: int):
         knowledge.folder_path = None
         knowledge.selected_item_type = "site_root"
         knowledge.delta_token = None
+        knowledge.last_sync_status = "never"
+        knowledge.full_sync_retry_at = None
         knowledge.name = "Knowledge"
         user_integration = MagicMock()
         user_integration.id = uuid4()
@@ -172,6 +174,11 @@ def _knowledge_rows(count: int):
         user_integration.tenant_id = uuid4()
         user_integration.auth_type = "user_oauth"
         rows.append((knowledge, user_integration))
+    result = MagicMock()
+    result.tuples.return_value.all.return_value = rows
+    api.session.execute.return_value = result
+    api.service.oauth_token_repo.one_or_none.return_value = MagicMock(id=uuid4())
+    api.service.user_repo.get_user_by_id.return_value = _person()
     return rows
 
 
@@ -303,11 +310,7 @@ async def test_unknown_subscription_is_acknowledged_but_ignored(api):
 
 
 async def test_valid_notification_queues_exactly_the_referencing_knowledge(api):
-    result = MagicMock()
-    result.all.return_value = _knowledge_rows(2)
-    api.session.execute.return_value = result
-    api.service.oauth_token_repo.one_or_none.return_value = MagicMock(id=uuid4())
-    api.service.user_repo.get_user_by_id.return_value = _person()
+    rows = _connected_sources(api, 2)
 
     response = await api.client.post(WEBHOOK, json={"value": [_notification()]})
 
@@ -320,7 +323,7 @@ async def test_valid_notification_queues_exactly_the_referencing_knowledge(api):
         call.kwargs["task_params"] for call in api.job_service.queue_job.await_args_list
     ]
     assert {params.integration_knowledge_id for params in queued} == {
-        knowledge.id for knowledge, _ in result.all.return_value
+        knowledge.id for knowledge, _ in rows
     }
     assert api.subscription.last_webhook_received_at is not None
 
@@ -401,11 +404,7 @@ async def test_the_webhook_path_hands_lifecycle_events_to_lifecycle_handling(
         "eneo.integration.presentation.sharepoint_webhook_router.maintain_subscriptions",
         maintain,
     )
-    result = MagicMock()
-    result.all.return_value = _knowledge_rows(1)
-    api.session.execute.return_value = result
-    api.service.oauth_token_repo.one_or_none.return_value = MagicMock(id=uuid4())
-    api.service.user_repo.get_user_by_id.return_value = _person()
+    rows = _connected_sources(api, 1)
 
     response = await api.client.post(
         WEBHOOK,
@@ -420,9 +419,7 @@ async def test_the_webhook_path_hands_lifecycle_events_to_lifecycle_handling(
         (api.subscription.id, "reauthorizationRequired")
     ]
     [queued] = api.job_service.queue_job.await_args_list
-    assert queued.kwargs["task_params"].integration_knowledge_id == (
-        result.all.return_value[0][0].id
-    )
+    assert queued.kwargs["task_params"].integration_knowledge_id == (rows[0][0].id)
 
 
 async def test_a_change_notification_alone_starts_no_lifecycle_handling(
@@ -433,11 +430,7 @@ async def test_a_change_notification_alone_starts_no_lifecycle_handling(
         "eneo.integration.presentation.sharepoint_webhook_router.maintain_subscriptions",
         maintain,
     )
-    result = MagicMock()
-    result.all.return_value = _knowledge_rows(1)
-    api.session.execute.return_value = result
-    api.service.oauth_token_repo.one_or_none.return_value = MagicMock(id=uuid4())
-    api.service.user_repo.get_user_by_id.return_value = _person()
+    _connected_sources(api, 1)
 
     response = await api.client.post(WEBHOOK, json={"value": [_notification()]})
 
@@ -447,11 +440,7 @@ async def test_a_change_notification_alone_starts_no_lifecycle_handling(
 
 
 async def test_missed_notifications_on_the_webhook_path_queue_syncs(api):
-    result = MagicMock()
-    result.all.return_value = _knowledge_rows(2)
-    api.session.execute.return_value = result
-    api.service.oauth_token_repo.one_or_none.return_value = MagicMock(id=uuid4())
-    api.service.user_repo.get_user_by_id.return_value = _person()
+    _connected_sources(api, 2)
 
     response = await api.client.post(WEBHOOK, json={"value": [_lifecycle("missed")]})
 

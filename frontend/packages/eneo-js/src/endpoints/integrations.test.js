@@ -1,26 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createClient, EneoError } from "../client/client.js";
 import { initIntegrations } from "./integrations.js";
 
-test("restarting the service-account sign-in posts to the reauth endpoint without a body", async () => {
-  const calls = [];
-  const integrations = initIntegrations({
-    fetch: async (endpoint, request) => {
-      calls.push({ endpoint, request });
-      return { auth_url: "https://login.microsoftonline.com/x", state: "state-1" };
+test("restarting service account sign-in sends only the reviewed revision", async () => {
+  const revision = "11111111-2222-4333-8444-555555555555";
+  const client = createClient({
+    baseUrl: "https://eneo.example",
+    fetch: async (url, request) => {
+      assert.equal(url, "https://eneo.example/api/v1/admin/sharepoint/service-account/auth/reauth");
+      assert.equal(request.method, "POST");
+      assert.deepEqual(JSON.parse(request.body), { expected_revision: revision });
+      return Response.json({ auth_url: "https://login.microsoftonline.com/x", state: "state-1" });
     }
   });
 
-  const result = await integrations.admin.sharepoint.restartServiceAccountAuth();
-
+  const result =
+    await initIntegrations(client).admin.sharepoint.restartServiceAccountAuth(revision);
   assert.deepEqual(result, { auth_url: "https://login.microsoftonline.com/x", state: "state-1" });
-  assert.deepEqual(calls, [
-    {
-      endpoint: "/api/v1/admin/sharepoint/service-account/auth/reauth",
-      request: { method: "post" }
+});
+
+test("a superseded sign-in reaches the caller as a conflict without a retry", async () => {
+  let requests = 0;
+  const client = createClient({
+    baseUrl: "https://eneo.example",
+    fetch: async () => {
+      requests++;
+      return Response.json({ detail: "The SharePoint configuration changed." }, { status: 409 });
     }
-  ]);
+  });
+  const { sharepoint } = initIntegrations(client).admin;
+  await assert.rejects(
+    sharepoint.restartServiceAccountAuth("11111111-2222-4333-8444-555555555555"),
+    (error) => error instanceof EneoError && error.status === 409
+  );
+  assert.equal(requests, 1);
 });
 
 test("testing the stored SharePoint app posts to the test endpoint without a body", async () => {

@@ -18,7 +18,7 @@ from dependency_injector import providers
 from opentelemetry import trace
 
 from eneo.database.database import AsyncSession, sessionmanager
-from eneo.jobs.job_models import failure_code_for_exception
+from eneo.jobs.job_models import JobFailureCode, failure_code_for_exception
 from eneo.jobs.job_repo import JobRepository
 from eneo.jobs.job_serialization import deserialize_job, serialize_job
 from eneo.jobs.task_models import ResourceTaskParams
@@ -33,6 +33,7 @@ from eneo.server.dependencies import lifespan
 from eneo.worker.job_actor import JobActor, JobActorGoneError, load_job_user
 from eneo.worker.task_manager import (
     JobCheckpointError,
+    JobStartDeferred,
     TaskManager,
     WorkerConfig,
     publish_task_status,
@@ -41,6 +42,10 @@ from eneo.worker.task_manager import (
 logger = get_logger(__name__)
 
 ARQContext = dict[str, object]
+
+
+class _JobUserMissing(Exception):
+    """The job outlived its user. No task may run under that identity."""
 
 
 def _job_id_from_ctx(ctx: ARQContext) -> UUID | None:
@@ -241,9 +246,10 @@ class Worker:
         """Run the job as whoever queued it: the person, or the service key's
         made-up user, signed in again from the key. A caller whose access has
         ended since (a removed person, a revoked key, a disabled principal)
-        is not found, and the job fails."""
+        is not found, and no task runs under that identity."""
         user = await load_job_user(container, actor)
-        assert user is not None
+        if user is None:
+            raise _JobUserMissing()
         override_user(container=container, user=user)
 
     def _get_kwargs(
@@ -456,6 +462,8 @@ class Worker:
         claim_before_run: Callable[[JobRepository, UUID], Awaitable[bool]]
         | None = None,
         function_alias: str | None = None,
+        on_missing_user: Callable[[Container, ResourceTaskParams], Awaitable[None]]
+        | None = None,
     ):
         def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             if (
@@ -493,7 +501,22 @@ class Worker:
                         AsyncExitStack() as transactions,
                     ):
                         await transactions.enter_async_context(session.begin())
-                        container = await self._create_container(session, actor=actor)
+                        try:
+                            container = await self._create_container(
+                                session, actor=actor
+                            )
+                        except _JobUserMissing:
+                            # Only the delivery that settled this job may
+                            # recover its work, without an acting user.
+                            container = await self._create_container(session)
+                            failed = await container.job_repo().fail_job(
+                                job_id,
+                                failure_code=JobFailureCode.RESOURCES_MISSING,
+                                only_if_queued=claim_before_run is None,
+                            )
+                            if failed is not None and on_missing_user is not None:
+                                await on_missing_user(container, params)
+                            return False
                         # Hold the row through completion so recovery skips live work.
                         repo = container.job_repo()
                         if claim_before_run is not None:
@@ -539,6 +562,21 @@ class Worker:
 
                         success = task_manager.successful()
                 except (Exception, asyncio.CancelledError) as exc:
+                    if (
+                        isinstance(exc, JobStartDeferred)
+                        and claim_before_run is None
+                        and keep_result == 0
+                    ):
+                        # The transaction rolled back the QUEUED -> IN_PROGRESS
+                        # claim, including its timestamp. A retained ARQ result
+                        # would block redelivery under this same job id.
+                        logger.warning(
+                            "Job %s deferred before start for durable redelivery",
+                            job_id,
+                        )
+                        if task_manager is not None:
+                            await task_manager.publish_status(Status.QUEUED)
+                        return False
                     if await self._record_job_failure(
                         job_id, exc, only_if_queued=claim_pending
                     ):

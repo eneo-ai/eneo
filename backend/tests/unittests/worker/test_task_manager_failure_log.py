@@ -6,11 +6,12 @@ import asyncio
 import logging
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
+from eneo.database.database import AsyncSession
 from eneo.jobs.job_models import JobFailureCode
 from eneo.jobs.job_repo import JobRepository
 from eneo.jobs.job_service import JobService
@@ -108,7 +109,7 @@ async def test_a_cancelled_job_is_recorded_as_cancelled(
 
 @pytest.mark.asyncio
 async def test_a_job_failure_is_stored_as_its_code_without_text() -> None:
-    repo = JobRepository(MagicMock())
+    repo = JobRepository(AsyncMock(spec=AsyncSession))
     repo.update_job = AsyncMock()
     job_id = uuid4()
 

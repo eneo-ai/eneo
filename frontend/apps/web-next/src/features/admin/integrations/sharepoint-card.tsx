@@ -33,7 +33,7 @@ export function SharePointCard() {
   const configQuery = useQuery(sharepointAppQueryOptions(browserApi));
   const config = configQuery.data;
   const [showConfig, setShowConfig] = useState(false);
-  const [showDelete, setShowDelete] = useState(false);
+  const [deleteRevision, setDeleteRevision] = useState<string>();
   const mainActionRef = useRef<HTMLButtonElement>(null);
   const rescue = useFocusRescue();
 
@@ -112,7 +112,7 @@ export function SharePointCard() {
                   icon={Trash2}
                   label={t("delete_sharepoint_app")}
                   variant="destructive"
-                  onClick={() => setShowDelete(true)}
+                  onClick={() => setDeleteRevision(config.configuration_revision)}
                 />
               </DropdownMenu>
             ) : null}
@@ -129,14 +129,17 @@ export function SharePointCard() {
       <SharePointAppConfigDialog
         open={showConfig}
         onOpenChange={setShowConfig}
-        onRequestDelete={() => {
+        onRequestDelete={(revision) => {
           setShowConfig(false);
-          setShowDelete(true);
+          setDeleteRevision(revision);
         }}
       />
       <SharePointAppDeleteDialog
-        open={showDelete}
-        onOpenChange={setShowDelete}
+        open={deleteRevision !== undefined}
+        revision={deleteRevision}
+        onOpenChange={(open) => {
+          if (!open) setDeleteRevision(undefined);
+        }}
         // The menu that opened the dialog goes with the config; "Konfigurera" takes its place.
         onDeleted={() => rescue(() => mainActionRef.current)}
       />

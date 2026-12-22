@@ -249,6 +249,10 @@ The SharePoint card on the integrations page shows the credential status as a ba
 - **Credential problem** – the last attempt was refused. Eneo shows short guidance for the common Microsoft errors (a wrong or expired client secret, a sign-in Microsoft requires to be repeated, a saved sign-in that is no longer valid), when it failed, and the Microsoft error text under **Technical details**.
 - **Credentials not verified yet** – the credentials have not been used since they were saved.
 
+Saving a verified tenant app or signing in with a service account clears any previous credential problem. An earlier sign-in attempt that finishes later cannot replace the new sign-in or its status. If the connection changes after you open its settings, Eneo stops an outdated save, sign-in or deletion. Open the settings again and check the current app and tenant before you continue. To delete the connection, confirm the deletion again.
+
+If you change only the app secret for an existing service account, use **Run test** to verify the saved sign-in with that secret.
+
 The health is recorded every time Eneo acquires a token with the stored app – with the client credentials for a tenant app, with the stored refresh token for a service account. That happens during imports, synchronization, browsing in the import dialog and webhook renewal, so a broken secret or a revoked service-account sign-in becomes visible on the integrations page instead of only in job logs. To check the stored credentials right away, click **Run test** under **Test the connection** in the **SharePoint connection** section, or open the configuration dialog and click **Test Connection** in the **Current Configuration** view; it tests the stored credentials for either method with Microsoft and updates the credential status. A script can do the same through the admin API by calling `POST /api/v1/admin/sharepoint/app/test` without a request body; the outcome is recorded in the same way.
 
 For a service account with a credential problem, the **SharePoint connection** section also offers **Sign in again with Microsoft**; for a tenant app it offers **Update configuration**. See [Re-authenticating the Service Account](#re-authenticating-the-service-account).
@@ -430,6 +434,12 @@ The reasons are the ones listed under [Supported File Types](#supported-file-typ
 
 #### After an import
 
+If delivery is interrupted or the worker temporarily cannot start the import, Eneo can send the same queued job again after five minutes. You can leave the import in the queue. When it starts, Eneo checks that the source still uses the original connection and that you still have permission to import. If the connection or access is no longer valid, the source reports that the first import could not start. Restore access and choose **Full Sync**.
+
+If a manual synchronization or a change notification starts the first sync before the original job arrives, the delayed job keeps that result and any scheduled retry. You can still choose **Full Sync** to start a new synchronization yourself.
+
+If the first job stays queued for more than two hours, Eneo can mark it as failed. If the source has never synced, its status shows that the import timed out. If the source is being edited, Eneo checks again later and keeps any newer sync result or scheduled retry. Choose **Full Sync** to try again.
+
 The import dialog's last step is **Import queued**: _N items were queued. The first sync runs in the background and you get a notice when the import finishes._ If some items could not be queued, the step adds _N items could not be queued._ **Show the import** closes the dialog and opens the source page, or the **Integrations** tab when the items do not form one source.
 
 When an item's first synchronization finishes, a notice reports the result: _Name is ready. Indexed: N, skipped: N_, with a **Show** button that opens the source page with the item's folder selected, on the **Problems** tab if nothing was indexed but files were skipped. A first synchronization that fails shows _Name: the first sync failed_ followed by the error text; when the organization's SharePoint sign-in was refused, the notice says that instead. An import of several folders gets one notice once all of its folders have finished: _Name is ready: N folders. Indexed: N, skipped: N_, or _Name: the first sync failed for N of M folders_ with **Show** opening the source's **Problems** tab. The notice appears while you are in the space the import belongs to; if you have moved to another space, it waits until you return.
@@ -498,9 +508,17 @@ When a user imports a SharePoint folder, Eneo creates a webhook subscription wit
 
 Webhook subscriptions have a maximum lifetime of approximately 29 days according to Microsoft's limitations. Eneo has a background job that runs every 12 hours and automatically renews subscriptions that are approaching expiration (within 48 hours). Under normal circumstances, administrators don't need to manage this manually.
 
-Each notification from Microsoft names the subscription it belongs to. Eneo matches it against the subscriptions it has stored and ignores notifications for unknown subscriptions or with the wrong `clientState`, so a stale subscription from an earlier installation cannot trigger synchronization. A notification that arrives while the item is already being synchronized does not queue another job; it leaves a marker, and when the running synchronization finishes, successfully or not, Eneo queues one follow-up synchronization for what the marker asked for. A burst of notifications queues at most one synchronization per source, so the change is not lost and the **Jobs** panel does not fill with skipped runs. A **Full Sync** requested while another synchronization of the item runs ends as _Deferred: another sync of this source is running; a full sync starts when it finishes_, and the full synchronization follows.
+Each notification from Microsoft names the subscription it belongs to. Eneo matches it against the subscriptions it has stored and ignores notifications for unknown subscriptions or with the wrong `clientState`, so a stale subscription from an earlier installation cannot trigger synchronization. When a notification arrives during synchronization, Eneo records the change. The running job can pick it up, or Eneo can queue a follow-up when the job finishes. If change tracking has failed to start, the next full synchronization covers the change. A burst of notifications queues at most one synchronization per source, so the change is not lost and the **Jobs** panel does not fill with skipped runs. A **Full Sync** requested while another synchronization of the item runs ends as _Deferred: another sync of this source is running; a full sync starts when it finishes_, and the full synchronization follows.
 
 Lifecycle notifications keep subscriptions working: when Microsoft asks for a subscription to be authorized again, Eneo renews it, and when Microsoft reports missed notifications, Eneo queues a synchronization of the subscription's sources. Subscriptions created before Eneo registered a lifecycle address are recreated with one at their next renewal.
+
+### Recovering a full synchronization
+
+If a temporary failure leaves a SharePoint source without a starting point for tracking changes, Eneo can retry the full synchronization after a delay. This can happen on the first import or after Microsoft expires the previous change token.
+
+Eneo schedules up to three retries. It waits one hour after the first failure, six hours after the next and 24 hours after the third. With periodic catch-up enabled, the next available run picks up the source. If you have disabled catch-up, a new SharePoint notification can start the retry once the wait has passed.
+
+While change tracking is unavailable, new file changes do not shorten the wait or restart the retries once they have stopped. Choose **Full Sync** to try sooner or to resume after the last retry. A successful synchronization resets the retry count. If the sign-in fails, access is denied or the embedding model provider is disabled, Eneo stops the automatic retries. Check **Activity**, correct the problem and choose **Full Sync**.
 
 ### Managing Webhooks
 

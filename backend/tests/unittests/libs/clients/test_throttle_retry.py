@@ -1,8 +1,10 @@
+import ssl
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import httpx
 import pytest
 
 from eneo.libs.clients.http_client import WrappedAiohttpClient
@@ -142,7 +144,16 @@ def _wrapped(error: BaseException) -> InternalHTTPException:
         return wrapped
 
 
+def _httpx_tls_failure() -> httpx.ConnectError:
+    error = httpx.ConnectError("TLS handshake failed")
+    error.__cause__ = ssl.SSLCertVerificationError("invalid certificate")
+    return error
+
+
 _TRANSIENT_FAILURES = [
+    pytest.param(lambda: httpx.ConnectError("refused"), id="httpx-connect"),
+    pytest.param(lambda: httpx.ReadTimeout("timeout"), id="httpx-timeout"),
+    pytest.param(lambda: httpx.RemoteProtocolError("cut off"), id="httpx-payload"),
     pytest.param(lambda: _response_error(502), id="502"),
     pytest.param(lambda: _response_error(504), id="504"),
     pytest.param(
@@ -224,6 +235,7 @@ async def test_transient_failures_stop_after_the_attempt_budget():
             id="tls",
         ),
         pytest.param(lambda: _response_error(500), id="500"),
+        pytest.param(_httpx_tls_failure, id="httpx-tls"),
         pytest.param(lambda: _response_error(404), id="404"),
         pytest.param(lambda: ValueError("not a transport error"), id="value"),
     ],
