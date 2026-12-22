@@ -119,11 +119,14 @@ export function SaveStatusIndicator({
   // still.
   const [previous, setPrevious] = useState(state);
   const [landings, setLandings] = useState(0);
+  // Discarding a draft or an upload that ends also leads back to "saved", without a save.
+  const [justSaved, setJustSaved] = useState(false);
   if (previous !== state) {
+    const landed = state === "saved" && previous === "saving";
     setPrevious(state);
-    if (state === "saved" && previous === "saving") setLandings(landings + 1);
+    setJustSaved(landed);
+    if (landed) setLandings(landings + 1);
   }
-  const justSaved = state === "saved" && landings > 0;
 
   // Saved and failed are announced once each through the shared live region
   // (ACCESSIBILITY.md → status messages); the visible text itself is not live,

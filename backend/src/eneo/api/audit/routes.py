@@ -153,23 +153,27 @@ def _applied_filters(
     *,
     actor_id: Optional[UUID],
     action: Optional[ActionType],
-    actions: Optional[list[ActionType]],
+    actions: Optional[list[ActionType]] = None,
     from_date: Optional[datetime],
     to_date: Optional[datetime],
-    search: Optional[str],
+    search: Optional[str] = None,
+    user_id: Optional[UUID] = None,
 ) -> dict[str, object]:
     """The filters in use, as the entry about reading or exporting the log states them."""
     filters: dict[str, object] = {}
+    if from_date:
+        filters["from_date"] = from_date.isoformat()
+    if to_date:
+        filters["to_date"] = to_date.isoformat()
+    if user_id:
+        # An export of one person's data follows no filter but the dates.
+        return {"user_id": str(user_id), **filters}
     if actor_id:
         filters["actor_id"] = str(actor_id)
     if actions:
         filters["action_types"] = [a.value for a in actions]
     elif action:
         filters["action_type"] = action.value
-    if from_date:
-        filters["from_date"] = from_date.isoformat()
-    if to_date:
-        filters["to_date"] = to_date.isoformat()
     if search:
         filters["search"] = search
     return filters
@@ -778,18 +782,15 @@ async def export_audit_logs(
     }
 
     # Add applied filters to show what was exported
-    filters_applied: dict[str, object] = {}
+    filters_applied = _applied_filters(
+        user_id=user_id,
+        actor_id=actor_id,
+        action=action,
+        from_date=from_date,
+        to_date=to_date,
+    )
     if user_id:
-        filters_applied["user_id"] = str(user_id)
         metadata["purpose"] = "GDPR Article 15 data portability"
-    if actor_id:
-        filters_applied["actor_id"] = str(actor_id)
-    if action:
-        filters_applied["action_type"] = action.value
-    if from_date:
-        filters_applied["from_date"] = from_date.isoformat()
-    if to_date:
-        filters_applied["to_date"] = to_date.isoformat()
 
     if filters_applied:
         metadata["filters_applied"] = filters_applied
@@ -1037,6 +1038,7 @@ async def request_async_export(
     # Log the export request
     audit_service = container.audit_service()
     filters_applied = _applied_filters(
+        user_id=request.user_id,
         actor_id=request.actor_id,
         action=request.action,
         actions=request.actions,
@@ -1044,8 +1046,6 @@ async def request_async_export(
         to_date=request.to_date,
         search=request.search,
     )
-    if request.user_id:
-        filters_applied["user_id"] = str(request.user_id)
 
     await audit_service.log_async(
         tenant_id=current_user.tenant_id,
