@@ -31,7 +31,7 @@ export type Entry = { url: (f: Fixtures) => string; auth?: "in" | "out" } | { sk
 const open = (path: string): Entry => ({ url: () => path });
 const closed = (path: string): Entry => ({ url: () => path, auth: "out" });
 
-export const ROUTES: Record<string, Entry> = {
+const allRoutes: Record<string, Entry> = {
   "/": { skip: "Redirects to the start page; the page it lands on is covered." },
   "/*": open("/nothing-here-at-all"),
   "/account": open("/account"),
@@ -124,4 +124,47 @@ export const ROUTES: Record<string, Entry> = {
 /** Routes the contract does not open yet. Lower it when a fixture lands; never raise it. */
 export const SKIP_BUDGET = 11;
 
-export const skipped = () => Object.entries(ROUTES).filter(([, entry]) => "skip" in entry);
+export const skipped = () => Object.entries(allRoutes).filter(([, entry]) => "skip" in entry);
+
+/** Exercise the same screens in every walk. Only the focused PR job sets this variable. */
+export function routesForWalk(scope?: string): Record<string, Entry> {
+  if (!scope) return allRoutes;
+
+  const core = [
+    "/login",
+    "/dashboard",
+    "/spaces/list",
+    "/spaces/$/chat",
+    "/spaces/$/assistants/$/edit",
+    "/admin/users"
+  ];
+  const areas: Record<string, string[]> = {
+    account: ["/account"],
+    assistants: ["/spaces/$/assistants", "/dashboard/$/*", "/admin/help-assistants"],
+    backend: [
+      "/account/appearance",
+      "/spaces/$/knowledge/collections/$",
+      "/dashboard/app/$/results/$"
+    ],
+    chat: ["/dashboard/$/*", "/spaces/$/group-chats/$/edit", "/spaces/$/apps/$/results/$"],
+    dashboard: ["/dashboard"],
+    knowledge: ["/spaces/$/knowledge"],
+    skills: ["/spaces/$/skills", "/admin/skills"],
+    "whats-new": ["/whats-new"]
+  };
+  const prefixes = Object.hasOwn(areas, scope) && areas[scope];
+  if (!prefixes) throw new Error(`Unknown E2E walk scope: ${scope}`);
+  for (const route of [...core, ...prefixes]) {
+    const entry = allRoutes[route];
+    if (!entry || "skip" in entry) throw new Error(`Missing PR route: ${route}`);
+  }
+  return Object.fromEntries(
+    Object.entries(allRoutes).filter(
+      ([route]) =>
+        core.includes(route) ||
+        prefixes.some((prefix) => route === prefix || route.startsWith(`${prefix}/`))
+    )
+  );
+}
+
+export const ROUTES = routesForWalk(process.env.E2E_WALK_SCOPE);

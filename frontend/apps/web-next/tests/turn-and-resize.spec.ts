@@ -113,7 +113,10 @@ test(
     console.log(`turn-and-resize covered ${opened} dialogs: ${covered.join("; ")}`);
     expect(problems, problems.join("\n")).toEqual([]);
     // A narrowed run (CONTRACT_ROUTES) opens few; the whole run must still find its dialogs.
-    if (!process.env.CONTRACT_ROUTES)
-      expect(opened, "no dialog was opened: the opener pattern found nothing").toBeGreaterThan(5);
+    if (!process.env.CONTRACT_ROUTES) {
+      expect(opened, "the opener pattern found too few dialogs").toBeGreaterThan(
+        process.env.E2E_WALK_SCOPE ? 0 : 5
+      );
+    }
   }
 );

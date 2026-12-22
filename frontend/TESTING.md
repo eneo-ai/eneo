@@ -211,12 +211,9 @@ The native upload test raises the knowledge policy through the admin API and
 restores it using the current revision; production defaults and seed policy
 are unchanged.
 
-CI enables both backend settings through `docker-compose.e2e.web-app.yml` and
-runs the full browser suite there, including CSP, boot failure and recovery,
-locale, cookie login and cross-origin rejection. CI splits the suite into three
-legs by tag, each on its own stack: a new whole-route walk adds its tag to a walk
-leg and to the rest leg's exclusion in `.github/workflows/ci.yml`. The commands
-above are unchanged.
+CI enables both backend settings through `docker-compose.e2e.web-app.yml`.
+Each matrix job has its own stack. See [Web-next browser checks](#web-next-browser-checks)
+for PR selection, full runs and commands to inspect the split.
 
 The first phase writes `test-results-fastapi/` and the CI HTML report in
 `playwright-report-fastapi/`. The upload phase writes `test-results/upload-worker/`
@@ -425,19 +422,84 @@ CSS paths (brittle).
 
 ## CI
 
-Two jobs in `.github/workflows/ci.yml` run on every PR:
+The `changes` job in [ci.yml](../.github/workflows/ci.yml) computes the required
+jobs from both sides of the PR diff. Inspect the run summary for the chosen
+jobs and route scope. The aggregate `CI` check requires success from every
+selected job. A failed, cancelled or skipped required job blocks the PR.
+The dependency audit must pass before any browser job starts.
 
-- **`Frontend`** runs the **unit + component** layer: installs the Chromium
-  browser, then runs `bun run --filter @eneo/web test:coverage` (tests +
-  coverage). This job **is** part of the aggregate `CI` gate, so a failure blocks
-  the PR.
-- **`Frontend E2E`** stands up the isolated stack (`docker-compose.e2e.ci.yml`,
-  backend built from its Dockerfile) and runs the full Playwright suite, uploading
-  the HTML report as an artifact.
+### Web-next browser checks
 
-**`Frontend E2E` is blocking:** it is included in the aggregate `CI` job's
-`needs:` list and result check, so a failed E2E run makes the required `CI` status
-fail.
+The two PR schedules below apply to changes targeting `develop`. The merge queue
+always runs the full suite on the candidate. A release PR keeps its normal
+path-based checks. Push, manual and publication runs retain full validation.
+Use **Run workflow** on the branch to request the full suite before queueing.
+
+| PR inputs | Browser and image work |
+| --- | --- |
+| Only isolated unit test modules | Existing shortcut. The owning test suites still run. |
+| Only Python files under `backend/tests/integration/` | No browser stacks or Docker builds. Backend quality, tests, migrations and schema checks still run. |
+| Only `ui-probes.spec.ts` and/or `responsive-measure.spec.ts` | Chromium renders the test HTML without a login or backend. Web-next checks still run. No image build. |
+| One mapped area and its permitted supporting files | Four parallel stacks. All functional specs and page-level axe scans run. Only the seven route walks use a smaller list. Other language, Svelte and image checks keep their usual scope. |
+| Other scoped changes requiring web-next E2E, including multiple areas, auth, shared components and styles | Eight parallel stacks with the complete suite. The PR schedule balances the groups by duration. |
+| Full CI required, including changes to CI itself, unknown paths and missing diff information | The regular eight-stack matrix from the merge queue. |
+
+The [PR schedules](../.github/scripts/ci-web-next-pr-matrix.mjs) use the same
+stack, single worker, retry policy and reports as the merge queue. On a
+full-suite PR, slow-phone layout measurements run separately from the page-level
+axe scans. All routes, viewport and theme combinations keep their usual checks.
+Splitting the work more evenly can reduce the wait for the last group without
+adding runners. Queue delays and stack startup can still determine the finish
+time. The job summary shows the stack count and any route restriction.
+
+The focused plan keeps every viewport and theme for the chosen routes. Each walk
+includes login, dashboard, spaces list, chat, the assistant editor and admin users
+where applicable. It also visits the affected feature's routes. The checks cover
+axe, forced colours, keyboard focus, layout shift, responsive layout, text size
+and dialog resizing. Regressions on other routes may first surface in the merge
+queue. A PR changing these rules runs the full suite itself.
+
+[The planner](../.github/scripts/ci-change-scope.mjs) maps React changes in
+`account`, `assistants`, `chat`, `dashboard`, `knowledge`, `skills` or `whats-new`
+and selected Python modules to one area. The generic `backend` sample adds
+appearance, a knowledge collection and an app result. Isolated tests, integration
+tests, documentation and release data can accompany a mapped change. Translation
+catalogues require a mapped screen change. Changes to other inputs fall back to
+the usual plan. [The route inventory](apps/web-next/tests/responsive-routes.ts)
+defines the samples. A missing required route or an unknown sample fails the run.
+
+To inspect all three schedules from the repository root with frontend dependencies
+installed, run
+
+```bash
+GITHUB_BASE_REF=develop node .github/scripts/ci-change-scope.mjs frontend/apps/web-next/src/features/chat/composer.tsx
+node --test .github/scripts/ci-contract.test.mjs
+node .github/scripts/ci-web-next-e2e-legs.mjs
+WEB_NEXT_PR_E2E=true node .github/scripts/ci-web-next-e2e-legs.mjs
+E2E_WALK_SCOPE=chat node .github/scripts/ci-web-next-e2e-legs.mjs
+```
+
+The last three commands check the merge queue, full PR and focused PR
+schedules with Playwright. Each selected case must have exactly one owner.
+The first two listings must cover the same suite. When adding a walk, update
+the workflow matrix, both PR schedules and the route selection tests. The upload worker still starts only after the
+pending-result tests on its stack. For local measurements, run the same command
+twice against the [isolated stack](#react-vite-and-fastapi) with the seeded
+credentials. Leave `E2E_WALK_SCOPE` unset for the first run.
+
+```bash
+cd frontend/apps/web-next
+time CONTRACT_VIEWPORTS=390x844 bun run test:e2e tests/responsive-contract.spec.ts
+time E2E_WALK_SCOPE=skills CONTRACT_VIEWPORTS=390x844 bun run test:e2e tests/responsive-contract.spec.ts
+```
+
+For the standalone probes, run the following from the app directory. The
+unreachable URL satisfies the Playwright configuration and makes accidental
+dependencies on the stack visible.
+
+```bash
+E2E_BASE_URL=http://127.0.0.1:1 bun run test:e2e --no-deps tests/ui-probes.spec.ts tests/responsive-measure.spec.ts
+```
 
 ## Coverage
 

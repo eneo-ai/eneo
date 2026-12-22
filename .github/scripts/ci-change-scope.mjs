@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { webNextPrMatrix } from "./ci-web-next-pr-matrix.mjs";
 
 const outputNames = [
   "full",
@@ -26,13 +27,24 @@ const dockerImages = [
   { image: "devcontainer", context: "./.devcontainer", file: "./.devcontainer/Dockerfile" },
 ];
 
+// Each directory names the walk that covers it. Server-only changes still
+// run both consumers, every functional spec and the page-level axe scans.
+const backendAreas = new Map([
+  ["assistants", "assistants"], ["dashboard", "dashboard"], ["skills", "skills"],
+  ["collections", "knowledge"], ["websites", "knowledge"], ["whats_new", "whats-new"],
+  ...["apps", "data_retention", "integration", "jobs", "logging", "services", "spaces", "users", "worker"]
+    .map((domain) => [domain, "backend"]),
+]);
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const eventName = process.env.GITHUB_EVENT_NAME || "pull_request";
   let files = [];
+  let baseRef = process.env.GITHUB_BASE_REF;
   try {
     if (process.argv.includes("--github-event")) {
       const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
       if (eventName === "pull_request") {
+        baseRef = event.pull_request?.base?.ref;
         files = changedFiles(event.pull_request?.base?.sha, process.env.GITHUB_SHA);
       }
     } else {
@@ -42,13 +54,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch (error) {
     console.error(`::warning::Cannot determine changed files; running full CI. ${error.message}`);
   }
-  const plan = planCi(files, eventName, { publication: process.env.CI_PUBLICATION === "true" });
+  const plan = planCi(files, eventName, { baseRef, publication: process.env.CI_PUBLICATION === "true" });
   writeOutputs(plan);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const jobs = Object.entries(plan.expected_jobs).filter(([, required]) => required).map(([job]) => job);
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       `## CI scope\n\nEvent: \`${eventName}\`; ${plan.full ? "full validation" : `${files.length} changed paths`}.\n\n`
       + `Required jobs: ${jobs.map((job) => `\`${job}\``).join(", ")}.\n\n`
+      + (plan.web_next_pr_e2e ? `Web-next PR stacks: ${plan.web_next_pr_matrix.include.length}.\n\n` : "")
+      + (plan.web_next_walk_scope ? `Route walks: core + \`${plan.web_next_walk_scope}\`.\n\n` : "")
       + `Docker images: ${plan.docker_matrix.include.map(({ image }) => image).join(", ") || "none"}.\n`);
   }
 }
@@ -63,17 +77,35 @@ export function changedFiles(base, head, cwd = process.cwd()) {
   }).split("\0").filter(Boolean);
 }
 
-export function planCi(files, eventName, { publication = false } = {}) {
+export function planCi(files, eventName, { baseRef, publication = false } = {}) {
   // Only a pull request is scoped to its diff. The merge queue validates everything:
   // its candidate is what lands on develop, image publication reuses that result, and
   // a queued entry's diff leaves out the entries ahead of it. Reusable workflows
   // inherit the caller's event, so pushes, tags and manual publication do the same.
   const scope = eventName === "pull_request" ? classify(files) : allTrue();
+  // Only develop has the mandatory full merge-queue run. Keep release PRs,
+  // publication, missing metadata and unclassified changes on their usual plan.
+  const paths = normalizeFiles(files);
+  const eligiblePr = eventName === "pull_request" && baseRef === "develop" && !publication
+    && scope.web_next_e2e && !scope.full;
+  const probes = eligiblePr && paths.every(isStandaloneProbe);
+  const integration = eligiblePr && paths.every(isIntegrationTest);
+  // Scheduling and coverage are independent. An empty scope runs every
+  // route, including on changes spanning several features.
+  const prE2e = eligiblePr && !probes && !integration;
+  const walkScope = prE2e ? focusedArea(paths) : "";
+  if (eligiblePr) scope.web_next_e2e = false;
+  if (probes || integration) scope.docker_backend = false;
+
   // Publication builds and checks the backend and frontend images it publishes.
   const images = dockerImages.filter(({ image }) => scope[`docker_${image.replaceAll("-", "_")}`]
     && !(publication && ["backend", "frontend"].includes(image)));
   return {
     ...scope,
+    web_next_pr_e2e: prE2e,
+    web_next_pr_matrix: prE2e ? webNextPrMatrix(walkScope) : { include: [] },
+    web_next_walk_scope: walkScope,
+    web_next_probes: probes,
     docker: images.length > 0,
     docker_matrix: { include: images },
     expected_jobs: {
@@ -88,6 +120,8 @@ export function planCi(files, eventName, { publication = false } = {}) {
       "frontend-web-next": scope.web_next,
       "frontend-web-next-tests": scope.web_next,
       "frontend-web-next-e2e": scope.web_next_e2e,
+      "frontend-web-next-pr-e2e": prE2e,
+      "frontend-web-next-probes": probes,
       "schema-drift": scope.schema,
       "docker-builds": images.length > 0,
     },
@@ -184,6 +218,43 @@ function isIsolatedUnitTest(file) {
     || /^frontend\/apps\/web-next\/src\/(?:components|features|lib)\/(?:[\w-]+\/)*[\w.-]+\.test\.tsx?$/.test(file);
 }
 
+function isStandaloneProbe(file) {
+  return file === "frontend/apps/web-next/tests/ui-probes.spec.ts"
+    || file === "frontend/apps/web-next/tests/responsive-measure.spec.ts";
+}
+
+function isIntegrationTest(file) {
+  return /^backend\/tests\/integration\/(?:[\w-]+\/)*[\w-]+\.py$/.test(file);
+}
+
+function focusedArea(files) {
+  const areas = new Set();
+  let messages = false;
+  let screenChanged = false;
+  for (const file of files) {
+    if (file === "frontend/packages/whats-new/releases.json" || isIntegrationTest(file)
+      || isIsolatedUnitTest(file)
+      || /^frontend\/apps\/web-next\/src\/.+\.md$/.test(file)
+      || /^frontend\/apps\/docs-site\/src\/content\/.+\.mdx?$/.test(file)) continue;
+
+    if (/^frontend\/apps\/web-next\/src\/lib\/i18n\/(extra|messages)\/(en|sv)\.json$/.test(file)) {
+      messages = true;
+      continue;
+    }
+    const screen = file.match(/^frontend\/apps\/web-next\/src\/features\/(account|assistants|chat|dashboard|knowledge|skills|whats-new)\/(?:[\w-]+\/)*[\w.-]+\.tsx?$/);
+    if (screen) {
+      areas.add(screen[1]);
+      screenChanged = true;
+      continue;
+    }
+    const domain = file.match(/^backend\/src\/eneo\/(\w+)\/(?:[\w-]+\/)*[\w-]+\.py$/);
+    if (!domain || !backendAreas.has(domain[1])) return "";
+    areas.add(backendAreas.get(domain[1]));
+  }
+  if (areas.size !== 1 || (messages && !screenChanged)) return "";
+  return [...areas][0];
+}
+
 function isBackendFile(file) {
   return file.startsWith("backend/");
 }
@@ -239,6 +310,10 @@ function writeOutputs(scope) {
   for (const name of outputNames) {
     console.log(`${name}=${scope[name] ? "true" : "false"}`);
   }
+  console.log(`web_next_pr_e2e=${scope.web_next_pr_e2e}`);
+  console.log(`web_next_pr_matrix=${JSON.stringify(scope.web_next_pr_matrix)}`);
+  console.log(`web_next_walk_scope=${scope.web_next_walk_scope}`);
+  console.log(`web_next_probes=${scope.web_next_probes}`);
   console.log(`docker=${scope.docker}`);
   console.log(`docker_matrix=${JSON.stringify(scope.docker_matrix)}`);
   console.log(`expected_jobs=${JSON.stringify(scope.expected_jobs)}`);

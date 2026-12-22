@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { viteRoutePaths } from "../../scripts/vite-route-paths.mjs";
-import { ROUTES, SKIP_BUDGET, skipped } from "../../tests/responsive-routes";
+import { ROUTES, SKIP_BUDGET, skipped, routesForWalk } from "../../tests/responsive-routes";
 
 const appDir = path.resolve(import.meta.dirname, "../..");
 const routes: string[] = viteRoutePaths(
@@ -34,5 +34,34 @@ describe("the responsive contract's routes", () => {
       expect("skip" in entry && entry.skip.length > 20, route).toBe(true);
     }
     expect(skipped().length).toBeLessThanOrEqual(SKIP_BUDGET);
+  });
+});
+
+describe("PR route walks", () => {
+  it("uses the complete inventory by default and rejects unknown scopes", () => {
+    expect(routesForWalk("")).toEqual(ROUTES);
+    expect(() => routesForWalk("typo")).toThrow("Unknown E2E walk scope");
+  });
+
+  it.each([
+    ["account", "/account/appearance"],
+    ["assistants", "/spaces/$/assistants/$/widget"],
+    ["backend", "/dashboard/app/$/results/$"],
+    ["chat", "/dashboard/$/*"],
+    ["dashboard", "/dashboard/app/$/results/$"],
+    ["knowledge", "/spaces/$/knowledge/collections/$"],
+    ["skills", "/spaces/$/skills/new"],
+    ["skills", "/admin/skills"],
+    ["whats-new", "/whats-new"]
+  ])("keeps core screens and %s routes including %s", (scope, affected) => {
+    const routes = Object.entries(routesForWalk(scope))
+      .filter(([, entry]) => !("skip" in entry))
+      .map(([route]) => route);
+    expect(routes).toEqual(
+      expect.arrayContaining(["/login", "/spaces/list", "/spaces/$/chat", "/admin/users", affected])
+    );
+    expect(routes).not.toContain("/admin/modules");
+    // Prevent an accidental prefix match from turning the sample into a full walk.
+    expect(routes.length).toBeLessThanOrEqual(12);
   });
 });

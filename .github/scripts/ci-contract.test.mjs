@@ -15,6 +15,11 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const appFile = "frontend/apps/web/src/routes/+page.svelte";
 const backendFile = "backend/src/eneo/server/main.py";
 const docsFile = "frontend/apps/docs-site/src/content/contributing/index.mdx";
+const skillsFile = "frontend/apps/web-next/src/features/skills/page.tsx";
+const probeFile = "frontend/apps/web-next/tests/ui-probes.spec.ts";
+const integrationFile = "backend/tests/integration/conftest.py";
+const developPr = (...files) => planCi(files, "pull_request", { baseRef: "develop" });
+
 const resultsFor = (plan) => Object.fromEntries(Object.entries(plan.expected_jobs)
   .map(([job, required]) => [job, { result: required ? "success" : "skipped" }]));
 
@@ -57,7 +62,7 @@ test("shared frontend inputs validate both apps and all application images", () 
 });
 
 test("workflow, local action, scope and gate changes force full validation", () => {
-  for (const file of [".github/workflows/ci.yml", ".github/actions/setup-playwright/action.yml", ".github/scripts/ci-gate.mjs", ".github/scripts/ci-web-next-e2e-legs.mjs"]) {
+  for (const file of [".github/workflows/ci.yml", ".github/actions/setup-playwright/action.yml", ".github/scripts/ci-gate.mjs", ".github/scripts/ci-web-next-e2e-legs.mjs", ".github/scripts/ci-web-next-pr-matrix.mjs"]) {
     const plan = planCi([file], "pull_request");
     assert.equal(plan.full, true);
     assert.equal(plan.docker_matrix.include.length, 3);
@@ -760,10 +765,10 @@ test("optional jobs cannot hide a failure and unknown jobs cannot bypass the gat
 test("both browser suites need a successful audit before they can allocate runners", () => {
   const workflow = (name) => fs.readFileSync(path.join(root, ".github/workflows", name + ".yml"), "utf8");
   const ci = workflow("ci");
-  for (const job of ["frontend-e2e", "frontend-web-next-e2e"]) {
+  for (const job of ["frontend-e2e", "frontend-web-next-e2e", "frontend-web-next-pr-e2e", "frontend-web-next-probes"]) {
     const block = ci.split("\n  " + job + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
     assert.match(block, /^    needs: \[changes, dependencies\]$/m);
-    assert.match(block, /^    if: needs\.changes\.outputs\.(frontend_e2e|web_next_e2e) == 'true'$/m);
+    assert.match(block, /^    if: needs\.changes\.outputs\.(frontend_e2e|web_next_e2e|web_next_pr_e2e|web_next_probes) == 'true'$/m);
   }
   for (const caller of [ci, workflow("security")]) {
     assert.match(caller, /^  dependencies:\n    uses: \.\/\.github\/workflows\/dependency-audit\.yml$/m);
@@ -814,8 +819,8 @@ test("every worker in ci.yml is included in the scope plan and aggregate needs",
 test("workflow selection matches the required-job plan for each kind of change", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
-    for (const files of [[appFile], [backendFile], [docsFile], [pythonUnit], [reactUnit], [reactUnit, backendFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
-      const plan = planCi(files, event);
+    for (const files of [[skillsFile], [probeFile], [integrationFile], [appFile], [backendFile], [docsFile], [pythonUnit], [reactUnit], [reactUnit, backendFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
+      const plan = planCi(files, event, { baseRef: "develop" });
       for (const [job, required] of Object.entries(plan.expected_jobs)) {
         if (["changes", "security", "dependencies"].includes(job)) continue;
         const block = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0];
@@ -844,7 +849,7 @@ test("a pull request is classified by its own diff, the merge queue runs everyth
     const scope = (baseSha, head, event = "pull_request") => {
       const eventPath = path.join(cwd, "event.json");
       fs.writeFileSync(eventPath, JSON.stringify(event === "pull_request"
-        ? { pull_request: { base: { sha: baseSha } } } : { merge_group: { base_sha: baseSha } }));
+        ? { pull_request: { base: { sha: baseSha, ref: "develop" } } } : { merge_group: { base_sha: baseSha } }));
       return spawnSync(process.execPath, [path.join(root, ".github/scripts/ci-change-scope.mjs"), "--github-event"], {
         cwd, encoding: "utf8", timeout: 5_000,
         env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: eventPath, GITHUB_SHA: head, GITHUB_STEP_SUMMARY: "" },
@@ -881,7 +886,165 @@ test("a pull request is classified by its own diff, the merge queue runs everyth
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /^full=true$/m);
     assert.match(run.stdout, /^docker=true$/m);
+
+    write("backend/src/eneo/jobs/job_models.py", "changed\n");
+    git("add", "backend/src/eneo/jobs/job_models.py");
+    git("commit", "--quiet", "-m", "jobs");
+    const jobs = git("rev-parse", "HEAD");
+    run = scope(moved, jobs);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^web_next_pr_e2e=true$/m);
+    const matrix = JSON.parse(run.stdout.match(/^web_next_pr_matrix=(.*)$/m)[1]);
+    assert.deepEqual(matrix, developPr("backend/src/eneo/jobs/job_models.py").web_next_pr_matrix);
+    assert.match(run.stdout, /^web_next_walk_scope=backend$/m);
+    assert.match(run.stdout, /^web_next_e2e=false$/m);
+    // Moving production code into the tests cannot qualify as a test-only diff.
+    fs.mkdirSync(path.join(cwd, path.dirname(integrationFile)), { recursive: true });
+    git("mv", "backend/src/eneo/jobs/job_models.py", integrationFile);
+    git("commit", "--quiet", "-m", "move runtime into tests");
+    run = scope(jobs, git("rev-parse", "HEAD"));
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^web_next_pr_e2e=true$/m);
+    assert.match(run.stdout, /^docker_backend=true$/m);
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("develop PRs keep the owning checks for integration tests and standalone browser probes", () => {
+  const backend = developPr(integrationFile, "backend/tests/integration/shared_application.py");
+  assert.ok(backend.backend && backend.schema && backend.route_metadata);
+  assert.ok(backend.expected_jobs["backend-quality"] && backend.expected_jobs["backend-tests"]);
+  assert.equal(backend.web_next_probes, false);
+  const probes = developPr(probeFile, "frontend/apps/web-next/tests/responsive-measure.spec.ts");
+  assert.ok(probes.web_next && probes.web_next_probes);
+  for (const plan of [backend, probes]) {
+    assert.equal(plan.web_next_e2e || plan.web_next_pr_e2e || plan.frontend_e2e || plan.docker, false);
+    assert.deepEqual(evaluateCi(plan.expected_jobs, resultsFor(plan)), []);
+  }
+});
+
+test("one mapped area keeps functional, page, image and applicable backend gates", () => {
+  for (const [scope, file] of [
+    ["account", "frontend/apps/web-next/src/features/account/account.tsx"],
+    ["assistants", "backend/src/eneo/assistants/service.py"],
+    ["backend", "backend/src/eneo/jobs/job_models.py"],
+    ["chat", "frontend/apps/web-next/src/features/chat/composer.tsx"],
+    ["dashboard", "backend/src/eneo/dashboard/api/router.py"],
+    ["knowledge", "backend/src/eneo/collections/service.py"],
+    ["knowledge", "backend/src/eneo/websites/website.py"],
+    ["skills", skillsFile],
+    ["whats-new", "backend/src/eneo/whats_new/service.py"],
+  ]) {
+    const plan = developPr(file);
+    assert.equal(plan.web_next_walk_scope, scope, file);
+    assert.ok(plan.web_next_pr_e2e && !plan.web_next_e2e && !plan.web_next_probes, file);
+    assert.ok(plan.docker_backend, file);
+    assert.equal(plan.frontend_e2e, file.startsWith("backend/"));
+  }
+  const combined = developPr(skillsFile, "backend/src/eneo/skills/api/router.py", integrationFile,
+    "frontend/packages/whats-new/releases.json");
+  assert.equal(combined.web_next_walk_scope, "skills");
+  assert.ok(combined.web_next && combined.backend && combined.frontend && combined.frontend_e2e);
+  const messages = "frontend/apps/web-next/src/lib/i18n/messages/en.json";
+  assert.equal(developPr(skillsFile, messages).web_next_walk_scope, "skills");
+  for (const files of [[messages], [messages, "backend/src/eneo/skills/api/router.py"]]) {
+    const plan = developPr(...files);
+    assert.equal(plan.web_next_walk_scope, "");
+    assert.equal(plan.web_next_pr_matrix.include.length, 8);
+  }
+});
+
+test("unmapped paths, changes across areas, releases and merge candidates retain the full browser plan", () => {
+  const fullBrowser = (plan, pr = false) => {
+    assert.equal(plan.web_next_e2e, !pr);
+    assert.equal(plan.web_next_pr_e2e, pr);
+    assert.equal(plan.web_next_pr_matrix.include.length, pr ? 8 : 0);
+    assert.equal(plan.web_next_walk_scope, "");
+    assert.equal(plan.web_next_probes, false);
+  };
+  for (const file of [skillsFile, integrationFile, probeFile]) {
+    for (const extra of [backendFile, "backend/src/eneo/authentication/service.py", "backend/src/eneo/new_area/api.py",
+      "frontend/bun.lock", "frontend/apps/web-next/tests/ui-probes.ts",
+      "frontend/apps/web-next/src/routes/login.tsx", "frontend/apps/web-next/src/components/Button.tsx",
+      "backend/tests/integration/data.json"]) {
+      fullBrowser(developPr(file, extra), true);
+    }
+    for (const extra of [".github/workflows/ci.yml", ".github/scripts/ci-web-next-pr-matrix.mjs", "unknown/path"]) {
+      fullBrowser(developPr(file, extra));
+    }
+    for (const event of ["merge_group", "workflow_dispatch", "push", "workflow_call"]) {
+      fullBrowser(planCi([file], event, { baseRef: "develop" }));
+    }
+    fullBrowser(planCi([file], "pull_request", { baseRef: "release/1.0" }));
+    fullBrowser(planCi([file], "pull_request", { baseRef: "develop", publication: true }));
+    fullBrowser(planCi([file], "pull_request"));
+  }
+  fullBrowser(developPr());
+  fullBrowser(developPr(skillsFile, "frontend/apps/web-next/src/features/account/page.tsx"), true);
+  fullBrowser(developPr(probeFile, integrationFile), true);
+  fullBrowser(developPr(probeFile, "frontend/apps/web-next/tests/login.spec.ts"), true);
+});
+
+test("the gate requires the selected browser job even after a successful audit", () => {
+  for (const [file, job] of [
+    [skillsFile, "frontend-web-next-pr-e2e"],
+    [backendFile, "frontend-web-next-pr-e2e"],
+    [probeFile, "frontend-web-next-probes"],
+  ]) {
+    const plan = developPr(file);
+    for (const result of ["failure", "skipped", "cancelled"]) {
+      const needs = resultsFor(plan);
+      needs[job].result = result;
+      assert.ok(evaluateCi(plan.expected_jobs, needs).some((error) => error.startsWith(job + ":")));
+    }
+  }
+});
+
+test("the PR matrix reuses the stack and runs each spec once, with upload in its own phase", () => {
+  const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+  const block = (name) => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
+  const job = block("frontend-web-next-pr-e2e");
+  assert.match(block("frontend-web-next-e2e"), /^    steps:\n      &web-next-e2e-steps$/m);
+  assert.doesNotMatch(block("frontend-web-next-e2e"), /E2E_WALK_SCOPE/);
+  assert.match(job, /^    steps: \*web-next-e2e-steps$/m);
+  assert.ok(job.includes("E2E_WALK_SCOPE: ${{ needs.changes.outputs.web_next_walk_scope }}"));
+  assert.ok(job.includes("matrix: ${{ fromJSON(needs.changes.outputs.web_next_pr_matrix) }}"));
+  assert.ok(block("frontend-web-next").includes("WEB_NEXT_PR_E2E: ${{ needs.changes.outputs.web_next_pr_e2e }}"));
+  const specs = fs.readdirSync(path.join(root, "frontend/apps/web-next/tests")).filter((file) => file.endsWith(".spec.ts"));
+  const cells = new Map([
+    ["a11y-routes.spec.ts", ["@a11y-routes @phone", "@a11y-routes @ipad", "@a11y-routes @mini @ipad"]],
+    ["responsive-contract.spec.ts", ["@contract @phone", "@contract @ipad"]],
+    ["keyboard-focus.spec.ts", ["@keyboard @desktop"]],
+    ["layout-shift.spec.ts", ["@layout-shift @layout-odd", "@layout-shift @layout-even"]],
+    ["responsive-text-size.spec.ts", ["@text-size"]],
+    ["turn-and-resize.spec.ts", ["@turn"]],
+    ["forced-colors.spec.ts", ["@forced-colors"]],
+    ["a11y.spec.ts", ["@a11y-dark", "@a11y-light", ""]],
+    ["motion.spec.ts", ["@motion"]],
+  ]);
+  for (const [file, count] of [[skillsFile, 4], [backendFile, 8]]) {
+    const legs = developPr(file).web_next_pr_matrix.include;
+    assert.equal(legs.length, count);
+    assert.equal(legs.filter((leg) => leg.upload_worker).length, 1);
+    const owners = new Set();
+    const matches = (title) => legs.filter(({ grep, grep_invert }) =>
+      new RegExp(grep).test(title) && !new RegExp(grep_invert).test(title));
+    for (const spec of specs) {
+      for (const tags of cells.get(spec) ?? [""]) {
+        const title = `smoke ${spec} test ${tags}`;
+        const selected = matches(title);
+        assert.equal(selected.length, 1, title);
+        const owner = selected[0];
+        owners.add(owner.leg);
+        if (cells.has(spec)) assert.notEqual(owner.leg, "pr-rest", title);
+        if (spec === "app-result.spec.ts") assert.equal(owner.upload_worker, true);
+      }
+    }
+    assert.equal(owners.size, legs.length);
+    assert.deepEqual(matches("smoke migration-contracts.spec.ts test @upload-worker"), []);
+  }
+  const probes = block("frontend-web-next-probes");
+  assert.match(probes, /--no-deps tests\/ui-probes\.spec\.ts tests\/responsive-measure\.spec\.ts/);
+  assert.doesNotMatch(probes, /docker compose/);
 });
