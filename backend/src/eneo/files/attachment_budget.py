@@ -11,6 +11,10 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import BadRequestException
 
 
+class ContextTooLargeException(BadRequestException):
+    """The instructions and attachments need more room than the model has."""
+
+
 def attachment_token_ceiling(max_input_tokens: int) -> int:
     """The most tokens the system prompt + attachments may use and still leave
     room to ask a question: the model's input window minus a small reserve."""
@@ -51,7 +55,7 @@ def assert_prompt_and_files_fit_context(
     attachment_tokens = _attachment_tokens(files, model_name)
     baseline_used = count_tokens(prompt_text, model_name) + attachment_tokens
     if baseline_used > ceiling:
-        raise BadRequestException(
+        raise ContextTooLargeException(
             f"The prompt and attachments need ~{baseline_used} tokens, but only "
             f"{ceiling} fit this model's context window. Remove content or "
             f"choose a model with a larger context."
@@ -60,7 +64,7 @@ def assert_prompt_and_files_fit_context(
     for label, prompt_variant in alternative_prompts:
         used = count_tokens(prompt_variant, model_name) + attachment_tokens
         if used > ceiling:
-            raise BadRequestException(
+            raise ContextTooLargeException(
                 f"The prompt for {label} and attachments need ~{used} tokens, "
                 f"but only {ceiling} fit this model's context window. Remove "
                 f"content or choose a model with a larger context."

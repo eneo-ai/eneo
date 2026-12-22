@@ -18,10 +18,14 @@ type SpecialistAction = "apply" | "remove";
 
 export function SpecialistsSection({
   assistant,
-  supportsTools
+  supportsTools,
+  savedModelSupportsTools = supportsTools
 }: {
   assistant: Pick<Assistant, "id" | "name" | "permissions" | "specialists">;
+  /** Of the chosen model, saved or not. */
   supportsTools: boolean;
+  /** Ordinary chats run on the saved model, so the warning about them follows it. */
+  savedModelSupportsTools?: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -80,7 +84,7 @@ export function SpecialistsSection({
     specialistAvailability(
       links.map(({ id }) => id),
       publicationSpace,
-      supportsTools
+      savedModelSupportsTools
     ),
     assistant.name,
     t,
