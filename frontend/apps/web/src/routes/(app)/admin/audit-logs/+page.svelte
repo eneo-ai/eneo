@@ -54,6 +54,7 @@
   let pageSize = $state(untrack(() => data.page_size || 100));
   let totalPages = $state(untrack(() => data.total_pages || 0));
   let hasSessionState = $state(untrack(() => data.hasSession));
+  let loadError = $state(untrack(() => data.error));
   let isFiltering = $state(false);
   // The filters behind the list being shown. The chips, paging and the export
   // go by these; the toolbar's own choices count once they are applied.
@@ -76,6 +77,7 @@
       pageSize = data.page_size || 100;
       totalPages = data.total_pages || 0;
       hasSessionState = data.hasSession;
+      loadError = data.error;
       listFilters = data.filters;
     }
   });
@@ -472,6 +474,7 @@
       totalCount = response.total_count || 0;
       currentPage = response.page || 1;
       totalPages = response.total_pages || 0;
+      loadError = null;
       listFilters = filters;
     } catch (error: unknown) {
       if (request === latestRequest && !hasAccessEnded(error)) toastError(error);
@@ -1159,7 +1162,7 @@
           </div>
 
           <!-- Error State -->
-          {#if data.error}
+          {#if loadError}
             <div
               class="mb-6 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20"
             >
