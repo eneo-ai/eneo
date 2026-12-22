@@ -14,7 +14,9 @@ from eneo.integration.infrastructure.auth_service.service_account_auth_service i
     ServiceAccountAuthService,
     ServiceAccountCredentials,
     ServiceAccountTokenResult,
+    logger,
 )
+from tests.log_capture import emitted
 
 
 @pytest.fixture
@@ -192,7 +194,10 @@ class TestExchangeToken:
         mock_user_resp.status_code = 200
         mock_user_resp.json.return_value = {"mail": "serviceaccount@contoso.com"}
 
-        with patch("httpx.AsyncClient") as mock_client_class:
+        with (
+            patch("httpx.AsyncClient") as mock_client_class,
+            emitted(logger) as records,
+        ):
             mock_client = AsyncMock()
             mock_client.__aenter__.return_value = mock_client
             mock_client.__aexit__.return_value = None
@@ -208,6 +213,8 @@ class TestExchangeToken:
             )
 
         assert result.email == "serviceaccount@contoso.com"
+        assert any("token exchange successful" in r.getMessage() for r in records)
+        assert all(result.email not in repr(r.__dict__) for r in records)
 
     async def test_exchange_token_uses_upn_if_mail_missing(
         self, service, mock_token_response

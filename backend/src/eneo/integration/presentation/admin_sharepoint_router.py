@@ -1249,8 +1249,7 @@ async def service_account_auth_callback(
 
         await tenant_app_service.ensure_organization_connection(app)
         logger.info(
-            f"Configured service account for tenant {user.tenant_id} "
-            f"({token_result.email}) by user {user.id}"
+            f"Configured service account for tenant {user.tenant_id} by user {user.id}"
         )
 
         return _to_app_public(app, encryption_service)
