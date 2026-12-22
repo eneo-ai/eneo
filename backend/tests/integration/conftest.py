@@ -3,6 +3,7 @@ Integration test fixtures using testcontainers for PostgreSQL and Redis.
 """
 
 import asyncio
+import gc
 import json
 import os
 import socket
@@ -164,14 +165,12 @@ from alembic.config import Config
 from eneo.database.database import sessionmanager
 from eneo.main.config import Settings, get_settings, reset_settings, set_settings
 from eneo.main.container.container import Container
+from eneo.server.main import get_application
 from init_db import add_tenant_user, create_salt_and_hashed_password
 from tests.database_reset import reset_populated_tables
 from tests.fixtures import mint_v2_api_key
 from tests.integration import safe_method_tripwire
-from tests.integration.shared_application import (
-    application_for,
-    exempt_live_objects_from_gc,
-)
+from tests.integration.shared_application import BuiltApplication, SharedApplications
 
 # Detect if we're in a devcontainer environment
 # If POSTGRES_HOST is set to 'db', we're likely in the devcontainer
@@ -361,9 +360,6 @@ async def _force_gc_before_loop_closes():
     This is a pragmatic solution that doesn't interfere with test behavior or DI lifecycle.
     """
     yield
-
-    import asyncio
-    import gc
 
     # Give pending callbacks a chance to run
     await asyncio.sleep(0)
@@ -586,7 +582,6 @@ async def setup_database(
             assert users[0].tenant_id is not None
             print(f"✓ Test user created: {users[0].email}")
 
-    exempt_live_objects_from_gc()
     yield deployment_policy_seed
 
     # Cleanup
@@ -675,21 +670,54 @@ async def cleanup_database(
     conn.close()
 
 
-@pytest.fixture
-async def app(setup_database):
-    """
-    Provide the FastAPI application for the installed settings.
+@pytest.fixture(scope="session", autouse=True)
+def default_application(override_settings_for_session):
+    """Build the default app before any test can replace the installed settings."""
+    if override_settings_for_session is None:
+        # Isolated migration modules opt out of the integration settings.
+        yield None
+        return
 
-    The application is built once per process and handed out without what earlier
-    tests added to it, see shared_application.py; its startup runs per test.
-    Note: sessionmanager is already initialized by setup_database,
-    so the app lifespan will use the same connection.
-    """
-    # The app's lifespan will call sessionmanager.init() again, but since
-    # sessionmanager is a singleton, it should use the same instance.
-    # We DON'T use lifespan_context because it would close the sessionmanager
-    # on exit, which we need for cleanup_database fixture.
-    application = application_for(get_settings())
+    default = BuiltApplication()
+    # Freeze once, before function fixtures run. Freezing on a cache miss
+    # would also keep test-created cycles and evicted apps alive indefinitely.
+    # Leave an existing permanent generation under its original owner's control.
+    freeze = gc.get_freeze_count() == 0
+    if freeze:
+        gc.collect()
+        gc.freeze()
+    try:
+        yield default
+    finally:
+        if freeze:
+            gc.unfreeze()
+
+
+@pytest.fixture(scope="module")
+def shared_applications(default_application: BuiltApplication) -> SharedApplications:
+    # Settings overrides tend to be local to a file. Release its variants
+    # here so future tests' gc.collect() need only traverse their own objects.
+    return SharedApplications(default_application)
+
+
+@pytest.fixture
+async def app(setup_database, shared_applications: SharedApplications):
+    """Reuse the application for the installed settings, running startup each time."""
+    with shared_applications.borrow() as application:
+        async with _started_application(application):
+            yield application
+
+
+@pytest.fixture
+async def fresh_app(setup_database):
+    """Use for tests that mutate existing routes or other app internals."""
+    application = get_application()
+    async with _started_application(application):
+        yield application
+
+
+@contextlib.asynccontextmanager
+async def _started_application(application):
     # Every GET the tests send must be side-effect free or declare its effect.
     get_violations: list[str] = []
     application.add_middleware(

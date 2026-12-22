@@ -1,75 +1,71 @@
-"""Reuse one built FastAPI application across the tests of a process.
+"""Reuse the integration suite's FastAPI app without retaining test resources."""
 
-Building the application registers every route and takes longer than most tests.
-``application_for`` builds it once per distinct settings and hands it out again
-with everything a test may have added to it taken away: routes, middleware,
-exception handlers, dependency overrides and the middleware stack.
-
-The build reads the settings (prefix, documentation pages, HSTS, the web app),
-so a test that swaps them before it asks for the ``app`` fixture gets an
-application built from its own settings, never the shared one.
-"""
-
-import gc
 from collections import deque
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from fastapi import FastAPI
 from starlette.datastructures import State
 
-from eneo.main.config import Settings
+from eneo.main.config import get_settings
 from eneo.server.main import get_application
 
 
-def exempt_live_objects_from_gc() -> None:
-    """Leave every object alive now out of later garbage collections.
-
-    The imported modules and the application are some million objects that live
-    as long as the process. Without this, the full collection after each test
-    walks all of them. What a test creates is still collected.
-    """
-    gc.collect()
-    gc.freeze()
-
-
-@dataclass
-class _BuiltApplication:
-    settings: Settings
-    application: FastAPI = field(default_factory=get_application)
-
-    def __post_init__(self) -> None:
-        self._routes = list(self.application.router.routes)
+class BuiltApplication:
+    def __init__(self) -> None:
+        # Tests also mutate list fields on the installed settings in place.
+        self.settings = get_settings().model_copy(deep=True)
+        self.application = get_application()
+        router = self.application.router
+        self._routes = list(router.routes)
+        # include_router merges the lifespan and copies the event handlers.
+        # The merged context can keep the entire test router alive.
+        self._lifespan = router.lifespan_context
+        self._startup = list(router.on_startup)
+        self._shutdown = list(router.on_shutdown)
         self._middleware = list(self.application.user_middleware)
         self._exception_handlers = dict(self.application.exception_handlers)
 
-    def restored(self) -> FastAPI:
+    def restore(self) -> None:
         application = self.application
-        application.router.routes[:] = self._routes
+        router = application.router
+        router.routes[:] = self._routes
+        router.lifespan_context = self._lifespan
+        router.on_startup[:] = self._startup
+        router.on_shutdown[:] = self._shutdown
         application.user_middleware[:] = self._middleware
         application.exception_handlers = dict(self._exception_handlers)
         application.dependency_overrides = {}
         application.state = State()
         application.openapi_schema = None
-        # Starlette refuses add_middleware once the stack is built; the next
-        # request builds it again.
+        # Starlette refuses add_middleware once the stack is built. The next
+        # request builds it again with that test's tripwire.
         application.middleware_stack = None
-        return application
 
 
-# A few entries: the shared settings plus the variants of a file that swaps them.
-_built: deque[_BuiltApplication] = deque(maxlen=4)
+class SharedApplications:
+    """Keep the session default even when tests cycle through other settings."""
 
+    def __init__(self, default: BuiltApplication) -> None:
+        self._default = default
+        self._variants: deque[BuiltApplication] = deque(maxlen=3)
 
-def application_for(settings: Settings) -> FastAPI:
-    """The application built from ``settings``, without what earlier tests added.
+    def _for_current_settings(self) -> BuiltApplication:
+        settings = get_settings()
+        if self._default.settings == settings:
+            return self._default
+        for built in self._variants:
+            if built.settings == settings:
+                return built
+        built = BuiltApplication()
+        self._variants.append(built)
+        return built
 
-    ``settings`` must be the installed ones: the build reads the singleton.
-    """
-    for built in _built:
-        if built.settings == settings:
-            return built.restored()
-    # A copy: tests change attributes of the shared settings object in place.
-    built = _BuiltApplication(settings.model_copy())
-    _built.append(built)
-    exempt_live_objects_from_gc()
-    return built.restored()
+    @contextmanager
+    def borrow(self) -> Iterator[FastAPI]:
+        """Release test-owned objects before the per-test garbage collection."""
+        built = self._for_current_settings()
+        try:
+            yield built.application
+        finally:
+            built.restore()
