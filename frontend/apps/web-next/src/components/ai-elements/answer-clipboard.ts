@@ -25,9 +25,11 @@ export function renderAnswerForClipboard(markdown: string): {
 } {
   const tree = clipboardParser.runSync(clipboardParser.parse(markdown), markdown) as Root;
   dropTableLayoutSpace(tree);
+  const textTree = structuredClone(tree);
+  addTableLineBreaks(textTree);
   return {
     // Read before formulas are typeset, so a plain-text paste holds each once.
-    plainText: toText(tree).trim(),
+    plainText: toText(textTree).trim(),
     html: async () => {
       const finish = unified()
         .use(await mathmlSteps(tree))
@@ -52,6 +54,26 @@ function dropTableLayoutSpace(node: Nodes): void {
     );
   }
   node.children.forEach(dropTableLayoutSpace);
+}
+
+const ROW_GROUPS = new Set(["thead", "tbody", "tfoot"]);
+
+/**
+ * Starts each group of table rows on a new line, for `toText` only: it breaks
+ * the line between rows of the same group but not between groups, and does not
+ * count a table as a block. Without this the header runs into the first row,
+ * and a caption (bare content once sanitized) into the header.
+ */
+function addTableLineBreaks(node: Nodes): void {
+  if (!("children" in node)) return;
+  node.children.forEach(addTableLineBreaks);
+  if (node.type !== "element" || node.tagName !== "table") return;
+  node.tagName = "div";
+  node.children = node.children.flatMap((part, index) =>
+    index > 0 && part.type === "element" && ROW_GROUPS.has(part.tagName)
+      ? [{ type: "element", tagName: "br", properties: {}, children: [] }, part]
+      : [part]
+  );
 }
 
 /**
