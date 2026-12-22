@@ -139,6 +139,30 @@ it("edits one field at a time, saves by keyboard and discards edits", async () =
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 
+it("says what a picture shows in the assistant's words, else which field it is", () => {
+  const model = JSON.parse(source);
+  model.slides[0].fields = [
+    { slot: 1, image: "chart", alt: "Kostnaden steg med 4 procent" },
+    { slot: 2, image: "photo" },
+    // Decoration, which a screen reader is to pass over.
+    { slot: 3, image: "photo", alt: "" }
+  ];
+  const { container } = renderInApp(
+    <PresentationEditor
+      source={JSON.stringify(model)}
+      bytes={new ArrayBuffer(0)}
+      images={{ chart: "data:image/png;base64,", photo: "data:image/png;base64," }}
+      editable
+    />
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Visa som lista" }));
+  expect([...container.querySelectorAll("img")].map((image) => image.getAttribute("alt"))).toEqual([
+    "Kostnaden steg med 4 procent",
+    "Bild i fält 2",
+    ""
+  ]);
+});
+
 it("keeps previous versions read-only", async () => {
   renderInApp(
     <PresentationEditor bytes={new ArrayBuffer(0)} source={source} images={{}} editable={false} />

@@ -12,6 +12,8 @@ export type Deck = {
       bullets?: string[];
       table?: string[][];
       image?: string;
+      /** What the image shows, in the assistant's words; empty for decoration. */
+      alt?: string;
     }[];
     notes?: string;
   }[];

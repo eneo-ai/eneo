@@ -206,7 +206,7 @@ run("PowerPoint: images survive revision, reordering and removal", async () => {
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     "base64",
   );
-  const photo = { id: "photo", layout: "1.9", fields: [{ slot: 1, image: "picture" }] };
+  const photo = { id: "photo", layout: "1.9", fields: [{ slot: 1, image: "picture", alt: "Resultat 2026" }] };
   const output = await runtime(png).create({
     ...builtin,
     slides: [slide, title, photo],
@@ -220,6 +220,14 @@ run("PowerPoint: images survive revision, reordering and removal", async () => {
       images: [{ ...ref, id: "picture", filename: "chart.png" }],
     }),
   ).rejects.toThrow(/not placed in any slot: picture[\s\S]*1\.9 \(Image with caption\)/);
+  // So is one that nobody described: a reader who cannot see it has nothing else.
+  await expect(
+    runtime(png).create({
+      ...builtin,
+      slides: [{ ...photo, fields: [{ slot: 1, image: "picture" }] }],
+      images: [{ ...ref, id: "picture", filename: "chart.png" }],
+    }),
+  ).rejects.toThrow("slide photo, slot 1");
   const result = await runtime(output).create({
     ...builtin,
     revises: ref,
@@ -229,9 +237,16 @@ run("PowerPoint: images survive revision, reordering and removal", async () => {
   });
   const zip = await JSZip.loadAsync(result);
   expect(await zip.file("ppt/media/image1.png")!.async("nodebuffer")).toEqual(png);
+  // What the picture shows follows it through every revision.
+  expect(await zip.file("ppt/slides/slide1.xml")!.async("string")).toContain('descr="Resultat 2026"');
   expect(await runtime(result).inspect({ revises: ref })).toMatchObject({
     slides: [
-      { id: "photo", fields: [{ slot: 1, image: expect.stringMatching(/^[0-9a-f]{64}$/) }] },
+      {
+        id: "photo",
+        fields: [
+          { slot: 1, image: expect.stringMatching(/^[0-9a-f]{64}$/), alt: "Resultat 2026" },
+        ],
+      },
       title,
     ],
   });
@@ -273,7 +288,7 @@ run("PowerPoint: an image in a full-page slot fills the slide behind its text", 
           fields: [
             { slot: 0, text: "God jul" },
             { slot: 2, text: "Tack för i år" },
-            { slot: 1, image: "picture" },
+            { slot: 1, image: "picture", alt: "" },
           ],
         },
       ],
@@ -293,6 +308,9 @@ run("PowerPoint: an image in a full-page slot fills the slide behind its text", 
   expect(slideXml.indexOf("<p:pic>")).toBeLessThan(slideXml.indexOf("Tack för i år"));
   expect(slideXml).toMatch(/<a:srcRect [^>]*t="\d+"/);
   expect(slideXml).toContain(`<a:ext cx="${width}" cy="${height}"/>`);
+  // An empty description marks decoration, which screen readers pass over.
+  expect(slideXml).toMatch(/decorative" val="1"/);
+  expect(slideXml).not.toContain("descr=");
 });
 
 run("PowerPoint: text is measured at the size its template gives it, wherever that is said", async () => {

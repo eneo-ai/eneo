@@ -28,6 +28,7 @@ const field = z
       .max(100)
       .optional(),
     image: id.optional(),
+    alt: z.string().max(1000).optional(),
   })
   .strict();
 const slide = z
@@ -54,7 +55,7 @@ const create = {
     .array(slide)
     .max(100)
     .describe(
-      "Ordered slides. Use exactly one of text, bullets, table (rows including header), image (image ID) per slot. For revisions send only changed slides, each in full, or new slides with new IDs to append.",
+      "Ordered slides. Use exactly one of text, bullets, table (rows including header), image (image ID) per slot. With image give alt: what the picture shows, for readers who cannot see it (for a chart its message and key figures), or an empty string for pure decoration. For revisions send only changed slides, each in full, or new slides with new IDs to append.",
     ),
   order: z
     .array(id)
@@ -138,6 +139,16 @@ export function presentations(run: Runner, access: ReferenceAccess, maxBytes: nu
         const original = ref ? (await fetchReference(ref, ctx, access)).bytes : undefined;
         if (new Set(images.map((i) => i.id)).size !== images.length)
           throw new ToolError("INVALID_INPUT", "Use a unique ID for each image");
+        const undescribed = plan.slides.flatMap((s) =>
+          s.fields
+            .filter((f) => f.image !== undefined && f.alt === undefined)
+            .map((f) => `slide ${s.id}, slot ${f.slot}`),
+        );
+        if (undescribed.length)
+          throw new ToolError(
+            "INVALID_INPUT",
+            `Add alt to every image, or an empty alt for decoration: ${undescribed.join("; ")}`.slice(0, 2000),
+          );
         const sources: Buffer[] = [];
         let total = 0;
         for (const img of images) {

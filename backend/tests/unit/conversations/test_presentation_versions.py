@@ -35,7 +35,7 @@ MODEL = {
             "fields": [
                 {"slot": 0, "text": "Årsöversikt"},
                 {"slot": 1, "table": [["A"], ["1"]]},
-                {"slot": 2, "image": "abc"},
+                {"slot": 2, "image": "abc", "alt": "Diagram"},
             ],
             "notes": "Viktigt",
         }
@@ -153,15 +153,15 @@ def test_editor_retains_template_fields_and_notes():
 
 
 @pytest.mark.parametrize(
-    "change", ["template", "layout", "image", "id", "columns", "slot", "extra"]
+    "change", ["template", "layout", "image", "alt", "id", "columns", "slot", "extra"]
 )
 def test_editor_rejects_structural_edits(change):
     changed = deepcopy(MODEL)
     slide = changed["slides"][0]
     if change == "template":
         changed["template_version"] = "B"
-    elif change == "image":
-        slide["fields"][2]["image"] = "other"
+    elif change in ("image", "alt"):
+        slide["fields"][2][change] = "other"
     elif change == "columns":
         slide["fields"][1]["table"][1].append("hidden")
     elif change == "slot":

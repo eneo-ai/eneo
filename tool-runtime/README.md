@@ -53,7 +53,8 @@ download policy or an engine's limits.
   out for the 16:9 built-in template. Use the returned `template_version`, layout
   IDs and slot numbers. For edits, pass the latest Eneo PPTX as `revises` to
   both calls. Omitted slides survive. Use stable IDs, `remove` and `order` for
-  structural changes. Images accept signed PNG or JPEG files.
+  structural changes. Images accept signed PNG or JPEG files, and each slot with
+  one needs `alt`: what it shows, or an empty string for decoration.
 - The Python worker runs in the PDF environment. Each version retains native
   slide masters and a bounded model of its content in `customXml/eneo.xml`.
   The editor uses the bearer-protected `POST /presentations/edit` after the

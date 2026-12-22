@@ -507,7 +507,8 @@ export function PresentationEditor({
         <img
           className="max-h-64 max-w-full object-contain"
           src={images[item.image]}
-          alt={t("presentation_image", { number: i + 1 })}
+          // Empty on purpose for decoration; a deck from before it could be said has none.
+          alt={item.alt ?? t("presentation_image", { number: i + 1 })}
         />
       );
     return null;

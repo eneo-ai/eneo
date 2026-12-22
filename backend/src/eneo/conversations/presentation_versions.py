@@ -33,6 +33,8 @@ class _Field(_Strict):
     bullets: list[str] | None = None
     table: list[list[str]] | None = None
     image: str | None = None
+    # What the image shows, for readers who cannot see it.
+    alt: str | None = None
 
     def structure(self) -> tuple[object, ...]:
         return (
@@ -41,6 +43,7 @@ class _Field(_Strict):
             self.bullets is not None,
             [len(row) for row in self.table] if self.table is not None else None,
             self.image,
+            self.alt,
         )
 
 

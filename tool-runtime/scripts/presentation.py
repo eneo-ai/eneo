@@ -33,6 +33,8 @@ MAX = 64 * 1024 * 1024
 # Placeholders the template fills in, by the switch that turns them off.
 MANAGED = {PH.FOOTER: "ftr", PH.DATE: "dt", PH.SLIDE_NUMBER: "sldNum"}
 OFF = ("0", "false")
+NS_DECORATIVE = "http://schemas.microsoft.com/office/drawing/2017/decorative"
+DECORATIVE = f"{{{NS_DECORATIVE}}}decorative"
 DRAWING = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
 RELATIONSHIPS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
@@ -449,6 +451,25 @@ def lines(text, width, pt):
     return n
 
 
+def describe_picture(pic, alt):
+    """Say what a picture shows, for a reader who cannot see it.
+
+    Without a description PowerPoint's accessibility check asks for one;
+    python-pptx would leave a made-up file name, which silences it.
+    """
+    info = pic._element.nvPicPr.cNvPr
+    info.attrib.pop("descr", None)
+    if alt:
+        info.set("descr", alt)
+    elif alt is not None:
+        # An empty description says that the picture is only decoration.
+        extensions = ET.SubElement(info, qn("a:extLst"))
+        extension = ET.SubElement(
+            extensions, qn("a:ext"), uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"
+        )
+        ET.SubElement(extension, DECORATIVE, nsmap={"adec": NS_DECORATIVE}, val="1")
+
+
 def put(slide, ph, layout_ph, field, images, *, builtin_style, settled):
     """Fill one slot. ``settled`` content is in the revised presentation as it
     is, and so is not refused for its length, whatever the check says today."""
@@ -563,6 +584,7 @@ def put(slide, ph, layout_ph, field, images, *, builtin_style, settled):
             io.BytesIO(data), x + (w - pw) // 2, y + (h - phgt) // 2, pw, phgt
         )
         pic.name = "Image " + value[:32]
+        describe_picture(pic, field.get("alt"))
         if fills:
             pic.crop_left = pic.crop_right = max(0, (1 - w / pw) / 2)
             pic.crop_top = pic.crop_bottom = max(0, (1 - h / phgt) / 2)
