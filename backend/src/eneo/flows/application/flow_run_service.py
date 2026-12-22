@@ -23,6 +23,10 @@ from eneo.flows.application.flow_run_access_policy import (
     FlowRunAccessPolicy,
     FlowRunEvidenceAccess,
 )
+from eneo.flows.application.flow_run_input_requirements import (
+    published_run_inputs,
+    validate_mixed_run_inputs,
+)
 from eneo.flows.application.flow_run_terminalization import FlowRunTerminalizer
 from eneo.flows.domain.flow import (
     Flow,
@@ -92,10 +96,6 @@ from eneo.flows.flow_run_input_envelope import (
 from eneo.flows.flow_run_input_payload import (
     normalize_and_validate_flow_run_payload,
     run_identity_from_form,
-)
-from eneo.flows.flow_run_input_requirements import (
-    published_run_inputs,
-    validate_mixed_run_inputs,
 )
 from eneo.flows.flow_run_payload_validation import (
     ensure_inline_payload_size_allowed,

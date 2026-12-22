@@ -1309,6 +1309,7 @@ _COMPOSE_SOURCES = [
             "stays literal",
         ),
         (_COMPOSE_QUESTION, _COMPOSE_SOURCES, "appear twice"),
+        ("{{ föregående_steg }}", _COMPOSE_SOURCES[1:], "appear twice"),
         (
             _COMPOSE_QUESTION,
             [{**_COMPOSE_SOURCES[0], "label": "Bilaga"}],
@@ -1343,6 +1344,7 @@ async def test_compose_explains_how_to_fix_the_layout_before_saving(
         {"question": _COMPOSE_QUESTION + "\nBilaga: {{ step_1.output.text }}"},
         {"source_refs": _COMPOSE_SOURCES},
         {"question": "{{ step_1.output.text }}", "source_refs": _COMPOSE_SOURCES[1:]},
+        {"question": "{{ föregående_steg }}", "source_refs": _COMPOSE_SOURCES[:1]},
         {
             "question": '{"example":"{Plats}"}\nBehåll {Plats}\n{Annat}\n{{step_2.output.text}}',
             "source_refs": [{**_COMPOSE_SOURCES[0], "label": "Plats"}],

@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+import pytest
+
 from eneo.authentication.principal_types import PrincipalType
 from eneo.files.file_models import FileType
 from eneo.flow_packages.domain.flow_package_draft import normalize_flow_package_spec
@@ -460,11 +462,24 @@ FROZEN_RETRIED_EVIDENCE_CONTENT_HASHES: dict[str, str] = {
     "redacted": "d4380def896310a02b0dc2152400db72ec74188ed5bd58864f6af34af6c5941d",
 }
 
+# Republishing the same package adds mixed_input_version to the snapshot
+# and changes the definition checksum recorded in both kinds of export.
+FROZEN_MIXED_INPUT_V1_EVIDENCE_CONTENT_HASHES = {
+    "raw": "d4a687f8d2e69dcd7df8ab7cd4c2856d9d0c1a921a4e00313fdf135aa70c4913",
+    "redacted": "1777c84137c93abca4429428c5be681e13c0d7943986f28654e7e255aab41eaa",
+}
+FROZEN_MIXED_INPUT_V1_RETRIED_EVIDENCE_CONTENT_HASHES = {
+    "raw": "003f3f10a61d182aa023c54f958a72a99bd3762876c0dc78e9ead62badbd4f48",
+    "redacted": "61da00c909936e65ed69955236dc8d3bd156e06f3e9690af6c920e6f2a680cce",
+}
+
 # --- Building the run ----------------------------------------------------
 
 
 def _definition(
     deliverables: dict[int, FlowPersistedJsonObject] | None = None,
+    *,
+    legacy: bool = False,
 ) -> tuple[str, FlowVersion, tuple[RuntimeStep, ...]]:
     envelope = read_flow_package(_FIXTURE.read_bytes())
     changeset = compile_flow_draft_changeset(normalize_flow_package_spec(envelope.spec))
@@ -497,13 +512,24 @@ def _definition(
                 "review_policy": dump_flow_step_review_policy(step.review_policy),
             }
         )
-    definition_json = build_published_definition_json(
-        flow_id=_FLOW_ID,
-        name=changeset.flow_name,
-        description=changeset.flow_description,
-        metadata_json=changeset.metadata_json,
-        steps=steps,
-    )
+    if legacy:
+        # Keep the original stored envelope independent of today's publisher.
+        definition_json: FlowPersistedJsonObject = {
+            "schema_version": 1,
+            "flow_id": str(_FLOW_ID),
+            "name": changeset.flow_name,
+            "description": changeset.flow_description,
+            "metadata_json": changeset.metadata_json,
+            "steps": sorted(steps, key=lambda step: step["step_order"]),
+        }
+    else:
+        definition_json = build_published_definition_json(
+            flow_id=_FLOW_ID,
+            name=changeset.flow_name,
+            description=changeset.flow_description,
+            metadata_json=changeset.metadata_json,
+            steps=steps,
+        )
     version = FlowVersion(
         flow_id=_FLOW_ID,
         version=1,
@@ -834,7 +860,7 @@ def test_evidence_export_summarises_the_last_pdf_as_the_final_output() -> None:
 
 
 def test_evidence_export_hashes_the_same_bundle() -> None:
-    _, version, steps = _definition()
+    _, version, steps = _definition(legacy=True)
 
     raw = _evidence_export(version, steps, redacted=False)
     redacted = _evidence_export(version, steps, redacted=True)
@@ -846,7 +872,7 @@ def test_evidence_export_hashes_the_same_bundle() -> None:
 
 
 def test_a_retried_last_step_returns_and_exports_only_its_current_document() -> None:
-    _, version, steps = _definition()
+    _, version, steps = _definition(legacy=True)
     step_results, step_attempts, files = _retried_history(steps)
 
     run = _run_public(steps, result_files=_current_attempt_files(step_results, files))
@@ -868,6 +894,31 @@ def test_a_retried_last_step_returns_and_exports_only_its_current_document() -> 
         "raw": raw["manifest"]["content_hash"],
         "redacted": redacted["manifest"]["content_hash"],
     } == FROZEN_RETRIED_EVIDENCE_CONTENT_HASHES
+
+
+@pytest.mark.parametrize(
+    ("retried", "expected_hashes"),
+    [
+        pytest.param(
+            False, FROZEN_MIXED_INPUT_V1_EVIDENCE_CONTENT_HASHES, id="completed"
+        ),
+        pytest.param(
+            True, FROZEN_MIXED_INPUT_V1_RETRIED_EVIDENCE_CONTENT_HASHES, id="retried"
+        ),
+    ],
+)
+def test_republished_flow_exports_the_mixed_input_version(
+    retried: bool, expected_hashes: dict[str, str]
+) -> None:
+    _, version, steps = _definition()
+    history = _retried_history(steps) if retried else None
+
+    for mode in ("raw", "redacted"):
+        export = _evidence_export(
+            version, steps, redacted=mode == "redacted", history=history
+        )
+        assert export["bundle"]["definition_snapshot"]["mixed_input_version"] == 1
+        assert export["manifest"]["content_hash"] == expected_hashes[mode]
 
 
 # --- Deliverables beside the frozen values -------------------------------
@@ -943,7 +994,7 @@ def test_a_marked_text_is_listed_without_files_in_the_run_and_the_export() -> No
 
 
 def test_deliverables_stay_out_of_the_hashed_evidence_bundle() -> None:
-    _, version, steps = _definition()
+    _, version, steps = _definition(legacy=True)
     history = _retried_history(steps)
 
     raw = _evidence_export(version, steps, redacted=False, history=history)
