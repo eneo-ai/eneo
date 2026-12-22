@@ -10,6 +10,7 @@ import re
 import sys
 import zipfile
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 
 from lxml import etree as ET
@@ -28,6 +29,10 @@ PML = "application/vnd.openxmlformats-officedocument.presentationml."
 MODEL = "customXml/eneo.xml"
 MODEL_TAG = "{urn:eneo:presentation:1}presentation"
 MAX = 64 * 1024 * 1024
+# Placeholders the template fills in, by the switch that turns them off.
+MANAGED = {PH.FOOTER: "ftr", PH.DATE: "dt", PH.SLIDE_NUMBER: "sldNum"}
+OFF = ("0", "false")
+RELATIONSHIPS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
 class Invalid(ValueError):
@@ -288,6 +293,61 @@ def slots(layout):
     }
 
 
+def managed(layout):
+    """The footer, date and slide number the template puts on a layout's slides.
+
+    One without text shows nothing; a date or number that PowerPoint works out
+    may come without the text it last showed. A template can also turn each of
+    them off for new slides (``p:hf``), or all of them on title slides.
+    """
+    root = layout.part.package.presentation_part._element
+    if (
+        layout._element.get("type") == "title"
+        and root.get("showSpecialPlsOnTitleSld") in OFF
+    ):
+        return []
+    own = layout._element.find(qn("p:hf"))
+    switches = own if own is not None else layout.slide_master._element.find(qn("p:hf"))
+    return [
+        p
+        for p in layout.placeholders
+        if p.placeholder_format.type in MANAGED
+        and (p.text_frame.text.strip() or p.element.xpath(".//a:fld"))
+        and (
+            switches is None or switches.get(MANAGED[p.placeholder_format.type]) not in OFF
+        )
+    ]
+
+
+def add_managed(slide, layout, number):
+    """python-pptx leaves these placeholders out of a new slide."""
+    for p in managed(layout):
+        node = deepcopy(p.element)
+        # Place and style are the layout's, as for every placeholder on a slide.
+        for part in ("p:spPr", "p:txBody/a:bodyPr", "p:txBody/a:lstStyle"):
+            for inherited in node.xpath(part):
+                inherited.clear()
+        node.xpath("./p:nvSpPr/p:cNvPr")[0].set("id", str(slide.shapes._next_shape_id))
+        # PowerPoint works these fields out; other viewers show the text in them.
+        for field in node.iter(qn("a:fld")):
+            kind = field.get("type", "")
+            if kind == "slidenum":
+                field.get_or_add_t().text = str(number)
+            elif kind.startswith("datetime"):
+                field.get_or_add_t().text = date.today().isoformat()
+        # A link in the footer is named by an id of the layout's own, which on
+        # the slide is another relationship or none.
+        for element in node.iter():
+            for name, rid in element.attrib.items():
+                if name.startswith(RELATIONSHIPS) and rid in layout.part.rels:
+                    rel = layout.part.rels[rid]
+                    target = rel.target_ref if rel.is_external else rel.target_part
+                    element.set(
+                        name, slide.part.relate_to(target, rel.reltype, rel.is_external)
+                    )
+        slide.shapes._spTree.append(node)
+
+
 def allowed(p):
     t = p.placeholder_format.type
     if t == PH.OBJECT:
@@ -510,12 +570,7 @@ def process(folder, job):
                 dict(
                     id=k,
                     name=l.name[:100],
-                    managed=[
-                        p.placeholder_format.type.name
-                        for p in l.placeholders
-                        if p.placeholder_format.type
-                        in (PH.FOOTER, PH.DATE, PH.SLIDE_NUMBER)
-                    ],
+                    managed=[p.placeholder_format.type.name for p in managed(l)],
                     slots={idx: describe(p) for idx, p in slots(l).items()},
                 )
                 for k, l in layouts.items()
@@ -598,6 +653,7 @@ def process(folder, job):
                 else "No layout in this template accepts images: tell the user"
             )
         )
+    first = int(prs.part._element.get("firstSlideNum", 1))
     for n, s in enumerate(slides, 1):
         if s["layout"] not in layouts:
             errors.append(f"Slide {n}: unknown layout")
@@ -624,6 +680,7 @@ def process(folder, job):
                 errors.append(f"Slide {n}, slot {idx}: {exc}")
                 if exc.kind:
                     problems.append(dict(slide=n, slot=field["slot"], kind=exc.kind))
+        add_managed(slide, layout, first + n - 1)
         if s.get("notes"):
             slide.notes_slide.notes_text_frame.text = s["notes"]
     if errors:

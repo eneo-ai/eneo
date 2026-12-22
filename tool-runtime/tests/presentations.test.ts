@@ -375,3 +375,85 @@ run("PowerPoint: a chart on an example slide goes with the slide, one on a layou
   const layout = await brand(chart("ppt/slideLayouts/_rels/slideLayout1.xml.rels"));
   await expect(layout.inspect()).rejects.toThrow("only supported on example slides");
 });
+
+run("PowerPoint: a layout's footer, date and slide number are on every slide made from it", async () => {
+  const placeholder = (type: string, idx: number, text: string) =>
+    `<p:sp><p:nvSpPr><p:cNvPr id="${90 + idx}" name="${type}"/><p:cNvSpPr/><p:nvPr><p:ph type="${type}" idx="${idx}"/></p:nvPr></p:nvSpPr>` +
+    '<p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="300" cy="400"/></a:xfrm></p:spPr>' +
+    `<p:txBody><a:bodyPr/><a:lstStyle/><a:p>${text}</a:p></p:txBody></p:sp>`;
+  const field = (type: string, text: string) =>
+    `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="${type}"><a:rPr lang="sv-SE"/>${text && `<a:t>${text}</a:t>`}</a:fld>`;
+  const layout = (footer: string, switches = "", number = "‹#›") => ({
+    "ppt/slideLayouts/slideLayout2.xml": (xml: string) =>
+      xml
+        .replace(
+          "</p:spTree>",
+          placeholder("dt", 20, field("datetime1", "2019-03-04")) +
+            placeholder("ftr", 21, footer) +
+            placeholder("sldNum", 22, field("slidenum", number)) +
+            "</p:spTree>",
+        )
+        .replace(/(<p:clrMapOvr>[\s\S]*?<\/p:clrMapOvr>)/, `$1${switches}`),
+  });
+  const slides = ["one", "two"].map((id) => ({
+    id,
+    layout: "1.2",
+    fields: [{ slot: 0, text: "Budget" }],
+  }));
+  const department = "<a:r><a:t>Kommunstyrelsen</a:t></a:r>";
+  const shown = async (template: Awaited<ReturnType<typeof brand>>, number = 1) => {
+    const { read } = await template.create(slides);
+    const xml = await read(`ppt/slides/slide${number}.xml`);
+    return {
+      xml,
+      types: [...xml.matchAll(/<p:ph type="(dt|ftr|sldNum)"/g)].map((match) => match[1]),
+    };
+  };
+
+  const all = await brand(layout(department));
+  expect(await all.inspect({ layout_ids: ["1.2"] })).toMatchObject({
+    layouts: [{ managed: ["DATE", "FOOTER", "SLIDE_NUMBER"] }],
+  });
+  const second = await shown(all, 2);
+  expect(second.types).toEqual(["dt", "ftr", "sldNum"]);
+  expect(second.xml).toContain("Kommunstyrelsen");
+  // Fields stay fields; the text in them is right where nobody works them out.
+  expect(second.xml).toMatch(/type="slidenum">[\s\S]*?<a:t>2<\/a:t>/);
+  expect(second.xml).toMatch(/type="datetime1">[\s\S]*?<a:t>20[2-9]\d-\d\d-\d\d<\/a:t>/);
+  expect(second.xml).not.toContain("2019-03-04");
+  // Their place is the layout's, so a later change of the template's applies.
+  expect(second.xml).not.toContain('<a:off x="100" y="200"/>');
+  const ids = [...second.xml.matchAll(/<p:cNvPr id="(\d+)"/g)].map((match) => match[1]);
+  expect(new Set(ids).size).toBe(ids.length);
+
+  // A field is worked out also when the template holds no text for it, from
+  // the number the template starts at, and a link leads where it did.
+  const bare = await brand({
+    ...layout(
+      '<a:r><a:rPr><a:hlinkClick xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdNew"/></a:rPr><a:t>eneo.test</a:t></a:r>',
+      "",
+      "",
+    ),
+    "ppt/slideLayouts/_rels/slideLayout2.xml.rels": (xml) =>
+      related("hyperlink", "https://eneo.test/om")(xml).replace(
+        /(Id="rIdNew")/,
+        '$1 TargetMode="External"',
+      ),
+    "ppt/presentation.xml": (xml) => xml.replace("<p:presentation ", '<p:presentation firstSlideNum="10" '),
+  });
+  const { read } = await bare.create(slides);
+  const linked = await read("ppt/slides/slide2.xml");
+  expect(linked).toMatch(/type="slidenum">[\s\S]*?<a:t>11<\/a:t>/);
+  const link = /hlinkClick[^>]* r:id="(\w+)"/.exec(linked)![1];
+  expect(await read("ppt/slides/_rels/slide2.xml.rels")).toMatch(
+    new RegExp(`<Relationship [^>]*Id="${link}"[^>]*`),
+  );
+  expect(await read("ppt/slides/_rels/slide2.xml.rels")).toContain("https://eneo.test/om");
+
+  // An empty footer, and what the template turns off, is not added or promised.
+  const some = await brand(layout("", '<p:hf hdr="0" dt="0"/>'));
+  expect(await some.inspect({ layout_ids: ["1.2"] })).toMatchObject({
+    layouts: [{ managed: ["SLIDE_NUMBER"] }],
+  });
+  expect((await shown(some)).types).toEqual(["sldNum"]);
+});
