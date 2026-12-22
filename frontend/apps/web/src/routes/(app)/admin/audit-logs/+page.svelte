@@ -1,7 +1,6 @@
 <script lang="ts">
   import { goto, replaceState } from "$app/navigation";
   import { page } from "$app/stores";
-  import { writable } from "svelte/store";
   import { SvelteDate, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import { Page } from "$lib/components/layout";
   import DateRangePicker from "$lib/components/DateRangePicker.svelte";
@@ -84,8 +83,6 @@
 
   // Session state (determined by successful data load)
   let hasSession = $derived(hasSessionState);
-  // An export holds what the list shows, so there has to be one.
-  const canExport = $derived(!isExporting && !isFiltering && loadError === null);
 
   // Tab state
   let activeTab = $state<"logs" | "config">("logs");
@@ -151,7 +148,6 @@
     start: undefined,
     end: undefined
   });
-  let selectedAction = $state<ActionType | "all">("all");
   let selectedActions = $state<ActionType[]>([]); // Multi-select support
   let showActionDropdown = $state(false); // For multi-select dropdown
   let actionSearchQuery = $state("");
@@ -169,6 +165,8 @@
   let userSearchTimer: ReturnType<typeof setTimeout> = undefined!;
   let entitySearchTimer: ReturnType<typeof setTimeout> = undefined!; // Debounce for entity search
   let isExporting = $state(false);
+  // An export holds what the list shows, so there has to be one.
+  const canExport = $derived(!isExporting && !isFiltering && loadError === null);
   let exportProgress = $state(0);
   let exportJobId = $state<string | null>(null);
   let exportStatus = $state<string | null>(null);
@@ -203,19 +201,6 @@
       : actionOptions.filter((o) => o.value !== "all")
   );
 
-  // Create store for Select component
-  const actionStore = writable<{ value: ActionType | "all"; label: string }>({
-    value: "all",
-    label: m.audit_all_actions()
-  });
-
-  $effect(() => {
-    const newAction = $actionStore.value;
-    if (selectedAction !== newAction) {
-      selectedAction = newAction;
-    }
-  });
-
   $effect(() => {
     if (!showActionDropdown) {
       actionSearchQuery = "";
@@ -230,7 +215,6 @@
     const url = $page.url;
     const fromDate = url.searchParams.get("from_date");
     const toDate = url.searchParams.get("to_date");
-    const action = url.searchParams.get("action");
     const actorId = url.searchParams.get("actor_id");
     const search = url.searchParams.get("search");
 
@@ -265,24 +249,8 @@
       activePreset = null;
     }
 
-    // Set actions from URL (multi-select support)
-    const actions = url.searchParams.get("actions");
-    if (actions) {
-      selectedActions = data.filters.actions ?? [];
-      selectedAction = "all"; // Keep legacy state at default
-    } else if (action && action !== "all") {
-      // Legacy single-action support (backwards compatible)
-      selectedAction = action as ActionType;
-      selectedActions = [action as ActionType];
-      const option = actionOptions.find((opt) => opt.value === action);
-      if (option) {
-        actionStore.set(option);
-      }
-    } else {
-      selectedAction = "all";
-      selectedActions = [];
-      actionStore.set({ value: "all", label: m.audit_all_actions() });
-    }
+    // As the page read them, also from an older address
+    selectedActions = data.filters.actions ?? [];
 
     // The address only has the user's id. The entries in the list have the e-mail address.
     if (!actorId) {
@@ -502,9 +470,7 @@
     clearTimeout(entitySearchTimer);
 
     dateRange = { start: undefined, end: undefined };
-    selectedAction = "all";
-    selectedActions = []; // Clear multi-select
-    actionStore.set({ value: "all", label: m.audit_all_actions() });
+    selectedActions = [];
     selectedUser = null;
     searchQuery = "";
     searchScope = "entity";
