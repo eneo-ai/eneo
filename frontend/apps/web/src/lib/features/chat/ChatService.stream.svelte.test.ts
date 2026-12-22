@@ -231,6 +231,35 @@ describe("ChatService answers left behind", () => {
     }
   );
 
+  it("loads more for the assistant that was opened, whatever the left one's list does", async () => {
+    const next = { items: [{ id: "session-3" }], count: 1, total_count: 2, next_cursor: null };
+    const list = vi
+      .fn()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(next);
+    const chat = chatService(stillWriting(), {}, list);
+
+    const answer = chat.askQuestion("Hej", [], undefined, false, new AbortController());
+    await vi.waitFor(() => expect(chat.currentConversation.id).toBe("session-1"));
+    chat.newConversation();
+    await answer;
+    chat.init({
+      eneo: {} as never,
+      chatPartner: partner("assistant-2"),
+      initialHistory: {
+        items: [{ id: "session-2" }],
+        count: 1,
+        total_count: 2,
+        next_cursor: "after-2"
+      } as never
+    });
+
+    void chat.loadMoreConversations();
+    await vi.waitFor(() =>
+      expect(chat.loadedConversations.map(({ id }) => id)).toEqual(["session-2", "session-3"])
+    );
+  });
+
   it("leaves the list to the assistant that was opened instead", async () => {
     const list = listing();
     const chat = chatService(stillWriting(), {}, list);
