@@ -1,0 +1,9 @@
+# CI only. Bake names both outputs here. Each consumer loads the same pair
+# into its own daemon and starts Compose with --no-build.
+services:
+  e2e-backend:
+    image: eneo-e2e-backend:${GITHUB_SHA:?expected the tested commit}
+    pull_policy: never
+  e2e-tool-runtime:
+    image: eneo-e2e-tools:${GITHUB_SHA:?expected the tested commit}
+    pull_policy: never

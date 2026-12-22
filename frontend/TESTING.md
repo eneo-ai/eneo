@@ -452,6 +452,27 @@ Splitting the work more evenly can reduce the wait for the last group without
 adding runners. Queue delays and stack startup can still determine the finish
 time. The job summary shows the stack count and any route restriction.
 
+**Shared images on develop PRs.** Whenever web-next needs a stack, the
+`e2e-images` job builds the production backend (including the Vite bundle)
+and tool runtime in parallel. It replaces the backend Docker check and starts
+after scope detection, alongside any remaining dependency audit work. Other
+Docker checks run independently. Browser jobs wait for both the audit and
+the images. They download a single artifact from this run, load the two
+commit-tagged images during frontend setup and start Compose with
+`--no-build`. Missing images fail the job. No registry push is needed.
+
+Each job still has its own containers, network, database, Redis, mock model,
+seed data and worker lifecycle. Svelte uses the same images when selected
+alongside web-next, with the Vite app disabled. A Svelte-only run still
+builds without Vite. Local runs, release PRs, merge queue and publication
+retain their existing builds. The artifact expires after one day. Use
+**Re-run all jobs** to recreate it if a later retry needs it.
+
+To compare runs, measure from workflow creation to the aggregate CI check.
+Include the wait for the image job, time in each runner queue and the
+download. The wait step alone omits stack startup that overlaps frontend
+setup. The background log reports elapsed seconds to load and to health.
+
 The focused plan keeps every viewport and theme for the chosen routes. Each walk
 includes login, dashboard, spaces list, chat, the assistant editor and admin users
 where applicable. It also visits the affected feature's routes. The checks cover
