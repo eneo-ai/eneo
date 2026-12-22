@@ -233,6 +233,64 @@ describe("AuditPage", () => {
     );
   });
 
+  it("waits for a typed search before exporting, even before the URL changes", async () => {
+    state.exportStarts = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(screen.getByRole("textbox", { name: "Sök" }), {
+        target: { value: "  Anna " }
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+      const start = screen.getByRole("button", { name: "Exportera" });
+      expect(start.getAttribute("aria-busy")).toBe("true");
+      fireEvent.click(start);
+      act(() => vi.advanceTimersByTime(300));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const start = screen.getByRole("button", { name: "Exportera" });
+    await waitFor(() => expect(start.getAttribute("aria-busy")).toBeNull());
+    expect(state.exports).toEqual([]);
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(state.exports).toEqual([expect.objectContaining({ search: "Anna" })])
+    );
+  });
+
+  it("does not export all logs when a short search is visible", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit?search=AI" });
+    await screen.findByRole("table");
+    const search = screen.getByRole("textbox", { name: "Sök", description: /minst 3 tecken/ });
+    expect(search.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/minst 3 tecken/)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: "Exportera" })).toBeNull();
+    expect(state.exports).toEqual([]);
+  });
+
+  it("does not export an unfiltered list if clearing a search fails", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit?search=anna" });
+    await screen.findByRole("table");
+    state.failLogs = true;
+    let answer = () => {};
+    state.heldList = new Promise((resolve) => (answer = resolve));
+    fireEvent.change(screen.getByRole("textbox", { name: "Sök" }), { target: { value: "" } });
+    expect(screen.getByRole("table").textContent).toContain("anna.lind");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const start = dialog.getByRole("button", { name: "Exportera" });
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(start);
+    await act(async () => answer());
+    await dialog.findByText(/Det gick inte att ladda granskningsloggar/);
+    expect(dialog.queryByRole("button", { name: "Exportera" })).toBeNull();
+    expect(state.exports).toEqual([]);
+  });
+
   it("opens config from the URL, preserves filters when switching and follows history", async () => {
     window.history.replaceState(null, "", "/admin/audit?tab=config&search=invoice");
     renderInApp(<AuditPage />, { route: "/admin/audit?tab=config&search=invoice" });
