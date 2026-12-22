@@ -32,7 +32,7 @@ import {
   updateFlowEditor
 } from "./editor-api";
 import { AddStepDialog } from "./add-step-dialog";
-import { Anchor, focusAnchor, problemStatus, TemplateScope } from "./editor-fields";
+import { Anchor, focusAnchor, problemStatus, StepEditorForm, TemplateScope } from "./editor-fields";
 import { RecordUploadProvider, useEditorUploads } from "./editor-uploads";
 import {
   describeSaveError,
@@ -976,11 +976,7 @@ function StepEditorSession({
     ...(checked ? localProblems(draft) : {})
   };
 
-  function submit(event: React.SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    // A dialog's own form (the Prompt Guide's answer box) submits up the React
-    // tree through its portal too; only this form saves the step.
-    if (event.target !== event.currentTarget) return;
+  function submit() {
     if (!session || save.isPending || effectiveReadOnly) return;
     // Spaces typed into the result's names are tidied as the save sends them.
     const output_config = withTidyDeliverable(
@@ -1067,7 +1063,7 @@ function StepEditorSession({
       {/* The step scrolls on its own between the bar above and the save bar
           below from lg. On narrow screens the page scrolls, including its
           bars when the viewport is too short to fit a field between them. */}
-      <form
+      <StepEditorForm
         id={formId}
         noValidate
         onSubmit={submit}
@@ -1346,7 +1342,7 @@ function StepEditorSession({
             </div>
           </TemplateScope>
         </RecordUploadProvider>
-      </form>
+      </StepEditorForm>
 
       {/* Docked under the step: what is unsaved, and the way out. "Spara
           steget" stands out only while there is something to save. */}
