@@ -263,7 +263,7 @@ class SessionService:
         if not is_widget_visitor(self.user):
             return False
         widget = self.user.active_widget
-        return widget is not None and widget.never_persist
+        return widget is not None and widget.retention_days == 0
 
     @asynccontextmanager
     async def _placeholder_transaction(self) -> AsyncGenerator[AsyncSession]:
@@ -536,6 +536,9 @@ class SessionService:
         return SessionAdd(
             name=name,
             test_draft_specialists=test_draft_specialists,
+            widget_retention_days=self.user.active_widget.retention_days
+            if self.user.active_widget is not None
+            else None,
             user_id=user_id,
             api_key_id=api_key_id,
             widget_id=widget_id,

@@ -40,6 +40,7 @@ async def _conversation(
         sa.insert(Sessions).values(
             id=session_id,
             widget_id=widget_id,
+            widget_retention_days=90 if widget_id else None,
             visitor_id=uuid4() if widget_id else None,
             user_id=user_id,
             name="Conversation",

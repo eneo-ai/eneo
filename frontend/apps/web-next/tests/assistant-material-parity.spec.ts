@@ -35,6 +35,10 @@ test("persists material modes and meters live instructions with native files and
       response.request().postDataJSON().knowledge_mode === "inject"
   );
   await page.getByRole("radio", { name: "Vid behov", exact: true }).press("ArrowDown");
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   expect((await settingsSaved).ok()).toBe(true);
   await page.reload();
   await expect(page.getByRole("radio", { name: "Inför varje svar", exact: true })).toBeChecked();
@@ -51,6 +55,10 @@ test("persists material modes and meters live instructions with native files and
     mimeType: "text/plain",
     buffer: Buffer.from("Öppettider måndag till fredag. Kontakt via kommunens reception.")
   });
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   const attached: Assistant = await (await uploadSaved).json();
   expect((attached.attachments ?? [])[0]?.inline_text).toBe(false);
   await expect(page.getByText("Öppnas vid behov", { exact: true })).toBeVisible();
@@ -62,6 +70,10 @@ test("persists material modes and meters live instructions with native files and
       response.request().postDataJSON().attachments?.[0]?.inline_text === true
   );
   await page.getByRole("radio", { name: "Läs in inför varje svar", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   expect((await inlineSaved).ok()).toBe(true);
   await page.reload();
   await expect(page.getByText("Läses in inför varje svar", { exact: true })).toBeVisible();
@@ -83,6 +95,10 @@ test("persists material modes and meters live instructions with native files and
   );
   await page.locator("#assistant-prompt").fill(prompt);
   await page.locator("#assistant-prompt").blur();
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   expect((await promptSaved).ok()).toBe(true);
   const estimate: Preflight = await (await preflightResponse).json();
   expect(estimate.file_tokens).toBeGreaterThan(0);

@@ -147,6 +147,8 @@ class IntegrationKnowledge(BasePublic):
         ForeignKey("sharepoint_subscriptions.id", ondelete="SET NULL"), nullable=True
     )
     delta_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    full_sync_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    full_sync_retry_count: Mapped[int] = mapped_column(server_default="0")
     folder_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True, index=True)
     folder_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     selected_item_type: Mapped[Optional[str]] = mapped_column(

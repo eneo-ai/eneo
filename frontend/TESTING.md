@@ -1,11 +1,19 @@
 # Frontend testing guide
 
-This document describes how the `@eneo/web` app is tested, where each kind of
-test lives, how to run and write them, and how to lean on AI tooling while doing
-so. The stack is the de-facto SvelteKit standard — **Vitest + Playwright** — split
-into three layers.
+## React development
 
-## The three layers
+New features belong in `apps/web-next`. From `frontend/`, run
+`bun run test:web-next` for Vitest or `bun run test:watch` while editing.
+Logic tests use Node and components opt into jsdom. See the
+[React browser suite](#react-vite-and-fastapi) for FastAPI and Playwright.
+`bun run test` checks the development lifecycle and both apps.
+
+## Svelte maintenance
+
+The following three layers cover `apps/web`. Use `bun run test:watch:web`
+for Svelte watch mode from the workspace root.
+
+### The three layers
 
 | Layer | Tool | Runs in | File suffix | Use it for |
 | --- | --- | --- | --- | --- |
@@ -23,7 +31,7 @@ and transitions don't behave correctly under jsdom. Vitest browser mode renders 
 headless Chromium (driven by Playwright), which is both correct and the path the
 Svelte team now recommends.
 
-## Running the tests
+## Running the Svelte tests
 
 All commands run from `frontend/` (or `frontend/apps/web/`).
 
@@ -149,9 +157,9 @@ Prioritize one happy path and one failure or permission path for each critical
 workflow. Seed deterministic fixtures in `e2e/seed.py` instead of relying on test
 ordering, production data, or third-party services.
 
-### React beta: Vite and FastAPI
+## React, Vite and FastAPI
 
-The React beta's full Playwright suite requires a production build served by
+The React app's full Playwright suite requires a production build served by
 FastAPI. Set `E2E_USER` and `E2E_PASSWORD` for the isolated stack's seeded user,
 then run from the repository root:
 

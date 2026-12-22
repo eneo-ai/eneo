@@ -1,11 +1,10 @@
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosave } from "@/components/composites/use-autosave";
+import { useEditorField, useEditorChanges } from "@/features/spaces/resource-editor";
 import { KnowledgePicker } from "@/features/knowledge/select/knowledge-picker";
 import type { KnowledgeSelections } from "@/features/knowledge/select/logic";
 import { RerankerRow } from "./reranker-row";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import type { Assistant } from "./use-assistant";
 import { MaterialHandling } from "./material-handling";
 import { useSpace } from "@/features/spaces/use-space";
 import { assistantToolModel } from "./effective-config";
@@ -32,52 +31,30 @@ export function KnowledgeSection({
   modelSupportsTools?: boolean;
 }) {
   const t = useTranslations();
-  const update = useUpdateAssistant(assistant.id);
-  const autosave = useAutosave("knowledge");
   const { space } = useSpace();
 
-  const saved: KnowledgeSelections = useMemo(
-    () => ({
+  const changes = useEditorChanges();
+  const { value: selections, setValue: handleChange } = useEditorField<KnowledgeSelections>({
+    key: "knowledge",
+    value: {
       collections: assistant.groups,
       websites: assistant.websites,
       integrationKnowledge: assistant.integration_knowledge_list
-    }),
-    [assistant.groups, assistant.websites, assistant.integration_knowledge_list]
-  );
-  const [selections, setSelections] = useState<KnowledgeSelections>(saved);
-
-  // Adopt server changes (e.g. our own save landing) unless the user diverged.
-  const savedKey = toIds(saved);
-  const savedRef = useRef(savedKey);
-  useEffect(() => {
-    if (savedRef.current === savedKey) return;
-    const previous = savedRef.current;
-    savedRef.current = savedKey;
-    setSelections((current) => (toIds(current) === previous ? saved : current));
-  }, [savedKey, saved]);
-
-  function handleChange(next: KnowledgeSelections) {
-    const previous = selections;
-    const attemptedKey = toIds(next);
-    setSelections(next);
-    void autosave(() =>
-      update.mutateAsync({
-        groups: next.collections.map((item) => ({ id: item.id })),
-        websites: next.websites.map((item) => ({ id: item.id })),
-        integration_knowledge_list: next.integrationKnowledge.map((item) => ({ id: item.id }))
-      })
-    ).then((result) => {
-      if (result !== undefined) return;
-      setSelections((current) => (toIds(current) === attemptedKey ? previous : current));
-    });
-  }
+    },
+    equals: (a, b) => toIds(a) === toIds(b),
+    patch: (next) => ({
+      groups: next.collections.map(({ id }) => ({ id })),
+      websites: next.websites.map(({ id }) => ({ id })),
+      integration_knowledge_list: next.integrationKnowledge.map(({ id }) => ({ id }))
+    })
+  });
 
   const hasAnyKnowledge =
     selections.collections.length +
       selections.websites.length +
       selections.integrationKnowledge.length >
     0;
-  const hasAnyMcp = (assistant.mcp_servers?.length ?? 0) > 0;
+  const hasAnyMcp = (changes.mcp_servers?.length ?? assistant.mcp_servers?.length ?? 0) > 0;
   const disabledByMcp = hasAnyMcp && !hasAnyKnowledge;
 
   const warning = disabledByMcp && (

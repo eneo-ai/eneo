@@ -100,7 +100,7 @@ it("leaves governed instructions to the server baseline instead of overriding wi
 });
 
 it.each([false, true])(
-  "records restore provenance through assistant autosave even for identical text: %s",
+  "records restore provenance on explicit save even for identical text: %s",
   async (identical) => {
     const assistant = {
       id: "helper",
@@ -139,6 +139,10 @@ it.each([false, true])(
     fireEvent.click(
       screen.getByRole("button", { name: /Återställ denna version|Använd denna version/ })
     );
+    expect(
+      api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/")
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(api.POST).toHaveBeenCalledWith(
         "/api/v1/assistants/{id}/",
@@ -192,6 +196,7 @@ it("does not restore old provenance when manual A returns while assistant save B
   const field = screen.getByRole("textbox", { name: "Prompt" });
   fireEvent.change(field, { target: { value: "Manual B" } });
   fireEvent.blur(field);
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() =>
     expect(api.POST).toHaveBeenCalledWith(
       "/api/v1/assistants/{id}/",
@@ -202,6 +207,8 @@ it("does not restore old provenance when manual A returns while assistant save B
     fireEvent.change(field, { target: { value: "Original A" } });
     fireEvent.blur(field);
     release();
+    await waitFor(() => expect(screen.queryByText("Sparar…")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(
         api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/")
@@ -262,6 +269,7 @@ it("keeps same-text assistant restore intent through a held manual save and exte
   );
   fireEvent.change(field, { target: { value: "Manual B" } });
   fireEvent.blur(field);
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() =>
     expect(api.POST).toHaveBeenCalledWith(
       "/api/v1/assistants/{id}/",
@@ -283,6 +291,8 @@ it("keeps same-text assistant restore intent through a held manual save and exte
     await act(async () => {
       release();
     });
+    await waitFor(() => expect(screen.queryByText("Sparar…")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(api.POST).toHaveBeenCalledWith(
         "/api/v1/assistants/{id}/",
@@ -324,6 +334,7 @@ it("keeps same-text assistant restore intent through a held manual save and exte
       ).toBeNull()
     );
     fireEvent.click(screen.getByRole("button", { name: "Återställ denna version" }));
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(
         api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/")

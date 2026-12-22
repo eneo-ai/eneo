@@ -95,20 +95,23 @@ export function WidgetRulesFields({
   autosave,
   state,
   policy,
-  isAdmin = true
+  canPublish
 }: {
   autosave: WidgetAutosave;
   state: AutosaveSnapshot<Widget>;
   policy: WidgetPolicy | null;
-  isAdmin?: boolean;
+  canPublish: boolean;
 }) {
   const t = useTranslations();
   const widget = state.widget;
-  const blockers = widget.activation_blockers ?? [];
-  // Allowed websites, privacy and bot protection are what a tenant admin
-  // reviewed at activation. The API refuses an editor's change to them on an
-  // active widget; the fields say so instead of failing a save.
-  const governedLocked = widget.status === "active" && !isAdmin;
+  const locale = useLocale();
+  const review = widget.access_review;
+  const singleTurn =
+    widget.privacy.retention_days === 0 ||
+    policy?.max_retention_days === 0 ||
+    review?.retention_days === 0;
+  const blockers = widget.activation_blockers;
+  const governedLocked = widget.status === "active" && !canPublish;
   const governedMessage = governedLocked ? t("widget_admin_governed_while_active") : undefined;
   const limits = (change: Partial<Widget["limits"]>) =>
     autosave.patch({ limits: { ...widget.limits, ...change } });
@@ -130,7 +133,7 @@ export function WidgetRulesFields({
 
   // The list is committed when the field is left, and only when every line
   // is an origin the API accepts; the text stays as typed until then.
-  const savedOrigins = (widget.allowed_origins ?? []).join("\n");
+  const savedOrigins = widget.allowed_origins.join("\n");
   const origins = useTextDraft(savedOrigins, (text) => {
     const parsed = parseOrigins(text);
     return parsed.invalid.length === 0 && !parsed.tooMany ? parsed.origins.join("\n") : null;
@@ -152,17 +155,12 @@ export function WidgetRulesFields({
         ? t("widget_admin_origins_too_many", { max: MAX_ALLOWED_ORIGINS })
         : originsChecked && emptiedWhileActive
           ? blockerLabel("allowed_origins_empty", t)
-          : state.refusals["allowed_origins"]
-            ? state.refusals["allowed_origins"]
-            : // Saved before the rule was tightened; the API keeps it but never serves it.
-              blockers.includes("allowed_origin_too_broad")
-              ? blockerLabel("allowed_origin_too_broad", t)
-              : (widget.allowed_origins ?? []).length === 0
-                ? blockerLabel("allowed_origins_empty", t)
-                : undefined;
+          : (state.refusals["allowed_origins"] ??
+            (widget.allowed_origins.length === 0
+              ? blockerLabel("allowed_origins_empty", t)
+              : undefined));
   // Lines that cannot be sent yet hold back the valid ones with them, and a
-  // valid list typed but not yet committed (blur) is an edit too. The saved
-  // list as it stands is no edit, even with a line the API no longer accepts.
+  // valid list typed but not yet committed (blur) is an edit too.
   const originsHeld =
     originsEdited &&
     (parsedOrigins.invalid.length > 0 ||
@@ -202,6 +200,22 @@ export function WidgetRulesFields({
 
   return (
     <div className="grid gap-6">
+      {!state.unsaved &&
+        review &&
+        (review.retention_days !== widget.privacy.retention_days ||
+          review.daily_token_budget !== widget.limits.daily_token_budget ||
+          review.bot_protection !== widget.bot_protection) && (
+          <p className="bg-ax-muted text-ax-text rounded-lg px-3 py-2 text-sm">
+            {t("widget_admin_effective_values", {
+              days: String(review.retention_days),
+              budget: review.daily_token_budget.toLocaleString(locale),
+              protection:
+                review.bot_protection === "altcha"
+                  ? "ALTCHA"
+                  : t("widget_admin_bot_protection_none")
+            })}
+          </p>
+        )}
       {governedLocked && (
         <p role="note" className="bg-ax-muted text-ax-text rounded-lg px-3 py-2 text-sm">
           {governedMessage}
@@ -238,7 +252,7 @@ export function WidgetRulesFields({
             description={
               policy
                 ? t("widget_admin_daily_budget_description_policy", {
-                    max: policy.max_daily_token_budget.toLocaleString("sv-SE")
+                    max: policy.max_daily_token_budget.toLocaleString(locale)
                   })
                 : t("widget_admin_daily_budget_description")
             }
@@ -249,6 +263,15 @@ export function WidgetRulesFields({
             problem={problem("limits.daily_token_budget", "daily_token_budget_exceeds_policy")}
             onCommit={(value) => limits({ daily_token_budget: value })}
             onRange={range("budget")}
+          />
+          <RuleNumber
+            label={t("widget_admin_messages_per_visitor")}
+            description={t("widget_admin_messages_per_visitor_description")}
+            value={widget.limits.messages_per_visitor_10min ?? 10}
+            min={1}
+            max={100}
+            onCommit={(value) => limits({ messages_per_visitor_10min: value })}
+            onRange={range("visitor-rate")}
           />
           <RuleNumber
             label={t("widget_admin_messages_per_ip")}
@@ -271,6 +294,8 @@ export function WidgetRulesFields({
           />
           <RuleNumber
             label={t("widget_admin_max_turns")}
+            key={singleTurn ? "single" : "multiple"}
+            disabledMessage={singleTurn ? t("widget_admin_single_turn_help") : undefined}
             description={t("widget_admin_max_turns_description")}
             value={widget.limits.max_session_turns ?? 0}
             min={1}
@@ -314,8 +339,8 @@ export function WidgetRulesFields({
           labelPosition="start"
           labelSpacing="spread"
           width="100%"
-          isDisabled={governedLocked}
-          disabledMessage={governedMessage}
+          isDisabled={governedLocked || singleTurn}
+          disabledMessage={singleTurn ? t("widget_admin_single_turn_help") : governedMessage}
           onChange={(checked) => privacy({ store_feedback_text: checked })}
         />
       </SettingsGroup>
@@ -335,7 +360,7 @@ export function WidgetRulesFields({
             { value: "altcha", label: t("widget_admin_bot_protection_altcha") },
             { value: "none", label: t("widget_admin_bot_protection_none"), disabled: !noneAllowed }
           ]}
-          value={widget.bot_protection ?? "altcha"}
+          value={widget.bot_protection}
           isDisabled={governedLocked}
           disabledMessage={governedMessage}
           onChange={(value) =>

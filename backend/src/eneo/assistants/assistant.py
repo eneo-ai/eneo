@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from eneo.rerank_models.domain.rerank_spec import RerankSpec
     from eneo.templates.assistant_template.assistant_template import AssistantTemplate
     from eneo.websites.domain.website import Website
+    from eneo.widgets.domain.widget_access import WidgetAccessScope
 
 
 UNAUTHORIZED_EXCEPTION_MESSAGE = "Unauthorized. User has no permissions to access."
@@ -237,6 +238,44 @@ class Assistant(Entity):
                 "Load this assistant's attachment metadata before use"
             )
         return self._attachments
+
+    def for_widget_visitor(self, access: "WidgetAccessScope") -> "Assistant":
+        """Project the current bindings before retrieval, attachment reads and delegation."""
+        if access.approved is None:
+            return self
+        assert self.id is not None
+        assistant = copy.copy(self)
+        assistant._collections = [
+            item
+            for item in self.collections
+            if access.permits(self.id, "collection", item.id)
+        ]
+        assistant._websites = [
+            item
+            for item in self.websites
+            if access.permits(self.id, "website", item.id)
+        ]
+        assistant._integration_knowledge_list = [
+            item
+            for item in self.integration_knowledge_list
+            if access.permits(self.id, "integration", item.id)
+        ]
+        assistant._attachments = [
+            file
+            for file in self._attachments
+            if access.permits(self.id, "attachment", file.id)
+        ]
+        assistant.deferred_attachment_metadata = tuple(
+            file
+            for file in self.deferred_attachment_metadata
+            if access.permits(self.id, "attachment", file.id)
+        )
+        assistant.specialists = [
+            child
+            for child in self.specialists
+            if access.permits(child.id, "specialist", child.id)
+        ]
+        return assistant
 
     def with_attachment_content(self, files: list[File]) -> "Assistant":
         """Materialize the same persisted bindings without applying edit-time limits."""

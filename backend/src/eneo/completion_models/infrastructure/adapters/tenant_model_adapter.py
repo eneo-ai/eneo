@@ -40,10 +40,12 @@ from eneo.ai_models.completion_models.completion_model import (
     function_definition_to_tool,
 )
 from eneo.assistants.delegation import (
-    CONSULT_ASSISTANT_TOOL,
+    DELEGATION_TOOLS,
     AssistantDelegation,
     current_assistant_delegation,
 )
+from eneo.assistants.reference_tags import mint_reference_id
+from eneo.assistants.specialist_evidence import ANSWER_PAGE, SPECIALIST_INSTRUCTION
 from eneo.authentication.signed_urls import redact_reference_tokens_in_json
 from eneo.completion_models.domain.execution_budget import (
     ExecutionLimitReached,
@@ -154,21 +156,6 @@ def _inline_image_keys(text: str) -> set[str]:
     }
 
 
-def _mint_ref_id(existing_prefixes: set[str]) -> uuid.UUID:
-    """Mint a UUID whose 8-char hex prefix is unique within this Message.
-
-    ``existing_prefixes`` is mutated in place so frontend prefix lookup stays
-    unambiguous across multi-tool-call turns.
-    """
-    ref_id = uuid.uuid4()
-    attempt = 0
-    while str(ref_id)[:8] in existing_prefixes and attempt < 8:
-        ref_id = uuid.uuid4()
-        attempt += 1
-    existing_prefixes.add(str(ref_id)[:8])
-    return ref_id
-
-
 def _upload_free_reference_ids(
     proxy: "MCPProxySession | None", references: Sequence[McpToolReference] = ()
 ) -> tuple[uuid.UUID, ...] | None:
@@ -243,7 +230,7 @@ def _build_tool_result_with_references(
             if not uri:
                 # Resource without a URI has nothing to cite. Skip.
                 continue
-            ref_id = _mint_ref_id(existing_prefixes)
+            ref_id = mint_reference_id(existing_prefixes)
             prefix = str(ref_id)[:8]
             resource_text = ci.get("text") or ""
             refs.append(
@@ -327,7 +314,7 @@ def _build_tool_result_with_references(
             seen_link_keys.add(key)
             refs.append(
                 McpToolReference(
-                    id=_mint_ref_id(existing_prefixes),
+                    id=mint_reference_id(existing_prefixes),
                     tool_call_id=tool_call_id,
                     mcp_tool_name=mcp_tool_name,
                     uri=uri,
@@ -549,8 +536,7 @@ async def _acompletion_call(**kwargs: Any) -> Any:
         input_bytes = len(payload.encode("utf-8"))
     kwargs.setdefault("timeout", get_settings().completion_request_timeout_seconds)
     question = current_widget_question_tokens()
-    # A standalone assistant and a widget activated before packages keep their
-    # existing provider settings. Only an orchestrated widget turn has both scopes.
+    # Only an orchestrated widget turn has both scopes.
     if question is None or budget is None:
         if budget is not None:
             budget.reserve_model_request(input_bytes)
@@ -621,6 +607,33 @@ class _ToolResultBudget:
         self._litellm_model = litellm_model
         self._exhausted_logged = False
 
+    def admit_specialist(self, delegation: AssistantDelegation, call_id: str) -> str:
+        """Fit a complete JSON page and leave room for later replies.
+
+        A small answer uses only its actual cost. Under pressure progressively
+        shorten the page, keeping its source IDs and continuation intact.
+        """
+        remaining = self._remaining
+        if remaining <= 0:
+            return TOOL_RESULT_BUDGET_NOTICE
+        pending = (
+            delegation.budget.limits.consultations - delegation.budget.consultations
+        )
+        # A compact result needs room for its envelope, a few IDs and a claim.
+        # This is soft headroom, never a fixed allocation to each specialist.
+        target = remaining - min(remaining // 2, 128 * pending)
+        characters = ANSWER_PAGE
+        minimum_page = 256
+        while True:
+            page = delegation.result_for(call_id, characters=characters)
+            tokens = count_tokens(page, self._litellm_model)
+            if tokens <= target or (characters == minimum_page and tokens <= remaining):
+                self._remaining -= tokens
+                return page
+            if characters == minimum_page:
+                return TOOL_RESULT_BUDGET_NOTICE
+            characters = max(minimum_page, characters // 2)
+
     def admit(self, llm_text: str) -> str:
         """Return ``llm_text`` while budget remains, the withhold notice after.
 
@@ -638,6 +651,36 @@ class _ToolResultBudget:
             return TOOL_RESULT_BUDGET_NOTICE
         self._remaining -= count_tokens(llm_text, self._litellm_model)
         return llm_text
+
+
+async def _run_delegation_tools(
+    delegation: AssistantDelegation,
+    calls: Sequence[ProviderToolCall],
+    messages: list[dict[str, object]],
+    result_budget: _ToolResultBudget,
+) -> AsyncGenerator[Completion, None]:
+    """Use one handoff, source publication and admission path for both tool loops."""
+    for call in calls:
+        if call.name not in DELEGATION_TOOLS:
+            continue
+        async with aclosing(
+            delegation.call(
+                call_id=call.call_id, arguments=call.arguments, name=call.name
+            )
+        ) as events:
+            async for event in events:
+                yield event
+        if refs := delegation.references_for(call.call_id):
+            yield Completion(
+                response_type=ResponseType.TOOL_CALL, mcp_tool_references=refs
+            )
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": call.call_id,
+                "content": result_budget.admit_specialist(delegation, call.call_id),
+            }
+        )
 
 
 class _RoundJoiner:
@@ -1226,7 +1269,10 @@ class TenantModelAdapter(CompletionModelAdapter):
         if delegation is not None:
             eneo_tools = [
                 *eneo_tools,
-                function_definition_to_tool(delegation.tool_definition),
+                *(
+                    function_definition_to_tool(tool)
+                    for tool in delegation.tool_definitions
+                ),
             ]
         built_in_names = {
             tool.get("function", {}).get("name")
@@ -1312,9 +1358,12 @@ class TenantModelAdapter(CompletionModelAdapter):
         """
         messages: list[dict[str, Any]] = []
 
-        # Add system message if prompt exists
-        if context.prompt:
-            messages.append({"role": "system", "content": context.prompt})
+        prompt = context.prompt
+        budget = current_execution_budget()
+        if budget is not None and budget.child_active:
+            prompt += SPECIALIST_INSTRUCTION
+        if prompt:
+            messages.append({"role": "system", "content": prompt})
 
         # Convert previous Q&A pairs to canonical replay messages (with images
         # and tool calls) — the same shape token counting uses.
@@ -1730,34 +1779,20 @@ class TenantModelAdapter(CompletionModelAdapter):
                             _tool_request_message(provider_calls, msg.content)
                         )
                     if delegation is not None:
-                        for call in external_calls:
-                            if call.name != CONSULT_ASSISTANT_TOOL:
-                                continue
-                            async with aclosing(
-                                delegation.call(
-                                    call_id=call.call_id, arguments=call.arguments
-                                )
-                            ) as consultation_stream:
-                                async for _ in consultation_stream:
-                                    pass
-                            captured_refs.extend(
-                                delegation.references_for(call.call_id)
+                        async with aclosing(
+                            _run_delegation_tools(
+                                delegation, external_calls, messages, result_budget
                             )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": call.call_id,
-                                    "content": result_budget.admit(
-                                        delegation.result_for(call.call_id)
-                                        + "\n\n"
-                                        + MCP_TOOL_REFERENCES_INSTRUCTION
-                                    ),
-                                }
-                            )
+                        ) as events:
+                            async for event in events:
+                                if event.response_type == ResponseType.TOOL_CALL:
+                                    captured_refs.extend(
+                                        event.mcp_tool_references or []
+                                    )
                         external_calls = tuple(
                             call
                             for call in external_calls
-                            if call.name != CONSULT_ASSISTANT_TOOL
+                            if call.name not in DELEGATION_TOOLS
                         )
                     if external_calls and mcp_proxy is None:
                         break
@@ -2510,7 +2545,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         activation and activation.assistant_message_appended
                     )
                     if delegation is not None and any(
-                        call.name == CONSULT_ASSISTANT_TOOL for call in external_calls
+                        call.name in DELEGATION_TOOLS for call in external_calls
                     ):
                         if not request_appended:
                             messages.append(
@@ -2520,38 +2555,17 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 )
                             )
                             request_appended = True
-                        for call in external_calls:
-                            if call.name != CONSULT_ASSISTANT_TOOL:
-                                continue
-                            async with aclosing(
-                                delegation.call(
-                                    call_id=call.call_id, arguments=call.arguments
-                                )
-                            ) as consultation_stream:
-                                async for event in consultation_stream:
-                                    yield event
-                            if delegation.references_for(call.call_id):
-                                yield Completion(
-                                    response_type=ResponseType.TOOL_CALL,
-                                    mcp_tool_references=delegation.references_for(
-                                        call.call_id
-                                    ),
-                                )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": call.call_id,
-                                    "content": result_budget.admit(
-                                        delegation.result_for(call.call_id)
-                                        + "\n\n"
-                                        + MCP_TOOL_REFERENCES_INSTRUCTION
-                                    ),
-                                }
+                        async with aclosing(
+                            _run_delegation_tools(
+                                delegation, external_calls, messages, result_budget
                             )
+                        ) as events:
+                            async for event in events:
+                                yield event
                         external_calls = tuple(
                             call
                             for call in external_calls
-                            if call.name != CONSULT_ASSISTANT_TOOL
+                            if call.name not in DELEGATION_TOOLS
                         )
                     external_call_ids = {call.call_id for call in external_calls}
                     tool_calls = [

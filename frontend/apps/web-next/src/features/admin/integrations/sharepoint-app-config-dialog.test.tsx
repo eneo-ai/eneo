@@ -21,6 +21,7 @@ vi.mock("./service-account-sign-in", async (original) => ({
   followServiceAccountSignIn: signIn.follow
 }));
 
+import { SHAREPOINT_APP_KEY } from "./integrations";
 import { SharePointAppConfigDialog } from "./sharepoint-app-config-dialog";
 
 const ok = (data: unknown) => Promise.resolve({ data, response: new Response("{}") });
@@ -29,6 +30,7 @@ const configured: Schema<"TenantSharePointAppPublic"> = {
   id: "app-1",
   tenant_id: "tenant-1",
   client_id: "c0ffee",
+  configuration_revision: "11111111-2222-4333-8444-555555555555",
   client_secret_masked: "****a1b2",
   tenant_domain: "sundsvall.onmicrosoft.com",
   is_active: true,
@@ -88,7 +90,10 @@ describe("SharePointAppConfigDialog", () => {
         expect(api.POST).toHaveBeenCalledWith(
           "/api/v1/admin/sharepoint/service-account/auth/reauth",
           expect.objectContaining({
-            body: { redirect_uri: `${window.location.origin}/integrations/callback/token/` }
+            body: {
+              expected_revision: configured.configuration_revision,
+              redirect_uri: `${window.location.origin}/integrations/callback/token/`
+            }
           })
         )
       );
@@ -176,6 +181,7 @@ describe("SharePointAppConfigDialog", () => {
       await waitFor(() =>
         expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
           body: {
+            expected_revision: configured.configuration_revision,
             client_id: configured.client_id,
             client_secret: secret,
             tenant_domain: configured.tenant_domain
@@ -391,6 +397,36 @@ describe("SharePointAppConfigDialog", () => {
     });
   });
 
+  it("keeps a secret bound to the reviewed revision when a refetch replaces the app", async () => {
+    const client = testQueryClient();
+    const dialog = await renderDialog(configured, client);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Byt klienthemlighet" }));
+    for (const name of [/^Ny klienthemlighet/, /^Bekräfta klienthemlighet/]) {
+      fireEvent.change(field(dialog, name), { target: { value: "draft-secret" } });
+    }
+    const replacement = { ...configured, client_id: "new-app", configuration_revision: "new" };
+    api.GET.mockImplementation(() => ok(replacement));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
+    });
+    api.POST.mockResolvedValueOnce({
+      error: { detail: "changed" },
+      response: new Response("{}", { status: 409 })
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("har ändrats"))
+    );
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
+      body: expect.objectContaining({
+        client_id: configured.client_id,
+        expected_revision: configured.configuration_revision
+      })
+    });
+    expect(within(dialog).queryByLabelText(/^Ny klienthemlighet/)).toBeNull();
+  });
+
   it("moves focus into a new secret's fields, saves it, and returns focus when dropped", async () => {
     api.POST.mockReturnValue(new Promise(() => {}));
     const dialog = await renderDialog(configured);
@@ -422,6 +458,7 @@ describe("SharePointAppConfigDialog", () => {
       expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
         body: {
           client_id: "c0ffee",
+          expected_revision: configured.configuration_revision,
           client_secret: "hemlis-3",
           tenant_domain: "sundsvall.onmicrosoft.com"
         }

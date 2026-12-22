@@ -182,6 +182,11 @@ supports tool calling. This version requires an interactive user session: an API
 key asking such an assistant receives `400` with
 `code: "orchestration_requires_session"`.
 
+`GET /api/v1/assistants/specialist-instructions/` requires a user session.
+It returns Eneo’s fixed English instructions in `consultation`,
+`source_reading` and `specialist`. The response is the same for every user.
+It contains no candidate list, assistant configuration or chat content.
+
 The parent question owns `consultations`, a list of versioned records containing
 server-generated IDs, ordinal, specialist identity, actual question and answer,
 status, sources, tool steps and model-attributed usage. Each tool step has a
@@ -397,7 +402,7 @@ Handle errors by `code` or `eneo_error_code`, never by parsing the English `mess
 
 A failed call to the AI provider returns `eneo_error_code` `9010` (`503`) or `9041` (`400`) with `code` naming the cause, for example `provider_unreachable` or `provider_rate_limited`, and `details.retryable` saying whether retrying can succeed. See [When a provider fails](/guides/ai-providers#when-a-provider-fails) for the full list.
 
-A conversation that holds content copied from a conversation that was removed answers `410` with `code` `derived_source_removed` and `eneo_error_code` `9085` on its detail, tool result, title, rename, conversation feedback, document, Assistant session, helper run, insight and message logging routes, once the caller passed the usual access checks, including an API key scoped to its Assistant or space; a caller without access gets the usual `403` or `404`. Conversation lists and their `total_count`, recent conversations, exports and insights leave such a conversation out, while aggregate insight statistics count it until it is removed. A follow-up question to it answers `404`. Deleting it works as for any conversation; the Assistant session delete returns it without its name and feedback. See [Copies of removed conversations](/audit-logging#copies-of-removed-conversations).
+A conversation that holds content copied from a conversation that was removed answers `410` with `code` `derived_source_removed` and `eneo_error_code` `9085` on its detail, tool result, title, rename, conversation feedback, document, Assistant session, helper run, insight and message logging routes, once the caller passed the usual access checks, including an API key scoped to its Assistant or space; a caller without access gets the usual `403` or `404`. Conversation lists and their `total_count`, recent conversations, exports and insights leave such a conversation out, while aggregate insight statistics count it until it is removed. A follow-up question to it answers `404`. Deleting it works as for any conversation; the Assistant session delete returns it without its name and feedback. See [Copies of removed conversations](/docs/audit-logging#copies-of-removed-conversations).
 
 | Status | Typical meaning |
 |--------|-----------------|

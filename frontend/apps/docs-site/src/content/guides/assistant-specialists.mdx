@@ -15,6 +15,19 @@ specialist should be consulted for; an empty description falls back to the
 specialist's own description. Give the orchestrating assistant instructions for
 the kind of final answer you want.
 
+In the React app, you can edit the specialist list, instructions and model
+before choosing **Save**. Until then, people chatting with the assistant use
+the last saved settings. **Discard** cancels your edits across all sections.
+Apps and group chats use the same save controls.
+
+In the Svelte app, expand **How the assistant works with specialists** below
+the list. Choose **Show Eneo’s exact instructions** to read the wording for
+consulting a specialist, reading sources and replying as a specialist.
+The explanation follows your interface language. The fixed instructions
+appear in their original English and are read-only. They supplement your
+own instructions. The preview excludes assistant names, private prompts
+and conversation data.
+
 Consulting specialists needs a model that supports tool calling. If the
 assistant's model cannot call tools, the settings say so and the assistant
 answers on its own; its specialists stay configured for when the model changes.
@@ -30,7 +43,7 @@ configuration has been corrected.
 
 ## See the relation in a Space
 
-In the React app (beta), a Space's **Assistants** page shows how its assistants
+In the React app, a Space's **Assistants** page shows how its assistants
 relate to each other:
 
 - An assistant that consults specialists is marked **Consults N specialists**,
@@ -81,6 +94,26 @@ Specialists run one at a time. A specialist can make several tool calls, but it
 cannot consult another assistant. The orchestrating assistant can ask it another
 question when the first answer is incomplete.
 
+Specialists are asked to include qualifications such as which decision applies,
+when it took effect and what it covers. When two or more specialists contribute,
+Eneo automatically looks for short passages in their cited sources. The
+orchestrating assistant receives those passages to compare the answers. For
+example, one amount may cover a whole project and another only its first phase.
+
+The automatic check covers up to three cited sources per reply. If Eneo cannot
+locate a passage reliably or access has changed, it tells the orchestrating
+assistant which evidence is missing. The assistant can search the material
+retrieved for this question, read the rest of a long reply or ask a follow-up.
+When evidence still conflicts, the assistant should explain the disagreement.
+
+Automatic and requested reads share the same tool budget. Neither starts a new
+consultation. If the budget runs out during a comparison, Eneo tells the main
+assistant which reports it could not finish checking.
+
+A citation links to the original source supplied by the specialist. Open the
+source to check that the passage supports the claim. If the retrieved text
+doesn't contain the detail, the assistant may need to ask a follow-up question.
+
 In the chat's tool menu, turn off automatic tool execution if you want to approve
 external tools before they run. This preference also applies to specialist tool
 calls. Approval requests remain visible outside the collapsed specialist steps.
@@ -90,11 +123,14 @@ continue to apply.
 
 ## Access and limits
 
-In a shared Space, everyone who can ask the orchestrator can consult the same
-published specialists through it. Eneo checks the current link and publication
-when handing off a question. Space classification, model availability and
-tool permissions still apply. Opening a specialist's own chat uses that
-assistant's ordinary access rules.
+In a shared Space, everyone who can ask the orchestrator can use its linked,
+published specialists through it. You do not need to grant each person separate
+access to each specialist. Opening a specialist's own chat uses that assistant's
+ordinary access rules.
+
+Eneo checks the link and publication status when handing off a question. It
+checks access and configuration again before returning the reply or source
+text. Space classification, model availability and tool permissions still apply.
 
 In the Svelte editor, **Specialists** marks draft assistants. Editors can choose
 **Test with drafts** to start a separate conversation with the saved configuration.
@@ -137,7 +173,7 @@ the deadlines.
 | -------------------------------------------- | ------- | ------------------------------------------------------------------------ |
 | `ORCHESTRATION_MAX_CONSULTATIONS`            | 6       | Specialist consultations per question, follow-ups included.              |
 | `ORCHESTRATION_MAX_MODEL_REQUESTS`           | 24      | Model requests per question, including query embeddings and reranking.   |
-| `ORCHESTRATION_MAX_TOOL_CALLS`               | 48      | Local tool dispatches per question (consultations, Skills, MCP calls).   |
+| `ORCHESTRATION_MAX_TOOL_CALLS`               | 48      | Tool calls per question, including consultations and source reads.       |
 | `ORCHESTRATION_MAX_REQUEST_BYTES`            | 4 MiB   | Largest single model request. Requests are not summed over the question. |
 | `ORCHESTRATION_MAX_OUTPUT_CHARACTERS`        | 100 000 | Generated characters per question, specialists included.                 |
 | `ORCHESTRATION_TIMEOUT_SECONDS`              | 180     | Execution time per question, excluding approval waits.                   |

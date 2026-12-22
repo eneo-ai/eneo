@@ -70,6 +70,7 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       backend: ${{ steps.scope.outputs.backend }}
+      frontend_shared: ${{ steps.scope.outputs.frontend_shared }}
       frontend: ${{ steps.scope.outputs.frontend }}
       frontend_e2e: ${{ steps.scope.outputs.frontend_e2e }}
       schema: ${{ steps.scope.outputs.schema }}
@@ -340,8 +341,52 @@ jobs:
           TESTCONTAINERS_RYUK_DISABLED: "true"
           DOCKER_HOST: unix:///var/run/docker.sock
 
+  frontend-shared:
+    name: Shared frontend packages and tooling
+    needs: changes
+    if: needs.changes.outputs.frontend_shared == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
+      - name: Build the widget loader
+        run: bun run --filter @eneo/widget-loader build
+
+      - name: Check shared packages
+        run: |
+          FORCE_COLOR=1 bun run --filter './packages/*' --filter '!@eneo/ui' check
+          FORCE_COLOR=1 bun run --filter './packages/*' --filter '!@eneo/ui' lint
+
+      - name: Run package tests
+        run: |
+          FORCE_COLOR=1 bun run --filter '@eneo/eslint-plugin' test
+          FORCE_COLOR=1 bun run --filter '@eneo/eneo-js' test
+          FORCE_COLOR=1 bun run --filter '@eneo/whats-new' test
+          FORCE_COLOR=1 bun run --filter '@eneo/markdown-math' test
+
+      # Use the installed runner so browser revisions track the lockfile.
+      - name: Install Playwright Chromium
+        uses: ./.github/actions/setup-playwright
+
+      - name: Run frontend dev lifecycle tests
+        run: FORCE_COLOR=1 bun run test:dev-lifecycle
+
+      # Reuse the loader built above; that build enforces size and pinned bytes.
+      # Its browser and release contracts still run here.
+      - name: Run widget loader tests
+        run: FORCE_COLOR=1 bun run --filter '@eneo/widget-loader' test:built
+
   frontend:
-    name: Frontend checks
+    name: Svelte maintenance checks
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
@@ -372,26 +417,14 @@ jobs:
           bun run --filter @eneo/ui build
           bun run --filter @eneo/widget-loader build
 
-      - name: Run type checks
-        run: FORCE_COLOR=1 bun run --filter '@eneo/*' --filter '!@eneo/web-next' check
-
-      # The docs workflow owns docs-site lint/build; this gate stays focused on shipped frontend packages.
-      - name: Run package lint
-        run: FORCE_COLOR=1 bun run --filter '@eneo/*' --filter '!@eneo/web-next' lint
-
-      - name: Run package tests
+      - name: Check the Svelte app and UI library
         run: |
-          FORCE_COLOR=1 bun run --filter '@eneo/eslint-plugin' test
-          FORCE_COLOR=1 bun run --filter '@eneo/eneo-js' test
-          FORCE_COLOR=1 bun run --filter '@eneo/whats-new' test
-          FORCE_COLOR=1 bun run --filter '@eneo/markdown-math' test
+          FORCE_COLOR=1 bun run --filter '@eneo/ui' --filter '@eneo/web' check
+          FORCE_COLOR=1 bun run --filter '@eneo/ui' --filter '@eneo/web' lint
 
       # Use the installed runner so browser revisions track the lockfile.
       - name: Install Playwright Chromium
         uses: ./.github/actions/setup-playwright
-
-      - name: Run frontend dev lifecycle tests
-        run: FORCE_COLOR=1 bun run test:dev-lifecycle
 
       - name: Check PR screenshot capture on a local fixture
         run: node --test --test-concurrency=1 apps/web/scripts/pr-screenshots.test.mjs
@@ -402,11 +435,6 @@ jobs:
         # run silently, so the step bounds it.
         timeout-minutes: 10
         run: FORCE_COLOR=1 bun run --filter '@eneo/web' test
-
-      # Reuse the loader built above; that build enforces size and pinned bytes.
-      # Its browser and release contracts still run here.
-      - name: Run widget loader tests
-        run: FORCE_COLOR=1 bun run --filter '@eneo/widget-loader' test:built
 
   frontend-web-next:
     name: Frontend (web-next)
@@ -443,7 +471,7 @@ jobs:
         run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test
 
   frontend-e2e:
-    name: Frontend E2E
+    name: Svelte E2E
     needs: changes
     if: needs.changes.outputs.frontend_e2e == 'true'
     runs-on: ubuntu-24.04
@@ -885,6 +913,7 @@ jobs:
       - security
       - backend-quality
       - backend-tests
+      - frontend-shared
       - frontend
       - frontend-e2e
       - frontend-web-next

@@ -1,12 +1,13 @@
 # Frontend development
 
-SvelteKit in `frontend/apps/web` is the primary frontend and the default for
-frontend development. Implement ordinary frontend fixes and new features there.
-React/Vite with Astryx in `frontend/apps/web-next` is an optional beta;
-work there must be explicitly intended for the beta.
+React/Vite with Astryx in `frontend/apps/web-next` is Eneo's primary frontend.
+Implement all new frontend features and improvements there. Follow
+[the web-next rules](frontend/apps/web-next/AGENTS.md) for UI and accessibility.
 
-The web-next UI and component rules apply within that app. Follow the existing
-Svelte components and patterns when working in `frontend/apps/web`.
+SvelteKit in `frontend/apps/web` is in maintenance mode and is being phased
+out. Limit changes to critical bug fixes, security updates and compatibility
+requirements. Follow existing Svelte patterns for those changes. Preserve both
+apps when changing shared packages or backend contracts.
 
 When preparing, updating or reviewing a PR with visible UI changes, use
 [eneo-ui-pr-screenshots](.agents/skills/eneo-ui-pr-screenshots/SKILL.md).

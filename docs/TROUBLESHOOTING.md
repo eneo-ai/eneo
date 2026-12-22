@@ -22,7 +22,7 @@ docker stats --no-stream
 df -h
 
 # Test network connectivity
-curl -I http://localhost:3000  # Frontend
+curl -I http://localhost:3101  # React development server
 curl -I http://localhost:8123/version  # Backend (development)
 ```
 
@@ -34,7 +34,7 @@ Eneo provides dedicated health check endpoints for monitoring:
 # Backend API health (includes worker status)
 curl http://localhost:8123/api/healthz
 
-# Frontend web health
+# Svelte web health (when running Svelte)
 curl http://localhost:3000/web/healthz
 
 # Check HTTP status codes

@@ -51,7 +51,7 @@ for (const event of ["pull_request"]) {
 test("shared frontend inputs validate both apps and all application images", () => {
   for (const file of ["frontend/bun.lock", "frontend/package.json", "frontend/patches/x.patch", "frontend/packages/ui/src/styles/main.css"]) {
     const plan = planCi([file], "pull_request");
-    for (const name of ["frontend", "frontend_e2e", "web_next", "web_next_e2e"]) assert.equal(plan[name], true, `${file}: ${name}`);
+    for (const name of ["frontend_shared", "frontend", "frontend_e2e", "web_next", "web_next_e2e"]) assert.equal(plan[name], true, `${file}: ${name}`);
     assert.deepEqual(plan.docker_matrix.include.map(({ image }) => image), ["backend", "frontend"]);
   }
 });
@@ -607,6 +607,53 @@ test("contract inputs select their consumers and developer tooling", () => {
   assert.equal(planCi([backendFile], "pull_request").scripts, false);
 });
 
+test("shared tooling runs independently of Svelte and failure still blocks the PR", () => {
+  for (const file of ["frontend/scripts/frontend-dev.mjs", "frontend/TESTING.md", "frontend/packages/whats-new/PLAYBOOK.md"]) {
+    const plan = planCi([file], "pull_request");
+    assert.equal(plan.expected_jobs["frontend-shared"], true, file);
+    assert.equal(plan.frontend, false, file);
+    assert.equal(plan.frontend_e2e, false, file);
+    assert.equal(plan.docker_frontend, false, file);
+    assert.equal(plan.web_next, true, file);
+    const needs = resultsFor(plan);
+    needs["frontend-shared"].result = "skipped";
+    assert.ok(evaluateCi(plan.expected_jobs, needs).length, file);
+  }
+});
+
+test("React features with release notes keep Svelte component coverage without its image or stack", () => {
+  const files = ["frontend/apps/web-next/src/main.tsx", "frontend/packages/whats-new/releases.json"];
+  const plan = planCi(files, "pull_request");
+  assert.equal(plan.frontend_shared, true);
+  assert.equal(plan.frontend, true);
+  assert.equal(plan.frontend_e2e, false);
+  assert.equal(plan.web_next_e2e, true);
+  assert.deepEqual(plan.docker_matrix.include.map(({ image }) => image), ["backend"]);
+  for (const extra of [appFile, "frontend/packages/whats-new/src/index.js", "frontend/new-config.ts", "frontend/bun.lock"]) {
+    const mixed = planCi([...files, extra], "pull_request");
+    assert.equal(mixed.frontend_e2e, true, extra);
+    assert.equal(mixed.docker_frontend, true, extra);
+  }
+  for (const event of ["merge_group", "push", "workflow_dispatch", "workflow_call"]) {
+    const full = planCi(files, event);
+    assert.equal(full.frontend_e2e, true, event);
+    assert.equal(full.docker_frontend, true, event);
+    assert.equal(full.frontend_shared, true, event);
+  }
+});
+
+test("test-only backend inputs keep Python and React checks without starting Svelte", () => {
+  for (const file of ["backend/tests/test_routes.py", "frontend/apps/web-next/src/lib/auth/safe-next.cases.json", "scripts/backend_test_shard.py"]) {
+    const plan = planCi([file], "pull_request");
+    assert.equal(plan.backend, true, file);
+    assert.equal(plan.web_next_e2e, true, file);
+    assert.equal(plan.frontend_e2e, false, file);
+    for (const input of [backendFile, "e2e/mock_model_server.py"]) {
+      assert.equal(planCi([file, input], "pull_request").frontend_e2e, true, input);
+    }
+  }
+});
+
 test("web-next-only changes do not build the Svelte app", () => {
   const plan = planCi(["frontend/apps/web-next/src/routes/index.tsx"], "pull_request");
   assert.equal(plan.web_next, true);
@@ -673,7 +720,7 @@ test("every worker in ci.yml is included in the scope plan and aggregate needs",
 test("workflow selection matches the required-job plan for each kind of change", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
-    for (const files of [[appFile], [backendFile], [docsFile], ["frontend/bun.lock"], [appFile, backendFile], []]) {
+    for (const files of [[appFile], [backendFile], [docsFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
       const plan = planCi(files, event);
       for (const [job, required] of Object.entries(plan.expected_jobs)) {
         if (["changes", "security"].includes(job)) continue;
