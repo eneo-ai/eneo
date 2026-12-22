@@ -26,7 +26,8 @@ export function GeneralSection({
   const name = useEditorField({
     key: "app-name",
     value: app.name,
-    patch: (value) => ({ name: value.trim() }),
+    clean: (value) => value.trim(),
+    patch: (name) => ({ name }),
     problem: (value) => (value.trim() ? undefined : t("editor_name_required"))
   });
   const description = useEditorField({
