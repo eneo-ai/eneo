@@ -204,7 +204,9 @@ function isSchemaFile(file) {
 }
 
 function isScriptTestFile(file) {
-  return file.startsWith("scripts/") || file.startsWith(".github/scripts/");
+  return file.startsWith("scripts/") || file.startsWith(".github/scripts/")
+    || /^\.agents\/skills\/[^/]+\/SKILL\.md$/.test(file)
+    || /^\.claude\/skills\/eneo-[a-z0-9-]+$/.test(file);
 }
 
 function normalizeFiles(rawFiles) {

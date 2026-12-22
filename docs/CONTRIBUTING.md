@@ -327,6 +327,29 @@ frontend/
 
 ## 💻 Development Standards
 
+### Optional project skills for Codex and Claude Code
+
+The checkout includes four skills for contributors. Ask in English or Swedish,
+or select a skill explicitly with `$eneo-testing` in Codex or `/eneo-testing`
+in Claude Code. Use the full project name if a personal skill has a similar
+description.
+
+| Skill | Example request |
+| --- | --- |
+| [eneo-engineering-quality](../.agents/skills/eneo-engineering-quality/SKILL.md) | Löser ändringen grundproblemet eller kan felet återkomma? |
+| [eneo-architecture](../.agents/skills/eneo-architecture/SKILL.md) | Which layer should own the rule both clients use? |
+| [eneo-testing](../.agents/skills/eneo-testing/SKILL.md) | Testa vad som händer om ett äldre svar kommer sist. |
+| [eneo-pr-workflow](../.agents/skills/eneo-pr-workflow/SKILL.md) | Check the PR stack and which release branches need this fix. |
+
+Edit the source in `.agents/skills/`. Claude Code reads the same files through
+relative directory symlinks in `.claude/skills/`. If Git checks out a link as
+a small text file, use a checkout with symlink support. On Windows, enable
+symlink creation first and clone with `git clone -c core.symlinks=true`.
+
+When adding a shared skill, allow its link by name in `.gitignore` and stage
+both paths. Run `python3 -m unittest scripts.tests.test_agent_skills` from
+the repository root to check the links and local exclusions.
+
 ### Code Quality Requirements
 
 **Python (Backend):**

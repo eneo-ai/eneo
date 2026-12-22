@@ -1,0 +1,44 @@
+---
+name: eneo-testing
+description: "Choose, write or run focused tests for Eneo, reproduce a regression, or verify observable results across services and clients. Swedish cues include teststrategi, regressionstest, verifiera beteendet, samtidiga ändringar and delvisa fel. Use when verification itself is the task or the failure needs a deliberate experiment."
+---
+
+# Verify observable behaviour
+
+Read the target branch's `AGENTS.md`, applicable local instructions, resource
+limits and test setup before executing commands. Use the target branch's
+dependencies and fixtures.
+Start with the closest existing test that drives the same public operation.
+
+## Pick the evidence
+
+Write one sentence per case covering initial state, action and expected
+observable result. Match the test to the mechanism that can fail.
+
+| Question | Useful evidence |
+| --- | --- |
+| Is the decision correct at a boundary? | A small table of inputs and expected results, including equality, missing input and an explicit zero when distinct. |
+| Did the transaction commit? | Exercise the real database and read the result in a new session. Check rollback and a failure after the first write. |
+| Did the job report the right outcome? | Drive the registered worker when queue semantics matter. Compare its outcome, the stored job and emitted notifications. |
+| Did the user receive the right feedback? | Exercise the actual editor or page. Check the request, visible value, leave warning, focus and accessible announcement where relevant. |
+| Do multiple consumers agree? | Test the shared rule once and a representative interaction through each affected adapter. |
+
+## Run the smallest decisive experiment
+
+- For a regression, run the new case before and after the change when feasible.
+  Include a neighbouring failure and a control that should still succeed.
+- Control ordering with a deferred response or transaction boundary. For an
+  editor starting at A, submit B, then type C, return to A, or return to B
+  before the response. Deliver the query update separately. Check which value
+  remains unsaved and when a success announcement is justified. Also reject
+  the request and retry.
+- Use `docs/CONTRIBUTING.md` for backend test setup and `frontend/TESTING.md`
+  for client tests. Start with `uv run pytest <file>::<case>` from `backend/`
+  or `bunx vitest run <file> --maxWorkers=1` from the affected frontend app
+  when applicable. Use a real browser for browser-specific behaviour.
+  Expand coverage along the affected contracts.
+- If the environment fails, identify the failing prerequisite. Check runtime
+  pins, lockfiles, services and generated inputs before updating snapshots.
+
+Report the commands and scope, observed results and what remains unverified.
+Distinguish local checks from hosted checks and pending runs from passes.

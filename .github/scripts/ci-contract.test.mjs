@@ -586,6 +586,15 @@ test("the release-notes check runs on every change, in the scope job", () => {
   assert.doesNotMatch(step, /\n        if:/);
 });
 
+test("project skills and their links run tooling checks without application builds", () => {
+  for (const file of [".agents/skills/eneo-testing/SKILL.md", ".claude/skills/eneo-testing"]) {
+    const plan = planCi([file], "pull_request");
+    assert.equal(plan.scripts, true, file);
+    assert.equal(plan.docker, false, file);
+  }
+  assert.equal(planCi([".agents/skills/eneo-testing/run.sh"], "pull_request").full, true);
+});
+
 test("contract inputs select their consumers and developer tooling", () => {
   const cases = [
     ["backend/src/eneo/roles/permissions.py", ["backend", "scripts", "route_metadata"]],
