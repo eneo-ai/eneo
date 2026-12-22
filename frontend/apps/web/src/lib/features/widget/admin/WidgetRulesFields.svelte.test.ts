@@ -275,6 +275,15 @@ describe("WidgetRulesFields policy", () => {
   describe("a shorter retention, which deletes conversations", () => {
     const warning = () => page.getByRole("alert");
 
+    test("uses the API default when the stored period is absent", async () => {
+      const { autosave } = setup(widget({ status: "active", privacy: {}, access_review: null }));
+      await expect.element(retention()).toHaveValue(30);
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await expect.element(warning()).toHaveTextContent("widget_admin_retention_shorter_warning");
+      expect(autosave.hasPending).toBe(false);
+    });
+
     test("waits for confirmation on a widget that has been live", async () => {
       const { autosave, save } = setup(widget({ status: "paused" }));
       await userEvent.fill(retention(), "14");
