@@ -92,6 +92,7 @@ from eneo.tenants.tenant import (
 )
 from eneo.users.user import (
     UserAddSuperAdmin,
+    UserInDB,
     UserSysAdminCreated,
     UserSysAdminView,
     UserUpdatePublic,
@@ -1127,6 +1128,28 @@ async def recalculate_all_tenants_usage_statistics(
         )
 
 
+async def _migrate_as_sysadmin(
+    container: Container,
+    tenant_user: UserInDB,
+    model_id: UUID,
+    request: ModelMigrationRequest,
+) -> MigrationResult:
+    # The super API key identifies no person. Only the model repository needs
+    # a tenant user; history and events belong to the tenant's system account.
+    system_id = await container.user_repo().get_or_create_system_user_id_for_tenant(
+        tenant_user.tenant_id
+    )
+    override_user(container, tenant_user)
+    return await container.completion_model_migration_service().migrate_model_usage(
+        from_model_id=model_id,
+        to_model_id=request.to_model_id,
+        entity_types=request.entity_types,
+        user=tenant_user,
+        initiated_by=system_id,
+        confirm_migration=request.confirm_migration,
+    )
+
+
 @router.post(
     "/tenants/{tenant_id}/completion-models/{model_id}/migrate",
     response_model=MigrationResult,
@@ -1205,19 +1228,9 @@ async def migrate_completion_model_for_tenant(
                     ),
                 )
 
-            # Override container context with this user and tenant
-            override_user(container, user)
-
-            # Get the migration service with proper context
-            migration_service = container.completion_model_migration_service()
-
             try:
-                result = await migration_service.migrate_model_usage(
-                    from_model_id=model_id,
-                    to_model_id=migration_request.to_model_id,
-                    entity_types=migration_request.entity_types,
-                    user=user,
-                    confirm_migration=migration_request.confirm_migration,
+                result = await _migrate_as_sysadmin(
+                    container, user, model_id, migration_request
                 )
             except ValidationException as exc:
                 migration_error = exc
@@ -1367,19 +1380,9 @@ async def migrate_completion_model_for_all_tenants(
                         failed_migrations += 1
                         continue
 
-                    # Override container context with this user and tenant
-                    override_user(container, user)
-
-                    # Get the migration service with proper context
-                    migration_service = container.completion_model_migration_service()
-
                     try:
-                        migration_result = await migration_service.migrate_model_usage(
-                            from_model_id=model_id,
-                            to_model_id=migration_request.to_model_id,
-                            entity_types=migration_request.entity_types,
-                            user=user,
-                            confirm_migration=migration_request.confirm_migration,
+                        migration_result = await _migrate_as_sysadmin(
+                            container, user, model_id, migration_request
                         )
                     except ValidationException as exc:
                         migration_error = exc

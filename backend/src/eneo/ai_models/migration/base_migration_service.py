@@ -52,6 +52,7 @@ from eneo.events import (
 )
 from eneo.main.config import get_settings
 from eneo.main.exceptions import ValidationException
+from eneo.users.user import UserInDB
 
 
 class BaseModelMigrationService:
@@ -143,12 +144,17 @@ class BaseModelMigrationService:
         to_model_id: UUID,
         entity_types: list[str] | str | None = None,
         *,
-        user: Any,
+        user: UserInDB,
+        initiated_by: UUID | None = None,
         confirm_migration: bool = False,
         force_override: bool = False,
     ) -> MigrationResult:
         start_time = datetime.now(timezone.utc)
         migration_id = uuid4()
+        # A deployment administrator runs in a tenant's context without acting
+        # as the person whose account supplies that context.
+        if initiated_by is None:
+            initiated_by = user.id
 
         self.logger.info(
             "Starting model migration",
@@ -157,7 +163,7 @@ class BaseModelMigrationService:
                 "from_model_id": str(from_model_id),
                 "to_model_id": str(to_model_id),
                 "tenant_id": str(user.tenant_id),
-                "user_id": str(user.id),
+                "user_id": str(initiated_by),
                 "entity_types": entity_types,
                 "confirm_migration": confirm_migration,
                 "force_override": force_override,
@@ -270,7 +276,7 @@ class BaseModelMigrationService:
             to_model_name=to_model.name,
             from_provider_type=getattr(from_model, "provider_type", None),
             to_provider_type=getattr(to_model, "provider_type", None),
-            initiated_by=user.id,
+            initiated_by=initiated_by,
             status="in_progress",
             entity_types=normalized_entity_types,
             affected_count=affected_count,
@@ -283,7 +289,7 @@ class BaseModelMigrationService:
                 from_model_id=from_model_id,
                 to_model_id=to_model_id,
                 affected_count=affected_count,
-                initiated_by=user.id,
+                initiated_by=initiated_by,
                 timestamp=start_time,
             )
         )
