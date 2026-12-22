@@ -45,11 +45,13 @@ function showPage(
   permissions: ("widgets" | "admin")[] = ["widgets"],
   {
     templates = [],
+    widgetDetails = widgets,
     requireAdmin = false,
     queryClient,
     route
   }: {
     templates?: WidgetTemplate[];
+    widgetDetails?: Widget[];
     requireAdmin?: boolean;
     queryClient?: QueryClient;
     route?: string;
@@ -60,9 +62,9 @@ function showPage(
     switch (path) {
       case "/api/v1/assistants/{id}/":
         return ok(assistant());
-      case "/api/v1/widgets/{id}/":
-        return ok(widgets.find((item) => item.id === init?.params?.path?.id));
-      case "/api/v1/spaces/{space_id}/widgets/":
+      case WIDGET_PATH:
+        return ok(widgetDetails.find((item) => item.id === init?.params?.path?.id));
+      case WIDGETS_PATH:
         return ok({ items: widgets, count: widgets.length, total_count: widgets.length });
       case "/api/v1/admin/widget-policy/":
         return ok({
@@ -272,7 +274,9 @@ describe("WidgetAdminPage", () => {
     ["widget_policy_violation", /Organisationens regler/],
     ["widget_serving_blocked", /Widgeten skulle inte kunna svara/]
   ] as const)("requests a fresh review after %s", async (code, reason) => {
-    showPage([widget()], ["admin", "widgets"]);
+    showPage([widget()], ["admin", "widgets"], {
+      widgetDetails: [widget({ activation_blockers: ["target_not_published"] })]
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Aktivera" }));
     const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
     api.POST.mockImplementation((path: string) =>
@@ -289,7 +293,6 @@ describe("WidgetAdminPage", () => {
           })
         : ok({ token: "preview-token", expires_in: 900 })
     );
-    api.GET.mockImplementation(() => ok(widget({ activation_blockers: ["target_not_published"] })));
     fireEvent.click(confirm);
     await within(screen.getByRole("dialog")).findByText(reason);
     fireEvent.click(screen.getByRole("button", { name: "Hämta aktuella uppgifter" }));
@@ -301,7 +304,15 @@ describe("WidgetAdminPage", () => {
   });
 
   it("shows both reviews on conflict and never retries activation on reload", async () => {
-    showPage([widget()], ["admin", "widgets"]);
+    showPage([widget()], ["admin", "widgets"], {
+      widgetDetails: [
+        widget({
+          revision: 4,
+          access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] },
+          allowed_origins: ["https://new.example.org"]
+        })
+      ]
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Aktivera" }));
     const confirm = await screen.findByRole("button", { name: "Godkänn och aktivera" });
     await act(async () => {
@@ -314,15 +325,6 @@ describe("WidgetAdminPage", () => {
             response: new Response("{}", { status: 409 })
           })
         : ok({ token: "preview-token", expires_in: 900 })
-    );
-    api.GET.mockImplementation(() =>
-      ok(
-        widget({
-          revision: 4,
-          access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] },
-          allowed_origins: ["https://new.example.org"]
-        })
-      )
     );
     fireEvent.click(confirm);
     const dialog = within(screen.getByRole("dialog"));
@@ -471,7 +473,10 @@ describe("WidgetAdminPage", () => {
       );
       fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
       const detach = await screen.findByRole("button", { name: "Koppla loss från mallen" });
-      expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null);
+      // The button can render before the policy allows a delegated editor to detach.
+      await waitFor(() =>
+        expect(detach.getAttribute("aria-disabled")).toBe(locked ? "true" : null)
+      );
       expect(descriptionOf(detach)).toBe(
         locked
           ? "Bara en organisationsadministratör kan koppla loss mallen från en aktiv widget, eftersom mallens låsningar bara gäller medan widgeten följer den. Pausa widgeten för att koppla loss den själv."
@@ -568,7 +573,7 @@ describe("WidgetAdminPage", () => {
       error: { detail: { code: "widget_revision_conflict" } },
       response: new Response("{}", { status: 409 })
     });
-    showPage([saved]);
+    showPage([saved], ["widgets"], { widgetDetails: [{ ...saved, revision: 4 }] });
     const [name] = await screen.findAllByRole("textbox", { name: /^Namn/ });
     fireEvent.change(name!, { target: { value: "Andra namnet" } });
     fireEvent.click(screen.getByRole("tab", { name: /Regler/ }));
@@ -581,7 +586,6 @@ describe("WidgetAdminPage", () => {
       { name: /Ladda om och kasta/ },
       { timeout: 2000 }
     );
-    api.GET.mockImplementationOnce(() => ok({ ...saved, revision: 4 }));
     fireEvent.click(reload);
     await waitFor(() =>
       expect(
@@ -598,15 +602,15 @@ describe("WidgetAdminPage", () => {
     const queryClient = testQueryClient();
     const active = widget({ status: "active", activated_at: "2026-09-01T00:00:00Z" });
     const paused = widget({ status: "paused", revision: 7 });
-    const view = showPage([active], ["widgets", "admin"], { queryClient });
+    const view = showPage([active], ["widgets", "admin"], {
+      queryClient,
+      widgetDetails: [paused]
+    });
     const pause = await screen.findByRole("button", { name: "Pausa" });
     api.POST.mockImplementation((path: string) =>
       path.endsWith("/pause/")
         ? ok({ ...paused, activation_blockers: ["package_not_checked"], access_review: null })
         : ok({ token: "preview-token", expires_in: 900 })
-    );
-    api.GET.mockImplementation((path: string) =>
-      path === WIDGET_PATH ? ok(paused) : ok({ days: [] })
     );
     fireEvent.click(pause);
     await waitFor(() =>
@@ -790,7 +794,6 @@ describe("WidgetAdminPage", () => {
     const { container } = showPage([widget()]);
     fireEvent.click(await screen.findByRole("tab", { name: /Utseende/ }));
     const help = /Används för chattknappen.*Kontrast/;
-    // The panel is in the page but hidden until its tab has been chosen.
     const code = await screen.findByRole("textbox", { name: "Primärfärg", description: help });
     const picker = screen.getByLabelText("Primärfärg: Välj färg");
     expect(picker.getAttribute("aria-describedby")).toBe(code.getAttribute("aria-describedby"));
