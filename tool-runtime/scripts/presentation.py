@@ -77,9 +77,7 @@ def unpack(source, revision):
                 or ".." in name.split("/")
                 or item.file_size > 100 * item.compress_size
                 or re.search(
-                    r"vba(Project|Data)|/(activeX|embeddings|externalLinks)/",
-                    name,
-                    re.I,
+                    r"vba(Project|Data)|/(activeX|externalLinks)/", name, re.I
                 )
             ):
                 raise Invalid("Encrypted, active or oversized content is not supported")
@@ -139,6 +137,13 @@ def strip_examples(prs):
     for rel in list(part.package.iter_rels()):
         if rel.reltype == RT.SLIDE:
             raise Invalid("This template has cross-linked example slides")
+    # A chart keeps its workbook as an embedded file. One on an example slide
+    # went with the slide; what is left here would follow into every deck.
+    if any("/embeddings/" in p.partname.lower() for p in part.package.iter_parts()):
+        raise Invalid(
+            "Embedded files are only supported on example slides, which are "
+            "discarded. Remove charts and objects from the slide master and layouts"
+        )
     for rel in list(part.package._rels.values()):
         if rel.reltype.endswith(
             (

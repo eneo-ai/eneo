@@ -54,6 +54,39 @@ function runtime(bytes = Buffer.alloc(0) as Buffer, image = bytes) {
     control,
   };
 }
+/** Eneo's own template as an organisation's: some parts rewritten, others added. */
+async function brand(parts: Record<string, string | ((xml: string) => string)>) {
+  const zip = await JSZip.loadAsync(await runtime().create(builtin));
+  for (const [path, change] of Object.entries(parts)) {
+    if (typeof change === "string") {
+      zip.file(path, change);
+      continue;
+    }
+    const xml = await zip.file(path)!.async("string");
+    const changed = change(xml);
+    expect(changed).not.toBe(xml);
+    zip.file(path, changed);
+  }
+  const template = { ...ref, filename: "brand.pptx" };
+  const bytes = await zip.generateAsync({ type: "nodebuffer" });
+  return {
+    inspect: (input = {}) => runtime(bytes).inspect({ template, ...input }),
+    /** The parts of a deck made in the template, by path. */
+    async create(slides: unknown[], image?: Buffer, images: unknown[] = []) {
+      const r = runtime(bytes, image);
+      const { template_version } = (await r.inspect({ template })) as { template_version: string };
+      const deck = await r.create({ filename: "deck", template, template_version, slides, images });
+      const output = await JSZip.loadAsync(deck);
+      return { deck, read: (path: string) => output.file(path)!.async("string") };
+    },
+  };
+}
+/** Adds a related part to a slide, layout or other part of a package. */
+const related = (type: string, target: string) => (rels: string) =>
+  rels.replace(
+    "</Relationships>",
+    `<Relationship Id="rIdNew" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`,
+  );
 const run = test.skipIf(!(await pdfAvailable()));
 run(
   "PowerPoint: assistant → content edit → assistant preserves the saved slides, master and notes",
@@ -317,4 +350,28 @@ run("PowerPoint: text is measured at the size its template gives it, wherever th
     // Smaller than was guessed before: accepted, as there is room for it.
     await small.create(`${heading}. ${heading}. ${heading}`);
   }
+});
+
+run("PowerPoint: a chart on an example slide goes with the slide, one on a layout is refused", async () => {
+  const chart = (owner: string) => ({
+    "[Content_Types].xml": (xml: string) =>
+      xml.replace(
+        "</Types>",
+        '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>' +
+          '<Override PartName="/ppt/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>',
+      ),
+    [owner]: related("chart", "../charts/chart1.xml"),
+    "ppt/charts/chart1.xml":
+      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>',
+    "ppt/charts/_rels/chart1.xml.rels": related("package", "../embeddings/Book1.xlsx")(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>',
+    ),
+    "ppt/embeddings/Book1.xlsx": "workbook",
+  });
+  const example = await brand(chart("ppt/slides/_rels/slide1.xml.rels"));
+  const { deck } = await example.create([title]);
+  expect(Object.keys((await JSZip.loadAsync(deck)).files).join()).not.toMatch(/chart|embeddings/);
+
+  const layout = await brand(chart("ppt/slideLayouts/_rels/slideLayout1.xml.rels"));
+  await expect(layout.inspect()).rejects.toThrow("only supported on example slides");
 });

@@ -46,6 +46,8 @@ _FORBIDDEN_PART = re.compile(
     r"(^|/)(vbaProject\.bin|vbaData\.xml)$|(^|/)(activeX|embeddings|externalLinks)/",
     re.IGNORECASE,
 )
+# The workbook PowerPoint keeps for each chart, or an entry for their folder.
+_CHART_WORKBOOK = re.compile(r"^ppt/embeddings/([^/]+\.xlsx)?$", re.IGNORECASE)
 # Relationship types that fetch or run something when the file is opened.
 # Hyperlinks are external by nature and stay allowed.
 _EXTERNAL_TARGET = re.compile(rb'TargetMode\s*=\s*"External"', re.IGNORECASE)
@@ -113,7 +115,9 @@ def _validate_text(data: bytes) -> None:
         raise GeneratedDocumentRejected("Text files must use UTF-8") from exc
 
 
-def _validate_ooxml(data: bytes, required_part: str) -> None:
+def _validate_ooxml(
+    data: bytes, required_part: str, *, chart_workbooks: bool = False
+) -> None:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
@@ -136,7 +140,9 @@ def _validate_ooxml(data: bytes, required_part: str) -> None:
                 or ":" in name
             ):
                 raise GeneratedDocumentRejected("Package part has an unsafe path")
-            if _FORBIDDEN_PART.search(name):
+            if _FORBIDDEN_PART.search(name) and not (
+                chart_workbooks and _CHART_WORKBOOK.match(name)
+            ):
                 raise GeneratedDocumentRejected(
                     "Package contains macros, embedded objects or external links"
                 )
@@ -183,8 +189,10 @@ def parse_package_xml(data: bytes) -> ElementTree.Element:
         raise GeneratedDocumentRejected("Package XML is not well formed") from exc
 
 
-def _validate_deck(data: bytes, template: bool) -> None:
-    _validate_ooxml(data, "ppt/presentation.xml")
+def _validate_deck(
+    data: bytes, template: bool, *, chart_workbooks: bool = False
+) -> None:
+    _validate_ooxml(data, "ppt/presentation.xml", chart_workbooks=chart_workbooks)
     suffix = "template" if template else "presentation"
     expected = f"application/vnd.openxmlformats-officedocument.presentationml.{suffix}.main+xml"
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -202,9 +210,25 @@ def _validate_deck(data: bytes, template: bool) -> None:
 
 
 def validate_presentation(data: bytes, *, template: bool) -> None:
+    """Check a PowerPoint file uploaded as a template.
+
+    Its example slides may hold charts, whose workbooks are embedded files. The
+    tool runtime discards those slides and refuses a workbook that a layout
+    needs, so generated presentations never carry one. This check cannot tell
+    the two apart: see ``has_chart_workbooks``.
+    """
     from eneo.main.exceptions import BadRequestException
 
     try:
-        _validate_deck(data, template)
+        _validate_deck(data, template, chart_workbooks=True)
     except (ValueError, RuntimeError, zipfile.BadZipFile) as exc:
         raise BadRequestException("Invalid PowerPoint file") from exc
+
+
+def has_chart_workbooks(data: bytes) -> bool:
+    """Whether a checked PowerPoint file embeds workbooks."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return any(
+            _CHART_WORKBOOK.match(entry.filename) and not entry.is_dir()
+            for entry in archive.infolist()
+        )

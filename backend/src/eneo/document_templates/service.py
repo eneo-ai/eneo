@@ -81,15 +81,26 @@ class DocumentTemplateService:
     ) -> tuple[str, TemplateInspection | None]:
         name = validate_template_filename(filename)
         if template_family(name) == "powerpoint":
-            from eneo.files.generated_documents import validate_presentation
+            from eneo.files.generated_documents import (
+                has_chart_workbooks,
+                validate_presentation,
+            )
 
             validate_presentation(content, template=name.lower().endswith(".potx"))
             try:
-                return name, await runtime_client.inspect_template(
+                inspection = await runtime_client.inspect_template(
                     content, presentation=True
                 )
             except runtime_client.RuntimeUnavailable:
-                return name, None
+                inspection = None
+            # Only the runtime can tell a chart on an example slide from one on
+            # a layout, which no presentation can be made with.
+            if inspection is None and has_chart_workbooks(content):
+                raise BadRequestException(
+                    "This template contains charts and could not be checked right "
+                    "now. Try again in a moment, or upload it without charts."
+                )
+            return name, inspection
         validate_template_archive(content)
         try:
             inspection = await runtime_client.inspect_template(content)
