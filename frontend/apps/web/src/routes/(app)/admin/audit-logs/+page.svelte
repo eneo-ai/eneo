@@ -184,6 +184,15 @@
   // Only the latest step of an export may land. An answer to an earlier one, from
   // before the export was cancelled, paused or left, neither shows, asks nor downloads.
   let exportStep = 0;
+  /** Gives the id of the latest export, which can be cancelled before it has one. */
+  let exportRequest: Promise<{ job_id: string }>;
+  const exportLabel = $derived(
+    exportStatus === "cancelling"
+      ? m.audit_export_cancelling()
+      : exportStatus === "pending"
+        ? m.audit_export_preparing()
+        : m.audit_exporting()
+  );
   let _isInitializingFromUrl = false; // Flag to prevent auto-apply during URL initialization
 
   // The saved period, or null while it is unknown: a guess must not be shown or
@@ -608,22 +617,19 @@
     exportStatus = "pending";
     exportFilename = `audit_logs_${period}.${extension}`;
     const step = ++exportStep;
+    // The browser calls the backend itself, as it does for the log list, so
+    // the audit access session cookie goes along.
+    exportRequest = eneo.audit.requestExport({
+      ...serverFilters(listFilters),
+      format: extension
+    });
     try {
-      // The browser calls the backend itself, as it does for the log list, so
-      // the audit access session cookie goes along.
-      const { job_id } = await eneo.audit.requestExport({
-        ...serverFilters(listFilters),
-        format: extension
-      });
-      if (step !== exportStep) {
-        // Cancelled, or the page was left, before the export had an id
-        await eneo.audit.cancelExport({ job_id });
-        return;
-      }
-      exportJobId = job_id;
+      exportJobId = (await exportRequest).job_id;
+      if (step !== exportStep) return; // it is being cancelled, or the page was left
       if (!accessEnded) void pollExport(); // or once there is a new reason
     } catch (err) {
-      if (step !== exportStep) return;
+      if (hasLeft) return;
+      stopPolling(); // and there is nothing to cancel
       isExporting = false;
       exportStatus = "failed";
       if (!hasAccessEnded(err)) exportError = getErrorMessage(err, m.audit_export_failed());
@@ -683,10 +689,12 @@
   }
 
   async function cancelExport() {
+    if (exportStatus === "cancelling") return;
+    exportStatus = "cancelling";
     const step = stopPolling();
     try {
-      // Without an id yet, it is cancelled once it gets one
-      if (exportJobId) await eneo.audit.cancelExport({ job_id: exportJobId });
+      const { job_id } = await exportRequest;
+      await eneo.audit.cancelExport({ job_id });
       if (step !== exportStep) return;
       exportStatus = "cancelled";
       exportError = m.audit_export_cancelled();
@@ -811,18 +819,14 @@
         <div class="flex items-center gap-3">
           <div class="flex min-w-[200px] flex-col gap-1">
             <div class="flex items-center justify-between text-xs">
-              <span class="text-muted">
-                {exportStatus === "pending" ? m.audit_export_preparing() : m.audit_exporting()}
-              </span>
+              <span class="text-muted">{exportLabel}</span>
               <span class="text-default font-medium">{exportProgress}%</span>
             </div>
             <Progress
               value={exportProgress}
               class="h-2"
               indicatorClass={exportProgress === 100 ? "bg-positive-default" : undefined}
-              aria-label={exportStatus === "pending"
-                ? m.audit_export_preparing()
-                : m.audit_exporting()}
+              aria-label={exportLabel}
             />
             {#if exportTotalRecords > 0}
               <span class="text-muted text-xs">

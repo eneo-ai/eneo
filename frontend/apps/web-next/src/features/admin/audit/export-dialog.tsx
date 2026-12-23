@@ -40,6 +40,7 @@ import {
 
 const POLL_MS = 2000;
 const RUNNING = new Set(["pending", "processing"]);
+const hasAccessEnded = (error: unknown) => error instanceof EneoApiError && error.status === 401;
 
 /**
  * Refresh the authorized status before each download, then let the browser
@@ -63,18 +64,25 @@ export function ExportDialog({
   const [jobId, setJobId] = useState<string | null>(null);
   const [format, setFormat] = useState<AuditExportFormat>("csv");
 
+  // Once the access session has ended, the list finds out too, and the page asks
+  // for a new reason.
+  function tellList(error: unknown) {
+    if (hasAccessEnded(error)) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+  }
+  function tellUser(error: unknown) {
+    if (!hasAccessEnded(error)) toastApiError(error, t);
+  }
   function onRefusal(error: unknown) {
-    // The access session has ended: the list finds out too, and the page asks
-    // for a new reason.
-    if (error instanceof EneoApiError && error.status === 401)
-      void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
-    else toastApiError(error, t);
+    tellList(error);
+    tellUser(error);
   }
 
   const request = filters && auditExportRequest(filters, format);
   const start = useMutation({
     mutationFn: (body: ExportJobRequest) =>
-      unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body }))
+      unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body })),
+    // Also for a start that is let go: the log is still open behind the dialog.
+    onError: tellList
   });
 
   const {
@@ -96,10 +104,10 @@ export function ExportDialog({
   });
 
   // The access session can also end while a long export runs.
-  const hasAccessEnded = statusError instanceof EneoApiError && statusError.status === 401;
+  const endedWhileRunning = hasAccessEnded(statusError);
   useEffect(() => {
-    if (hasAccessEnded) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
-  }, [hasAccessEnded, queryClient]);
+    if (endedWhileRunning) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+  }, [endedWhileRunning, queryClient]);
 
   const cancel = useMutation({
     mutationFn: () =>
@@ -266,8 +274,9 @@ export function ExportDialog({
             <Button onClick={dismiss}>{t("close")}</Button>
           ) : (
             <>
+              {/* An export that is starting is let go, not stopped. */}
               <Button variant="outline" onClick={dismiss}>
-                {t("cancel")}
+                {t(start.isPending ? "close" : "cancel")}
               </Button>
               <Button
                 aria-busy={start.isPending || isListLoading || undefined}
@@ -275,7 +284,7 @@ export function ExportDialog({
                 onClick={() =>
                   start.mutate(request, {
                     onSuccess: (job) => setJobId(job.job_id),
-                    onError: onRefusal
+                    onError: tellUser
                   })
                 }
               >

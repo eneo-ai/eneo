@@ -2690,6 +2690,7 @@
   "audit_export_failed": "Export failed. Please try again.",
   "audit_export_status_error": "Failed to check export status",
   "audit_export_cancelled": "Export was cancelled",
+  "audit_export_cancelling": "Cancelling...",
   "audit_records": "records",
   "audit_cancel": "Cancel",
   "audit_previous": "Previous",
