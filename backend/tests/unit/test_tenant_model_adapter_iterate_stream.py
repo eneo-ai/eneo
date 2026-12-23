@@ -32,7 +32,7 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.files.model_file_references import file_handle
 from eneo.main import stream_lifecycle
 from eneo.main.config import get_settings
-from eneo.main.exceptions import OpenAIException
+from eneo.main.exceptions import OpenAIException, UnauthorizedException
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
 from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session
@@ -670,6 +670,21 @@ async def test_unknown_stream_preparation_error_remains_unexpected():
 
 
 @pytest.mark.asyncio
+async def test_revoked_access_before_the_call_is_not_blamed_on_the_provider():
+    adapter = _make_completion_adapter()
+    revoked = UnauthorizedException("The assistant is no longer shared with you.")
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=revoked),
+    ):
+        with pytest.raises(UnauthorizedException) as exc_info:
+            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+
+    assert exc_info.value is revoked
+
+
+@pytest.mark.asyncio
 async def test_generic_timeout_word_remains_unexpected():
     adapter = _make_completion_adapter()
 
@@ -994,6 +1009,10 @@ async def test_mid_stream_provider_failure_yields_unreachable_event():
     assert errors[0].error == PROVIDER_UNREACHABLE.message
     assert errors[0].error_code == 503
     assert errors[0].error_reason == "provider_unreachable"
+    # What a client that does not stream is answered with.
+    cause = errors[0].error_cause
+    assert isinstance(cause, OpenAIException)
+    assert cause.details == {"reason": "provider_unreachable", "retryable": True}
     span.set_attribute.assert_any_call("gen_ai.request.stream", True)
     span.set_attribute.assert_any_call("error.type", "provider_unreachable")
 
@@ -1036,6 +1055,7 @@ async def test_mid_stream_failure_in_eneo_code_is_not_blamed_on_the_provider():
     assert len(errors) == 1
     assert errors[0].error_code == 500
     assert errors[0].error_reason == "stream_error"
+    assert errors[0].error_cause is None
     span.record_exception.assert_not_called()
 
 

@@ -643,3 +643,37 @@ EXCEPTION_MAP = {
     ),
     SystemUserProtected: (403, None, ErrorCodes.SYSTEM_USER_PROTECTED),
 }
+
+
+def default_message_for_status(status_code: int) -> str:
+    if status_code == 400:
+        return "Bad request."
+    if status_code == 401:
+        return "Unauthenticated."
+    if status_code == 403:
+        return "Forbidden: you do not have permission to perform this action."
+    if status_code == 404:
+        return "Not found"
+    if status_code == 409:
+        return "Conflict."
+    if status_code >= 500:
+        return "Something went wrong."
+    return "Request failed."
+
+
+def public_message(exc: BaseException, *, status_code: int, fixed: str | None) -> str:
+    """What a mapped exception tells the caller: the map's text, or its own."""
+    message = fixed or str(exc)
+    return message if message.strip() else default_message_for_status(status_code)
+
+
+def mapped_answer(exc: BaseException) -> tuple[int, str] | None:
+    """The status and message `EXCEPTION_MAP` gives an exception, by its nearest
+    listed class as Starlette picks a handler. None when no class is listed."""
+    for kind in type(exc).__mro__:
+        if kind in EXCEPTION_MAP:
+            status_code, fixed, _ = EXCEPTION_MAP[kind]
+            return status_code, public_message(
+                exc, status_code=status_code, fixed=fixed
+            )
+    return None

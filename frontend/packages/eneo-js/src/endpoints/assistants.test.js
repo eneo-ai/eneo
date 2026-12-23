@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createClient, EneoError } from "../client/client.js";
+import { initAssistants } from "./assistants.js";
+
+/** @param {string[]} frames */
+function answering(frames) {
+  /** @type {string[]} */
+  const urls = [];
+  const assistants = initAssistants(
+    createClient({
+      baseUrl: "https://eneo.example",
+      fetch: async (url) => {
+        urls.push(String(url));
+        return new Response(frames.join(""), { headers: { "Content-Type": "text/event-stream" } });
+      }
+    })
+  );
+  return { assistants, urls };
+}
+
+const partial = [
+  'data: {"session_id":"s","answer":"An exit "}\n\n',
+  'data: {"session_id":"s","answer":"strategy"}\n\n'
+];
+const failure =
+  'event: error\ndata: {"session_id":"s","error":"The connection to the AI provider was ' +
+  'interrupted.","error_code":503,"code":"provider_connection_lost"}\n\n';
+
+for (const { session, path } of [
+  { session: undefined, path: "/api/v1/assistants/a/sessions/?version=2" },
+  { session: { id: "s" }, path: "/api/v1/assistants/a/sessions/s/?version=2" }
+]) {
+  const ask = { assistant: { id: "a" }, session, question: "Hello", files: [] };
+
+  test(`a complete answer from ${path} is assembled`, async () => {
+    const { assistants, urls } = answering(partial);
+
+    const response = await assistants.ask(ask);
+
+    assert.equal(response.answer, "An exit strategy");
+    assert.equal(response.session_id, "s");
+    assert.deepEqual(urls, [`https://eneo.example${path}`]);
+  });
+
+  test(`a failed answer from ${path} rejects after the text it gave`, async () => {
+    const { assistants } = answering([...partial, failure]);
+    /** @type {string[]} */
+    const received = [];
+
+    await assert.rejects(
+      assistants.ask({ ...ask, onAnswer: (data) => received.push(data.answer) }),
+      (error) => {
+        assert.ok(error instanceof EneoError);
+        assert.equal(error.response.code, "provider_connection_lost");
+        assert.equal(
+          error.getReadableMessage(),
+          "The connection to the AI provider was interrupted."
+        );
+        assert.equal(error.request.endpoint, `STREAM@https://eneo.example${path}`);
+        return true;
+      }
+    );
+    assert.deepEqual(received, ["An exit ", "strategy"]);
+  });
+}

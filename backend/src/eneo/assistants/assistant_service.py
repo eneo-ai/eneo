@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import logging
 import re
 from collections import Counter, defaultdict
 from collections.abc import AsyncGenerator, Callable, Collection, Sequence
@@ -97,6 +98,7 @@ from eneo.main.exceptions import (
     NotFoundException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
+    mapped_answer,
 )
 from eneo.main.logging import get_logger
 from eneo.main.models import (
@@ -127,6 +129,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_capability_purpose,
 )
 from eneo.object_content.content import ObjectContentError
+from eneo.observability.error_log import log_error
 from eneo.prompts.api.prompt_models import PromptCreate
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_service import PromptService
@@ -472,6 +475,32 @@ AT_TAG_PATTERN = r"<eneo-at-tag: @[^>]+>"
 
 def clean_eneo_tag(input_string: str) -> str:
     return re.sub(AT_TAG_PATTERN, "", input_string)
+
+
+def _failed_turn(exc: Exception, *, question_id: UUID) -> Completion:
+    """The error event for a turn that fails after its headers were sent.
+
+    It says what the HTTP API would have answered before that. An unexpected
+    failure is not explained to the reader.
+    """
+    status_code, message = mapped_answer(exc) or (500, "")
+    log_error(
+        logger,
+        logging.ERROR if status_code >= 500 else logging.WARNING,
+        "Orchestrated turn failed before or during execution",
+        error=exc,
+        extra={"question_id": str(question_id)},
+    )
+    explained = status_code != 500
+    return Completion(
+        response_type=ResponseType.ERROR,
+        error=message if explained else "The assistant execution failed.",
+        error_code=status_code,
+        error_reason=(getattr(exc, "code", None) if explained else None)
+        or "assistant_execution_failed",
+        error_cause=exc if explained else None,
+        stop=True,
+    )
 
 
 def _injected_blob_reference_id(blob_id: UUID) -> UUID:
@@ -4854,35 +4883,13 @@ class AssistantService:
                             error_reason="assistant_access_changed",
                             stop=True,
                         )
-                    except (BadRequestException, NotFoundException) as exc:
-                        # The legacy path raises these before the response
-                        # starts; here the headers are already sent, so the
-                        # refusal travels as the stream's error event.
-                        yield Completion(
-                            response_type=ResponseType.ERROR,
-                            error=str(exc) or "The assistant execution failed.",
-                            error_code=(
-                                404 if isinstance(exc, NotFoundException) else 400
-                            ),
-                            error_reason=getattr(exc, "code", None)
-                            or "assistant_execution_failed",
-                            stop=True,
-                        )
-                    except Exception:
-                        # Anything else (provider setup, MCP connect, a bug)
-                        # must still end the stream with an error event rather
-                        # than a dropped connection without persistence.
-                        logger.exception(
-                            "Orchestrated turn failed before or during execution",
-                            extra={"question_id": str(question_id)},
-                        )
-                        yield Completion(
-                            response_type=ResponseType.ERROR,
-                            error="The assistant execution failed.",
-                            error_code=500,
-                            error_reason="assistant_execution_failed",
-                            stop=True,
-                        )
+                    except Exception as exc:
+                        # An ordinary turn raises these before the response
+                        # starts. Here the headers are already sent, so every
+                        # failure, a bug too, ends the stream with an error
+                        # event rather than a dropped connection without
+                        # persistence.
+                        yield _failed_turn(exc, question_id=question_id)
 
             # Execution starts when consumed, after the request's preparation
             # transaction has committed. Non-streaming HTTP clients drain this

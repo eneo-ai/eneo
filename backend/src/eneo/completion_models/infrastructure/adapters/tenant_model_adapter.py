@@ -2045,6 +2045,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                 eneo_tools=provider_input.built_in_tools,
             )
 
+        except UnauthorizedException:
+            # Access is checked again before the call; that is no provider failure.
+            raise
         except Exception as exc:
             log_error(
                 logger,
@@ -3150,6 +3153,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                 if failure is not None
                 else litellm_transport.STREAM_ERROR_CODE
             ),
+            error_cause=failure.to_exception() if failure is not None else None,
             response_type=ResponseType.ERROR,
             stop=True,
         )
