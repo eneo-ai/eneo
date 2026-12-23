@@ -200,13 +200,13 @@ describe("Composer", () => {
 
   it("says why it cannot send when the caller blocks it, and keeps the draft", () => {
     const onSubmit = vi.fn();
-    renderComposer({ onSubmit, initial: "Lång fråga", sendBlocked: "Konversationen är full." });
+    renderComposer({ onSubmit, initial: "Lång fråga", sendBlocked: "Du är offline." });
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     act(() => {
       fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
     });
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(descriptionOf(textarea)).toContain("Konversationen är full.");
+    expect(descriptionOf(textarea)).toContain("Du är offline.");
     expect(textarea.value).toBe("Lång fråga");
   });
 

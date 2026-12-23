@@ -344,6 +344,19 @@
           }
         },
         {
+          "id": "beta-chat-sends-long-questions",
+          "type": "fixed",
+          "area": "chat",
+          "title": {
+            "en": "Send a question even when it looks too long",
+            "sv": "Skicka frågan även när den ser för lång ut"
+          },
+          "body": {
+            "en": "In the beta web app, the warning that a conversation may be too long for the model no longer stops you from sending or trying again. If the model refuses the question, you see why and keep your text.",
+            "sv": "I webbappens beta kan du skicka eller försöka igen även när du får varningen att konversationen kan vara för lång för modellen. Säger modellen nej ser du varför, och din text finns kvar."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "aliases": ["sharepoint-webhook-recovery"],
           "type": "new",
