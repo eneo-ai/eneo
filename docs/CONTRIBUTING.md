@@ -90,6 +90,27 @@ Fork to your personal account rather than an organisation's. GitHub offers
 **Allow edits by maintainers** only for forks owned by a user account, and it
 lets a maintainer push a small fix to your pull request.
 
+**Ports on your machine**
+
+Docker publishes the dev servers on your machine's loopback address: React on
+3101, the backend on 8123 and the Svelte maintenance app on 3000. A container
+created before this was introduced publishes nothing until you rebuild it
+(**Dev Containers: Rebuild Container**). When something else on your machine
+already uses one of the ports, create `.devcontainer/.env` with other host
+ports and rebuild the container:
+
+```dotenv
+# .devcontainer/.env
+ENEO_WEB_NEXT_PORT=3201
+ENEO_API_PORT=8223
+ENEO_WEB_PORT=3100
+```
+
+With another React port, set `PUBLIC_ORIGIN` in `backend/.env` to match. With
+another backend port, set `PUBLIC_ENEO_BACKEND_URL` in `frontend/apps/web/.env`
+to match if you run the Svelte app; React reaches the backend inside the
+container and needs no change.
+
 **Browser calls from the dev server**
 
 React runs at `http://localhost:3101`. Vite proxies browser calls to FastAPI.
