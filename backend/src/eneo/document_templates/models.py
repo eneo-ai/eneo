@@ -82,7 +82,9 @@ class DocumentTemplatePublic(BaseModel):
 
 
 class DocumentTemplateOptionPublic(BaseModel):
-    """A template as an assistant editor picks it: name and default only."""
+    """A template as an assistant editor picks it."""
+
+    family: str = "word"
 
     id: UUID
     name: str

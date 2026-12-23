@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { loadConfig } from "../src/config";
+import { ToolError } from "../src/errors";
+import { Scheduler } from "../src/scheduler";
 import { createHandler, parseOrigin } from "../src/server";
 import { parseTimeZone } from "../src/time-zone";
 import { computeConfigSchema } from "../src/tools/compute/config";
@@ -244,5 +246,76 @@ describe("the built-in template download", () => {
     expect(
       (await handler(new Request("http://tool-runtime:3010/templates/builtin.docx"))).status,
     ).toBe(404);
+  });
+});
+
+describe("editing a presentation", () => {
+  function editor(presentation: (body: Buffer, edit: boolean) => Promise<Response>) {
+    const handler = createHandler({ token: TOKEN, maxConcurrency: 4, endpoints: [], presentation });
+    return (path = "edit", signal?: AbortSignal) =>
+      handler(
+        new Request(`http://tool-runtime:3010/presentations/${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}` },
+          body: "{}",
+          signal,
+        }),
+      );
+  }
+
+  test("saves made at the same moment wait their turn instead of being turned away", async () => {
+    let release = () => {};
+    const rendering = new Promise<void>((resolve) => (release = resolve));
+    const rendered: boolean[] = [];
+    const post = editor(async (_, edit) => {
+      if (edit) await rendering;
+      rendered.push(edit);
+      return new Response("deck");
+    });
+    const gone = new AbortController();
+    const saves = Array.from({ length: 12 }, () => post());
+    const abandoned = post("edit", gone.signal);
+    // Edits leave room for an administrator who uploads a template meanwhile.
+    expect((await post("inspect")).status).toBe(200);
+    // A save nobody waits for any more is not rendered when its turn comes.
+    gone.abort();
+    await abandoned;
+    release();
+    expect((await Promise.all(saves)).map((response) => response.status)).toEqual(
+      Array(12).fill(200),
+    );
+    expect(rendered.filter(Boolean)).toHaveLength(12);
+  });
+
+  test("a save that is given up leaves the workers' queue too", async () => {
+    const workers = new Scheduler(1);
+    let release = () => {};
+    const busy = workers.run(() => new Promise<void>((resolve) => (release = resolve)));
+    let rendered = false;
+    const post = editor(() =>
+      workers.run(async () => {
+        rendered = true;
+        return new Response("deck");
+      }),
+    );
+    const gone = new AbortController();
+    const abandoned = post("edit", gone.signal);
+    while (!workers.status.queued) await Bun.sleep(1);
+    gone.abort();
+    await abandoned;
+    expect(workers.status.queued).toBe(0);
+    release();
+    await busy;
+    expect(rendered).toBe(false);
+  });
+
+  test("only content at fault is refused; a failing renderer is unavailable", async () => {
+    const status = async (error: Error) =>
+      (await editor(() => Promise.reject(error))()).status;
+    for (const code of ["INVALID_PRESENTATION", "INVALID_INPUT", "EXPORT_TOO_LARGE"])
+      expect(await status(new ToolError(code, "At fault"))).toBe(422);
+    for (const code of ["BUSY", "TIMEOUT", "SANDBOX_CRASH", "RENDER_FAILED"])
+      expect(await status(new ToolError(code, "Try again"))).toBe(503);
+    expect(await status(new Error("bug"))).toBe(500);
   });
 });

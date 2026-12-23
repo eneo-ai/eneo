@@ -1,5 +1,6 @@
 import { redirect } from "@sveltejs/kit";
 import { resolve } from "$app/paths";
+import { wordTemplates } from "$lib/features/mcp/documentTemplates";
 import {
   canAttachSkills,
   emptySkillBindingCatalogPage,
@@ -69,7 +70,7 @@ export const load = async (event) => {
     skillRuntime: skillConfiguration.runtime,
     supportsDirectSkills,
     canUseSkills,
-    documentTemplates: documentTemplates.items,
+    documentTemplates: wordTemplates(documentTemplates.items),
     // Visitors get the assistant as configured, tools included.
     widgetExposure: widgetStatus?.widget_exposure,
     exposedOnPublication: widgetStatus?.exposed_on_publication ?? false,

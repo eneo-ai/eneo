@@ -1146,7 +1146,7 @@ async def export_conversation_document(
     "/{session_id}/documents/{file_id}/versions/",
     response_model=FilePublic,
     status_code=201,
-    description="Save the reader's edited Markdown of a conversation document as its next version.",
+    description="Save the reader's edited Markdown or PowerPoint content as its next version.",
     responses=responses.get_responses([400, 403, 404, 410, 413]),
     dependencies=[
         Depends(require_user_for_creation),
@@ -1164,7 +1164,7 @@ async def save_conversation_document_version(
     ],
     file_id: Annotated[
         UUID,
-        Path(description="The version of a Markdown document the edit was made from"),
+        Path(description="The generated document version the edit was made from"),
     ],
     request: DocumentVersionCreate,
     http_request: Request,
@@ -1206,6 +1206,8 @@ async def save_conversation_document_version(
             detail={
                 "code": "document_version_rejected",
                 "message": str(exc) or "The document text could not be saved.",
+                # Why, for an editor that says it in the reader's language.
+                **({"reason": exc.reason, **exc.context} if exc.reason else {}),
             },
         )
 

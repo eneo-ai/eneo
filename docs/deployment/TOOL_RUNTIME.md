@@ -8,7 +8,7 @@ its own process and network, never from the backend:
 | --- | --- | --- |
 | `/mcp/compute` | **Compute** (`compute`, "Beräkning") | `run_javascript` |
 | `/mcp/file-analysis` | **Ask a file** (`file_analysis`, "Fråga fil") | `inspect_table`, `query_table`, `assert_table` |
-| `/mcp/file-creation` | **Create a file** (`file_creation`, "Skapa fil") | `create_document`, `edit_document`, `fill_template`, `create_spreadsheet` |
+| `/mcp/file-creation` | **Create a file** (`file_creation`, "Skapa fil") | `create_document`, `edit_document`, `fill_template`, `create_spreadsheet`, `inspect_presentation_template`, `create_presentation` |
 | `/mcp/charts` | **Charts** (`charts`, "Diagram") | `create_chart` |
 
 This guide covers deploying, configuring, upgrading, diagnosing and omitting
@@ -257,7 +257,8 @@ schedules locally; there are no persistent quotas and no distributed
 scheduling. `TOOL_RUNTIME_MAX_QUEUE` permits 32 waiting calls and
 `TOOL_RUNTIME_MAX_QUEUE_PER_GROUP` eight per tenant. A full queue returns a
 busy tool result; excess HTTP intake gets HTTP 429. Queue time counts toward
-the call deadline. Cancellation removes waiting jobs, aborts downloads and
+the call deadline. Edits that readers save in the slide panel have a queue of
+their own: four are handled at once and 64 wait. Cancellation removes waiting jobs, aborts downloads and
 kills active child process groups before cleanup.
 
 ## Rotate the token

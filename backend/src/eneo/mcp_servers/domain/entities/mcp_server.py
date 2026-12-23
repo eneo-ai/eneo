@@ -51,6 +51,10 @@ CAPABILITY_PURPOSES: tuple[CapabilityPurpose, ...] = (
 DOCX_MIME_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
+PPTX_MIME_TYPE = (
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+)
+POTX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.template"
 XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PDF_MIME_TYPE = "application/pdf"
 CSV_MIME_TYPE = "text/csv"
@@ -61,6 +65,7 @@ GENERATED_FILE_TYPES_BY_PURPOSE: dict[str, frozenset[str]] = {
     "file_creation": frozenset(
         {
             DOCX_MIME_TYPE,
+            PPTX_MIME_TYPE,
             PDF_MIME_TYPE,
             XLSX_MIME_TYPE,
             TXT_MIME_TYPE,
@@ -76,6 +81,7 @@ GENERATED_FILE_TYPES_BY_PURPOSE: dict[str, frozenset[str]] = {
 }
 _GENERATED_FILE_EXTENSIONS: dict[str, str] = {
     DOCX_MIME_TYPE: "docx",
+    PPTX_MIME_TYPE: "pptx",
     XLSX_MIME_TYPE: "xlsx",
     PDF_MIME_TYPE: "pdf",
     CSV_MIME_TYPE: "csv",

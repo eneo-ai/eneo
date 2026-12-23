@@ -5,13 +5,15 @@ import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useRef, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { FileTypeTile } from "@/features/chat/attachments";
-import { saveUrl, toastDownloadError } from "@/features/files/signed-file-url";
-import { signedOriginalUrl } from "@/features/files/signed-original-url";
-import { previewKindOf, type PreviewFile } from "@/features/workspace/preview/preview-kind";
-import { browserApi } from "@/lib/api/browser";
+import {
+  generatedPreviewKind,
+  previewKindOf,
+  type PreviewFile
+} from "@/features/workspace/preview/preview-kind";
 import { fileExtension, formatBytes } from "@/lib/format";
 import { matchesSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { downloadDocument } from "./download-document";
 import type { PanelContents, PanelView } from "./panel-contents";
 import type { SidePanelStore } from "./side-panel-store";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
@@ -121,13 +123,8 @@ export function PanelContentsList({
 
   async function download(file: PreviewFile) {
     setDownloading(file.id);
-    try {
-      saveUrl(await signedOriginalUrl(browserApi, file.id), file.name);
-    } catch (error) {
-      toastDownloadError(error, t);
-    } finally {
-      setDownloading(null);
-    }
+    await downloadDocument(file, panel, t);
+    setDownloading(null);
   }
 
   const description = (latest: PreviewFile, versionCount: number) =>
@@ -139,12 +136,12 @@ export function PanelContentsList({
       .filter(Boolean)
       .join(" · ");
 
-  const entry = (file: PreviewFile, versions: PreviewFile[]) => {
+  const entry = (file: PreviewFile, versions: PreviewFile[], generated = false) => {
     const current = versions.some((version) => panel.isOpen(version));
     const tile = <FileTypeTile mimetype={file.mimetype} size="sm" />;
     return (
       <li key={file.id} className="group flex items-center gap-1">
-        {panel.canPreview(file) ? (
+        {(generated ? generatedPreviewKind(file) : panel.canPreview(file)) ? (
           <button
             type="button"
             aria-label={t("file_preview_open", { name: file.name })}
@@ -240,7 +237,7 @@ export function PanelContentsList({
         <section aria-label={t("conversation_documents_created")}>
           <Heading text={`${t("conversation_documents_created")} · ${contents.documents.length}`} />
           <ul className="flex flex-col">
-            {contents.documents.map((document) => entry(document.latest, document.versions))}
+            {contents.documents.map((document) => entry(document.latest, document.versions, true))}
           </ul>
         </section>
       )}

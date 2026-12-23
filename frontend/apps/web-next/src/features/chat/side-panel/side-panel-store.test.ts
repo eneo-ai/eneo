@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { loadPreview } from "@/features/workspace/preview/load-preview";
-import { SidePanelStore } from "./side-panel-store";
+import { AUTOSAVE_DELAY_MS, SidePanelStore } from "./side-panel-store";
 
 vi.mock("@/features/workspace/preview/load-preview", () => ({
   loadPreview: vi.fn(),
@@ -24,6 +24,31 @@ function panel() {
   store.setBesideConversation(true);
   return store;
 }
+
+it("opens generated presentations only and reloads the rendered slides after a manual save", async () => {
+  const store = panel();
+  const deck = {
+    ...file,
+    name: "Demo.pptx",
+    mimetype: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  };
+  const content = {
+    kind: "pptx" as const,
+    bytes: new ArrayBuffer(1),
+    text: "original",
+    images: { digest: "data:image/png;base64,abc" }
+  };
+  vi.mocked(loadPreview).mockResolvedValueOnce(content);
+  expect(store.canPreview(deck)).toBe(false);
+  store.arrive(deck);
+  await vi.waitFor(() => expect(store.content).toEqual(content));
+  const updated = { ...content, text: "edited", bytes: new ArrayBuffer(2) };
+  vi.mocked(loadPreview).mockResolvedValueOnce(updated);
+  store.setEdits(deck.id, "edited");
+  store.beginSave().apply({ ...deck, id: "next", revises_file_id: deck.id }, "edited");
+  await vi.waitFor(() => expect(store.content).toEqual(updated));
+  expect(store.dirty).toBe(false);
+});
 
 function deferred() {
   let finish!: (content: Content) => void;
@@ -489,4 +514,344 @@ it("shows the document being written on a narrow screen when the reader asks", (
 
   expect(store.shown).toBe(true);
   expect(store.draft?.callId).toBe("one");
+});
+
+// ---------------------------------------------------------------------
+// A presentation saves its edits by itself
+// ---------------------------------------------------------------------
+
+const deck = {
+  ...file,
+  id: "deck",
+  name: "Demo.pptx",
+  mimetype: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+};
+const slides = (text: string, bytes = 1) => ({
+  kind: "pptx" as const,
+  bytes: new ArrayBuffer(bytes),
+  text,
+  images: {}
+});
+
+/** A saver whose answers the test gives: each call waits for its own. */
+function saver() {
+  const calls: {
+    content: string;
+    from: string;
+    answer: (file: typeof deck) => void;
+    refuse: (error: unknown) => void;
+  }[] = [];
+  const save = vi.fn(
+    (content: string, from: string) =>
+      new Promise<typeof deck>((answer, refuse) => calls.push({ content, from, answer, refuse }))
+  );
+  return { save, calls };
+}
+
+async function openDeck() {
+  const store = panel();
+  vi.mocked(loadPreview).mockResolvedValue(slides("original"));
+  store.arrive(deck);
+  await vi.waitFor(() => expect(store.status).toBe("ready"));
+  const saving = saver();
+  store.autosaveWith(saving.save);
+  return { store, ...saving };
+}
+
+it("saves a run of edits as one version, once they have rested", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, save, calls } = await openDeck();
+    store.setEdits(deck.id, "one");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS - 1);
+    store.setEdits(deck.id, "two");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS - 1);
+    expect(save).not.toHaveBeenCalled();
+    expect(store.saveState).toBe("saving");
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls.map(({ content, from }) => ({ content, from }))).toEqual([
+      { content: "two", from: deck.id }
+    ]);
+
+    calls[0]!.answer({ ...deck, id: "deck-2" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.file?.id).toBe("deck-2");
+    expect(store.dirty).toBe(false);
+    expect(store.saveState).toBe("saved");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("saves what was typed during a save next, from the version that save made", async () => {
+  const { store, save, calls } = await openDeck();
+  store.setEdits(deck.id, "first");
+  const flushed = store.flush();
+  // The editor stays in the reader's hands while the save is on its way.
+  store.setEdits(deck.id, "first and more");
+  expect(save).toHaveBeenCalledTimes(1);
+
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  // The later text is still the reader's, in the same view, under the new version.
+  expect(store.editsOf({ id: "deck-2" })).toBe("first and more");
+  expect(store.viewKey({ id: "deck-2" })).toBe(deck.id);
+  expect(calls[1]).toMatchObject({ content: "first and more", from: "deck-2" });
+
+  calls[1]!.answer({ ...deck, id: "deck-3" });
+  await expect(flushed).resolves.toBe(true);
+  expect(store.file?.id).toBe("deck-3");
+  expect(store.unsaved).toBe(false);
+  expect(store.savedContentOf({ id: "deck-3" })).toBe("first and more");
+});
+
+it("keeps the edits when a save fails, and saves them when asked again", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, save, calls } = await openDeck();
+    store.setEdits(deck.id, "edited");
+    const flushed = store.flush();
+    calls[0]!.refuse(new TypeError("Failed to fetch"));
+
+    await expect(flushed).resolves.toBe(false);
+    expect(store.editsOf(deck)).toBe("edited");
+    expect(store.saveState).toBe("failed");
+    expect(store.saveFailure).toMatchObject({ kind: "unavailable", content: "edited" });
+
+    // What failed is not sent again by itself.
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 4);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    const again = store.flush();
+    calls[1]!.answer({ ...deck, id: "deck-2" });
+    await expect(again).resolves.toBe(true);
+    expect(calls[1]).toMatchObject({ content: "edited", from: deck.id });
+    expect(store.saveFailure).toBeNull();
+    expect(store.dirty).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("tries again by itself once the reader changes what was refused", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, save, calls } = await openDeck();
+    store.setEdits(deck.id, "too long");
+    const flushed = store.flush();
+    calls[0]!.refuse(new TypeError("Failed to fetch"));
+    await flushed;
+
+    store.setEdits(deck.id, "shorter");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(calls[1]).toMatchObject({ content: "shorter", from: deck.id });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not send refused text again when a timer from before the refusal runs out", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, save, calls } = await openDeck();
+    store.setEdits(deck.id, "first");
+    const flushed = store.flush();
+    store.setEdits(deck.id, "second");
+    calls[0]!.refuse(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(0);
+    calls[1]!.refuse(new TypeError("Failed to fetch"));
+    await expect(flushed).resolves.toBe(false);
+    expect(store.saveFailure).toMatchObject({ content: "second" });
+
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 4);
+    expect(save).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("saves edits of the next presentation though the last one's save has not answered", async () => {
+  const { store, save, calls } = await openDeck();
+  store.setEdits(deck.id, "one");
+  void store.flush();
+  // Let go while the save is on its way: its answer applies to nothing.
+  store.dropEdits();
+  const other = { ...deck, id: "other" };
+  store.open(other);
+  await vi.waitFor(() => expect(store.status).toBe("ready"));
+  store.setEdits(other.id, "two");
+  const flushed = store.flush();
+
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(calls[1]).toMatchObject({ content: "two", from: other.id });
+  calls[1]!.answer({ ...other, id: "other-2" });
+  await flushed;
+  expect(store.file?.id).toBe("other-2");
+  expect(store.unsaved).toBe(false);
+});
+
+it("shows the slides as behind until the saved version has loaded", async () => {
+  const { store, calls } = await openDeck();
+  let loaded!: (content: Content) => void;
+  vi.mocked(loadPreview).mockReturnValueOnce(new Promise((resolve) => (loaded = resolve)));
+  store.setEdits(deck.id, "edited");
+  const flushed = store.flush();
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await flushed;
+
+  expect(store.status).toBe("ready");
+  expect(store.content).toEqual(slides("original"));
+  expect(store.previewBehind).toBe(true);
+
+  await vi.waitFor(() => expect(loaded).toBeDefined());
+  loaded(slides("edited", 2));
+  await vi.waitFor(() => expect(store.previewBehind).toBe(false));
+  expect(store.content).toEqual(slides("edited", 2));
+});
+
+it("saves a presentation on the way to another file instead of asking", async () => {
+  const { store, calls } = await openDeck();
+  store.setEdits(deck.id, "edited");
+
+  store.open(markdownFile);
+  expect(store.pendingDiscard).toBeNull();
+  expect(store.file?.id).toBe(deck.id);
+
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await vi.waitFor(() => expect(store.file?.id).toBe(markdownFile.id));
+});
+
+it("asks before leaving a presentation whose edits could not be saved", async () => {
+  const { store, calls } = await openDeck();
+  store.setEdits(deck.id, "edited");
+
+  store.open(markdownFile);
+  calls[0]!.refuse(new TypeError("Failed to fetch"));
+
+  await vi.waitFor(() => expect(store.pendingDiscard).not.toBeNull());
+  expect(store.file?.id).toBe(deck.id);
+  expect(store.editsOf(deck)).toBe("edited");
+});
+
+// ---------------------------------------------------------------------
+// A slide of a presentation as what the next question is about
+// ---------------------------------------------------------------------
+
+const slideModel = (bullets: string[], order = ["s3", "s4"]) =>
+  JSON.stringify({
+    schema: 1,
+    template_version: "v1",
+    slides: order.map((id) =>
+      id === "s4"
+        ? {
+            id,
+            layout: "1.1",
+            fields: [
+              { slot: 0, text: "Uppskattningsrunda" },
+              { slot: 1, bullets }
+            ]
+          }
+        : { id, layout: "1.0", fields: [{ slot: 0, text: "Inledning" }] }
+    )
+  });
+const bulletList = { slide: "s4", slot: 1 };
+
+async function openSlides() {
+  const store = panel();
+  vi.mocked(loadPreview).mockResolvedValue(slides(slideModel(["Ett", "Två"])));
+  store.arrive(deck);
+  await vi.waitFor(() => expect(store.status).toBe("ready"));
+  const saving = saver();
+  store.autosaveWith(saving.save);
+  return { store, ...saving };
+}
+
+it("points the next question at a part of a slide by the presentation's own ids", async () => {
+  const { store } = await openSlides();
+  store.quoteSlide(bulletList);
+
+  expect(store.quote).toEqual({
+    fileId: deck.id,
+    fileName: deck.name,
+    text: "Ett\nTvå",
+    locator: "slide s4, slot 1",
+    place: { number: 2, title: "Uppskattningsrunda", kind: "bullets" }
+  });
+  expect(store.quotedSlide).toEqual(bulletList);
+
+  // The slides change order: the same slide, named by the number it has now.
+  store.setEdits(deck.id, slideModel(["Ett", "Två"], ["s4", "s3"]));
+  expect(store.quotedPlace?.number).toBe(1);
+  expect(store.quote?.locator).toBe("slide s4, slot 1");
+});
+
+it("points at nothing for a slide the presentation does not hold", async () => {
+  const { store } = await openSlides();
+  store.quoteSlide({ slide: "gone", slot: null });
+  expect(store.quote).toBeNull();
+});
+
+it("keeps the question on its slide through a save, in the version saved and with its text", async () => {
+  const { store, calls } = await openSlides();
+  store.quoteSlide(bulletList);
+  store.setEdits(deck.id, slideModel(["Ett kortare"]));
+  const flushed = store.flush();
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await flushed;
+
+  expect(store.quote).toMatchObject({
+    fileId: "deck-2",
+    text: "Ett kortare",
+    locator: "slide s4, slot 1"
+  });
+  expect(store.quotedSlide).toEqual(bulletList);
+});
+
+it("names the version just saved for a question already taken from the composer", async () => {
+  const { store, calls } = await openSlides();
+  store.quoteSlide(bulletList);
+  const taken = store.quote;
+  store.clearQuote();
+  store.setEdits(deck.id, slideModel(["Ett kortare"]));
+  const flushed = store.flush();
+  calls[0]!.answer({ ...deck, id: "deck-2" });
+  await flushed;
+
+  expect(store.carried(taken)).toMatchObject({ fileId: "deck-2", text: "Ett kortare" });
+  // A passage of another file, or of a file not edited here, is left as it is.
+  const other = { fileId: "other", fileName: "Other.pptx", text: "", locator: "slide s4" };
+  expect(store.carried(other)).toBe(other);
+  const passage = { fileId: deck.id, fileName: deck.name, text: "Ett", locator: null };
+  expect(store.carried(passage)).toBe(passage);
+});
+
+it("shows the slide of the waiting question again each time it is asked for", async () => {
+  const { store } = await openSlides();
+  store.quoteSlide(bulletList);
+  expect(store.highlight).toBeNull();
+
+  store.showQuote(() => undefined);
+  const first = store.highlight;
+  expect(first).toEqual({ text: "Ett\nTvå", locator: "slide s4, slot 1" });
+  store.showQuote(() => undefined);
+  expect(store.highlight).toEqual(first);
+  expect(store.highlight).not.toBe(first);
+});
+
+it("opens the presentation again to show the slide of a question written on a narrow screen", async () => {
+  const { store } = await openSlides();
+  store.setBesideConversation(false);
+  store.quoteSlide(bulletList);
+  // The composer is under the panel there: the panel gives way to it.
+  await vi.waitFor(() => expect(store.file).toBeNull());
+  // Where the slide stood is still known for the composer's label.
+  expect(store.quotedPlace).toEqual({ number: 2, title: "Uppskattningsrunda", kind: "bullets" });
+
+  store.showQuote((id) => (id === deck.id ? deck : undefined));
+  await vi.waitFor(() => expect(store.status).toBe("ready"));
+  expect(store.file?.id).toBe(deck.id);
+  expect(store.highlight?.locator).toBe("slide s4, slot 1");
 });

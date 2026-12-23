@@ -10,6 +10,7 @@ import type { ChartJob } from "./tools/charts/ports";
 import type { ExtractImagesJob } from "./tools/pictures/ports";
 
 export type SandboxJob =
+  | { job: import("./tools/presentations/tool").PresentationJob }
   | { job: ComputeJob; config: ComputeConfig }
   | { job: IngestJob }
   | { job: QueryJob }
@@ -39,6 +40,17 @@ async function execute(input: SandboxJob): Promise<Record<string, unknown>> {
     case "tabular_query": {
       const { executeQuery } = await import("./tools/tabular/execute");
       return executeQuery(input.job);
+    }
+    case "presentation": {
+      const { runSidecar } = await import("./tools/documents/engine/pdf");
+      const result = await runSidecar(
+        Bun.fileURLToPath(new URL("../scripts/presentation.py", import.meta.url)),
+        input.job.directory,
+        () => new ToolError("RENDER_FAILED", "Presentation worker failed"),
+      );
+      if (typeof result.error === "string")
+        throw new ToolError("INVALID_PRESENTATION", result.error, result.problems);
+      return result;
     }
     case "render_document": {
       const { executeRender } = await import("./tools/documents/execute");

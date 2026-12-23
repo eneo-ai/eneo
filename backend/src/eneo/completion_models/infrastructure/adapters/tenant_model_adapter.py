@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import (
@@ -285,6 +285,7 @@ def _build_tool_result_with_references(
                     tool_call_id=tool_call_id,
                     mcp_tool_name=mcp_tool_name,
                     filename=filename,
+                    revises_file_id=ci.get("revises_file_id"),
                 )
             )
             documents += 1
@@ -341,8 +342,10 @@ class _GeneratedFileChunks:
     """The FILES chunks of one tool result, and the reference lines they earn.
 
     The consumer saves each file when its chunk is yielded and the service
-    then sets ``reference_url`` on that same chunk. Lines follow the result's
-    "[Image N ...]" and "[File N ...]" placeholders, like history replay.
+    then sets ``reference_url`` on that same chunk, or ``refusal`` on its file
+    when it could not be kept. Lines follow the result's "[Image N ...]" and
+    "[File N ...]" placeholders, like history replay, which gives the files kept
+    to the placeholders in turn: a refused file must not leave its own behind.
     """
 
     def __init__(self, files: list[GeneratedFile]) -> None:
@@ -350,21 +353,60 @@ class _GeneratedFileChunks:
             Completion(response_type=ResponseType.FILES, image=file) for file in files
         ]
 
-    def append_references(self, text: str) -> str:
-        lines: list[str] = []
+    @property
+    def refusal(self) -> str | None:
+        """Why the result came to nothing: a file was refused and none was kept."""
+        if any(chunk.generated_file is not None for chunk in self.chunks):
+            return None
+        return next(
+            (
+                chunk.image.refusal
+                for chunk in self.chunks
+                if chunk.image is not None and chunk.image.refusal
+            ),
+            None,
+        )
+
+    def _labelled(self) -> Iterator[tuple[str, str, Completion]]:
+        """Each file's label, the placeholder it has in the result, and its chunk."""
         pictures = documents = 0
         for chunk in self.chunks:
-            assert chunk.image is not None
-            if chunk.image.filename is None:
+            file = chunk.image
+            assert file is not None
+            if file.filename is None:
                 pictures += 1
-                label = f"Image {pictures}"
+                yield (
+                    f"Image {pictures}",
+                    MCP_IMAGE_PLACEHOLDER_TEMPLATE.format(
+                        index=pictures, mime_type=file.mime_type
+                    ),
+                    chunk,
+                )
             else:
                 documents += 1
-                label = f"File {documents}"
-            if chunk.reference_url and chunk.generated_file is not None:
-                lines.append(
-                    f"File reference for {label}: {file_handle(chunk.generated_file.id)}"
+                yield (
+                    f"File {documents}",
+                    MCP_FILE_PLACEHOLDER_TEMPLATE.format(
+                        index=documents, filename=file.filename
+                    ),
+                    chunk,
                 )
+
+    def without_refused(self, text: str) -> str:
+        """``text`` with why a file was not kept where it said that it was."""
+        for label, placeholder, chunk in self._labelled():
+            if chunk.image is not None and chunk.image.refusal:
+                text = text.replace(
+                    placeholder, f"[{label} was not kept: {chunk.image.refusal}]", 1
+                )
+        return text
+
+    def append_references(self, text: str) -> str:
+        lines = [
+            f"File reference for {label}: {file_handle(chunk.generated_file.id)}"
+            for label, _, chunk in self._labelled()
+            if chunk.reference_url and chunk.generated_file is not None
+        ]
         return "\n".join([text, *lines]) if text else "\n".join(lines)
 
 
@@ -2874,15 +2916,23 @@ class TenantModelAdapter(CompletionModelAdapter):
                             for chunk in generated.chunks:
                                 yield chunk
                             result_status = "succeeded"
-                            if result_data.get("is_error"):
+                            refusal = generated.refusal
+                            if result_data.get("is_error") or refusal:
                                 error_payload = json.dumps(
-                                    {"error": llm_text or "Tool execution failed"}
+                                    {
+                                        "error": refusal
+                                        or llm_text
+                                        or "Tool execution failed"
+                                    }
                                 )
                                 llm_text = error_payload
                                 display_text = error_payload
                                 result_status = "failed"
                             else:
-                                llm_text = generated.append_references(llm_text)
+                                display_text = generated.without_refused(display_text)
+                                llm_text = generated.append_references(
+                                    generated.without_refused(llm_text)
+                                )
                             llm_text = mcp_proxy.model_result_text(llm_text)
                             messages.append(
                                 {

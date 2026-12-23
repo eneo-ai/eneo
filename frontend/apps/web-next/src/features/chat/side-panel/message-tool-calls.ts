@@ -41,7 +41,18 @@ function inputOf(part: ToolPart): Record<string, unknown> | undefined {
 const asString = (value: unknown) => (typeof value === "string" ? value : null);
 const asBoolean = (value: unknown) => (typeof value === "boolean" ? value : null);
 
-/** The files of an answer: persisted on the message, or streamed as file parts. */
+/** The files history records on a tool call. */
+const recordedFileIds = (eneo: Partial<EneoToolMetadata>): string[] =>
+  Array.isArray(eneo.generated_file_ids)
+    ? eneo.generated_file_ids.filter((id): id is string => typeof id === "string")
+    : [];
+
+/**
+ * The files of an answer: persisted on the message, or streamed as file parts.
+ * `revises_file_id` stays only on a version a reader saved. The backend also
+ * sets it on a presentation the assistant revised, whose tool call names the
+ * earlier file itself.
+ */
 export function messageGeneratedFiles(message: EneoUIMessage): GeneratedFile[] {
   const files = new Map<string, GeneratedFile>();
   for (const file of message.metadata?.generatedFiles ?? []) {
@@ -58,7 +69,16 @@ export function messageGeneratedFiles(message: EneoUIMessage): GeneratedFile[] {
       toolCallId: asString(eneo.tool_call_id)
     });
   }
-  return [...files.values()];
+  const toolMade = new Set(
+    message.parts.flatMap((part) =>
+      part.type === "dynamic-tool" ? recordedFileIds(eneoToolMetadata(part)) : []
+    )
+  );
+  return [...files.values()].map((file) =>
+    file.revises_file_id && (file.toolCallId || toolMade.has(file.id))
+      ? { ...file, revises_file_id: null }
+      : file
+  );
 }
 
 /** The tool calls of an answer, in call order. */
@@ -73,9 +93,6 @@ export function messageToolCalls(message: EneoUIMessage): ToolCallRecord[] {
   for (const part of message.parts) {
     if (part.type !== "dynamic-tool") continue;
     const eneo = eneoToolMetadata(part) as EneoToolMetadata;
-    const recorded = Array.isArray(eneo.generated_file_ids)
-      ? eneo.generated_file_ids.filter((id): id is string => typeof id === "string")
-      : [];
     calls.push({
       toolCallId: part.toolCallId,
       toolName: part.toolName,
@@ -95,7 +112,9 @@ export function messageToolCalls(message: EneoUIMessage): ToolCallRecord[] {
           : part.state === "output-error"
             ? (part.errorText ?? "failed")
             : null),
-      generatedFileIds: [...new Set([...recorded, ...(filesByCall.get(part.toolCallId) ?? [])])],
+      generatedFileIds: [
+        ...new Set([...recordedFileIds(eneo), ...(filesByCall.get(part.toolCallId) ?? [])])
+      ],
       part
     });
   }
@@ -107,10 +126,15 @@ export function messageToolCalls(message: EneoUIMessage): ToolCallRecord[] {
  * the answer that holds the version it was edited from (the last answer when
  * none does), as the backend has stored it. The messages are unchanged when
  * the file is already there.
+ *
+ * `from` is the version it was saved from. A reader's save can take the place
+ * of their last one, which the backend then no longer has: the new version
+ * says so by revising an earlier version than that.
  */
 export function addGeneratedFile(
   messages: EneoUIMessage[],
-  file: EneoFileMetadata & { revises_file_id?: string | null }
+  file: EneoFileMetadata & { revises_file_id?: string | null },
+  from: string | null = null
 ): EneoUIMessage[] {
   const holds = (message: EneoUIMessage, id: string) =>
     messageGeneratedFiles(message).some((other) => other.id === id);
@@ -118,13 +142,17 @@ export function addGeneratedFile(
     messages.find((message) => !!file.revises_file_id && holds(message, file.revises_file_id)) ??
     messages.findLast((message) => message.role === "assistant");
   if (!holder || holds(holder, file.id)) return messages;
+  const replaced = from !== file.revises_file_id ? from : null;
   return messages.map((message) =>
     message === holder
       ? {
           ...message,
           metadata: {
             ...message.metadata,
-            generatedFiles: [...(message.metadata?.generatedFiles ?? []), file]
+            generatedFiles: [
+              ...(message.metadata?.generatedFiles ?? []).filter((other) => other.id !== replaced),
+              file
+            ]
           }
         }
       : message

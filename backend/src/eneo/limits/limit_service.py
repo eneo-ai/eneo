@@ -48,6 +48,16 @@ class LimitService:
                 )
             )
 
+        from eneo.mcp_servers.domain.entities.mcp_server import POTX_MIME_TYPE
+
+        formats.append(
+            FormatLimit(
+                mimetype=POTX_MIME_TYPE,
+                size=self.upload_admission.session_file_maximum_bytes,
+                extensions=[".potx"],
+                vision=False,
+            )
+        )
         for item in ImageMimeTypes.values():
             formats.append(
                 FormatLimit(

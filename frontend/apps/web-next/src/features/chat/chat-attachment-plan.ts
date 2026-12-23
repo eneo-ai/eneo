@@ -1,3 +1,5 @@
+import { matchesFileType } from "@/features/files/upload-plan";
+
 export type ChatAttachmentUploadFile = {
   name: string;
   size: number;
@@ -7,6 +9,7 @@ export type ChatAttachmentUploadFile = {
 };
 
 export type ChatAttachmentUploadFormat = {
+  extensions?: string[];
   mimetype: string;
   size: number;
 };
@@ -83,7 +86,7 @@ export function planChatAttachmentUploads<FileLike extends ChatAttachmentUploadF
 
   for (const file of incoming) {
     const mimetype = mimetypeOf(file);
-    const format = formats.find((candidate) => candidate.mimetype === mimetype);
+    const format = formats.find((candidate) => matchesFileType(candidate, mimetype, file.name));
     if (!format) {
       rejected.push({ file, reason: "unsupported-type" });
       continue;

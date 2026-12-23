@@ -110,6 +110,12 @@ class FileProtocol:
         callers never need to infer whether a transformed value is the original.
         """
         content_type = (upload_file.content_type or "").split(";")[0].strip()
+        from eneo.mcp_servers.domain.entities.mcp_server import POTX_MIME_TYPE
+
+        if (upload_file.filename or "").lower().endswith(".potx"):
+            content_type = POTX_MIME_TYPE
+        elif (upload_file.filename or "").lower().endswith(".pptx"):
+            content_type = TextMimeTypes.PPTX.value
         if ImageMimeTypes.has_value(content_type):
             file_type = FileType.IMAGE
             if max_size is None:
@@ -186,6 +192,27 @@ class FileProtocol:
                 )
                 return
 
+            if media_type == POTX_MIME_TYPE:
+                from eneo.files.generated_documents import validate_presentation
+
+                await asyncio.to_thread(
+                    validate_presentation, filepath.read_bytes(), template=True
+                )
+                yield PreparedFileUpload(
+                    name=display_name,
+                    file_type=file_type,
+                    display_media_type=media_type,
+                    contents=(
+                        original,
+                        PendingFileContent(
+                            variant=FileContentVariant.EXTRACTED_TEXT,
+                            chunks=_bytes_chunks(b"PowerPoint template"),
+                            declared_media_type="text/plain",
+                            verified_media_type="text/plain",
+                        ),
+                    ),
+                )
+                return
             # Parsing runs in a resource-limited child: a large or hostile
             # document must not stall the event loop or exhaust this process.
             extracted_text = (

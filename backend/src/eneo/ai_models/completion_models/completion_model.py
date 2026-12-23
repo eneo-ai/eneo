@@ -236,6 +236,10 @@ class GeneratedFile:
     tool_call_id: Optional[str] = None
     mcp_tool_name: Optional[str] = None
     filename: Optional[str] = None
+    revises_file_id: UUID | None = None
+    # Why the file was not kept, set by the ask path when it saves the file.
+    # The tool has already called it attached, so the model is told otherwise.
+    refusal: Optional[str] = None
 
 
 @dataclass

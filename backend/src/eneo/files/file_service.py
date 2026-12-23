@@ -517,6 +517,16 @@ class FileService:
             original_available=original is not None,
         )
 
+    async def presentation_original(self, file_id: UUID) -> bytes:
+        """Caller has checked the generated file belongs to this conversation."""
+        metadata = await self.repo.get_by_id(file_id)
+        self._require_token_tenant(metadata, self._authenticated_user().tenant_id)
+        refs = await self.repo.get_content_references([file_id])
+        original = self._first_reference(refs, FileContentVariant.ORIGINAL)
+        if original is None:
+            raise NotFoundException("Missing original presentation")
+        return await self._read_bytes(metadata, original)
+
     async def save_generated_document(
         self,
         data: bytes,
@@ -525,7 +535,7 @@ class FileService:
         *,
         revises_file_id: UUID | None = None,
     ) -> File:
-        """Persist a tool-generated document (DOCX, XLSX, PDF) as a File.
+        """Persist a tool-generated document (DOCX, PPTX, XLSX, PDF) as a File.
 
         The bytes must pass the format checks in ``generated_documents``
         (raises ``GeneratedDocumentRejected``). The document is then prepared
@@ -535,10 +545,13 @@ class FileService:
 
         ``revises_file_id`` names the version of a conversation document the
         bytes were edited from. The caller has reached that file through an
-        authorized conversation; this method records the link and checks
-        nothing further about it.
+        authorized conversation; this method records the link. A presentation
+        can only advance from its current version.
         """
         self._authenticated_user()
+        from eneo.files.generated_documents import GeneratedDocumentRejected
+        from eneo.mcp_servers.domain.entities.mcp_server import PPTX_MIME_TYPE
+
         validate_generated_document(data, mimetype)
         upload = UploadFile(
             file=io.BytesIO(data),
@@ -550,11 +563,31 @@ class FileService:
             max_size=get_settings().mcp_tool_file_max_bytes,
         ) as prepared:
             async with self._write_transaction():
+                if (
+                    revises_file_id
+                    and mimetype == PPTX_MIME_TYPE
+                    and not await self.repo.lock_current_presentation(
+                        revises_file_id, self._authenticated_user().tenant_id
+                    )
+                ):
+                    raise GeneratedDocumentRejected(
+                        "A newer presentation exists. Open the latest version before saving.",
+                        reason="presentation_newer_version",
+                    )
                 file_id = await self._persist_prepared_file(
                     replace(prepared, derivatives=()),
                     revises_file_id=revises_file_id,
                 )
                 return await self._generated_file(file_id, data)
+
+    async def link_version(self, file: File, *, revises_file_id: UUID | None) -> File:
+        """Record another version as the one ``file``, just saved, revises."""
+        await self.repo.set_revised_file(
+            file.id,
+            revises_file_id=revises_file_id,
+            tenant_id=self._authenticated_user().tenant_id,
+        )
+        return file.model_copy(update={"revises_file_id": revises_file_id})
 
     async def _persist_prepared_file(
         self,

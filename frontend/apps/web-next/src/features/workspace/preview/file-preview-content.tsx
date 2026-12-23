@@ -3,6 +3,9 @@ import { TextQuote } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { useNonce } from "@/components/providers/nonce";
+import type { RejectedDeck, SlideProblem } from "./presentation";
+import type { SlideReference } from "./slide-reference";
+import { PresentationEditor } from "./presentation-editor";
 import { DocxPreview, type DocxPreviewHandle } from "./docx-preview";
 import { DocumentEditor, type DocumentEditorHandle } from "./document-editor";
 import type { PreviewContent } from "./load-preview";
@@ -22,6 +25,8 @@ import { TextPreview, TruncatedNotice } from "./text-preview";
 
 type FilePreviewContentProps = {
   content: PreviewContent;
+  initialSlide?: string;
+  onSlideChange?: (id: string) => void;
   title: string;
   /** A passage to mark in the content and scroll to, such as a quote sent earlier. */
   highlight: PreviewPassage | null;
@@ -29,9 +34,9 @@ type FilePreviewContentProps = {
   onQuote: (text: string, locator: string | null) => void;
   onReady?: () => void;
   onError?: () => void;
-  /** Whether a Markdown document may be edited in place. */
+  /** Whether a document may be edited in place. */
   editable?: boolean;
-  /** The reader's unsaved text of a Markdown document, shown in place of the file's. */
+  /** The reader's unsaved text of a document, shown in place of the file's. */
   edits?: string | null;
   /** The version before this one, as Markdown; what changed against it is marked. */
   previousMarkdown?: string | null;
@@ -39,15 +44,32 @@ type FilePreviewContentProps = {
   onChange?: (text: string | null) => void;
   /** The reader asked to save the document (Mod+S). */
   onSave?: () => void;
+  /** The slides drawn are of an earlier state than the content: edits are being saved. */
+  behind?: boolean;
+  /** The content last saved from this view, for a presentation that saves by itself. */
+  saved?: string | null;
+  /** The slide of a presentation, or part of one, that the next question is about. */
+  slideContext?: SlideReference | null;
+  /** Makes a slide of a presentation, or a part of one, what the next question is about. */
+  onAskSlide?: (reference: SlideReference) => void;
+  /** Asks for another of the template's layouts for a slide of a presentation. */
+  onAskSlideLayout?: (slide: string, layout: { id: string; name: string }) => void;
+  /** What the last save of a presentation refused, to mark where it does not fit. */
+  rejected?: RejectedDeck | null;
   ref?: Ref<FilePreviewContentHandle>;
 };
 
-/** The reader's edits of a Markdown document on show. */
+/** The reader's edits of a document on show. */
 export type FilePreviewContentHandle = {
-  /** The document as the reader has it now; null unless a Markdown document is shown. */
-  getMarkdown: () => string | null;
+  /** The document as the reader has it now; null unless an editable document is shown. */
+  getContent: () => string | null;
   /** Drops the reader's edits to the document on show. */
   resetEditor: () => void;
+  /**
+   * Opens slide `number` (from 1) of a presentation for editing, with the
+   * focus in the field `slot` when one is given.
+   */
+  showSlide?: (number: number, slot?: SlideProblem["slot"]) => void;
 };
 
 /** A selection and where it is, measured from the preview's top left corner. */
@@ -85,11 +107,19 @@ export function FilePreviewContent({
   onQuote,
   onReady,
   onError,
+  initialSlide,
+  onSlideChange,
   editable = false,
   edits = null,
   previousMarkdown = null,
   onChange,
   onSave,
+  behind = false,
+  saved = null,
+  rejected = null,
+  slideContext = null,
+  onAskSlide,
+  onAskSlideLayout,
   ref
 }: FilePreviewContentProps) {
   const t = useTranslations();
@@ -98,6 +128,7 @@ export function FilePreviewContent({
   const popupRef = useRef<HTMLDivElement>(null);
   const docx = useRef<DocxPreviewHandle>(null);
   const editor = useRef<DocumentEditorHandle>(null);
+  const presentation = useRef<FilePreviewContentHandle>(null);
   const [frameSelection, setFrameSelection] = useState<Placed | null>(null);
   const [pageSelection, setPageSelection] = useState<Placed | null>(null);
   const [bodySize, setBodySize] = useState<Size>({ width: 0, height: 0 });
@@ -111,8 +142,12 @@ export function FilePreviewContent({
   useImperativeHandle(
     ref,
     () => ({
-      getMarkdown: () => editor.current?.getMarkdown() ?? null,
-      resetEditor: () => editor.current?.reset()
+      getContent: () => presentation.current?.getContent() ?? editor.current?.getMarkdown() ?? null,
+      resetEditor: () => {
+        editor.current?.reset();
+        presentation.current?.resetEditor();
+      },
+      showSlide: (number, slot) => presentation.current?.showSlide?.(number, slot)
     }),
     []
   );
@@ -189,10 +224,10 @@ export function FilePreviewContent({
 
   // Marks the highlighted passage in content drawn into the page, after the
   // table has switched to the sheet the passage is on; a Word document marks
-  // its own frame.
+  // its own frame, and a presentation goes to the slide and marks the part.
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body || !drawnInPage) return;
+    if (!body || !drawnInPage || content.kind === "pptx") return;
     markPassages(document, highlight ? findPassage(body, highlight.text, highlight.locator) : []);
     return () => markPassages(document, []);
   }, [content, highlight, drawnInPage]);
@@ -235,6 +270,26 @@ export function FilePreviewContent({
           sheet={locatorSheet(highlight?.locator ?? null)}
           highlight={highlight}
           onQuote={onQuote}
+        />
+      ) : content.kind === "pptx" ? (
+        <PresentationEditor
+          ref={presentation}
+          initialSlide={initialSlide}
+          onSlideChange={onSlideChange}
+          bytes={content.bytes}
+          source={content.text}
+          images={content.images}
+          edits={edits}
+          editable={editable}
+          onChange={onChange}
+          onSave={onSave}
+          behind={behind}
+          saved={saved}
+          rejected={rejected}
+          context={slideContext}
+          onAsk={onAskSlide}
+          onAskLayout={onAskSlideLayout}
+          highlight={highlight}
         />
       ) : content.kind === "markdown" ? (
         <>

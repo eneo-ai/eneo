@@ -12,6 +12,7 @@ from docx2python import docx2python
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 from pdfminer.pdfparser import PDFSyntaxError
 from pptx.exc import PackageNotFoundError
+from pptx.shapes.graphfrm import GraphicFrame
 
 from eneo.files.extraction_limits import (
     FileExtractionLimits,
@@ -539,6 +540,11 @@ class TextExtractor:
             for slide in presentation.slides:
                 slide_parts: list[str] = []
                 for shape in slide.shapes:
+                    if isinstance(shape, GraphicFrame) and shape.has_table:
+                        for row in shape.table.rows:
+                            slide_parts.append(
+                                " | ".join(cell.text for cell in row.cells)
+                            )
                     if shape.has_text_frame:
                         # Collect all text from runs in this shape
                         # python-pptx stubs are incomplete; member types are partially unknown

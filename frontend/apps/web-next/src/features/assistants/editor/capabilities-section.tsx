@@ -111,7 +111,14 @@ export function CapabilitiesSection({ assistant }: { assistant: Assistant }) {
                 />
               </div>
               {capability.purpose === "file_creation" && (
-                <AssistantDocumentTemplateChoice assistant={assistant} enabled={enabled} />
+                <>
+                  <AssistantDocumentTemplateChoice assistant={assistant} enabled={enabled} />
+                  <AssistantDocumentTemplateChoice
+                    assistant={assistant}
+                    enabled={enabled}
+                    family="powerpoint"
+                  />
+                </>
               )}
             </div>
           );

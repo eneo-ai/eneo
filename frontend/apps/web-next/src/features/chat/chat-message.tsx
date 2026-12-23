@@ -22,6 +22,7 @@ import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { useAppContext } from "@/components/providers/app-context";
 import { McpAppFrames } from "@/features/mcp-apps/mcp-app-frames";
 import { isChartDocumentAsset } from "@/features/mcp-apps/mcp-apps";
+import { parseSlideLocator } from "@/features/workspace/preview/slide-reference";
 import { tableLocationLabel } from "@/features/workspace/preview/table-reference";
 import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { resolveInrefs, trimPartialInref } from "@/lib/chat/inref";
@@ -52,6 +53,7 @@ import {
 } from "./side-panel/document-versions";
 import { messageGeneratedFiles, messageToolCalls } from "./side-panel/message-tool-calls";
 import { isTableQuote, parseQuotedQuestion, quotedFileMatches } from "./side-panel/question-quote";
+import { slideReferenceLabel } from "./side-panel/slide-place-label";
 import { useSidePanel, useSidePanelStore } from "./side-panel/use-side-panel";
 import {
   assistantClipboardContent,
@@ -118,7 +120,12 @@ function QuestionQuote({
           (candidate) => quotedFileMatches(quote, candidate) && panel.canPreview(candidate)
         )
       : undefined;
-  const location = tableLocationLabel(quote.locator, (row) => t("table_reference_row", { row }));
+  // A slide of a presentation is named by its kind: its number may have
+  // changed since, and the presentation shows where it stands now.
+  const slide = parseSlideLocator(quote.locator);
+  const location = slide
+    ? slideReferenceLabel(slide, t)
+    : tableLocationLabel(quote.locator, (row) => t("table_reference_row", { row }));
   const body = (
     <blockquote className="m-0">
       {isTableQuote(quote.text) ? (
@@ -127,9 +134,11 @@ function QuestionQuote({
           <MessageResponse>{quote.text}</MessageResponse>
         </div>
       ) : (
-        <p className="text-ax-text-secondary m-0 line-clamp-6 text-[13.5px] whitespace-pre-wrap">
-          {quote.text}
-        </p>
+        quote.text && (
+          <p className="text-ax-text-secondary m-0 line-clamp-6 text-[13.5px] whitespace-pre-wrap">
+            {quote.text}
+          </p>
+        )
       )}
       {quote.fileName && (
         <footer className="text-ax-text-secondary mt-1 text-xs">

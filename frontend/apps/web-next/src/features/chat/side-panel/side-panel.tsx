@@ -131,6 +131,8 @@ export type SidePanelProps = {
   exportOf: (file: PreviewFile) => DocumentExport | null;
   /** How a reader's edit of a file is saved, for a document that can be edited; null for any other file. */
   saverOf: (file: PreviewFile) => DocumentSaver | null;
+  /** Whether the answer that makes a file is still being written; the file can be edited after that. */
+  isBeingAnswered?: (file: PreviewFile) => boolean;
   activity: ActivityOccupant | null;
   /** The latest answer's activity, for the switcher; null when there is none to show. */
   latestActivity: { detail: string; open: () => void } | null;
@@ -142,6 +144,9 @@ export type SidePanelProps = {
    */
   children: ReactNode | ((state: { sheetOver: boolean }) => ReactNode);
 };
+
+/** Where the focus is while a menu or a list is open: in it, or on the button that opened it. */
+const OPEN_LIST = '[role="menu"], [role="listbox"], [aria-haspopup][aria-expanded="true"]';
 
 /**
  * The side region beside a conversation. It holds one occupant at a time: an
@@ -161,6 +166,7 @@ export function SidePanel({
   versionsOf,
   exportOf,
   saverOf,
+  isBeingAnswered,
   activity,
   latestActivity,
   layout,
@@ -339,6 +345,9 @@ export function SidePanel({
     if (!shown || !element) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An open menu or list in the panel closes by itself, and only it. This
+      // listener hears the key before the menu does.
+      if ((event.target as Element).closest(OPEN_LIST)) return;
       event.preventDefault();
       onEscape();
     };
@@ -413,6 +422,7 @@ export function SidePanel({
                   versionsOf={versionsOf}
                   exportOf={exportOf}
                   saverOf={saverOf}
+                  isBeingAnswered={isBeingAnswered}
                   switcher={switcher}
                   maximise={maximise}
                   narrow={narrow}
@@ -514,6 +524,7 @@ export function SidePanel({
         <>
           <div
             {...separatorProps}
+            hidden={maximised}
             aria-label={t("file_preview_resize_handle")}
             style={{ width: HANDLE_WIDTH }}
             className="hover:bg-ax-border-strong focus-visible:outline-ring bg-ax-border relative z-10 shrink-0 cursor-col-resize touch-none after:absolute after:-inset-x-2.5 after:inset-y-0 after:content-[''] focus-visible:outline-2 pointer-coarse:after:-inset-x-5"

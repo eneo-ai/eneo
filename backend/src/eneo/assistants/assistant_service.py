@@ -212,6 +212,15 @@ _UNAVAILABLE_CANDIDATE: tuple[type[Exception], ...] = (
     ObjectContentError,
 )
 
+# What the model is told when its revision of a presentation came too late.
+_NEWER_PRESENTATION = (
+    "The presentation was not saved and nothing is attached: a newer version of it "
+    "exists. If you made that version in this answer, revise it instead. Otherwise "
+    "the user has edited the presentation meanwhile, or asked about an older "
+    "version: say that the change was not made, and that it can be made on the "
+    "latest version if they ask again."
+)
+
 _IMAGE_EXTENSIONS = {
     "image/jpeg": "jpeg",
     "image/png": "png",
@@ -792,7 +801,8 @@ class AssistantService:
         """Persist a tool-produced image or document as a generated file.
 
         Returns None for a document the file store refuses (wrong format,
-        active content, too large): the answer continues without it.
+        active content, too large, a presentation that has moved on): the
+        answer continues without it, and ``image.refusal`` tells the model.
         """
         if self.user.active_widget is not None:
             # A widget visitor owns no files: the file is dropped (the model
@@ -810,13 +820,25 @@ class AssistantService:
             # that purpose; the file store checks its format before keeping it.
             try:
                 return await self.file_service.save_generated_document(
-                    image.data, name=image.filename, mimetype=image.mime_type
+                    image.data,
+                    name=image.filename,
+                    mimetype=image.mime_type,
+                    **(
+                        {"revises_file_id": image.revises_file_id}
+                        if image.revises_file_id
+                        else {}
+                    ),
                 )
             except (GeneratedDocumentRejected, FileTooLargeException) as exc:
                 logger.warning(
                     "Rejected a generated document from %s: %s",
                     image.mcp_tool_name,
                     exc,
+                )
+                image.refusal = (
+                    _NEWER_PRESENTATION
+                    if getattr(exc, "reason", None) == "presentation_newer_version"
+                    else f"{image.filename} could not be saved and is not attached. {exc}"
                 )
                 return None
         extension = _extension_for_mime(image.mime_type)
@@ -2022,6 +2044,7 @@ class AssistantService:
         metadata_json: Union[dict[str, object], None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
         skill_binding_intents: list[SkillBindingIntent] | None = None,
+        presentation_template: "DocumentTemplateChoice | None" = None,
         document_template: "DocumentTemplateChoice | None" = None,
         rerank_model_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
     ) -> tuple[Assistant, list[ResourcePermission]]:
@@ -2439,14 +2462,19 @@ class AssistantService:
             )
             assistant.enabled_capabilities = sorted(set(enabled_capabilities))
 
-        if document_template is not None:
+        if document_template is not None or presentation_template is not None:
             from eneo.document_templates.repo import DocumentTemplateRepository
             from eneo.document_templates.service import DocumentTemplateService
 
-            await DocumentTemplateService(
+            templates = DocumentTemplateService(
                 self.user, DocumentTemplateRepository(self.repo.session)
-            ).validate_choice(document_template)
-            assistant.document_template = document_template
+            )
+            if document_template is not None:
+                await templates.validate_choice(document_template)
+                assistant.document_template = document_template
+            if presentation_template is not None:
+                await templates.validate_choice(presentation_template, "powerpoint")
+                assistant.presentation_template = presentation_template
 
         specialist_entities: list[AssistantSpecialist] | None = None
         if specialists is not None:
@@ -2610,6 +2638,7 @@ class AssistantService:
                 icon_id=icon_id,
                 rerank_model_id=rerank_model_id,
                 prompt=prompt_obj,
+                presentation_template=presentation_template,
                 document_template=document_template,
             ),
         )
@@ -4199,6 +4228,15 @@ class AssistantService:
                 assistant_id=assistant_to_ask.id,
                 choice=assistant_to_ask.document_template,
             )
+
+            presentation = await resolve_document_template(
+                db_session,
+                tenant_id=self.user.tenant_id,
+                assistant_id=assistant_to_ask.id,
+                choice=assistant_to_ask.presentation_template,
+                family="powerpoint",
+            )
+            document_template = replace(document_template, presentation=presentation)
 
         # The assistant's reranker, checked against the space at ask time. The
         # personal assistant is governed and has no choice yet (#1035, B4).

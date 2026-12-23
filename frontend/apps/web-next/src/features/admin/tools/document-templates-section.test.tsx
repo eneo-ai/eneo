@@ -399,6 +399,20 @@ it.each([
   expect(post).not.toHaveBeenCalled();
 });
 
+it.each(["pptx", "potx"])("offers a separate first PowerPoint default for %s", async (ext) => {
+  get.mockImplementation(() => ok({ items: [template], runtime_configured: true }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "document_template_upload" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(dialog.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["content"], "Kommun." + ext)] }
+  });
+  await waitFor(() =>
+    expect((within(dialog).getByRole("textbox") as HTMLInputElement).value).toBe("Kommun")
+  );
+  expect((within(dialog).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+});
+
 it("keeps a failed upload's file and fields, and ignores a second press while saving", async () => {
   get.mockImplementation(() => ok({ items: [], runtime_configured: false }));
   let finish!: (value: unknown) => void;
@@ -451,6 +465,30 @@ it("rejects a filename fallback longer than the120-character name contract", asy
   expect(document.activeElement).toBe(within(dialog).getByRole("textbox"));
   expect(post).not.toHaveBeenCalled();
 });
+
+it.each([
+  { word: false, slides: false },
+  { word: true, slides: false },
+  { word: false, slides: true },
+  { word: true, slides: true }
+])(
+  "shows the effective Word and PowerPoint defaults independently ($word, $slides)",
+  async ({ word, slides }) => {
+    const items = [
+      ...(word ? [template] : []),
+      ...(slides
+        ? [{ ...template, id: "slides", filename: "municipal.pptx", name: "Municipal slides" }]
+        : [])
+    ];
+    get.mockImplementation(() => ok({ items, runtime_configured: true }));
+    show();
+    const wordRow = (await screen.findByText("document_template_builtin_name")).closest("li")!;
+    const slideRow = screen.getByText("presentation_template_choice_builtin").closest("li")!;
+    expect(screen.getAllByText("document_template_default")).toHaveLength(2);
+    expect(Boolean(within(wordRow).queryByText("document_template_default"))).toBe(!word);
+    expect(Boolean(within(slideRow).queryByText("document_template_default"))).toBe(!slides);
+  }
+);
 
 it("lists Word template defaults and inspection states, and expands checks and fields", async () => {
   get.mockImplementation(() =>
