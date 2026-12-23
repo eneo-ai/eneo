@@ -132,7 +132,7 @@ function sentenceForStatus(status: number, t: Translate): string {
  * part, the refused response, or a JSON error text) → its catalog sentence;
  * a refused response → a sentence for its HTTP status; a lost connection or
  * broken stream → "connection lost"; anything else → the generic sentence.
- * The technical facts go to `details`, for "Visa detaljer".
+ * The technical facts go to `details`, which the error banner folds away.
  */
 function describeGeneralFailure(
   error: unknown,

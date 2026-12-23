@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type Ref } from "react";
 import { renderInApp } from "@/test/render";
 import { WidgetAutosave } from "./autosave";
 import { accessReview, reviewedWidget as widget } from "./org/fixtures";
@@ -12,12 +12,14 @@ import { WidgetRulesFields } from "./widget-rules-fields";
 // handling can be exercised.
 vi.mock("@astryxdesign/core/NumberInput", () => ({
   NumberInput: ({
+    ref,
     label,
     value,
     onChange,
     status,
     isDisabled
   }: {
+    ref?: Ref<HTMLInputElement>;
     label: string;
     value: number;
     onChange: (value: number | null) => void;
@@ -27,6 +29,7 @@ vi.mock("@astryxdesign/core/NumberInput", () => ({
     <label>
       {label}
       <input
+        ref={ref}
         type="number"
         value={value}
         aria-invalid={status ? true : undefined}
@@ -133,6 +136,67 @@ describe("WidgetRulesFields", () => {
       )
     );
     expect(consoleError.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
+  });
+
+  describe("a shorter retention, which deletes conversations", () => {
+    function shorten(status: "draft" | "active" | "paused") {
+      const start = widget({ status });
+      const save = vi.fn(async (update: Record<string, unknown>) => ({ ...start, ...update }));
+      const autosave = new WidgetAutosave(start, save, { delay: 10 });
+      renderInApp(<Rules autosave={autosave} />);
+      const { retention } = governedFields();
+      fireEvent.change(retention, { target: { value: "14" } });
+      return { autosave, save, retention: retention as HTMLInputElement };
+    }
+    const saved = (days: number) =>
+      expect.objectContaining({ privacy: expect.objectContaining({ retention_days: days }) });
+
+    it("uses the API default when the stored period is absent", () => {
+      const start = widget({ status: "active", privacy: {}, access_review: null });
+      const autosave = new WidgetAutosave(start, vi.fn());
+      renderInApp(<Rules autosave={autosave} />);
+      const { retention } = governedFields();
+      expect((retention as HTMLInputElement).value).toBe("30");
+      fireEvent.change(retention, { target: { value: "14" } });
+      expect(screen.getByRole("alert").textContent).toContain("raderas permanent");
+      expect(autosave.hasPending).toBe(false);
+    });
+
+    it("waits for confirmation on a widget that has been live", async () => {
+      const { autosave, save, retention } = shorten("paused");
+      expect(screen.getByRole("alert").textContent).toContain("raderas permanent");
+      expect(retention.value).toBe("14");
+      expect(autosave.stranded).toBe(true);
+      expect(autosave.widget.privacy.retention_days).toBe(30);
+
+      const confirm = screen.getByRole("button", { name: "Spara kortare tid" });
+      confirm.focus();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(save).toHaveBeenCalledWith(saved(14)));
+      expect(screen.queryByRole("alert")).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(retention));
+    });
+
+    it("goes back to the saved value when it is cancelled", () => {
+      const { autosave, retention } = shorten("active");
+      fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+      expect(retention.value).toBe("30");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(autosave.unsaved).toBe(false);
+    });
+
+    it("saves at once on a draft, which has had no visitors", async () => {
+      const { save } = shorten("draft");
+      expect(screen.queryByRole("alert")).toBeNull();
+      await waitFor(() => expect(save).toHaveBeenCalledWith(saved(14)));
+    });
+
+    it("lets go of the warning when a longer period is typed instead", async () => {
+      const { save, retention } = shorten("active");
+      fireEvent.change(retention, { target: { value: "45" } });
+      expect(screen.queryByRole("alert")).toBeNull();
+      await waitFor(() => expect(save).toHaveBeenCalledWith(saved(45)));
+    });
   });
 });
 

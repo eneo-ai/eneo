@@ -360,9 +360,12 @@ describe("SpaceNav", () => {
     expect(screen.queryByRole("button", { name: "Försök ladda ytorna igen" })).toBeNull();
   });
 
-  it("drops a cached space once it is gone (404)", async () => {
+  it.each([
+    ["is gone", 404],
+    ["may no longer be opened", 403]
+  ])("drops a cached space once it %s (%s)", async (_, status) => {
     const { queryClient } = renderNav("/spaces/s1/overview");
-    vi.spyOn(browserApi, "GET").mockRejectedValue(new EneoApiError("Missing", { status: 404 }));
+    vi.spyOn(browserApi, "GET").mockRejectedValue(new EneoApiError("Refused", { status }));
     await act(() =>
       queryClient
         .query({ ...spaceQueryOptions(browserApi, "s1"), staleTime: 0, retry: false })

@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@dfdacdfaa9c7
+translationSource: guides/upgrade-notes.mdx@f374c76820a4
 ---
 
 import { Callout } from "nextra/components";
@@ -142,6 +142,7 @@ flowchart TB
 | Alla vägar under `/api/v1/audit/logs` kräver en åtkomstsession för granskningsloggen. En användares loggar, båda exportsätten samt en exports status, nedladdning och avbrytande svarar nu `401` med `X-Error-Code: AUDIT_SESSION_REQUIRED` utan session, precis som logglistan redan gjorde | API-klienter som läser en användares granskningsloggar eller exporterar granskningsloggen | Skapa först en session med `POST /api/v1/audit/access-session` och skicka med kakan `audit_session_id` i varje anrop. Se [Access model and justification](/docs/audit-logging#access-model-and-justification) |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
+| Att köra en tjänst ger `403` när ytan inte längre godtar tjänstens modell: modellen är inte aktiverad i ytan, eller har en lägre säkerhetsklassificering än ytan. 2.3 körde tjänsten ändå | API-klienter som kör tjänster; de som redigerar tjänster | Kontrollera före uppgraderingen att varje tjänst har en modell som ytan godtar, och välj en annan där det behövs |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 | [Tjänstenycklar äger sina filer och konversationer](#service-key-files) | Integrationer med tjänstenycklar; driftansvariga; alla som skriver direkt till `api_keys_v2`, `files` eller `sessions` | Planera driftstopp; räkna med `200` vid uppladdning och `204` vid borttagning där båda svarade `403` |
 | [Resurser och schemalagt arbete behöver inte längre en person](#creator-optional) | API-klienter som läser vem som skapat en resurs; integrationer med tjänstenycklar; driftansvariga; alla som läser `user_id` direkt i de ändrade tabellerna | Godta att skaparen kan saknas; planera driftstopp; driftsätt backend och båda frontendapparna tillsammans |
@@ -338,9 +339,9 @@ innan du släpper in användarna. En [återgång till Svelte](/guides/deployment
 
 ### Härdning av HTTP [#http-hardening]
 
-Utanför utveckling får varje `/api/`-svar HSTS i ett år, om inte vägen sätter egna värden. En `*` i värden för `PUBLIC_ORIGIN` eller `MCP_APP_HOST_ORIGINS` nekas vid start. Utanför utveckling svarar `/docs` och `/redoc` `404` när en flagga för webbläsarsessioner är på, och loopback-origins klarar CORS bara i utveckling.
+Utanför utveckling får varje `/api/`-svar HSTS i ett år, om inte vägen sätter egna värden. En `*` i värden för `PUBLIC_ORIGIN` eller `MCP_APP_HOST_ORIGINS` nekas vid start. Utanför utveckling svarar `/docs` och `/redoc` `404` när en flagga för webbläsarsessioner är på, och loopback-origins klarar CORS bara i utveckling. En tillåten origin måste nu vara `http` eller `https`: ett webbläsartillägg eller en app som anropar API:t från en adress som `chrome-extension://…` eller `capacitor://localhost` nekas, även när adressen finns bland tillåtna origins.
 
-**Gör:** använd konkreta värdar, servera varje värd över HTTPS och bestäm om proxyn eller Eneo äger HSTS och CSP. Använd `/openapi.json` i stället för `/docs`; lägg till `http://localhost:*` i tillåtna origins vid behov.
+**Gör:** använd konkreta värdar, servera varje värd över HTTPS och bestäm om proxyn eller Eneo äger HSTS och CSP. Använd `/openapi.json` i stället för `/docs`; lägg till `http://localhost:*` i tillåtna origins vid behov. Låt ett tillägg eller en app med en egen adress anropa API:t genom er server.
 
 **Återställning:** webbläsare minns HSTS.
 
@@ -391,7 +392,7 @@ Migreringen `202611241000` skapar `service_principals` och ger varje befintlig t
 
 **Gör:** stoppa varje backend och worker före `db-init`, och planera driftstopp i proportion till storleken på `files` och `sessions`. Egen SQL som läser `files.user_id` ska läsa `files.owner_user_id`; SQL som lägger in en tjänstenyckel i `api_keys_v2` ska sätta `service_principal_id`; SQL som letar upp en tjänstenyckels konversationer ska använda `sessions.service_principal_id`.
 
-**Återställning:** `alembic downgrade 202612201200`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först. Återkalla eller ta bort alla nycklar som tillhör avstängda tjänsteprincipaler före nedgradering. Äldre versioner kan inte upprätthålla avstängningen.
+**Återställning:** `alembic downgrade 202612211200`. Den nekas så länge en tjänsteprincipal äger en fil, eller äger en konversation vars nyckel har tagits bort; ta bort de filerna och konversationerna först. Återkalla eller ta bort alla nycklar som tillhör avstängda tjänsteprincipaler före nedgradering. Äldre versioner kan inte upprätthålla avstängningen.
 
 ### Resurser och schemalagt arbete behöver inte längre en person [#creator-optional]
 
@@ -519,7 +520,15 @@ WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1
 ```
 
 Resultatet måste vara noll. En session med båda ägarna eller utan ägare
-stoppar `db-init`. Det nya schemat kräver att varje session hör till exakt
+stoppar `db-init`. Databasen från 2.3 nekar själv sådana sessioner, så ett annat
+resultat betyder att dess villkor `ck_sessions_user_xor_api_key` har tagits bort.
+Ta säkerhetskopian och lista sessionerna med
+`SELECT id, user_id, api_key_id, created_at` i stället för `SELECT count(*)`.
+Har en session båda ägarna, töm den som är fel. Saknar den ägare, leta efter
+ägaren i en äldre säkerhetskopia och fyll i den om användaren eller API-nyckeln
+finns kvar. Ta bort en session först när ingen ägare går att hitta och innehållet
+får raderas, för då försvinner konversationen för gott. Kör den första frågan igen
+före `db-init`. Det nya schemat kräver att varje session hör till exakt
 en användare, en API-nyckel eller en widget. Efter uppgraderingen skulle
 frågan även räkna giltiga widgetsessioner.
 

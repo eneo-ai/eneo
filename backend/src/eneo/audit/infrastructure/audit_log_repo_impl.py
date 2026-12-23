@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Any, Optional, cast
+from typing import Any, Optional, TypeVar, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -25,6 +25,8 @@ from eneo.database.affected_rows import affected_row_count
 from eneo.database.tables.audit_log_table import AuditLog as AuditLogTable
 
 logger = logging.getLogger(__name__)
+
+_FilteredSelect = TypeVar("_FilteredSelect", bound=sa.Select[Any])
 
 # Batch size for retention deletions to prevent transaction timeouts
 RETENTION_BATCH_SIZE = 5000
@@ -135,28 +137,22 @@ class AuditLogRepositoryImpl(AuditLogRepository):
 
         return self._to_domain(result)
 
-    @override
-    async def get_logs(
+    async def _filtered(
         self,
-        tenant_id: UUID,
-        actor_id: Optional[UUID] = None,
-        action: Optional[ActionType] = None,
-        actions: Optional[list[ActionType]] = None,
-        from_date: Optional[datetime] = None,
-        to_date: Optional[datetime] = None,
-        search: Optional[str] = None,
-        include_deleted: bool = False,
-        page: int = 1,
-        page_size: int = 100,
-    ) -> tuple[list[AuditLog], int]:
-        """Get audit logs for a tenant with optional filters."""
-        # Build base query with tenant filter
-        query = sa.select(AuditLogTable).where(AuditLogTable.tenant_id == tenant_id)
+        query: _FilteredSelect,
+        *,
+        actor_id: Optional[UUID],
+        action: Optional[ActionType],
+        actions: Optional[list[ActionType]],
+        from_date: Optional[datetime],
+        to_date: Optional[datetime],
+        search: Optional[str],
+    ) -> _FilteredSelect:
+        """Narrow a query to the logs these filters ask for.
 
-        # Apply filters
-        if not include_deleted:
-            query = query.where(AuditLogTable.deleted_at.is_(None))
-
+        The list, the export and the count of either share this, so an exported
+        file holds the logs the list shows for the same filters.
+        """
         if actor_id:
             query = query.where(AuditLogTable.actor_id == actor_id)
 
@@ -193,6 +189,40 @@ class AuditLogRepositoryImpl(AuditLogRepository):
             await self.session.execute(
                 sa.text("SET LOCAL plan_cache_mode = force_custom_plan")
             )
+
+        return query
+
+    @override
+    async def get_logs(
+        self,
+        tenant_id: UUID,
+        actor_id: Optional[UUID] = None,
+        action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
+        from_date: Optional[datetime] = None,
+        to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
+        include_deleted: bool = False,
+        page: int = 1,
+        page_size: int = 100,
+    ) -> tuple[list[AuditLog], int]:
+        """Get audit logs for a tenant with optional filters."""
+        # Build base query with tenant filter
+        query = sa.select(AuditLogTable).where(AuditLogTable.tenant_id == tenant_id)
+
+        # Apply filters
+        if not include_deleted:
+            query = query.where(AuditLogTable.deleted_at.is_(None))
+
+        query = await self._filtered(
+            query,
+            actor_id=actor_id,
+            action=action,
+            actions=actions,
+            from_date=from_date,
+            to_date=to_date,
+            search=search,
+        )
 
         # Get total count
         count_query = sa.select(sa.func.count()).select_from(query.subquery())
@@ -464,8 +494,10 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         tenant_id: UUID,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
         batch_size: int = 20000,
     ) -> AsyncIterator[AuditLogRawRow]:
         """Stream audit logs as raw dicts using SQLAlchemy Core (no ORM hydration).
@@ -479,9 +511,11 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         Args:
             tenant_id: Tenant ID for isolation
             actor_id: Optional filter by actor
-            action: Optional filter by action type
+            action: Optional filter by single action type
+            actions: Optional filter by several action types
             from_date: Optional filter from date
             to_date: Optional filter to date
+            search: Optional filter by text in the description
             batch_size: Records to fetch per DB round-trip (default 20000)
 
         Yields:
@@ -511,17 +545,15 @@ class AuditLogRepositoryImpl(AuditLogRepository):
             )
         )
 
-        if actor_id:
-            query = query.where(AuditLogTable.actor_id == actor_id)
-
-        if action:
-            query = query.where(AuditLogTable.action == action.value)
-
-        if from_date:
-            query = query.where(AuditLogTable.timestamp >= from_date)
-
-        if to_date:
-            query = query.where(AuditLogTable.timestamp <= to_date)
+        query = await self._filtered(
+            query,
+            actor_id=actor_id,
+            action=action,
+            actions=actions,
+            from_date=from_date,
+            to_date=to_date,
+            search=search,
+        )
 
         # Order by timestamp desc for consistent export ordering
         query = query.order_by(AuditLogTable.timestamp.desc(), AuditLogTable.id.desc())
@@ -748,17 +780,21 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         tenant_id: UUID,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
     ) -> int:
         """Count total logs matching filters (for progress calculation).
 
         Args:
             tenant_id: Tenant ID
             actor_id: Optional filter by actor
-            action: Optional filter by action type
+            action: Optional filter by single action type
+            actions: Optional filter by several action types
             from_date: Optional filter from date
             to_date: Optional filter to date
+            search: Optional filter by text in the description
 
         Returns:
             Total count of matching logs
@@ -774,17 +810,15 @@ class AuditLogRepositoryImpl(AuditLogRepository):
             )
         )
 
-        if actor_id:
-            query = query.where(AuditLogTable.actor_id == actor_id)
-
-        if action:
-            query = query.where(AuditLogTable.action == action.value)
-
-        if from_date:
-            query = query.where(AuditLogTable.timestamp >= from_date)
-
-        if to_date:
-            query = query.where(AuditLogTable.timestamp <= to_date)
+        query = await self._filtered(
+            query,
+            actor_id=actor_id,
+            action=action,
+            actions=actions,
+            from_date=from_date,
+            to_date=to_date,
+            search=search,
+        )
 
         return await self.session.scalar(query) or 0
 

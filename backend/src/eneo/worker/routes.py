@@ -205,10 +205,12 @@ async def crawl_all_websites(container: Container) -> bool:
     return await queue_website_crawls(container=container)
 
 
-@worker.cron_job(hour=19, minute=00)  # Daily at 02:00 UTC
+@worker.cron_job(hour=19, minute=0, manages_own_session=True)
 async def recalculate_usage_stats(container: Container) -> bool:
-    """Nightly recalculation of all tenant usage statistics"""
-    return await recalculate_all_tenants_usage_stats(container=container)
+    """Each tenant has already committed before the sweep reports failure."""
+    if not await recalculate_all_tenants_usage_stats(container=container):
+        raise RuntimeError("Nightly usage recalculation failed")
+    return True
 
 
 @worker.function(with_user=False, keep_result=0)

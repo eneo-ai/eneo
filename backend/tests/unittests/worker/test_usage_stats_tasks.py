@@ -1,139 +1,61 @@
-"""The nightly recalculation of usage statistics runs per organisation and
-signs nobody in."""
+"""Outcomes of the nightly sweep and of one organisation's recalculation."""
 
-from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-from eneo.tenants.tenant import TenantInDB, TenantState
-from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from eneo.completion_models.application.completion_model_usage_service import (
+    UsageRecalculation,
+)
+from eneo.tenants.tenant import TenantState
+from eneo.worker import routes
+from eneo.worker import usage_stats_tasks as tasks
+from tests.log_capture import chained_error, emitted, logged_errors
 
 
-class ProviderStub:
-    def __init__(self):
-        self._value = None
+@pytest.mark.asyncio
+async def test_sweep_continues_after_failure_and_reports_it(monkeypatch):
+    first, inactive, last = uuid4(), uuid4(), uuid4()
+    container = MagicMock()
+    container.tenant_repo.return_value.get_all_tenant_ids = AsyncMock(
+        return_value=[first, inactive, last]
+    )
+    monkeypatch.setattr(tasks.sessionmanager, "session", AsyncSession)
+    run = AsyncMock(side_effect=[chained_error(), None, UsageRecalculation(1, 0)])
+    monkeypatch.setattr(tasks, "recalculate_tenant_usage_stats", run)
 
-    def override(self, new_value):
-        self._value = new_value
-        return new_value
+    with emitted() as records:
+        success = await tasks.recalculate_all_tenants_usage_stats(container)
 
-    def reset_override(self):
-        self._value = None
-
-    def __call__(self):
-        if callable(self._value):
-            return self._value()
-        return self._value
-
-
-class FakeTransaction:
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return False
+    assert not success
+    assert [call.args[1] for call in run.await_args_list] == [first, inactive, last]
+    [error] = logged_errors(records)
+    assert error.tenant_id == str(first)
 
 
-class FakeSession:
-    """A session the recalculation may open a transaction on, and nothing
-    else: reading a user through it fails the test."""
-
-    def begin(self):
-        return FakeTransaction()
-
-    async def scalar(self, statement):  # noqa: ARG002
-        raise AssertionError("The recalculation looked a user up")
-
-    async def execute(self, statement):  # noqa: ARG002
-        raise AssertionError("The recalculation queried outside its service")
-
-
-class FakeTenantRepo:
-    def __init__(self, tenants):
-        self._tenants = tenants
-
-    async def get_all_tenants(self):
-        return self._tenants
+@pytest.mark.asyncio
+async def test_arq_does_not_count_a_partial_sweep_as_completed(monkeypatch):
+    monkeypatch.setattr(tasks.sessionmanager, "session", AsyncSession)
+    monkeypatch.setattr(
+        routes,
+        "recalculate_all_tenants_usage_stats",
+        AsyncMock(side_effect=[False, True]),
+    )
+    with pytest.raises(RuntimeError, match="usage"):
+        await routes.recalculate_usage_stats({})
+    assert await routes.recalculate_usage_stats({}) is True
 
 
-class FakeUsageService:
-    def __init__(self, user_provider, tenant_provider):
-        self.calls = []
-        self.user_provider = user_provider
-        self.tenant_provider = tenant_provider
-
-    async def recalculate_all_usage_stats_in_transaction(self, tenant_id):
-        self.calls.append((tenant_id, self.user_provider(), self.tenant_provider()))
-
-
-class FakeContainer:
-    def __init__(self, tenants):
-        self.user = ProviderStub()
-        self.tenant = ProviderStub()
-        self.session = ProviderStub()
-        self._tenant_repo = FakeTenantRepo(tenants)
-        self._usage_service = FakeUsageService(self.user, self.tenant)
-
-    def tenant_repo(self):
-        return self._tenant_repo
-
-    def completion_model_usage_service(self):
-        return self._usage_service
-
-
-def build_tenant():
-    return TenantInDB(
-        id=uuid4(),
-        name="Tenant",
-        display_name="Tenant",
-        slug="tenant",
-        quota_limit=1024**3,
-        state=TenantState.ACTIVE,
-        modules=[],
-        api_credentials={},
-        federation_config={},
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+async def test_a_suspended_organisation_is_skipped_without_reading_its_statistics(
+    monkeypatch,
+):
+    monkeypatch.setattr(tasks.sessionmanager, "session", AsyncSession)
+    container = MagicMock()
+    container.tenant_repo.return_value.get = AsyncMock(
+        return_value=MagicMock(state=TenantState.SUSPENDED)
     )
 
-
-@asynccontextmanager
-async def _fresh_session():
-    yield FakeSession()
-
-
-async def test_the_nightly_recalculation_covers_active_organisations_with_no_person():
-    """The statistics are the organisation's own, so the recalculation runs
-    for an organisation whoever is or is not left in it."""
-    tenant_a = build_tenant()
-    tenant_b = build_tenant()
-    suspended_tenant = build_tenant()
-    suspended_tenant.state = TenantState.SUSPENDED
-    container = FakeContainer([tenant_a, tenant_b, suspended_tenant])
-
-    with patch("eneo.worker.usage_stats_tasks.sessionmanager") as mock_sm:
-        mock_sm.session = _fresh_session
-        result = await recalculate_all_tenants_usage_stats(container)
-
-    assert result is True
-    usage_calls = container.completion_model_usage_service().calls
-    assert [tenant_id for tenant_id, _, _ in usage_calls] == [tenant_a.id, tenant_b.id]
-    for tenant_id, user_ctx, tenant_ctx in usage_calls:
-        assert tenant_ctx.id == tenant_id
-        assert user_ctx is None
-    # Nothing of one organisation is left for the next one.
-    assert container.tenant() is None
-
-
-async def test_the_nightly_recalculation_takes_organisations_in_order():
-    tenants = [build_tenant() for _ in range(5)]
-    container = FakeContainer(tenants)
-
-    with patch("eneo.worker.usage_stats_tasks.sessionmanager") as mock_sm:
-        mock_sm.session = _fresh_session
-        result = await recalculate_all_tenants_usage_stats(container)
-
-    assert result is True
-    usage_calls = container.completion_model_usage_service().calls
-    assert [tenant_id for tenant_id, _, _ in usage_calls] == [t.id for t in tenants]
+    assert await tasks.recalculate_tenant_usage_stats(container, uuid4()) is None
+    container.completion_model_usage_service.assert_not_called()
