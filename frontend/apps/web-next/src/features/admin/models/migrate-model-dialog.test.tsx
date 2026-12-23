@@ -57,6 +57,7 @@ function show({
   spaces = 1,
   kind = "completion",
   sourceModel = source,
+  classification = "Publik",
   readFailure
 }: {
   codes?: string[];
@@ -65,6 +66,7 @@ function show({
   spaces?: number;
   kind?: MigratableModelKind;
   sourceModel?: AdminModel;
+  classification?: string | null;
   readFailure?: string;
 } = {}) {
   api.GET.mockImplementation((path: string) => {
@@ -89,7 +91,10 @@ function show({
   const queryClient = testQueryClient();
   const models = [
     source,
-    model("m-new", "gpt-5"),
+    {
+      ...model("m-new", "gpt-5"),
+      security_classification: classification === null ? null : { name: classification }
+    },
     model("m-other", "replacement-two"),
     { ...model("global", "Global model"), provider_id: null }
   ];
@@ -216,6 +221,19 @@ it.each(["completion", "transcription"] as const)(
     );
   }
 );
+
+it.each([
+  ["none", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (none)."],
+  [null, "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."]
+])("tells a classification called %s from a missing one", async (classification, text) => {
+  // The code is the same for both.
+  const { dialog } = show({
+    codes: ["security_classification_insufficient:1:none"],
+    classification
+  });
+  await choose(dialog);
+  expect(await within(dialog).findByText(text)).toBeTruthy();
+});
 
 it("does not require compatibility acknowledgement for spaces only", async () => {
   const { dialog } = show({

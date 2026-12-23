@@ -31,6 +31,7 @@ from eneo.ai_models.embedding_models.embedding_model import (
 from eneo.ai_models.embedding_models.embedding_models_repo import (
     AdminEmbeddingModelsService,
 )
+from eneo.ai_models.migration.base_migration_service import MigrationFailedError
 from eneo.allowed_origins.allowed_origin_models import (
     AllowedOriginCreate,
     AllowedOriginInDB,
@@ -1160,7 +1161,12 @@ async def _migrate_as_sysadmin(
 @router.post(
     "/tenants/{tenant_id}/completion-models/{model_id}/migrate",
     response_model=MigrationResult,
-    description="Migrate completion model usage from one model to another for a specific tenant.",
+    description=(
+        "Migrate completion model usage from one model to another for a "
+        "specific tenant. A refused migration answers 422 with the reason in "
+        "`message`. A migration that broke off for a technical reason answers "
+        "500, and `message` has the migration ID that finds the log entry."
+    ),
     responses=responses.get_responses([400, 403, 404, 500]),
 )
 @endpoint_access(
@@ -1259,6 +1265,9 @@ async def migrate_completion_model_for_tenant(
 
         return result
 
+    except MigrationFailedError as exc:
+        # Logged by the engine, which also wrote this text.
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     except (HTTPException, ValidationException):
         # The migration engine's refusals say what to change; pass them on.
         raise

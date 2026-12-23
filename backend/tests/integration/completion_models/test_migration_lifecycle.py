@@ -18,20 +18,23 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from httpx import AsyncClient
 from sqlalchemy import delete, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.ai_models.migration import base_migration_service
 from eneo.ai_models.migration.base_migration_service import BaseModelMigrationService
 from eneo.completion_models.application.completion_model_usage_service import (
     CompletionModelUsageService,
 )
+from eneo.completion_models.constants import MIGRATABLE_ENTITY_TYPES
 from eneo.completion_models.infrastructure.model_cleanup_worker import (
     cleanup_orphaned_models,
 )
 from eneo.database.tables.ai_models_table import CompletionModels
 from eneo.database.tables.app_template_table import AppTemplates
+from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.assistant_template_table import AssistantTemplates
 from eneo.database.tables.completion_model_migration_history_table import (
     CompletionModelMigrationHistory,
@@ -65,6 +68,7 @@ async def _migrate_as_operator(
     target_id: UUID,
     confirm: bool = False,
     override: bool = False,
+    failure_status: int = 422,
 ) -> dict[str, Any] | str:
     """The tenant's migration result, or the text it was refused with."""
     path = (
@@ -83,7 +87,7 @@ async def _migrate_as_operator(
     )
     body = response.json()
     if not all_tenants:
-        assert response.status_code in (200, 422), response.text
+        assert response.status_code in (200, failure_status), response.text
         return body if response.status_code == 200 else body["message"]
     assert response.status_code == 200, response.text
     [row] = [row for row in body["results"] if row["tenant_id"] == str(tenant_id)]
@@ -233,29 +237,37 @@ async def test_operator_is_told_why_a_migration_was_refused(
     )
 
 
+async def _broken_statement(session: AsyncSession) -> None:
+    # The driver quotes the value it could not read.
+    await session.execute(sa.text(f"SELECT CAST('{SENTINEL}' AS integer)"))
+
+
+async def _broken_code(session: AsyncSession) -> None:
+    raise chained_error()
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
-@both_operator_routes
+@pytest.mark.parametrize("route", ["operator", "operator_all", "administrator"])
 @pytest.mark.parametrize(
-    ("error", "cause"),
+    ("failure", "cause"),
     [
-        (
-            OperationalError(f"UPDATE {SENTINEL}", {}, Exception(SENTINEL)),
-            "a database error",
-        ),
-        (chained_error(), "an unexpected error"),
+        (_broken_statement, "a database error"),
+        (_broken_code, "an unexpected error"),
     ],
     ids=["database", "unexpected"],
 )
-async def test_a_technical_failure_keeps_its_text_out_of_every_answer(
+async def test_a_technical_failure_moves_nothing_and_keeps_its_text_to_itself(
     client,
     super_admin_token,
     admin_user,
+    patch_auth_service_jwt,
     db_container,
     completion_model_factory,
+    assistant_factory,
     monkeypatch,
-    all_tenants,
-    error,
+    route,
+    failure,
     cause,
 ):
     failed: list[ModelMigrationFailed] = []
@@ -270,27 +282,55 @@ async def test_a_technical_failure_keeps_its_text_out_of_every_answer(
     monkeypatch.setattr(
         base_migration_service, "get_event_publisher", lambda: publisher
     )
-    monkeypatch.setattr(
-        BaseModelMigrationService,
-        "_execute_migration_transactionally",
-        AsyncMock(side_effect=error),
-    )
     async with db_container() as container:
         session = container.session()
         source = await completion_model_factory(session, "gpt-4", provider="openai")
         target = await completion_model_factory(session, "gpt-5", provider="openai")
-        source_id, target_id = source.id, target.id
+        assistant = await assistant_factory(session, "Assistant", source.id)
+        source_id, target_id, assistant_id = source.id, target.id, assistant.id
+        token = container.auth_service().create_access_token_for_user(admin_user)
+
+    model_of_assistant = select(Assistants.completion_model_id).where(
+        Assistants.id == assistant_id
+    )
+    migrate_entity_type = BaseModelMigrationService._migrate_entity_type
+    raised: list[str] = []
+
+    async def fail_on_the_last_kind(self, entity_type, *args):
+        if entity_type != MIGRATABLE_ENTITY_TYPES[-1]:
+            return await migrate_entity_type(self, entity_type, *args)
+        assert await self.session.scalar(model_of_assistant) == target_id
+        try:
+            await failure(self.session)
+        except Exception as error:
+            raised.append(type(error).__name__)
+            raise
+
+    monkeypatch.setattr(
+        BaseModelMigrationService, "_migrate_entity_type", fail_on_the_last_kind
+    )
 
     with emitted(logging.getLogger("eneo")) as records:
-        answer = await _migrate_as_operator(
-            client,
-            super_admin_token,
-            all_tenants=all_tenants,
-            tenant_id=admin_user.tenant_id,
-            source_id=source_id,
-            target_id=target_id,
-            confirm=True,
-        )
+        if route == "administrator":
+            response = await client.post(
+                f"/api/v1/completion-models/{source_id}/migrate",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"to_model_id": str(target_id), "confirm_migration": True},
+            )
+            assert response.status_code == 422, response.text
+            answer = response.json()["message"]
+        else:
+            answer = await _migrate_as_operator(
+                client,
+                super_admin_token,
+                all_tenants=route == "operator_all",
+                tenant_id=admin_user.tenant_id,
+                source_id=source_id,
+                target_id=target_id,
+                confirm=True,
+                # A script must be able to tell this from a refusal.
+                failure_status=500,
+            )
 
     [history] = await _migration_history(db_container)
     assert answer == (
@@ -299,8 +339,11 @@ async def test_a_technical_failure_keeps_its_text_out_of_every_answer(
     )
     assert (history.status, history.error_message) == ("failed", answer)
     assert [event.error_message for event in failed] == [answer]
+    async with db_container() as container:
+        assert await container.session().scalar(model_of_assistant) == source_id
     # The answer's id leads to the log entry in plain logs too.
-    logged = logged_errors(records, chain=type(error).__name__)
+    [error_type] = raised
+    logged = logged_errors(records, chain=error_type)
     assert any(str(history.migration_id) in record.getMessage() for record in logged), [
         record.getMessage() for record in records
     ]
@@ -357,8 +400,7 @@ async def test_operator_override_of_a_classification_needs_both_flags(
             return list(rows)
 
     blocker = (
-        "1 space requires a higher security classification than the target model "
-        "has (none)"
+        "1 space requires a security classification, and the target model has none"
     )
     for confirm in (False, True):
         refusal = await migrate(confirm=confirm, override=False)

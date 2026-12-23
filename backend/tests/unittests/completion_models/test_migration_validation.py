@@ -404,8 +404,9 @@ class TestSecurityClassificationBlocker:
     """Security classification blockers make compatible=False and cannot be overridden."""
 
     @pytest.mark.asyncio
-    async def test_security_blocker_makes_incompatible(self):
-        sec_class = _make_security_classification(name="public", security_level=1)
+    @pytest.mark.parametrize("name", ["public", "none"])
+    async def test_security_blocker_makes_incompatible(self, name):
+        sec_class = _make_security_classification(name=name, security_level=1)
         from_model = _make_model(name="high-sec-model")
         to_model = _make_model(name="low-sec-model", security_classification=sec_class)
 
@@ -426,11 +427,11 @@ class TestSecurityClassificationBlocker:
             for w in result.warning_codes
             if w.startswith("security_classification_insufficient")
         ]
-        assert security_warnings == ["security_classification_insufficient:3:public"]
-        # The spaces' own levels can differ; "public" is what the target has.
+        assert security_warnings == [f"security_classification_insufficient:3:{name}"]
+        # The spaces' own levels can differ; the name is what the target has.
         assert (
             "3 spaces require a higher security classification than the target "
-            "model has (public)"
+            f"model has ({name})"
         ) in result.warnings
 
     @pytest.mark.asyncio
@@ -454,8 +455,7 @@ class TestSecurityClassificationBlocker:
         ]
         assert security_warnings == ["security_classification_insufficient:1:none"]
         assert (
-            "1 space requires a higher security classification than the target "
-            "model has (none)"
+            "1 space requires a security classification, and the target model has none"
         ) in result.warnings
 
     @pytest.mark.asyncio
