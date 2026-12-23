@@ -19,7 +19,7 @@ import { blockingError, ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { hasAnswered } from "@/lib/api/query";
 import { formatCalendarDate } from "@/lib/calendar-date";
-import { useCursorPages } from "@/lib/hooks/use-paginated-query";
+import { keepPreviousPage, useCursorPages } from "@/lib/hooks/use-paginated-query";
 import { crawlRunState, crawlRunStateLabelKey } from "@/features/knowledge/crawl-run-state";
 import { CrawlRunCounts, CrawlRunStatusLabel } from "@/features/knowledge/crawl-run-ui";
 import { CrawlDetailsDialog } from "./crawl-details-dialog";
@@ -309,7 +309,7 @@ export function CrawlerPage() {
       cursor
     }),
     enabled: isSchedule,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage,
     refetchInterval: REFRESH_MS
   });
 
@@ -656,7 +656,13 @@ export function CrawlerPage() {
               />
             ) : !isSchedule && data ? (
               data.items.length === 0 ? (
-                <EmptyState title={emptyTitle} headingLevel={3} isCompact />
+                // The summary above comes with the rows, so an empty list stays in it
+                // while another one loads. It says nothing about that one.
+                overview.isPlaceholderData ? (
+                  <LoadingState rows={3} />
+                ) : (
+                  <EmptyState title={emptyTitle} headingLevel={3} isCompact />
+                )
               ) : (
                 <Table
                   data={items}

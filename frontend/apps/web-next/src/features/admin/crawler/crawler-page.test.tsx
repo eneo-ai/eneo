@@ -227,6 +227,24 @@ describe("CrawlerPage", () => {
     expect(screen.getByRole("tab", { name: "Schema" }).getAttribute("aria-selected")).toBe("true");
   });
 
+  it("says that a view is empty only once it has been read", async () => {
+    state.overview = () => ({ ...overview(), items: [] });
+    show();
+    expect(await screen.findByText(/^Inga pågående körningar eller avslutade/)).toBeTruthy();
+
+    let answer!: (data: unknown) => void;
+    const answered = new Promise((resolve) => (answer = resolve));
+    state.overview = () => answered;
+    fireEvent.click(screen.getByRole("tab", { name: "Pågående" }));
+    await waitFor(() => expect(lastOverviewQuery()).toMatchObject({ view: "active" }));
+    expect(screen.queryByText("Inga aktiva körningar")).toBeNull();
+    // What stands above the list stays.
+    expect(screen.getByRole("group", { name: "Idag" })).toBeTruthy();
+
+    answer({ ...overview(), items: [] });
+    expect(await screen.findByText("Inga aktiva körningar")).toBeTruthy();
+  });
+
   it("replaces the day cards with an empty state that leads to the websites when nothing has run", async () => {
     state.overview = () => ({
       ...overview(),
