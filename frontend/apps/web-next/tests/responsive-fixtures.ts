@@ -5,6 +5,9 @@ import { expect, watchCsp } from "./csp";
 import { apiPost, spaceWithWork, uniqueName } from "./helpers";
 import { ROUTES, type Fixtures } from "./responsive-routes";
 
+// Cold routes on the throttled phone can take longer than Playwright's default assertion timeout.
+const ROUTE_TIMEOUT_MS = 15_000;
+
 /**
  * What the screens that need a record are opened with: a shared space with an
  * assistant, an app and a run, plus a group chat, a website and a collection.
@@ -60,10 +63,10 @@ export async function createFixtures(
   // announced) and is gone from the next visit on: on a fresh database it would be in the
   // first run's measurements and not in the second's. Seen and announced here, it never shows.
   await page.goto("/whats-new");
-  await page.waitForSelector("main#main-content", { state: "visible", timeout: 15_000 });
+  await page.waitForSelector("main#main-content", { state: "visible", timeout: ROUTE_TIMEOUT_MS });
   await page.waitForTimeout(1_000);
   await page.goto("/spaces/personal/chat");
-  await page.waitForSelector("main#main-content", { state: "visible", timeout: 15_000 });
+  await page.waitForSelector("main#main-content", { state: "visible", timeout: ROUTE_TIMEOUT_MS });
   await page.waitForTimeout(1_500);
   const userId = await page.evaluate(
     async () => (await (await fetch("/api/v1/users/me/")).json()).id
@@ -164,7 +167,7 @@ export async function openDeactivatedOrganisation(page: Page) {
     await page.goto("/deactivated");
     await expect(
       page.getByRole("heading", { name: sv.organisation_deactivated, exact: true })
-    ).toBeVisible();
+    ).toBeVisible({ timeout: ROUTE_TIMEOUT_MS });
   } finally {
     // The signed-out page is reused for other public routes.
     await page.unroute(session, suspended);
@@ -179,7 +182,7 @@ export async function openRoute(page: Page, url: string, signedIn: boolean) {
   else await page.goto(url);
   await page.waitForSelector(signedIn ? "main#main-content" : "main, h1", {
     state: "visible",
-    timeout: 15_000
+    timeout: ROUTE_TIMEOUT_MS
   });
   await page
     .waitForFunction(() => !document.querySelector('main [aria-busy="true"]'), undefined, {
