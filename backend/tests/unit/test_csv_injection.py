@@ -55,13 +55,6 @@ class TestSanitizeCsvCell:
         """Empty string should return unchanged."""
         assert _sanitize_csv_cell("") == ""
 
-    def test_sanitize_none_handling(self):
-        """None should be handled gracefully - function expects str but code uses 'value and'."""
-        # The function checks 'if value' first, so empty/falsy values pass through
-        # But None would fail on value[0], so callers should handle None externally
-        # This test documents the expected behavior when called with empty string
-        assert _sanitize_csv_cell("") == ""
-
     def test_sanitize_dangerous_char_not_at_start(self):
         """Dangerous characters not at position 0 should not trigger sanitization."""
         assert _sanitize_csv_cell("sum=total") == "sum=total"

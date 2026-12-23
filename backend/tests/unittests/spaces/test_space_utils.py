@@ -171,14 +171,6 @@ class TestOrgKnowledgeAccessibility:
 
         assert org_space_id in space_ids
 
-    def test_shared_space_can_query_org_integration_knowledge(
-        self, shared_space, org_space_id
-    ):
-        """Shared spaces should be able to query integration knowledge from org space."""
-        space_ids = effective_space_ids(shared_space)
-
-        assert org_space_id in space_ids
-
     def test_personal_space_can_query_org_knowledge(self, personal_space, org_space_id):
         """Personal spaces should be able to query all knowledge types from org space."""
         space_ids = effective_space_ids(personal_space)

@@ -67,7 +67,7 @@ def pytest_collection_modifyitems(config, items):
                 f"Quarantined migration tests not found: {sorted(stale)}"
             )
         quarantine = pytest.mark.skip(
-            reason="Quarantined: fails downgrading through a later irreversible migration"
+            reason="Quarantined: see tests/integration/quarantined-migration-tests.txt"
         )
         for item in items:
             path = Path(item.path).resolve()

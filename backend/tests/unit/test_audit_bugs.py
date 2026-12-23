@@ -153,53 +153,6 @@ class TestSessionValidationBugs:
             assert validation_result is None, "Should handle non-dict JSON gracefully"
 
 
-class TestGdprExportBugs:
-    """Tests for BUG #1: GDPR Export with logs missing metadata["target"]["id"].
-
-    File: audit_log_repo_impl.py:175, 262
-    Problem: SQL query may fail or behave unexpectedly when logs don't have target metadata
-    Impact: GDPR exports may miss logs or fail unexpectedly
-
-    Note: After code review, the UNION approach should handle missing target metadata
-    correctly (NULL comparison returns false, log excluded from target_query but
-    included via actor_query). These tests verify that behavior.
-    """
-
-    @pytest.fixture
-    def mock_session(self):
-        """Create a mock SQLAlchemy async session."""
-        session = AsyncMock()
-        return session
-
-    async def test_get_user_logs_includes_logs_without_target_metadata(self):
-        """Verify GDPR export includes logs where user is only actor (no target).
-
-        Many audit actions (like AUDIT_SESSION_CREATED) only have actor metadata,
-        not target metadata. These must still be included in GDPR exports.
-        """
-        # This test requires a real database integration test
-        # For unit test, we verify the SQL structure handles this correctly
-
-        # The key insight: if log_metadata["target"]["id"] doesn't exist,
-        # PostgreSQL JSON accessor returns NULL, and NULL == str(user_id) is FALSE
-        # So actor_query must catch these logs instead
-
-        # This is more of a documentation/verification test - the implementation
-        # should work correctly, but we document the expected behavior
-        assert True, "See integration test for full verification"
-
-    async def test_soft_delete_includes_logs_without_target_metadata(self):
-        """Verify GDPR deletion finds logs where user is only actor.
-
-        The OR condition should catch logs where:
-        1. actor_id == user_id (no target needed), OR
-        2. metadata["target"]["id"] == user_id (explicit target)
-        """
-        # Similar to above - SQL OR handles this correctly
-        # Log without target metadata matches via actor_id condition
-        assert True, "See integration test for full verification"
-
-
 class TestRetentionServiceBugs:
     """Tests for BUG #3: Unhandled ValueError in Retention Policy Update.
 

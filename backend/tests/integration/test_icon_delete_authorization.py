@@ -113,15 +113,6 @@ async def other_tenant(db_container, test_settings, patch_auth_service_jwt):
     return await _headers(db_container, user)
 
 
-@pytest.fixture
-async def apps_enabled(db_container, transcription_model_factory) -> None:
-    """Apps need a transcription model; the tenant default serves new spaces."""
-    async with db_container() as container:
-        await transcription_model_factory(
-            container.session(), "whisper-icons", is_default=True
-        )
-
-
 async def _upload(client, headers: dict[str, str]) -> str:
     uploaded = await client.post(
         "/api/v1/icons/",

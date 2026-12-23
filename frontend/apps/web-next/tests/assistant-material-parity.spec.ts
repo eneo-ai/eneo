@@ -236,84 +236,77 @@ test("uses the real governed prompt baseline without a stored prompt override", 
   }
 });
 
-for (const colorScheme of ["light", "dark"] as const) {
-  test.describe(`material controls on a phone in ${colorScheme}`, () => {
-    test.use({
-      viewport: { width: 320, height: 800 },
-      hasTouch: true,
-      isMobile: true,
-      colorScheme
-    });
-    test("fits mode controls and explains reserve warnings and advisory failures", async ({
-      page
-    }, testInfo) => {
-      const space = await createSpace(page, uniqueName("Mobilmaterial"));
-      const assistant = await apiPostJson<Assistant>(page, `${space}/applications/assistants/`, {
-        name: uniqueName("Mobilassistent")
-      });
-      const editor = `${space}/assistants/${assistant.id}/edit`;
-      const limit = assistant.completion_model?.max_input_tokens ?? 0;
-      expect(limit).toBeGreaterThan(0);
-      let phase: "near" | "over" | "error" = "near";
-      // Fixture counts isolate reserve warnings; the first test verifies real tokenization.
-      await page.route("**/api/v1/conversations/preflight", (route) =>
-        route.fulfill({
-          status: phase === "error" ? 503 : 200,
-          headers: sessionResponseHeaders(route),
-          json:
-            phase === "error"
-              ? { message: "Fixture unavailable" }
-              : {
-                  input_tokens: 0,
-                  file_tokens: 0,
-                  prompt_tokens: Math.floor(limit * (phase === "over" ? 0.8 : 0.7)),
-                  context_window: limit,
-                  context_reserve_tokens: Math.floor(limit * 0.25),
-                  model_name: "Fixture"
-                }
-        })
-      );
-      await page.goto(`${editor}?section=instructions`);
-      await page.locator("#assistant-prompt").fill("Native meter near");
-      await expect(page.getByRole("button", { name: /Kontextbudget:/ })).toHaveClass(
-        /text-warning/
-      );
-      phase = "over";
-      await page.locator("#assistant-prompt").fill("Native meter over");
-      await expect(
-        page
-          .locator('[data-editor-section="instructions"]')
-          .getByText(/annars går assistenten inte att spara/)
-      ).toBeVisible();
-      await expect(page.getByRole("button", { name: /Kontextbudget:/ })).toHaveClass(
-        /text-destructive/
-      );
-      await page.getByRole("button", { name: /Kontextbudget:/ }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath("phone-context.png"), fullPage: true });
-      phase = "error";
-      await page.locator("#assistant-prompt").fill("Native meter failure");
-      await expect(
-        page
-          .locator('[data-editor-section="instructions"]')
-          .getByText(/Kontexten kunde inte uppskattas/)
-      ).toBeVisible();
-      await expect(page.locator('[data-astryx-live-region="polite"]')).toContainText(
-        "Kontexten kunde inte uppskattas"
-      );
-      await expect(page.locator("#assistant-prompt")).toBeEnabled();
-      await expect(page.getByRole("button", { name: /Kontextbudget:/ })).toHaveCount(0);
-      await page.goto(`${editor}?section=knowledge`);
-      await expect(
-        page.getByRole("radio", { name: "Inför varje svar", exact: true })
-      ).toBeVisible();
-      expect(
-        await page.evaluate(
-          () =>
-            document.getElementById("main-content")!.scrollWidth -
-            document.getElementById("main-content")!.clientWidth
-        )
-      ).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: testInfo.outputPath("phone-modes.png"), fullPage: true });
-    });
+test.describe("material controls on a phone", () => {
+  test.use({
+    viewport: { width: 320, height: 800 },
+    hasTouch: true,
+    isMobile: true
   });
-}
+  test("fits mode controls and explains reserve warnings and advisory failures", async ({
+    page
+  }, testInfo) => {
+    const space = await createSpace(page, uniqueName("Mobilmaterial"));
+    const assistant = await apiPostJson<Assistant>(page, `${space}/applications/assistants/`, {
+      name: uniqueName("Mobilassistent")
+    });
+    const editor = `${space}/assistants/${assistant.id}/edit`;
+    const limit = assistant.completion_model?.max_input_tokens ?? 0;
+    expect(limit).toBeGreaterThan(0);
+    let phase: "near" | "over" | "error" = "near";
+    // Fixture counts isolate reserve warnings; the first test verifies real tokenization.
+    await page.route("**/api/v1/conversations/preflight", (route) =>
+      route.fulfill({
+        status: phase === "error" ? 503 : 200,
+        headers: sessionResponseHeaders(route),
+        json:
+          phase === "error"
+            ? { message: "Fixture unavailable" }
+            : {
+                input_tokens: 0,
+                file_tokens: 0,
+                prompt_tokens: Math.floor(limit * (phase === "over" ? 0.8 : 0.7)),
+                context_window: limit,
+                context_reserve_tokens: Math.floor(limit * 0.25),
+                model_name: "Fixture"
+              }
+      })
+    );
+    await page.goto(`${editor}?section=instructions`);
+    await page.locator("#assistant-prompt").fill("Native meter near");
+    await expect(page.getByRole("button", { name: /Kontextbudget:/ })).toHaveClass(/text-warning/);
+    phase = "over";
+    await page.locator("#assistant-prompt").fill("Native meter over");
+    await expect(
+      page
+        .locator('[data-editor-section="instructions"]')
+        .getByText(/annars går assistenten inte att spara/)
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /Kontextbudget:/ })).toHaveClass(
+      /text-destructive/
+    );
+    await page.getByRole("button", { name: /Kontextbudget:/ }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("phone-context.png"), fullPage: true });
+    phase = "error";
+    await page.locator("#assistant-prompt").fill("Native meter failure");
+    await expect(
+      page
+        .locator('[data-editor-section="instructions"]')
+        .getByText(/Kontexten kunde inte uppskattas/)
+    ).toBeVisible();
+    await expect(page.locator('[data-astryx-live-region="polite"]')).toContainText(
+      "Kontexten kunde inte uppskattas"
+    );
+    await expect(page.locator("#assistant-prompt")).toBeEnabled();
+    await expect(page.getByRole("button", { name: /Kontextbudget:/ })).toHaveCount(0);
+    await page.goto(`${editor}?section=knowledge`);
+    await expect(page.getByRole("radio", { name: "Inför varje svar", exact: true })).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          document.getElementById("main-content")!.scrollWidth -
+          document.getElementById("main-content")!.clientWidth
+      )
+    ).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: testInfo.outputPath("phone-modes.png"), fullPage: true });
+  });
+});

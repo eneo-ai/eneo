@@ -256,47 +256,13 @@ async def _create_file_scoped_key(
     scope_type: str,
     permission: str = "write",
 ) -> str:
-    """Create scope resource(s) as needed and return an API key for file-route tests."""
+    """Create the scope's own assistant or app and return an API key for file routes."""
+    space_id = await _create_space(
+        client, token=token, name=f"file-scope-{scope_type}-{uuid4().hex[:6]}"
+    )
     if scope_type == "app":
-        scope_id: str | None = None
-        existing_apps_resp = await client.get(
-            "/api/v1/apps/",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        if existing_apps_resp.status_code == 404:
-            existing_apps_resp = await client.get(
-                "/api/v1/apps",
-                headers={"Authorization": f"Bearer {token}"},
-            )
-
-        if existing_apps_resp.status_code == 200:
-            existing_apps = existing_apps_resp.json().get("items", [])
-            if existing_apps:
-                scope_id = existing_apps[0]["id"]
-        elif existing_apps_resp.status_code not in {404}:
-            pytest.skip(
-                f"Cannot query apps endpoint for app-scoped key fixture (status={existing_apps_resp.status_code})"
-            )
-
-        if scope_id is None:
-            # App creation requires transcription model setup in the target space.
-            # Fall back to creating one; skip if fixture tenant lacks prerequisites.
-            space_id = await _create_space(
-                client, token=token, name=f"file-scope-{scope_type}-{uuid4().hex[:6]}"
-            )
-            try:
-                scope_id = await _create_app(client, token=token, space_id=space_id)
-            except AssertionError as exc:
-                pytest.skip(
-                    f"Cannot provision app-scoped key fixture in this environment: {exc}"
-                )
+        scope_id = await _create_app(client, token=token, space_id=space_id)
     else:
-        space_id = await _create_space(
-            client, token=token, name=f"file-scope-{scope_type}-{uuid4().hex[:6]}"
-        )
-        scope_id = space_id
-
-    if scope_type == "assistant":
         scope_id = await _create_assistant(client, token=token, space_id=space_id)
 
     return await _create_api_key(
@@ -1037,7 +1003,7 @@ async def test_space_scoped_key_get_file_by_id_allowed(api_client, bearer_token)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_non_space_scoped_keys_get_files_allowed(
-    api_client, bearer_token, scope_type
+    api_client, bearer_token, apps_enabled, scope_type
 ):
     """Assistant/app scoped keys can GET /files/."""
     key = await _create_file_scoped_key(
@@ -1058,7 +1024,7 @@ async def test_non_space_scoped_keys_get_files_allowed(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_non_space_scoped_keys_post_files_allowed(
-    api_client, bearer_token, scope_type
+    api_client, bearer_token, apps_enabled, scope_type
 ):
     """Assistant/app scoped keys can POST /files/ (upload)."""
     key = await _create_file_scoped_key(
@@ -1080,7 +1046,7 @@ async def test_non_space_scoped_keys_post_files_allowed(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_non_space_scoped_keys_get_file_by_id_allowed(
-    api_client, bearer_token, scope_type
+    api_client, bearer_token, apps_enabled, scope_type
 ):
     """Assistant/app scoped keys can GET /files/{id}/ for owned files."""
     key = await _create_file_scoped_key(
@@ -1112,7 +1078,7 @@ async def test_non_space_scoped_keys_get_file_by_id_allowed(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_assistant_app_scoped_user_keys_delete_owned_file_allowed(
-    api_client, bearer_token, scope_type
+    api_client, bearer_token, apps_enabled, scope_type
 ):
     """Assistant/app scoped user keys can delete owned files with admin permission."""
     key = await _create_file_scoped_key(

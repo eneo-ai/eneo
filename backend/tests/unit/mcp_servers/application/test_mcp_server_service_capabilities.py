@@ -919,8 +919,6 @@ class TestBuiltinProvider:
         assert result.server.image_model_id == replacement.id
         service.image_model_repo.one_or_none.assert_awaited_once_with(replacement.id)
 
-
-class TestActivationReadiness(TestBuiltinProvider):
     @pytest.mark.parametrize(
         "failure", ["disabled", "deprecated", "deleted", "foreign", "provider_inactive"]
     )
