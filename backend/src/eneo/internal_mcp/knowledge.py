@@ -29,6 +29,7 @@ from pydantic import AnyUrl
 from eneo.audit.application.audit_metadata import AuditMetadata
 from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.entity_types import EntityType
+from eneo.authentication.auth_models import is_widget_visitor
 from eneo.authentication.signed_urls import (
     build_signed_info_blob_original_download_url,
 )
@@ -151,6 +152,7 @@ class _SearchResultChunk(NamedTuple):
     info_blob_title: str | None
     score: float | None
     context_for_chunk: int | None
+    info_blob_url: str | None = None
     info_blob_source_metadata: list[SourceMetadataEntry] = []
 
 
@@ -353,6 +355,7 @@ def _merge_adjacent_chunks(
                 info_blob_title=anchor.info_blob_title,
                 score=anchor.score,
                 context_for_chunk=None,
+                info_blob_url=getattr(anchor, "info_blob_url", None),
                 info_blob_source_metadata=getattr(
                     anchor, "info_blob_source_metadata", []
                 ),
@@ -374,6 +377,7 @@ def _merge_adjacent_chunks(
                 info_blob_title=best_anchor.info_blob_title,
                 score=None,
                 context_for_chunk=best_anchor.chunk_no,
+                info_blob_url=getattr(best_anchor, "info_blob_url", None),
                 info_blob_source_metadata=getattr(
                     best_anchor, "info_blob_source_metadata", []
                 ),
@@ -415,6 +419,7 @@ def _document_page_content(
                 _meta={
                     "title": title,
                     "info_blob_id": str(blob.id),
+                    **_url_meta(getattr(blob, "url", None)),
                     "offset": offset,
                 },
             ),
@@ -453,12 +458,18 @@ def _blob_in_scope(blob, assistant) -> bool:
     )
 
 
+def _url_meta(url: str | None) -> dict[str, str]:
+    # A crawled page's address, so a reader can open the source itself.
+    return {"url": url} if url else {}
+
+
 def _chunk_resource(
     *,
     info_blob_id: UUID,
     chunk_no: int,
     title: str,
     text: str,
+    url: str | None = None,
     meta: dict | None = None,
     source_metadata: Sequence[SourceMetadataEntry] = (),
 ) -> EmbeddedResource:
@@ -475,6 +486,7 @@ def _chunk_resource(
     resource_meta: dict[str, Any] = {
         "title": title,
         "info_blob_id": str(info_blob_id),
+        **_url_meta(url),
         **(meta or {}),
     }
     if source_metadata:
@@ -585,9 +597,12 @@ async def _original_links(
     as an Eneo-signed original of this tenant, admits it into the
     conversation's reference map and shows the model a credential-free handle;
     the link itself never reaches the model. Nothing is minted without a
-    reference base URL, since no tool could fetch it. Each mint is audited
-    like a download link created by hand.
+    reference base URL, since no tool could fetch it, nor for a widget
+    visitor, whose answers run without file tools. Each mint is audited like a
+    download link created by hand.
     """
+    if is_widget_visitor(user):
+        return []
     ids = list(dict.fromkeys(blob_ids))[:ORIGINAL_LINKS_CAP]
     settings = get_settings()
     base_url = file_reference_base_url(settings)
@@ -690,6 +705,7 @@ def _search_result_content(query: str, chunks) -> list[TextContent | EmbeddedRes
                 chunk_no=chunk.chunk_no,
                 title=chunk.info_blob_title or "Untitled source",
                 text=chunk.text,
+                url=getattr(chunk, "info_blob_url", None),
                 meta=meta,
                 source_metadata=getattr(chunk, "info_blob_source_metadata", ()) or (),
             )
@@ -705,6 +721,7 @@ def _overview_content(
     title_lines: Sequence[str],
     excerpts,
     excerpt_titles: dict[UUID, str],
+    excerpt_urls: dict[UUID, str] | None = None,
 ) -> list[TextContent | EmbeddedResource]:
     """One page describing a source: what is in it, plus a taste of the content.
 
@@ -770,6 +787,7 @@ def _overview_content(
                     chunk_no=excerpt.chunk_no,
                     title=excerpt_titles.get(excerpt.info_blob_id, "Untitled source"),
                     text=excerpt.text[:OVERVIEW_EXCERPT_CHARS],
+                    url=(excerpt_urls or {}).get(excerpt.info_blob_id),
                 )
             )
 
@@ -833,8 +851,11 @@ async def search_knowledge(
     match the query by title without a scoring passage are listed too.
     """
     fetch, autocut_cutoff, cap = _resolve_search_params(mode, max_results)
-    logger.debug("[RAG] search_knowledge query=%r within=%r", query[:120], within)
-    async with internal_tool_context(ctx) as (container, user, assistant_id):
+    async with internal_tool_context(ctx, visitors=True) as (
+        container,
+        user,
+        assistant_id,
+    ):
         assistant, _ = await container.assistant_service().get_assistant(assistant_id)
         # The embedding model comes from the assistant, not the scope: a
         # document scope carries no source to read it from.
@@ -856,11 +877,21 @@ async def search_knowledge(
             scope = await _resolve_scope(container, assistant, within)
         except _ScopeNotResolved as unresolved:
             logger.info(
-                "[RAG] search_knowledge assistant=%s within=%r -> unresolved",
+                "[RAG] search_knowledge assistant=%s -> source not resolved",
                 assistant_id,
-                within,
             )
             return [TextContent(type="text", text=unresolved.message)]
+
+        # The assistant's reranker, if chosen and still allowed in its space;
+        # the model's own search query is what the reranker scores against.
+        rerank = None
+        if assistant.rerank_model_id is not None:
+            space = await container.space_service().get_space(assistant.space_id)
+            rerank = await container.rerank_service().spec_for_model(
+                assistant.rerank_model_id,
+                query=query,
+                security_classification=space.security_classification,
+            )
 
         semantic_chunks = await container.datastore().semantic_search(
             query,
@@ -871,6 +902,7 @@ async def search_knowledge(
             info_blob_ids=scope.info_blob_ids,
             num_chunks=fetch,
             autocut_cutoff=autocut_cutoff,
+            rerank=rerank,
         )
 
         fetched = len(semantic_chunks)
@@ -923,11 +955,11 @@ async def search_knowledge(
         # carries more meaning than relevance order.
         chunks = sorted(chunks, key=lambda chunk: chunk.chunk_no)
     logger.info(
-        "[RAG] search_knowledge assistant=%s mode=%s scope=%s fetch=%d fetched=%d "
+        "[RAG] search_knowledge assistant=%s mode=%s source=%s fetch=%d fetched=%d "
         "semantic_anchors=%d returned=%d top_score=%s",
         assistant_id,
         mode,
-        scope.label,
+        scope.source_id or "all",
         fetch,
         fetched,
         semantic_anchor_count,
@@ -963,7 +995,11 @@ async def read_source(
         return [TextContent(type="text", text="Invalid document_id.")]
     offset = max(0, offset)
 
-    async with internal_tool_context(ctx) as (container, user, assistant_id):
+    async with internal_tool_context(ctx, visitors=True) as (
+        container,
+        user,
+        assistant_id,
+    ):
         assistant, _ = await container.assistant_service().get_assistant(assistant_id)
         try:
             blob = await container.info_blob_repo().get(blob_id)
@@ -1029,7 +1065,11 @@ async def describe_source(
     within=<document_id>.
     """
     offset = max(0, offset)
-    async with internal_tool_context(ctx) as (container, user, assistant_id):
+    async with internal_tool_context(ctx, visitors=True) as (
+        container,
+        user,
+        assistant_id,
+    ):
         assistant, _ = await container.assistant_service().get_assistant(assistant_id)
         sources = _source_scopes(assistant)
         if not sources:
@@ -1106,10 +1146,10 @@ async def describe_source(
         )
 
     logger.info(
-        "[RAG] describe_source assistant=%s scope=%s total=%d offset=%d titles=%d "
+        "[RAG] describe_source assistant=%s source=%s total=%d offset=%d titles=%d "
         "excerpts=%d",
         assistant_id,
-        scope.label,
+        scope.source_id,
         total,
         offset,
         len(title_lines),
@@ -1123,6 +1163,9 @@ async def describe_source(
             title_lines=title_lines,
             excerpts=excerpts,
             excerpt_titles={listing.id: listing.label for listing in targets},
+            excerpt_urls={
+                listing.id: listing.url for listing in targets if listing.url
+            },
         ),
         *links,
     ]
@@ -1140,7 +1183,11 @@ async def list_knowledge_sources(ctx: Context) -> str:
     what that source contains, or as search_knowledge's "within" to search
     only that source.
     """
-    async with internal_tool_context(ctx) as (container, _user, assistant_id):
+    async with internal_tool_context(ctx, visitors=True) as (
+        container,
+        _user,
+        assistant_id,
+    ):
         assistant, _ = await container.assistant_service().get_assistant(assistant_id)
 
         lines: list[str] = []

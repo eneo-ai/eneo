@@ -9,10 +9,7 @@ that applies to.
 
 from __future__ import annotations
 
-import csv
-import io
-from collections.abc import Iterator, Mapping
-from typing import Any
+from collections.abc import Mapping
 
 from eneo.files.tabular_index import PLACEHOLDER_NOTICE
 
@@ -25,7 +22,6 @@ RETAINED_ORIGINALS: Mapping[str, str] = {
 }
 _EXTENSION_BY_MEDIA_TYPE = {media: ext for ext, media in RETAINED_ORIGINALS.items()}
 PLACEHOLDER_MAX_CHARS = 2000
-_PLACEHOLDER_MAX_SHEETS = 20
 
 
 def _extension(filename: str) -> str:
@@ -53,48 +49,13 @@ def retain_original_bytes(filename: str, content_type: str | None = None) -> boo
     return original_media_type(filename, content_type) is not None
 
 
-def build_tabular_placeholder_text(filename: str, data: bytes) -> str:
-    """Title, sheet names and header rows of a table whose text was not extracted.
+def build_tabular_placeholder_text(filename: str) -> str:
+    """What a table is indexed under when extraction hit a resource limit.
 
-    Indexed in place of the rows, so search still finds the file by name or
-    column and the table tools open the original.
+    The parser gave up in its sandbox, so the workbook is not opened here
+    either: search finds the file by name and the table tools open the
+    original.
     """
-    lines = [f"Spreadsheet: {filename}", PLACEHOLDER_NOTICE, ""]
-    try:
-        for sheet, columns in _sheet_headers(filename, data):
-            header = ", ".join(str(column) for column in columns) or "(no header row)"
-            lines.append(
-                f'Sheet "{sheet}": {header}' if sheet else f"Columns: {header}"
-            )
-    except Exception:  # noqa: BLE001 - a header preview must never fail a sync
-        lines.append("(column headers could not be read)")
-    return "\n".join(lines)[:PLACEHOLDER_MAX_CHARS]
-
-
-def _sheet_headers(
-    filename: str, data: bytes
-) -> Iterator[tuple[str | None, list[str]]]:
-    if _extension(filename) == "xlsx":
-        import pandas
-
-        # Same reader as the text extractors (calamine ships with the service;
-        # openpyxl is a test-only dependency). pandas-stubs do not type the
-        # ExcelFile-based calls, so go through an untyped handle.
-        pd: Any = pandas
-        xls = pd.ExcelFile(io.BytesIO(data), engine="calamine")
-        try:
-            for sheet in list(xls.sheet_names)[:_PLACEHOLDER_MAX_SHEETS]:
-                frame = pd.read_excel(
-                    xls, sheet_name=sheet, header=None, nrows=1, engine="calamine"
-                )
-                first_row = [] if frame.empty else list(frame.iloc[0])
-                yield str(sheet), [str(cell) for cell in first_row if pd.notna(cell)]
-        finally:
-            xls.close()
-        return
-    delimiter = "\t" if _extension(filename) == "tsv" else ","
-    first_line = (
-        data.split(b"\n", 1)[0].decode("utf-8", errors="replace").lstrip("\ufeff")
-    )
-    no_header: list[str] = []
-    yield None, next(csv.reader([first_line], delimiter=delimiter), no_header)
+    return "\n".join([f"Spreadsheet: {filename}", PLACEHOLDER_NOTICE])[
+        :PLACEHOLDER_MAX_CHARS
+    ]

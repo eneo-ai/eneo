@@ -1,13 +1,18 @@
 /*
     Copyright (c) 2024 Sundsvalls Kommun
-
-    Licensed under the MIT License.
 */
 
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { createContext } from "$lib/core/context";
-import type { Eneo, ModelKwargs, ResourcePermission, Space, SpaceSparse } from "@eneo/eneo-js";
+import type {
+  AssistantSkillBindingInput,
+  Eneo,
+  ModelKwargs,
+  ResourcePermission,
+  Space,
+  SpaceSparse
+} from "@eneo/eneo-js";
 import { derived, get, writable, type Readable } from "svelte/store";
 import { toastError } from "$lib/core/errors";
 
@@ -39,20 +44,22 @@ function SpacesManager(data: SpacesManagerParams) {
 
   const userSpaces = writable(data.spaces);
   const currentSpace = writable(data.currentSpace);
-  const organizationSpaceIdFromList = derived(userSpaces, ($spaces) => {
-    return $spaces.find((s) => isOrganizationSpace(s))?.id ?? null;
-  });
-
-  const organizationSpaceId = derived([organizationSpaceIdFromList], ([$listId]) => $listId);
+  const organizationSpaceId = derived(currentSpace, ($space) => $space.organization_space_id);
 
   const nonOrgSpaces = derived(userSpaces, ($spaces) =>
     $spaces.filter((s) => !isOrganizationSpace(s))
   );
 
   // Function definitions --------------------------------------------------------
+  let navigationVersion = 0;
+  let refreshSequence = 0;
+  let spaceUpdates = 0;
+  const refreshVersions = { applications: 0, knowledge: 0 };
+
   /** Will update the current space if a new space is passed in via page data */
   function watchPageData(data: { currentSpace: Space }) {
     if (data.currentSpace.id !== get(currentSpace).id) {
+      navigationVersion += 1;
       currentSpace.set(data.currentSpace);
     }
   }
@@ -68,28 +75,49 @@ function SpacesManager(data: SpacesManagerParams) {
     }
   }
 
-  async function refreshCurrentSpace(type?: "applications" | "knowledge") {
-    let $currentSpace = get(currentSpace);
+  /** Re-reads the current space, or one part of it; false when the request failed. */
+  async function refreshCurrentSpace(type?: "applications" | "knowledge"): Promise<boolean> {
+    const requestedSpace = get(currentSpace);
+    const navigation = navigationVersion;
+    const request = ++refreshSequence;
+    const updates = spaceUpdates;
+    if (type) refreshVersions[type] = request;
+    else {
+      refreshVersions.applications = request;
+      refreshVersions.knowledge = request;
+    }
+    const isCurrent = () =>
+      navigation === navigationVersion &&
+      requestedSpace.id === get(currentSpace).id &&
+      (type
+        ? refreshVersions[type] === request
+        : updates === spaceUpdates &&
+          Object.values(refreshVersions).every((version) => version === request));
     try {
       if (type) {
         switch (type) {
           case "applications": {
-            const applications = await eneo.spaces.listApplications($currentSpace);
-            $currentSpace = { ...$currentSpace, applications };
+            const applications = await eneo.spaces.listApplications(requestedSpace);
+            if (!isCurrent()) return false;
+            currentSpace.update((space) => ({ ...space, applications }));
             break;
           }
           case "knowledge": {
-            const knowledge = await eneo.spaces.listKnowledge($currentSpace);
-            $currentSpace = { ...$currentSpace, knowledge };
+            const knowledge = await eneo.spaces.listKnowledge(requestedSpace);
+            if (!isCurrent()) return false;
+            currentSpace.update((space) => ({ ...space, knowledge }));
             break;
           }
         }
       } else {
-        $currentSpace = await eneo.spaces.get($currentSpace);
+        const space = await eneo.spaces.get(requestedSpace);
+        if (!isCurrent()) return false;
+        currentSpace.set(space);
       }
-      currentSpace.set($currentSpace);
+      return true;
     } catch (e) {
       console.error("Error updating current space", e);
+      return false;
     }
   }
 
@@ -99,6 +127,7 @@ function SpacesManager(data: SpacesManagerParams) {
     space?: { id: string } | undefined
   ) {
     const { id } = space ?? get(currentSpace);
+    const navigation = navigationVersion;
     try {
       const updatedSpace = await eneo.spaces.update({ space: { id }, update });
       userSpaces.update((spaces) => {
@@ -108,8 +137,11 @@ function SpacesManager(data: SpacesManagerParams) {
         }
         return spaces;
       });
-      // Only update current if no other space was given
-      if (space === undefined) {
+      // The mutation still updates the list, but a late response cannot replace
+      // the space reached since it began, including navigation back to this id.
+      if (space === undefined && navigation === navigationVersion && id === get(currentSpace).id) {
+        // A full re-read still in flight began before this and must not put the old space back.
+        spaceUpdates++;
         currentSpace.set(updatedSpace);
       }
       return updatedSpace;
@@ -151,6 +183,36 @@ function SpacesManager(data: SpacesManagerParams) {
   /** Resolves once every queued default-assistant update has settled. */
   function awaitDefaultAssistantUpdates(): Promise<void> {
     return pendingDefaultAssistantUpdate;
+  }
+
+  /**
+   * Saves the person's own Skills for the personal chat in the same queue, so
+   * a message sent right after uses them. `skillBindings` builds the full
+   * ordered list when the save's turn comes, from what is saved by then, so
+   * a change refused earlier in the queue never travels with a later one. It
+   * rejects to its caller, which shows the choice at once and rolls it back
+   * itself; the queue still settles. The assistant is passed in, not read
+   * when the save runs, so leaving the personal space cannot redirect it.
+   */
+  function updateDefaultAssistantSkills(
+    assistant: { id: string },
+    skillBindings: () => Promise<AssistantSkillBindingInput[]>
+  ): Promise<void> {
+    const run = async () => {
+      const updatedAssistant = await eneo.assistants.update({
+        assistant,
+        update: { skill_bindings: await skillBindings() }
+      });
+      currentSpace.update(($currentSpace) => {
+        if ($currentSpace.default_assistant?.id === assistant.id) {
+          $currentSpace.default_assistant = updatedAssistant;
+        }
+        return $currentSpace;
+      });
+    };
+    const saved = pendingDefaultAssistantUpdate.then(run, run);
+    pendingDefaultAssistantUpdate = saved.catch(() => {});
+    return saved;
   }
 
   async function applyDefaultAssistantUpdate({
@@ -214,6 +276,7 @@ function SpacesManager(data: SpacesManagerParams) {
     deleteSpace,
     watchPageData,
     updateDefaultAssistant,
+    updateDefaultAssistantSkills,
     awaitDefaultAssistantUpdates
   });
 }

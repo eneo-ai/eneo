@@ -1,9 +1,13 @@
 from collections.abc import Sequence
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from datetime import date, datetime, timezone
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Literal, Optional
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+from eneo.completion_models.domain.model_kwargs_capabilities import (
+    reasoning_effort_options_from_model_info,
+)
 from eneo.embedding_models.domain.embedding_model_repo import (
     guard_embedding_provider_update,
 )
@@ -12,6 +16,10 @@ from eneo.main.exceptions import (
     BadRequestException,
     EncryptionNotConfiguredException,
     NameCollisionException,
+)
+from eneo.model_providers.domain.connection_check import (
+    ConnectionCheck,
+    ConnectionCheckError,
 )
 from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
 from eneo.model_providers.domain.model_provider import ModelProvider
@@ -33,6 +41,13 @@ from eneo.model_providers.domain.outbound_headers import (
     evaluate_headers,
     request_headers,
 )
+from eneo.model_providers.domain.provider_api import (
+    DEFAULT_ENDPOINTS,
+    configured_endpoint,
+    connection_check_request,
+    models_list_request,
+)
+from eneo.model_providers.infrastructure import litellm_transport
 from eneo.model_providers.infrastructure.litellm_provider import (
     embedding_provider_configuration,
 )
@@ -42,13 +57,36 @@ from eneo.model_providers.infrastructure.model_provider_repository import (
 from eneo.model_providers.infrastructure.outbound_headers_runtime import (
     decrypt_stored_headers,
 )
+from eneo.model_providers.infrastructure.provider_connection_probe import (
+    probe_connection,
+)
+from eneo.model_providers.infrastructure.provider_type_support import (
+    ProviderTypeProblem,
+    provider_type_problem,
+)
 from eneo.model_providers.infrastructure.tenant_model_credential_resolver import (
     TenantModelCredentialResolver,
 )
 from eneo.settings.encryption_service import EncryptionService
+from eneo.tenants.masking import looks_masked
+from eneo.tenants.provider_field_config import (
+    get_canonical_provider_type,
+    is_field_required,
+)
 
 if TYPE_CHECKING:
     from eneo.users.user import UserInDB
+
+_PROVIDER_TYPE_MESSAGES: dict[ProviderTypeProblem, str] = {
+    ProviderTypeProblem.UNKNOWN_ROUTE: (
+        "Provider type '{provider_type}' is not supported: LiteLLM cannot "
+        "route requests to it"
+    ),
+    ProviderTypeProblem.INTERACTIVE_SIGN_IN: (
+        "Provider type '{provider_type}' is not supported: it requires an "
+        "interactive sign-in, which Eneo cannot complete"
+    ),
+}
 
 _DESTINATION_MESSAGES: dict[DestinationProblem, str] = {
     "no_endpoint": (
@@ -64,30 +102,17 @@ _DESTINATION_MESSAGES: dict[DestinationProblem, str] = {
 }
 
 
-# Default base URLs for providers that don't ask the user for one.
-# Any provider configured with its own ``endpoint`` wins over the default.
-_DEFAULT_ENDPOINTS: dict[str, str] = {
-    "openai": "https://api.openai.com",
-    "anthropic": "https://api.anthropic.com",
-}
+class Unchanged(Enum):
+    """An update argument the caller did not send, where None means "clear"."""
+
+    UNCHANGED = "unchanged"
 
 
-def _auth_headers_for(provider_type: str, api_key: str) -> dict[str, str]:
-    """Auth header set per provider. Bearer for everyone except Anthropic,
-    which uses its own header pair."""
-    if provider_type == "anthropic":
-        return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
-    return {"Authorization": f"Bearer {api_key}"}
+UNCHANGED = Unchanged.UNCHANGED
 
 
-def _normalize_endpoint_base(base: str) -> str:
-    """Strip a trailing slash and an optional ``/v1`` suffix so users can
-    paste either ``https://api.example.com`` or ``https://api.example.com/v1``
-    without us producing ``/v1/v1/models``."""
-    s = base.rstrip("/")
-    if s.endswith("/v1"):
-        s = s[:-3].rstrip("/")
-    return s
+class ConnectionCheckNotSupportedException(BadRequestException):
+    """No cheap authenticated call is known for this provider."""
 
 
 def effective_endpoint(provider_type: str, config: dict[str, Any]) -> str | None:
@@ -100,7 +125,7 @@ def effective_endpoint(provider_type: str, config: dict[str, Any]) -> str | None
     raw = config.get("endpoint")
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
-    return _DEFAULT_ENDPOINTS.get(provider_type)
+    return DEFAULT_ENDPOINTS.get(provider_type)
 
 
 def normalize_destination(endpoint: str | None) -> str | None:
@@ -136,12 +161,6 @@ def _has_stored_api_key(credentials: dict[str, Any]) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _is_masked_api_key(value: str) -> bool:
-    """A value that is only the display form of a key, never a key."""
-    stripped = value.strip()
-    return stripped.startswith("...") or set(stripped) <= set("*•·")
-
-
 def _coerce_to_epoch(value: Any) -> float:
     """Best-effort parse of a created/release timestamp into epoch seconds.
     Accepts an int/float (already epoch), an ISO 8601 string, or returns 0.0
@@ -170,8 +189,8 @@ def _extract_mode_hint(m: dict[str, Any]) -> str | None:
        use ``model_type: "text"`` for everything and rely on the flag.
 
     Returns one of ``"completion"``, ``"embedding"``, ``"transcription"``,
-    ``"image"``, or ``None`` when the response carries neither field and the
-    caller should fall back to name-based inference.
+    ``"image"``, ``"rerank"``, or ``None`` when the response carries neither
+    field and the caller should fall back to name-based inference.
     """
     raw_capabilities: Any = m.get("capabilities")
     embeddings_flag: bool = (
@@ -186,6 +205,8 @@ def _extract_mode_hint(m: dict[str, Any]) -> str | None:
         return "transcription"
     if model_type in ("image", "image_generation"):
         return "image"
+    if model_type == "rerank":
+        return "rerank"
     if model_type == "text":
         # Could still be an embedding flagged via capabilities.
         return "embedding" if embeddings_flag else "completion"
@@ -224,6 +245,7 @@ LITELLM_MODE_TO_OUR_MODE: dict[str, str] = {
     "embedding": "embedding",
     "audio_transcription": "transcription",
     "image_generation": "image",
+    "rerank": "rerank",
 }
 
 # Name fragments that mark an image generation model when the name is not in
@@ -285,6 +307,8 @@ def _infer_mode_from_name(name: str) -> str | None:
         return None
     if any(kw in lower for kw in _IMAGE_NAME_KEYWORDS):
         return "image"
+    if "rerank" in lower:
+        return "rerank"
     if "whisper" in lower:
         return "transcription"
     if "embedding" in lower:
@@ -344,6 +368,9 @@ def _enrich_with_litellm_metadata(
             "supports_function_calling", False
         )
         enriched["supports_reasoning"] = info.get("supports_reasoning", False)
+        enriched["reasoning_effort_options"] = reasoning_effort_options_from_model_info(
+            info
+        )
         enriched["input_cost_per_token"] = info.get("input_cost_per_token")
         enriched["output_cost_per_token"] = info.get("output_cost_per_token")
     elif mode == "embedding":
@@ -376,11 +403,15 @@ class ModelProviderService:
         """Encrypt sensitive credential fields."""
         encrypted_creds = credentials.copy()
 
-        # Encrypt API key if present
-        if "api_key" in encrypted_creds and encrypted_creds["api_key"]:
-            encrypted_creds["api_key"] = self.encryption.encrypt(
-                encrypted_creds["api_key"]
-            )
+        # Stored trimmed; a key that is only whitespace is stored as no key,
+        # which is how _has_stored_api_key and masked_api_key already read it.
+        api_key = encrypted_creds.get("api_key")
+        if isinstance(api_key, str):
+            api_key = api_key.strip()
+        if api_key:
+            encrypted_creds["api_key"] = self.encryption.encrypt(api_key)
+        else:
+            encrypted_creds.pop("api_key", None)
 
         # Add more credential fields here if needed in the future
         # e.g., client_secret, access_token, etc.
@@ -398,6 +429,23 @@ class ModelProviderService:
             )
 
         return decrypted_creds
+
+    def masked_api_key(self, provider: ModelProvider) -> str | None:
+        """The provider's API key reduced to its last four characters, or None.
+
+        The stored key is ciphertext when encryption is on, so it is decrypted
+        here and only its last four characters leave this method. A key too
+        short to hide, or one that cannot be decrypted, still reads as
+        configured without revealing any of it.
+        """
+        stored_key = provider.credentials.get("api_key")
+        if not stored_key:
+            return None
+        try:
+            api_key = self.encryption.decrypt(stored_key)
+        except (ValueError, EncryptionNotConfiguredException):
+            return "****"
+        return f"...{api_key[-4:]}" if len(api_key) > 4 else "****"
 
     async def get_all(self, active_only: bool = False) -> list[ModelProvider]:
         """Get all providers for the tenant."""
@@ -497,9 +545,19 @@ class ModelProviderService:
         credentials: dict[str, Any],
         config: dict[str, Any],
         is_active: bool = True,
+        key_expires_on: date | None = None,
         outbound_headers: Sequence[OutboundHeaderWrite] = (),
     ) -> ModelProvider:
         """Create a new provider."""
+        problem = provider_type_problem(provider_type)
+        if problem is not None:
+            raise BadRequestException(
+                _PROVIDER_TYPE_MESSAGES[problem].format(provider_type=provider_type)
+            )
+        # Model routes are built from the stored type verbatim, so store the
+        # canonical form the check above accepted.
+        provider_type = get_canonical_provider_type(provider_type)
+
         # Check for duplicate names
         existing = await self.repository.get_by_name(name)
         if existing is not None:
@@ -512,8 +570,6 @@ class ModelProviderService:
         encrypted_credentials = self._encrypt_credentials(credentials)
 
         # Create domain entity
-        from datetime import datetime, timezone
-
         now = datetime.now(timezone.utc)
         provider = ModelProvider(
             id=uuid4(),
@@ -525,6 +581,7 @@ class ModelProviderService:
             is_active=is_active,
             created_at=now,
             updated_at=now,
+            key_expires_on=key_expires_on,
         )
         provider.outbound_headers = self._apply_header_writes(
             [], outbound_headers, provider_type
@@ -540,9 +597,13 @@ class ModelProviderService:
         credentials: Optional[dict[str, Any]] = None,
         config: Optional[dict[str, Any]] = None,
         is_active: Optional[bool] = None,
+        key_expires_on: date | None | Literal[Unchanged.UNCHANGED] = UNCHANGED,
         outbound_headers: Optional[Sequence[OutboundHeaderWrite]] = None,
     ) -> ModelProvider:
         """Update an existing provider.
+
+        New credentials or a changed config clear the stored connection check:
+        it describes settings the provider no longer has.
 
         ``outbound_headers`` replaces the header list (``None`` leaves it
         unchanged). The destination is re-validated when the header list or
@@ -553,6 +614,7 @@ class ModelProviderService:
         """
         # Get existing provider
         provider = await self.repository.get_by_id(provider_id, for_update=True)
+        connection_settings_changed = False
         # Captured before the edit: kept secrets were entered for this destination.
         kept_secrets = retained_secret_headers(
             provider.outbound_headers, outbound_headers
@@ -564,6 +626,12 @@ class ModelProviderService:
         next_credentials = (
             credentials if credentials is not None else provider.credentials
         )
+        if credentials is not None or config is not None:
+            # Checked as the provider ends up, not as the edit arrived. Kept
+            # credentials are ciphertext here, which only has to be non-blank.
+            self._validate_required_fields(
+                provider.provider_type, next_credentials, merged_config
+            )
         if embedding_provider_configuration(
             provider.provider_type, provider.credentials, provider.config
         ) != embedding_provider_configuration(
@@ -589,13 +657,18 @@ class ModelProviderService:
 
         if credentials is not None:
             provider.credentials = self._encrypt_credentials(credentials)
+            connection_settings_changed = True
 
         if config is not None:
             # Merge with existing config so unchanged fields are preserved
+            connection_settings_changed |= merged_config != provider.config
             provider.config = merged_config
 
         if is_active is not None:
             provider.is_active = is_active
+
+        if key_expires_on is not UNCHANGED:
+            provider.key_expires_on = key_expires_on
 
         if outbound_headers is not None:
             provider.outbound_headers = self._apply_header_writes(
@@ -610,7 +683,9 @@ class ModelProviderService:
             provider, kept_secrets, previous_destination
         )
 
-        return await self.repository.update(provider)
+        return await self.repository.update(
+            provider, clear_connection_check=connection_settings_changed
+        )
 
     async def preview_outbound_headers(
         self, provider: ModelProvider, user: "UserInDB"
@@ -655,7 +730,7 @@ class ModelProviderService:
         """
         if credentials is not None:
             raw = credentials.get("api_key")
-            if isinstance(raw, str) and raw.strip() and _is_masked_api_key(raw):
+            if isinstance(raw, str) and raw.strip() and looks_masked(raw):
                 raise BadRequestException(
                     "The API key looks like the masked display value; "
                     "enter the actual key."
@@ -734,6 +809,7 @@ class ModelProviderService:
         For transcription models: skips validation (requires audio file).
         For image models: skips validation (a real generation is billed and
         slow; a wrong name surfaces on first use through the provider error).
+        For rerank models: sends one short query with two documents.
         """
         if model_type in ("transcription", "image"):
             return {
@@ -745,7 +821,7 @@ class ModelProviderService:
 
         provider = await self.repository.get_by_id(provider_id)
         decrypted_creds = self._decrypt_credentials(provider.credentials)
-        api_key = decrypted_creds.get("api_key", "")
+        api_key = str(decrypted_creds.get("api_key") or "").strip()
         provider_type = provider.provider_type.lower()
 
         # Build the litellm model identifier
@@ -774,6 +850,14 @@ class ModelProviderService:
         try:
             if model_type == "embedding":
                 await aembedding(input=["test"], **kwargs)
+            elif model_type == "rerank":
+                await litellm_transport.arerank(
+                    query="test",
+                    documents=["first document", "second document"],
+                    top_n=1,
+                    timeout=get_settings().rerank_request_timeout_seconds,
+                    **kwargs,
+                )
             else:
                 await acompletion(
                     messages=[{"role": "user", "content": "hi"}],
@@ -799,32 +883,24 @@ class ModelProviderService:
 
         Most providers expose ``GET /v1/models`` returning
         ``{"data": [{"id": ...}]}``. The two things that vary are the auth
-        header and the base URL — captured by ``_auth_headers_for`` and
-        ``_DEFAULT_ENDPOINTS``. Fields beyond ``id`` are pulled
-        opportunistically through fallback chains in ``_normalize_live_model``
-        so providers with richer responses get more metadata, while
-        minimal-shape providers still work.
+        header and the base URL — captured by ``models_list_request``, which
+        also skips providers without a usable list (see there). Fields beyond
+        ``id`` are pulled opportunistically through fallback chains in
+        ``_normalize_live_model`` so providers with richer responses get more
+        metadata, while minimal-shape providers still work.
 
         Returns entries with ``id``, optional ``display_name``, a
         ``created_at`` epoch-seconds value used to sort newest-first, and
         an optional ``mode_hint`` from provider-supplied capability fields.
-        Azure is skipped — its ``/openai/models`` returns every model in
-        the region, not deployed ones.
         """
         import httpx
 
-        if provider_type == "azure":
-            return []
-
-        base = endpoint or _DEFAULT_ENDPOINTS.get(provider_type)
-        if not base:
+        request = models_list_request(provider_type, api_key, endpoint)
+        if request is None:
             return []
 
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{_normalize_endpoint_base(base)}/v1/models",
-                headers=_auth_headers_for(provider_type, api_key),
-            )
+            resp = await client.get(request.url, headers=request.headers)
             resp.raise_for_status()
             return [_normalize_live_model(m) for m in resp.json().get("data", [])]
 
@@ -846,9 +922,9 @@ class ModelProviderService:
         """
         provider = await self.repository.get_by_id(provider_id)
         decrypted_creds = self._decrypt_credentials(provider.credentials)
-        api_key = decrypted_creds.get("api_key", "")
+        api_key = str(decrypted_creds.get("api_key") or "").strip()
         provider_type = provider.provider_type.lower()
-        endpoint = provider.config.get("endpoint", "")
+        endpoint = configured_endpoint(provider.config)
 
         try:
             items = await self._fetch_live_models(provider_type, api_key, endpoint)
@@ -881,100 +957,39 @@ class ModelProviderService:
             enriched.append(entry)
         return enriched
 
-    async def test_connection(self, provider_id: UUID) -> dict[str, Any]:
-        """Test connectivity to a model provider by making a minimal LiteLLM call.
+    async def check_connection(
+        self, provider_id: UUID
+    ) -> tuple[ModelProvider, ConnectionCheck]:
+        """Call the provider with its stored credentials and store the result.
 
-        Tries multiple test models per provider as fallback in case older models
-        have been deprecated.
+        The call lists the provider's models: authenticated, cheap and free of
+        token costs. Returns the provider as stored afterwards (the result is
+        dropped if its credentials changed during the call) and the result.
+
+        Raises:
+            ConnectionCheckNotSupportedException: No such call is known for
+                this provider type without an endpoint.
         """
-        import litellm
-
-        acompletion: Any = getattr(litellm, "acompletion")
-
         provider = await self.repository.get_by_id(provider_id)
-        decrypted_creds = self._decrypt_credentials(provider.credentials)
-        api_key = decrypted_creds.get("api_key", "")
-
         provider_type = provider.provider_type.lower()
-        base_kwargs: dict[str, Any] = {
-            "messages": [{"role": "user", "content": "hi"}],
-            "max_tokens": 1,
-            "api_key": api_key,
-        }
-
-        # Multiple candidates per provider, ordered from cheapest/newest to oldest.
-        # If a model is retired, the next one in the list is tried.
-        test_model_candidates: dict[str, list[str]] = {
-            "openai": [
-                "openai/gpt-4o-mini",
-                "openai/gpt-4.1-nano",
-                "openai/gpt-3.5-turbo",
-            ],
-            "anthropic": [
-                "anthropic/claude-3-5-haiku-20241022",
-                "anthropic/claude-3-haiku-20240307",
-                "anthropic/claude-3-5-sonnet-20241022",
-            ],
-            "gemini": [
-                "gemini/gemini-2.0-flash",
-                "gemini/gemini-1.5-flash",
-                "gemini/gemini-pro",
-            ],
-            "cohere": [
-                "cohere/command-r",
-                "cohere/command-r-plus",
-                "cohere/command",
-            ],
-            "mistral": [
-                "mistral/mistral-small-latest",
-                "mistral/mistral-tiny",
-                "mistral/open-mistral-7b",
-            ],
-        }
-
-        # Azure and vLLM use provider config, not a candidate list
-        if provider_type == "azure":
-            deployment = provider.config.get("deployment_name", "gpt-4o-mini")
-            base_kwargs["model"] = f"azure/{deployment}"
-            base_kwargs["api_base"] = provider.config.get("endpoint", "")
-            base_kwargs["api_version"] = provider.config.get(
-                "api_version", "2024-02-15-preview"
+        # Stripped: a whitespace-only or newline-terminated stored key would
+        # otherwise reach the wire as "Bearer \n", which h11 refuses to send.
+        api_key = str(
+            self._decrypt_credentials(provider.credentials).get("api_key") or ""
+        ).strip()
+        request = connection_check_request(
+            provider_type, api_key, configured_endpoint(provider.config)
+        )
+        if request is None:
+            raise ConnectionCheckNotSupportedException(
+                f"Connection checks are not supported for provider type "
+                f"'{provider.provider_type}' without an endpoint."
             )
-            candidates = [base_kwargs["model"]]
-        elif provider_type == "vllm":
-            base_kwargs["api_base"] = provider.config.get("endpoint", "")
-            candidates = ["openai/test"]
-        elif provider_type in test_model_candidates:
-            candidates = test_model_candidates[provider_type]
+
+        if not api_key and is_field_required(provider_type, "api_key"):
+            check = ConnectionCheck.failed(ConnectionCheckError.MISSING_CREDENTIALS)
         else:
-            model_name = provider.config.get("model_name", "test")
-            if provider.config.get("endpoint"):
-                base_kwargs["api_base"] = provider.config["endpoint"]
-            candidates = [f"openai/{model_name}"]
-
-        for model in candidates:
-            kwargs = {**base_kwargs, "model": model}
-            try:
-                await acompletion(**kwargs)
-                return {"success": True, "message": "Connection successful"}
-            except Exception as e:
-                error_name = e.__class__.__name__
-                if error_name == "AuthenticationError":
-                    return {"success": False, "error": "Invalid API key"}
-                if error_name == "APIConnectionError":
-                    return {"success": False, "error": "Could not connect to the API"}
-                if error_name == "NotFoundError":
-                    # Model not found — try next candidate
-                    continue
-                # For non-model errors, no point retrying with a different model
-                return {"success": False, "error": f"Connection test failed: {str(e)}"}
-
-        # All candidates returned NotFound
-        return {
-            "success": False,
-            "error": (
-                "None of the test models could be found. "
-                "The provider may not support completion models, "
-                "or the API endpoint may be misconfigured."
-            ),
-        }
+            check = await probe_connection(
+                request, provider_label=f"{provider.id} ({provider_type})"
+            )
+        return await self.repository.record_connection_check(provider, check), check

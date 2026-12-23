@@ -51,6 +51,7 @@ from eneo.authentication.api_key_resolver import ApiKeyAuthResolver
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
 from eneo.authentication.auth_service import AuthService
+from eneo.authentication.browser_session_service import BrowserSessionService
 from eneo.collections.application.collection_crud_service import CollectionCRUDService
 from eneo.completion_models.application import CompletionModelCRUDService
 from eneo.completion_models.application.completion_model_migration_history_service import (
@@ -70,11 +71,11 @@ from eneo.completion_models.infrastructure.completion_service import CompletionS
 from eneo.completion_models.infrastructure.context_builder import ContextBuilder
 from eneo.completion_models.presentation import CompletionModelAssembler
 from eneo.conversations.application.conversation_service import ConversationService
+from eneo.conversations.application.recent_conversations_service import (
+    RecentConversationsService,
+)
 from eneo.crawler.destination_policy import DestinationPolicy
 from eneo.crawler.python_engine import PythonCrawlEngine
-from eneo.data_retention.infrastructure.data_retention_service import (
-    DataRetentionService,
-)
 from eneo.database.database import AsyncSession
 from eneo.document_templates.repo import DocumentTemplateRepository
 from eneo.document_templates.service import DocumentTemplateService
@@ -97,6 +98,7 @@ from eneo.files.file_size_service import FileSizeService
 from eneo.files.image import ImageExtractor
 from eneo.files.text import TextExtractor
 from eneo.files.transcriber import Transcriber
+from eneo.files.upload_access import may_read_user_uploads
 from eneo.governance_policy.application.effective_config_service import (
     EffectiveConfigService,
 )
@@ -110,6 +112,7 @@ from eneo.governance_policy.presentation.governance_policy_assembler import (
     GovernancePolicyAssembler,
 )
 from eneo.group_chat.application.group_chat_service import GroupChatService
+from eneo.group_chat.infrastructure.group_chat_repo import GroupChatRepository
 from eneo.group_chat.presentation.assemblers.group_chat_assembler import (
     GroupChatAssembler,
 )
@@ -158,6 +161,9 @@ from eneo.integration.application.user_integration_service import (
 )
 from eneo.integration.infrastructure.auth_service.confluence_auth_service import (
     ConfluenceAuthService,
+)
+from eneo.integration.infrastructure.auth_service.org_token_provider import (
+    OrgTokenProvider,
 )
 from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
     ServiceAccountAuthService,
@@ -231,6 +237,9 @@ from eneo.integration.infrastructure.sharepoint_subscription_repo_impl import (
 )
 from eneo.integration.infrastructure.sharepoint_subscription_service import (
     SharePointSubscriptionService,
+)
+from eneo.integration.infrastructure.sharepoint_sync_progress import (
+    SharePointSyncProgressStore,
 )
 from eneo.integration.infrastructure.sharepoint_webhook_service import (
     SharepointWebhookService,
@@ -310,6 +319,9 @@ from eneo.prompts.prompt_repo import PromptRepository
 from eneo.prompts.prompt_service import PromptService
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.redis.connection import build_redis_pool_kwargs
+from eneo.rerank_models.application import RerankModelCRUDService
+from eneo.rerank_models.application.rerank_service import RerankService
+from eneo.rerank_models.domain import RerankModelRepository
 from eneo.roles.roles_repo import RolesRepository
 from eneo.roles.roles_service import RolesService
 from eneo.scim.repositories.token_repository import ScimTokenRepository
@@ -365,6 +377,7 @@ from eneo.templates.assistant_template.assistant_template_service import (
 )
 from eneo.templates.templates_service import TemplateService
 from eneo.tenants.tenant import TenantInDB
+from eneo.tenants.tenant_federation_service import TenantFederationService
 from eneo.tenants.tenant_repo import TenantRepository
 from eneo.tenants.tenant_service import TenantService
 from eneo.token_usage.application.token_usage_service import TokenUsageService
@@ -386,6 +399,7 @@ from eneo.transcription_models.domain.transcription_model_service import (
 from eneo.transcription_models.infrastructure import TranscriptionModelEnableService
 from eneo.user_groups.user_groups_repo import UserGroupsRepository
 from eneo.user_groups.user_groups_service import UserGroupsService
+from eneo.users.identity_binding_repo import IdentityBindingRepository
 from eneo.users.user import UserInDB
 from eneo.users.user_assembler import UserAssembler
 from eneo.users.user_repo import UsersRepository
@@ -402,8 +416,32 @@ from eneo.websites.infrastructure.update_website_size_service import (
     UpdateWebsiteSizeService,
 )
 from eneo.websites.infrastructure.website_cleaner_service import WebsiteCleanerService
+from eneo.websites.infrastructure.website_repo import WebsiteRepository
 from eneo.whats_new.whats_new_repo import WhatsNewRepository
 from eneo.whats_new.whats_new_service import WhatsNewService
+from eneo.widgets.application.altcha_service import AltchaService
+from eneo.widgets.application.visitor_identity import VisitorIdentity
+from eneo.widgets.application.visitor_token_service import VisitorTokenService
+from eneo.widgets.application.widget_ask_service import WidgetAskService
+from eneo.widgets.application.widget_authentication_service import (
+    WidgetAuthenticationService,
+)
+from eneo.widgets.application.widget_limits import (
+    VisitorTokenRevocations,
+    WidgetBudget,
+    WidgetLimiter,
+)
+from eneo.widgets.application.widget_service import WidgetService
+from eneo.widgets.application.widget_template_service import WidgetTemplateService
+from eneo.widgets.infrastructure.widget_overview_repo_impl import (
+    WidgetOverviewRepoImpl,
+)
+from eneo.widgets.infrastructure.widget_repo_impl import WidgetRepoImpl
+from eneo.widgets.infrastructure.widget_template_repo_impl import (
+    WidgetTemplateRepoImpl,
+)
+from eneo.widgets.infrastructure.widget_usage_repo_impl import WidgetUsageRepoImpl
+from eneo.widgets.presentation.widget_assembler import WidgetAssembler
 from eneo.worker.task_manager import TaskManager
 from eneo.workflows.step_repo import StepRepository
 
@@ -617,10 +655,10 @@ class Container(containers.DeclarativeContainer):
 
     # MCP assemblers
     mcp_server_assembler = providers.Factory(
-        MCPServerAssembler, encryption_service=encryption_service
+        MCPServerAssembler, encryption_service=encryption_service, user=user
     )
     mcp_server_settings_assembler = providers.Factory(
-        MCPServerSettingsAssembler, encryption_service=encryption_service
+        MCPServerSettingsAssembler, encryption_service=encryption_service, user=user
     )
     mcp_server_tool_assembler = providers.Factory(MCPServerToolAssembler)
 
@@ -649,6 +687,9 @@ class Container(containers.DeclarativeContainer):
 
     # Repositories
     user_repo = providers.Factory(UsersRepository, session=session)
+    identity_binding_repo = providers.Factory(
+        IdentityBindingRepository, session=session
+    )
     tenant_repo: providers.Factory[TenantRepository] = providers.Factory(
         TenantRepository, session=session, encryption_service=encryption_service
     )
@@ -665,6 +706,19 @@ class Container(containers.DeclarativeContainer):
         GovernancePolicyRepoImpl, session=session
     )
     governance_policy_assembler = providers.Factory(GovernancePolicyAssembler)
+    widget_repo = providers.Factory(WidgetRepoImpl, session=session)
+    widget_template_repo = providers.Factory(WidgetTemplateRepoImpl, session=session)
+    widget_overview_repo = providers.Factory(WidgetOverviewRepoImpl, session=session)
+    widget_assembler = providers.Factory(WidgetAssembler)
+    widget_usage_repo = providers.Factory(WidgetUsageRepoImpl, session=session)
+    widget_visitor_token_service = providers.Factory(VisitorTokenService)
+    widget_visitor_identity = providers.Factory(VisitorIdentity)
+    widget_altcha_service = providers.Factory(AltchaService, redis_client=redis_client)
+    widget_limiter = providers.Factory(WidgetLimiter, redis_client=redis_client)
+    widget_token_revocations = providers.Factory(
+        VisitorTokenRevocations, redis_client=redis_client
+    )
+    widget_budget = providers.Factory(WidgetBudget)
     org_space_assistant_role_repo = providers.Factory(
         OrgSpaceAssistantRoleRepo,
         session=session,
@@ -705,6 +759,9 @@ class Container(containers.DeclarativeContainer):
     )
     image_model_repo = providers.Factory(
         ImageModelRepository, session=session, user=user
+    )
+    rerank_model_repo = providers.Factory(
+        RerankModelRepository, session=session, user=user
     )
     embedding_model_repo = providers.Factory(
         AdminEmbeddingModelsService, session=session
@@ -776,20 +833,28 @@ class Container(containers.DeclarativeContainer):
 
     step_repo = providers.Factory(StepRepository, session=session)
     user_groups_repo = providers.Factory(UserGroupsRepository, session=session)
+    # Whether the principal may read the files users uploaded to conversations:
+    # an API key needs its ``files`` read grant. The repositories that hydrate
+    # a conversation's turns or an App run's inputs leave those uploads out
+    # otherwise.
+    user_uploads_readable = providers.Callable(may_read_user_uploads, user=user)
     analysis_repo = providers.Factory(
         AnalysisRepository,
         session=session,
         file_content_loader=file_content_loader,
+        include_user_uploads=user_uploads_readable,
     )
     session_repo = providers.Factory(
         SessionRepository,
         session=session,
         file_content_loader=file_content_loader,
+        include_user_uploads=user_uploads_readable,
     )
     question_repo = providers.Factory(
         QuestionRepository,
         session=session,
         file_content_loader=file_content_loader,
+        include_user_uploads=user_uploads_readable,
     )
     crawl_run_repo = providers.Factory(CrawlRunRepository, session=session)
 
@@ -810,6 +875,7 @@ class Container(containers.DeclarativeContainer):
         session=session,
         factory=app_run_factory,
         file_repo=file_repo,
+        include_user_uploads=user_uploads_readable,
     )
     service_repo = providers.Factory(
         ServiceRepository,
@@ -822,13 +888,18 @@ class Container(containers.DeclarativeContainer):
         factory=space_factory,
         file_content_loader=file_content_loader,
         session=session,
-        app_repo=app_repo,
-        assistant_repo=assistant_repo,
         completion_model_repo=completion_model_repo2,
         transcription_model_repo=transcription_model_repo,
         embedding_model_repo=embedding_model_repo2,
         http_auth_encryption=http_auth_encryption_service,
     )
+    group_chat_repo = providers.Factory(GroupChatRepository, session=session)
+    website_repo = providers.Factory(
+        WebsiteRepository,
+        session=session,
+        http_auth_encryption=http_auth_encryption_service,
+    )
+
     app_template_repo = providers.Factory(
         AppTemplateRepository, factory=app_template_factory, session=session
     )
@@ -874,6 +945,12 @@ class Container(containers.DeclarativeContainer):
         repository=audit_log_repo,
         audit_config_service=audit_config_service,
         feature_flag_service=feature_flag_service,
+    )
+    tenant_federation_service = providers.Factory(
+        TenantFederationService,
+        tenant_repo=tenant_repo,
+        encryption_service=encryption_service,
+        audit_service=audit_service,
     )
 
     # Completion model adapters
@@ -940,6 +1017,19 @@ class Container(containers.DeclarativeContainer):
         image_model_repo=image_model_repo,
         security_classification_repo=security_classification_repo,
     )
+    rerank_model_crud_service = providers.Factory(
+        RerankModelCRUDService,
+        user=user,
+        rerank_model_repo=rerank_model_repo,
+        security_classification_repo=security_classification_repo,
+    )
+    rerank_service = providers.Factory(
+        RerankService,
+        session=session,
+        user=user,
+        rerank_model_repo=rerank_model_repo,
+        encryption_service=encryption_service,
+    )
     embedding_model_crud_service = providers.Factory(
         EmbeddingModelCRUDService,
         user=user,
@@ -953,7 +1043,6 @@ class Container(containers.DeclarativeContainer):
     completion_model_usage_service = providers.Factory(
         CompletionModelUsageService,
         session=session,
-        completion_model_repo=completion_model_repo2,
     )
     completion_model_migration_service = providers.Factory(
         CompletionModelMigrationService,
@@ -979,6 +1068,12 @@ class Container(containers.DeclarativeContainer):
         transcription_model_repo=transcription_model_repo,
     )
     auth_service = providers.Factory(AuthService)
+    browser_session_service = providers.Factory(
+        BrowserSessionService,
+        session=session,
+        auth_service=auth_service,
+        audit_service=audit_service,
+    )
     scim_token_repository = providers.Factory(
         ScimTokenRepository,
         session=session,
@@ -1117,7 +1212,6 @@ class Container(containers.DeclarativeContainer):
         CollectionCRUDService,
         user=user,
         space_service=space_service,
-        space_repo=space_repo,
         actor_manager=actor_manager,
         group_service=group_service,
     )
@@ -1164,6 +1258,7 @@ class Container(containers.DeclarativeContainer):
         WebsiteCRUDService,
         user=user,
         space_service=space_service,
+        website_repo=website_repo,
         space_repo=space_repo,
         crawl_run_repo=crawl_run_repo,
         actor_manager=actor_manager,
@@ -1183,7 +1278,12 @@ class Container(containers.DeclarativeContainer):
         object_content=object_content_service,
     )
     prompt_service = providers.Factory(
-        PromptService, user=user, repo=prompt_repo, factory=prompt_factory
+        PromptService,
+        user=user,
+        repo=prompt_repo,
+        factory=prompt_factory,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
     )
     prompt_library_service = providers.Factory(
         PromptLibraryService,
@@ -1204,6 +1304,14 @@ class Container(containers.DeclarativeContainer):
         protocol=file_protocol,
         object_content=object_content_service,
         upload_admission=upload_admission,
+        audit_service=audit_service,
+    )
+    widget_template_service = providers.Factory(
+        WidgetTemplateService,
+        user=user,
+        repo=widget_template_repo,
+        widget_repo=widget_repo,
+        icon_repo=icon_repo,
     )
     assistant_template_service = providers.Factory(
         AssistantTemplateService,
@@ -1220,10 +1328,13 @@ class Container(containers.DeclarativeContainer):
     session_service = providers.Factory(
         SessionService,
         user=user,
+        space_repo=space_repo,
+        actor_manager=actor_manager,
         question_repo=question_repo,
         session_repo=session_repo,
         file_service=file_service,
         file_content_loader_factory=providers.Object(_file_content_loader_for_session),
+        include_user_uploads=user_uploads_readable,
     )
     resource_mover_service = providers.Factory(
         ResourceMoverService,
@@ -1231,8 +1342,9 @@ class Container(containers.DeclarativeContainer):
         space_repo=space_repo,
         space_service=space_service,
         actor_manager=actor_manager,
-        group_service=group_service,
         skill_repo=skill_repo,
+        widget_repo=widget_repo,
+        assistant_repo=assistant_repo,
     )
     # Personal assistant governance services are declared before assistant_service
     # because runtime enforcement injects effective_config_service into
@@ -1263,6 +1375,29 @@ class Container(containers.DeclarativeContainer):
         mcp_server_settings_service=mcp_server_settings_service,
         skill_service=skill_service,
     )
+    user_service = providers.Factory(
+        UserService,
+        user_repo=user_repo,
+        auth_service=auth_service,
+        api_key_auth_resolver=api_key_auth_resolver,
+        api_key_v2_repo=api_key_v2_repo,
+        audit_service=audit_service,
+        settings_repo=settings_repo,
+        tenant_repo=tenant_repo,
+        info_blob_repo=info_blob_repo,
+        api_key_rate_limiter=api_key_rate_limiter,
+        feature_flag_service=feature_flag_service,
+        session=session,
+        browser_session_service=browser_session_service,
+        identity_binding_repo=identity_binding_repo,
+    )
+    widget_authentication_service = providers.Factory(
+        WidgetAuthenticationService,
+        widget_repo=widget_repo,
+        tenant_repo=tenant_repo,
+        user_service=user_service,
+        visitor_tokens=widget_visitor_token_service,
+    )
     assistant_service = providers.Factory(
         AssistantService,
         user=user,
@@ -1276,6 +1411,7 @@ class Container(containers.DeclarativeContainer):
         prompt_service=prompt_service,
         file_service=file_service,
         assistant_template_service=assistant_template_service,
+        widget_authentication=widget_authentication_service,
         session_service=session_service,
         actor_manager=actor_manager,
         integration_knowledge_repo=integration_knowledge_repo,
@@ -1288,6 +1424,32 @@ class Container(containers.DeclarativeContainer):
         api_key_scope_revoker=api_key_scope_revoker,
         effective_config_service=effective_config_service,
         skill_service=skill_service,
+        rerank_service=rerank_service,
+    )
+    widget_service = providers.Factory(
+        WidgetService,
+        assistant_service=assistant_service,
+        rerank_service=rerank_service,
+        user=user,
+        repo=widget_repo,
+        template_repo=widget_template_repo,
+        space_service=space_service,
+        actor_manager=actor_manager,
+        tenant_service=tenant_service,
+        icon_repo=icon_repo,
+        space_repo=space_repo,
+        token_service=widget_visitor_token_service,
+    )
+    widget_ask_service = providers.Factory(
+        WidgetAskService,
+        widget_repo=widget_repo,
+        user=user,
+        assistant_service=assistant_service,
+        session_service=session_service,
+        widget_limiter=widget_limiter,
+        widget_budget=widget_budget,
+        widget_usage_repo=widget_usage_repo,
+        audit_service=audit_service,
     )
     org_space_assistant_role_service = providers.Factory(
         OrgSpaceAssistantRoleService,
@@ -1315,12 +1477,15 @@ class Container(containers.DeclarativeContainer):
         references_service=references_service,
         factory=helper_assistants_factory,
         audit_service=audit_service,
+        space_repo=space_repo,
+        rerank_service=rerank_service,
     )
     group_chat_service = providers.Factory(
         GroupChatService,
         user=user,
         space_service=space_service,
         space_repo=space_repo,
+        group_chat_repo=group_chat_repo,
         actor_manager=actor_manager,
         assistant_service=assistant_service,
         session_service=session_service,
@@ -1355,20 +1520,6 @@ class Container(containers.DeclarativeContainer):
     user_group_service = providers.Factory(
         UserGroupsService, user=user, repo=user_groups_repo
     )
-    user_service = providers.Factory(
-        UserService,
-        user_repo=user_repo,
-        auth_service=auth_service,
-        api_key_auth_resolver=api_key_auth_resolver,
-        api_key_v2_repo=api_key_v2_repo,
-        audit_service=audit_service,
-        settings_repo=settings_repo,
-        tenant_repo=tenant_repo,
-        info_blob_repo=info_blob_repo,
-        api_key_rate_limiter=api_key_rate_limiter,
-        feature_flag_service=feature_flag_service,
-        session=session,
-    )
     module_auth_broker = providers.Factory(
         ModuleAuthBroker,
         redis_client=redis_client,
@@ -1393,6 +1544,8 @@ class Container(containers.DeclarativeContainer):
         user_repo=user_repo,
         tenant_service=tenant_service,
         user_service=user_service,
+        identity_binding_repo=identity_binding_repo,
+        audit_service=audit_service,
         api_key_scope_revoker=api_key_scope_revoker,
     )
     service_service = providers.Factory(
@@ -1437,18 +1590,29 @@ class Container(containers.DeclarativeContainer):
     tenant_app_auth_service = providers.Singleton(TenantAppAuthService)
     tenant_sharepoint_app_service = providers.Factory(
         TenantSharePointAppService,
+        integration_repo=integration_repo,
+        tenant_integration_repo=tenant_integration_repo,
+        user_integration_repo=user_integration_repo,
         tenant_app_repo=tenant_sharepoint_app_repo,
+        tenant_app_auth_service=tenant_app_auth_service,
     )
 
     # SharePoint auth service with tenant app support
     sharepoint_auth_service = providers.Factory(
         SharepointAuthService,
-        tenant_sharepoint_app_service=tenant_sharepoint_app_service,
+        tenant_app_repo=tenant_sharepoint_app_repo,
     )
 
-    # Service account auth service for delegated permissions via service account
-    service_account_auth_service = providers.Factory(
-        ServiceAccountAuthService,
+    # Each job builds a new container. Share only verified access tokens
+    # between containers in this process, leaving the services job-local.
+    service_account_auth_service = providers.Singleton(
+        ServiceAccountAuthService, token_cache=providers.Object({})
+    )
+    org_token_provider = providers.Factory(
+        OrgTokenProvider,
+        tenant_app_repo=tenant_sharepoint_app_repo,
+        tenant_app_auth_service=tenant_app_auth_service,
+        service_account_auth_service=service_account_auth_service,
     )
 
     oauth2_service = providers.Factory(
@@ -1467,21 +1631,20 @@ class Container(containers.DeclarativeContainer):
         oauth_token_repo=oauth_token_repo,
         confluence_auth_service=confluence_auth_service,
         sharepoint_auth_service=sharepoint_auth_service,
+        redis_client=redis_client,
+        token_mapper=confluence_token_mapper,
     )
 
     # SharePoint auth router (after oauth_token_service)
     sharepoint_auth_router = providers.Factory(
         SharePointAuthRouter,
-        tenant_app_service=tenant_sharepoint_app_service,
-        tenant_app_auth_service=tenant_app_auth_service,
         oauth_token_service=oauth_token_service,
-        service_account_auth_service=service_account_auth_service,
+        org_token_provider=org_token_provider,
     )
 
     sharepoint_subscription_service = providers.Factory(
         SharePointSubscriptionService,
         sharepoint_subscription_repo=sharepoint_subscription_repo,
-        oauth_token_service=oauth_token_service,
     )
 
     user_integration_service = providers.Factory(
@@ -1509,6 +1672,7 @@ class Container(containers.DeclarativeContainer):
         tenant_sharepoint_app_repo=tenant_sharepoint_app_repo,
         tenant_app_auth_service=tenant_app_auth_service,
         service_account_auth_service=service_account_auth_service,
+        org_token_provider=org_token_provider,
     )
 
     confluence_content_service = providers.Factory(
@@ -1525,22 +1689,24 @@ class Container(containers.DeclarativeContainer):
         OfficeChangeKeyService,
         redis_client=redis_client,
     )
+    sharepoint_sync_progress_store = providers.Factory(
+        SharePointSyncProgressStore,
+        redis_client=redis_client,
+    )
     sharepoint_content_service = providers.Factory(
         SharePointContentService,
         oauth_token_repo=oauth_token_repo,
-        job_service=job_service,
-        user_integration_repo=user_integration_repo,
         user=user,
         oauth_token_service=oauth_token_service,
         info_blob_service=info_blob_service,
         integration_knowledge_repo=integration_knowledge_repo,
         session=session,
         tenant_sharepoint_app_repo=tenant_sharepoint_app_repo,
-        tenant_app_auth_service=tenant_app_auth_service,
-        service_account_auth_service=service_account_auth_service,
         sync_log_repo=sync_log_repo,
         change_key_service=office_change_key_service,
         object_content=object_content_service,
+        org_token_provider=org_token_provider,
+        sync_progress_store=sharepoint_sync_progress_store,
     )
     sharepoint_webhook_service = providers.Factory(
         SharepointWebhookService,
@@ -1550,6 +1716,7 @@ class Container(containers.DeclarativeContainer):
         user_repo=user_repo,
         change_key_service=office_change_key_service,
         sharepoint_subscription_repo=sharepoint_subscription_repo,
+        redis_client=redis_client,
     )
     confluence_preview_service = providers.Factory(
         ConfluencePreviewService,
@@ -1558,9 +1725,7 @@ class Container(containers.DeclarativeContainer):
     sharepoint_preview_service = providers.Factory(
         SharePointPreviewService,
         oauth_token_service=oauth_token_service,
-        tenant_app_auth_service=tenant_app_auth_service,
-        service_account_auth_service=service_account_auth_service,
-        tenant_sharepoint_app_repo=tenant_sharepoint_app_repo,
+        org_token_provider=org_token_provider,
     )
     integration_preview_service = providers.Factory(
         IntegrationPreviewService,
@@ -1605,6 +1770,12 @@ class Container(containers.DeclarativeContainer):
         completion_service=completion_service,
         space_service=space_service,
         file_service=file_service,
+    )
+    recent_conversations_service = providers.Factory(
+        RecentConversationsService,
+        user=user,
+        session_repo=session_repo,
+        actor_manager=actor_manager,
     )
 
     # Token Usage
@@ -1682,11 +1853,6 @@ class Container(containers.DeclarativeContainer):
         app_service=app_service,
         file_service=file_service,
         job_service=job_service,
-    )
-
-    data_retention_service = providers.Factory(
-        DataRetentionService,
-        session=session,
     )
 
     # ═══════════════════════════════════════════════════════════════════════════

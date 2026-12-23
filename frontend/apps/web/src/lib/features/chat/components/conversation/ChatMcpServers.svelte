@@ -1,8 +1,6 @@
 <!--
     Copyright (c) 2026 Sundsvalls Kommun
 
-    Licensed under the MIT License.
-
     MCP server controls for the chat input toolbar: pick which of the partner's
     MCP servers are active for this conversation and whether tool calls run
     automatically or require per-call approval. State is owned by the parent
@@ -23,7 +21,10 @@
   import * as Popover from "$lib/components/ui/popover/index.js";
   import { m } from "$lib/paraglide/messages";
   import { serverDisplayName } from "$lib/features/chat/internalToolLabels";
-  import { BookOpen, Paperclip, Plug, ShieldCheck } from "@lucide/svelte";
+  import BookOpen from "@lucide/svelte/icons/book-open";
+  import Paperclip from "@lucide/svelte/icons/paperclip";
+  import Plug from "@lucide/svelte/icons/plug";
+  import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import { readinessMessage } from "$lib/features/mcp/readiness";
   import { getCapability } from "$lib/features/mcp/capabilities";
   import type { SvelteSet } from "svelte/reactivity";
@@ -52,6 +53,8 @@
     internalServers?: InternalMcpServer[];
     /** Whether the partner's model can call tools at all; false renders every row unavailable. */
     modelSupportsTools?: boolean;
+    /** Specialist tools use the same approval preference without exposing their catalogue. */
+    delegatedTools?: boolean;
     /** Server ids the user has switched off for this conversation (mutated in place). */
     disabledServerIds: SvelteSet<string>;
     /** Called after the user changes the external server selection. */
@@ -65,6 +68,7 @@
     capabilityServers = [],
     internalServers = [],
     modelSupportsTools = true,
+    delegatedTools = false,
     disabledServerIds,
     onSelectionChange,
     autoAcceptTools = $bindable()
@@ -109,15 +113,15 @@
 <Popover.Root>
   <Popover.Trigger
     class={buttonVariants({ variant: activeCount > 0 ? "secondary" : "ghost", size: "sm" }) +
-      " h-9 gap-1.5 rounded-lg"}
-    title={m.tools()}
+      " h-9 shrink-0 gap-1 rounded-lg px-2 @[40rem]/composer:gap-1.5 @[40rem]/composer:px-3"}
+    title={m.mcp_servers_status_aria({ active: activeCount, total })}
     aria-label={m.mcp_servers_status_aria({ active: activeCount, total })}
   >
     <Plug class="size-4" aria-hidden="true" />
-    <span class="hidden sm:inline">{m.tools()}</span>
+    <span class="hidden @[40rem]/composer:inline">{m.tools()}</span>
     <Badge
       variant={activeCount > 0 ? "default" : "outline"}
-      class="ml-0.5 px-1.5 tabular-nums"
+      class="hidden px-1.5 tabular-nums @[24rem]/composer:inline-flex"
       aria-hidden="true">{activeCount}</Badge
     >
   </Popover.Trigger>
@@ -262,7 +266,7 @@
       </div>
     {/if}
 
-    {#if modelSupportsTools && (servers.length > 0 || capabilityServers.length > 0)}
+    {#if (modelSupportsTools && (servers.length > 0 || capabilityServers.length > 0)) || delegatedTools}
       <Separator />
 
       <div class="p-1">
@@ -276,6 +280,9 @@
             >
             <span id="mcp-auto-accept-desc" class="text-muted-foreground block text-xs">
               {autoAcceptTools ? m.auto_accept_tools_on() : m.auto_accept_tools_off()}
+              {#if delegatedTools}
+                {m.assistant_delegated_tools()}
+              {/if}
             </span>
           </span>
           <Switch

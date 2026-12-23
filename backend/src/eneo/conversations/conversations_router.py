@@ -19,14 +19,10 @@ from eneo.audit.application.audit_metadata import AuditMetadata
 from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.entity_types import EntityType
 from eneo.audit.domain.outcome import Outcome
-from eneo.audit.infrastructure.rate_limiting import (
-    RateLimitConfig,
-    RateLimitExceededError,
-    RateLimitServiceUnavailableError,
-    enforce_rate_limit,
-)
+from eneo.audit.domain.removable_names import FILE_DESCRIPTIONS
 from eneo.authentication.auth_dependencies import (
     require_resource_permission_for_method,
+    require_user_for_creation,
 )
 from eneo.authentication.endpoint_access import (
     Authentication,
@@ -39,6 +35,7 @@ from eneo.conversations.conversation_models import (
     ConversationRequest,
     PreflightRequest,
     PreflightResponse,
+    RecentConversation,
 )
 from eneo.conversations.document_export import (
     EXPORT_MIME_TYPES,
@@ -48,8 +45,13 @@ from eneo.conversations.document_export import (
     document_export_availability,
     export_document,
 )
+from eneo.conversations.document_versions import save_document_version
+from eneo.conversations.ui_message_stream import to_ui_message_stream_response
 from eneo.database.database import AsyncSession
 from eneo.document_templates.service import document_template_resolver
+from eneo.files.file_models import FilePublic
+from eneo.files.generated_documents import GeneratedDocumentRejected
+from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import (
@@ -58,7 +60,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
-from eneo.main.models import CursorPaginatedResponse
+from eneo.main.models import CursorPaginatedResponse, PaginatedResponse
 from eneo.mcp_apps.application.view_tool_calls import (
     ViewCallNotReady,
     call_tool_from_view,
@@ -70,25 +72,38 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalDecision,
     get_approval_manager,
 )
+from eneo.questions.question import MessageFeedback
+from eneo.redis.rate_limit import (
+    RateLimitConfig,
+    RateLimitExceededError,
+    RateLimitServiceUnavailableError,
+    enforce_rate_limit,
+    raise_rate_limited,
+)
 from eneo.roles.permissions import Permission
 from eneo.server.dependencies.container import get_container
+from eneo.server.exception_handlers import extract_request_id
 from eneo.server.protocol import responses
 from eneo.server.protocol.downloads import content_disposition_header
 from eneo.sessions.session import (
     DocumentExportRequest,
+    DocumentVersionCreate,
     SessionFeedback,
     SessionInDB,
     SessionMetadataPublic,
     SessionPublic,
     SessionUpdate,
-    SSEEneoEvent,
+    SSEConsultation,
     SSEError,
     SSEFiles,
     SSEFirstChunk,
+    SSEReasoning,
     SSEText,
+    SSETokenUsage,
     SSEToolApprovalRequired,
     SSEToolApprovalTimeout,
     SSEToolCall,
+    SSEToolCallDelta,
     ToolApprovalResponse,
     ToolCallResultPublic,
     ViewToolCallRequest,
@@ -96,8 +111,8 @@ from eneo.sessions.session import (
     ViewToolCallText,
 )
 from eneo.sessions.session_protocol import (
+    to_session_metadata_paginated_response,
     to_session_public,
-    to_sessions_paginated_response,
 )
 
 _CONVERSATION_SERVICE_ACCESS_REASON = (
@@ -107,13 +122,20 @@ _CHAT_ACCESS_REASON = "Chat access is checked against the selected assistant, gr
 
 logger = get_logger(__name__)
 
+_BUNDLED_CATALOG_ON_GET = (
+    "Resolving the file-creation provider stores the bundled runtime's live tool "
+    "catalog when the stored rows differ (once per catalog and process, audited as "
+    "the system). The catalog comes from the runtime, not from the request."
+)
+
 router = APIRouter()
+
+RECENT_CONVERSATIONS_DEFAULT_LIMIT = 20
+RECENT_CONVERSATIONS_MAX_LIMIT = 50
 
 
 def _raise_conversation_scope_denied(http_request: Request, message: str) -> NoReturn:
-    request_id = http_request.headers.get(
-        "x-correlation-id"
-    ) or http_request.headers.get("x-request-id")
+    request_id = extract_request_id(http_request)
     detail: dict[str, object] = {
         "code": "insufficient_scope",
         "message": message,
@@ -164,11 +186,12 @@ async def _validate_conversation_scope(
 
     space_repo = container.space_repo()
 
-    # If continuing an existing session, resolve it to validate scope
+    # If continuing an existing session, resolve its owner and partner (not its
+    # turns, which a copy of removed content no longer returns) to validate scope
     if session_id is not None:
         session_service = container.session_service()
         try:
-            session = await session_service.get_session_by_uuid(session_id)
+            owner = await session_service.get_session_ownership(session_id)
         except NotFoundException:
             # Session doesn't exist — return 403 (not 404) to prevent
             # scoped keys from enumerating session existence.
@@ -186,10 +209,9 @@ async def _validate_conversation_scope(
                 http_request, "Unable to verify API key scope for this session."
             )
 
-        assert session is not None
+        assert owner is not None
         if scope_type == "assistant":
-            session_assistant_id = session.assistant.id if session.assistant else None
-            if session_assistant_id != scope_id:
+            if owner.assistant_id != scope_id:
                 _raise_conversation_scope_denied(
                     http_request,
                     (
@@ -294,13 +316,49 @@ async def _authorize_session_access(container: Container, session: SessionInDB) 
     UnauthorizedException when access is no longer allowed, and get_assistant is
     default-assistant-aware so the personal chat is gated by personal_chat.
     """
-    if session.group_chat_id:
+    await _authorize_partner_access(
+        container,
+        assistant_id=session.assistant.id if session.assistant else None,
+        group_chat_id=session.group_chat_id,
+    )
+
+
+async def _authorize_partner_access(
+    container: Container, *, assistant_id: UUID | None, group_chat_id: UUID | None
+) -> None:
+    """The partner half of ``_authorize_session_access``, for callers that hold
+    only the partner ids of an owned conversation."""
+    if group_chat_id:
         group_chat_service = container.group_chat_service()
-        await group_chat_service.get_group_chat(group_chat_id=session.group_chat_id)
+        await group_chat_service.get_group_chat(group_chat_id=group_chat_id)
     else:
-        assert session.assistant is not None
+        assert assistant_id is not None
         assistant_service = container.assistant_service()
-        await assistant_service.get_assistant(session.assistant.id)
+        await assistant_service.get_assistant(assistant_id)
+
+
+async def _authorized_session(container: Container, session_id: UUID) -> SessionInDB:
+    """The caller's conversation with its turns, after the partner check.
+
+    A conversation whose turns are no longer readable (a copy of removed
+    content) is explained only to its owner, and only once the owner's current
+    access to the chat partner holds; anyone else gets the same refusal as for
+    any conversation that is not theirs or does not exist.
+    """
+    session_service = container.session_service()
+    try:
+        session = await session_service.get_session_by_uuid(session_id)
+    except NotFoundException:
+        owner = await session_service.get_session_ownership(session_id)
+        await _authorize_partner_access(
+            container,
+            assistant_id=owner.assistant_id,
+            group_chat_id=owner.group_chat_id,
+        )
+        await session_service.refuse_removed_copy(session_id)
+        raise
+    await _authorize_session_access(container, session)
+    return session
 
 
 @router.post(
@@ -310,13 +368,16 @@ async def _authorize_session_access(container: Container, session: SessionInDB) 
         response_codes=[400, 403, 404],
         models=[
             SSEText,
-            SSEEneoEvent,
+            SSEReasoning,
             SSEToolCall,
+            SSEToolCallDelta,
             SSEToolApprovalRequired,
             SSEToolApprovalTimeout,
             SSEFiles,
+            SSETokenUsage,
             SSEFirstChunk,
             SSEError,
+            SSEConsultation,
         ],
     ),
 )
@@ -328,7 +389,7 @@ async def _authorize_session_access(container: Container, session: SessionInDB) 
 async def chat(
     request: ConversationRequest,
     http_request: Request,
-    version: Annotated[int, Query(ge=1, le=2)] = 1,
+    version: Annotated[int, Query(ge=1, le=3)] = 1,
     container: Container = Depends(
         get_container(with_user=True, with_transaction=False)  # pyright: ignore[reportCallInDefaultInitializer]  # FastAPI DI; evaluated at request time
     ),
@@ -354,7 +415,6 @@ async def chat(
     Streams the response as Server-Sent Events if stream == true.
     The following SSE response models are supported in the stream:
     - SSEText: Text completion chunks
-    - SSEEneoEvent: Internal events like generating an image
     - SSEFiles: Generated files/images responses
     - SSEFirstChunk: Initial response with metadata
     - SSEError: Error events (API errors, authentication failures, rate limits, etc.)
@@ -365,15 +425,6 @@ async def chat(
             detail={
                 "code": "invalid_request",
                 "message": "Tool approval requires streaming mode. Set stream=true or remove require_tool_approval.",
-            },
-        )
-
-    if request.require_tool_approval and request.group_chat_id is not None:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "not_supported",
-                "message": "Tool approval is not supported for group chats.",
             },
         )
 
@@ -393,7 +444,9 @@ async def chat(
         if request.tools is not None and request.tools.assistants:
             tool_assistant_id = request.tools.assistants[0].id
 
-        # Use the dedicated ConversationService to handle routing logic
+        # Use the dedicated ConversationService to handle routing logic.
+        # version=3 only changes the stream framing; retrieval and generation
+        # behave exactly like version=2.
         conversation_service = container.conversation_service()
         response = await conversation_service.ask_conversation(
             question=request.question,
@@ -405,8 +458,14 @@ async def chat(
             tool_assistant_id=tool_assistant_id,
             version=version,
             require_tool_approval=request.require_tool_approval,
+            test_draft_specialists=request.test_draft_specialists,
             disabled_mcp_server_ids=request.disabled_mcp_server_ids,
             disabled_capabilities=request.disabled_capabilities,
+        )
+
+    if version == 3 and request.stream:
+        return to_ui_message_stream_response(
+            response=response, base_url=str(http_request.base_url)
         )
 
     return await to_conversation_response(
@@ -441,7 +500,12 @@ async def get_chat_turn_diagnostics(
     )
     if partner is None or partner.group_chat_id is not None:
         raise NotFoundException("Conversation not found.")
-    if partner.assistant_id is None:
+    if partner.assistant_id is None or (
+        partner.test_draft_specialists
+        and not await container.session_service().can_read_draft_tests(
+            partner.assistant_id
+        )
+    ):
         raise NotFoundException("Conversation not found.")
 
     try:
@@ -507,15 +571,8 @@ async def preflight_tokens(
             ),
         )
     except RateLimitExceededError as exc:
-        retry_after = exc.result.window_seconds
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "code": "rate_limit_exceeded",
-                "message": "Too many preflight requests. Please retry shortly.",
-                "retry_after_seconds": retry_after,
-            },
-            headers={"Retry-After": str(retry_after)},
+        raise_rate_limited(
+            exc.result, "Too many preflight requests. Please retry shortly."
         )
     except RateLimitServiceUnavailableError:
         # Fail-open: preflight is best-effort UX, not a security-critical path.
@@ -569,7 +626,11 @@ async def list_conversations(
         Optional[UUID], Query(description="The UUID of the assistant")
     ] = None,
     group_chat_id: Annotated[
-        Optional[UUID], Query(description="The UUID of the group chat")
+        Optional[UUID],
+        Query(
+            description=deprecated_description("The UUID of the group chat."),
+            deprecated=True,
+        ),
     ] = None,
     limit: Annotated[Optional[int], Query(gt=0)] = None,
     cursor: Optional[datetime] = None,
@@ -634,7 +695,7 @@ async def list_conversations(
             previous=previous,
         )
 
-    return to_sessions_paginated_response(
+    return to_session_metadata_paginated_response(
         sessions=sessions,
         limit=limit,
         cursor=cursor,  # pyright: ignore[reportArgumentType]  # session_protocol cursor param has wrong annotation (datetime instead of Optional[datetime])
@@ -643,10 +704,46 @@ async def list_conversations(
     )
 
 
+# Declared before "/{session_id}/": the path would otherwise match "recent" as a
+# session id and fail its UUID validation.
+@router.get(
+    "/recent/",
+    response_model=PaginatedResponse[RecentConversation],
+    description=(
+        "List the caller's own latest conversations across the personal "
+        "assistant, space assistants and group chats they can still open, "
+        "latest activity first."
+    ),
+    responses=responses.get_responses([403]),
+)
+@endpoint_access(
+    authentication=Authentication.SESSION,
+    authorization=Authorization.AUTHENTICATED,
+    reason="The list serves the signed-in user's own navigation; an API key has no personal history to list.",
+)
+async def list_recent_conversations(
+    container: Annotated[Container, Depends(get_container(with_user=True))],
+    limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=RECENT_CONVERSATIONS_MAX_LIMIT,
+            description="How many conversations to return.",
+        ),
+    ] = RECENT_CONVERSATIONS_DEFAULT_LIMIT,
+) -> PaginatedResponse[RecentConversation]:
+    """Each item names its assistant or group chat and that one's space, so a
+    client can label and link it without further requests. Session-only: the
+    list serves the signed-in user's own navigation.
+    """
+    service = container.recent_conversations_service()
+    return PaginatedResponse(items=await service.list_recent(limit=limit))
+
+
 @router.get(
     "/{session_id}/",
     response_model=SessionPublic,
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -661,11 +758,7 @@ async def get_conversation(
     container: Annotated[Container, Depends(get_container(with_user=True))],  # pyright: ignore[reportCallInDefaultInitializer]  # FastAPI DI; evaluated at request time
 ):
     """Gets a specific conversation by its session ID"""
-    session_service = container.session_service()
-    session = await session_service.get_session_by_uuid(session_id)
-    assert session is not None
-
-    await _authorize_session_access(container, session)
+    session = await _authorized_session(container, session_id)
 
     return to_session_public(session)
 
@@ -673,7 +766,7 @@ async def get_conversation(
 @router.get(
     "/{session_id}/tool-calls/{tool_call_id}/result/",
     response_model=ToolCallResultPublic,
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -692,8 +785,7 @@ async def get_tool_call_result(
 ):
     """Lazy-load a single tool call's upstream response text."""
     session_service = container.session_service()
-    session = await session_service.get_session_by_uuid(session_id)
-    await _authorize_session_access(container, session)
+    session = await _authorized_session(container, session_id)
     tool_call = await session_service.get_tool_call_result(
         session=session, tool_call_id=tool_call_id
     )
@@ -712,7 +804,7 @@ async def get_tool_call_result(
     "/{session_id}/tool-calls/{tool_call_id}/app-calls/",
     response_model=ViewToolCallResultPublic,
     description="Call an approved tool on the originating server for an authorized interactive view.",
-    responses=responses.get_responses([400, 403, 404, 409, 429, 503]),
+    responses=responses.get_responses([400, 403, 404, 409, 410, 429, 503]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -754,15 +846,8 @@ async def call_tool_from_app_view(
             ),
         )
     except RateLimitExceededError as exc:
-        retry_after = exc.result.window_seconds
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "code": "rate_limit_exceeded",
-                "message": "Too many tool calls from views. Please retry shortly.",
-                "retry_after_seconds": retry_after,
-            },
-            headers={"Retry-After": str(retry_after)},
+        raise_rate_limited(
+            exc.result, "Too many tool calls from views. Please retry shortly."
         )
     except RateLimitServiceUnavailableError:
         # Fail-closed: a view runs a server's code, and nothing else bounds
@@ -782,8 +867,7 @@ async def call_tool_from_app_view(
         group_chat_id=None,
         session_id=session_id,
     )
-    session = await container.session_service().get_session_by_uuid(session_id)
-    await _authorize_session_access(container, session)
+    session = await _authorized_session(container, session_id)
 
     audit_service = container.audit_service()
 
@@ -870,9 +954,7 @@ async def call_tool_from_app_view(
             action=ActionType.FILE_SIGNED_URL_MINTED,
             entity_type=EntityType.FILE,
             entity_id=file.id,
-            description=(
-                f"Minted signed URL for file '{file.name}' for a tool view's call"
-            ),
+            description=FILE_DESCRIPTIONS[ActionType.FILE_SIGNED_URL_MINTED],
             metadata=AuditMetadata.standard(
                 actor=current_user,
                 target=file,
@@ -896,13 +978,14 @@ async def call_tool_from_app_view(
     "/{session_id}/documents/{file_id}/export/",
     response_model=DocumentExportAvailability,
     description="Check which formats the current provider can export for this conversation document.",
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
     authentication=Authentication.USER,
     authorization=Authorization.AUTHENTICATED,
     reason=_CONVERSATION_SERVICE_ACCESS_REASON,
+    effect_on_get=_BUNDLED_CATALOG_ON_GET,
 )
 async def get_document_export_availability(
     session_id: UUID,
@@ -919,8 +1002,7 @@ async def get_document_export_availability(
         group_chat_id=None,
         session_id=session_id,
     )
-    session = await container.session_service().get_session_by_uuid(session_id)
-    await _authorize_session_access(container, session)
+    session = await _authorized_session(container, session_id)
     response.headers["Cache-Control"] = "no-store"
     return await document_export_availability(
         conversation=session,
@@ -945,7 +1027,7 @@ async def get_document_export_availability(
             "description": "The document in the format asked for, as a download.",
             "content": {mime: {} for mime in EXPORT_MIME_TYPES.values()},
         },
-        **responses.get_responses([400, 403, 404, 409, 502]),
+        **responses.get_responses([400, 403, 404, 409, 410, 502]),
     },
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
@@ -979,8 +1061,7 @@ async def export_conversation_document(
         group_chat_id=None,
         session_id=session_id,
     )
-    session = await container.session_service().get_session_by_uuid(session_id)
-    await _authorize_session_access(container, session)
+    session = await _authorized_session(container, session_id)
 
     audit_service = container.audit_service()
 
@@ -1061,6 +1142,102 @@ async def export_conversation_document(
     )
 
 
+@router.post(
+    "/{session_id}/documents/{file_id}/versions/",
+    response_model=FilePublic,
+    status_code=201,
+    description="Save the reader's edited Markdown of a conversation document as its next version.",
+    responses=responses.get_responses([400, 403, 404, 410, 413]),
+    dependencies=[
+        Depends(require_user_for_creation),
+        Depends(require_resource_permission_for_method("conversations")),
+    ],
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Authorization.AUTHENTICATED,
+    reason=_CONVERSATION_SERVICE_ACCESS_REASON,
+)
+async def save_conversation_document_version(
+    session_id: Annotated[
+        UUID, Path(description="The UUID of the conversation/session")
+    ],
+    file_id: Annotated[
+        UUID,
+        Path(description="The version of a Markdown document the edit was made from"),
+    ],
+    request: DocumentVersionCreate,
+    http_request: Request,
+    response: Response,
+    container: Annotated[
+        Container,
+        # Committed before the response: the next turn and an export must see it.
+        Depends(get_container(with_user=True, transaction_scope="function")),
+    ],
+) -> FilePublic:
+    """Save a reader's edit of a Markdown document as a new version.
+
+    The version joins the turn that made the document it was edited from.
+    Saving unchanged text makes nothing and answers 200 with that version.
+    """
+    current_user = container.user()
+    await _validate_conversation_scope(
+        http_request=http_request,
+        container=container,
+        assistant_id=None,
+        group_chat_id=None,
+        session_id=session_id,
+    )
+    session = await _authorized_session(container, session_id)
+    response.headers["Cache-Control"] = "no-store"
+
+    try:
+        saved = await save_document_version(
+            conversation=session,
+            file_id=file_id,
+            content=request.content,
+            user_id=current_user.id,
+            file_service=container.file_service(),
+            question_repo=container.question_repo(),
+        )
+    except GeneratedDocumentRejected as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "document_version_rejected",
+                "message": str(exc) or "The document text could not be saved.",
+            },
+        )
+
+    if not saved.created:
+        response.status_code = 200
+        return FilePublic(**saved.file.model_dump())
+
+    response.status_code = 201
+    await container.audit_service().log_async(
+        tenant_id=current_user.tenant_id,
+        user=current_user,
+        action=ActionType.DOCUMENT_VERSION_SAVED,
+        entity_type=EntityType.FILE,
+        entity_id=saved.file.id,
+        description="Saved a reader-edited version of a document",
+        metadata=AuditMetadata.standard(
+            actor=current_user,
+            target=session,
+            extra={
+                "session_id": str(session_id),
+                "file_id": str(saved.file.id),
+                "revises_file_id": str(saved.file.revises_file_id),
+                "edited_from_file_id": str(file_id),
+                "question_id": str(saved.question_id),
+                "bytes": len(request.content.encode("utf-8")),
+            },
+        ),
+        outcome=Outcome.SUCCESS,
+    )
+    return FilePublic(**saved.file.model_dump())
+
+
 @router.delete(
     "/{session_id}/",
     status_code=204,
@@ -1082,16 +1259,17 @@ async def delete_conversation(
     """Deletes a specific conversation"""
     session_service = container.session_service()
     # Note: We'll need to determine if this is an assistant or group chat session
-    session = await session_service.get_session_by_uuid(session_id)
-    assert session is not None
+    owner = await session_service.get_session_ownership(session_id)
 
-    await _authorize_session_access(container, session)
+    await _authorize_partner_access(
+        container, assistant_id=owner.assistant_id, group_chat_id=owner.group_chat_id
+    )
 
-    if session.group_chat_id:
-        await session_service.delete(session_id, group_chat_id=session.group_chat_id)
+    if owner.group_chat_id:
+        await session_service.delete(session_id, group_chat_id=owner.group_chat_id)
     else:
-        assert session.assistant is not None
-        await session_service.delete(session_id, assistant_id=session.assistant.id)
+        assert owner.assistant_id is not None
+        await session_service.delete(session_id, assistant_id=owner.assistant_id)
 
     # Return None to produce 204 No Content response
     return None
@@ -1101,7 +1279,7 @@ async def delete_conversation(
     "/{session_id}/feedback/",
     response_model=SessionPublic,
     description="Leave feedback for a conversation.",
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -1120,31 +1298,123 @@ async def leave_feedback(
     session_service = container.session_service()
 
     # Determine if this is a group chat or assistant session
-    session = await session_service.get_session_by_uuid(session_id)
-    assert session is not None
+    owner = await session_service.get_session_ownership(session_id)
 
-    await _authorize_session_access(container, session)
+    await _authorize_partner_access(
+        container, assistant_id=owner.assistant_id, group_chat_id=owner.group_chat_id
+    )
 
-    if session.group_chat_id:
-        updated_session = await session_service.leave_feedback(
-            session_id=session_id,
-            group_chat_id=session.group_chat_id,
-            feedback=feedback,
-        )
-    else:
-        assert session.assistant is not None
-        updated_session = await session_service.leave_feedback(
-            session_id=session_id, assistant_id=session.assistant.id, feedback=feedback
-        )
+    try:
+        if owner.group_chat_id:
+            updated_session = await session_service.leave_feedback(
+                session_id=session_id,
+                group_chat_id=owner.group_chat_id,
+                feedback=feedback,
+            )
+        else:
+            assert owner.assistant_id is not None
+            updated_session = await session_service.leave_feedback(
+                session_id=session_id,
+                assistant_id=owner.assistant_id,
+                feedback=feedback,
+            )
+    except NotFoundException:
+        await session_service.refuse_removed_copy(session_id)
+        raise
 
     return to_session_public(updated_session)
+
+
+@router.put(
+    "/{session_id}/messages/{message_id}/feedback/",
+    response_model=MessageFeedback,
+    description=(
+        "Rate one answer in a conversation, with an optional comment. Replaces "
+        "the answer's earlier rating."
+    ),
+    responses=responses.get_responses([400, 403, 404]),
+    dependencies=[Depends(require_resource_permission_for_method("conversations"))],
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Authorization.AUTHENTICATED,
+    reason=_CONVERSATION_SERVICE_ACCESS_REASON,
+)
+async def set_message_feedback(
+    feedback: MessageFeedback,
+    session_id: Annotated[
+        UUID, Path(description="The UUID of the conversation/session")
+    ],
+    message_id: Annotated[
+        UUID, Path(description="The UUID of the message (a question and its answer)")
+    ],
+    container: Annotated[
+        Container,
+        # Committed before the response: a reload right after shows the rating.
+        Depends(get_container(with_user=True, transaction_scope="function")),
+    ],
+) -> MessageFeedback:
+    """Only the conversation's owner can rate its answers. Separate from the
+    conversation-level feedback, which this does not change."""
+    session_service = container.session_service()
+    partner = await session_service.get_message_partner(
+        session_id=session_id, message_id=message_id
+    )
+    await _authorize_partner_access(
+        container,
+        assistant_id=partner.assistant_id,
+        group_chat_id=partner.group_chat_id,
+    )
+    return await session_service.set_message_feedback(
+        session_id=session_id, message_id=message_id, feedback=feedback
+    )
+
+
+@router.delete(
+    "/{session_id}/messages/{message_id}/feedback/",
+    status_code=204,
+    description="Remove the rating of one answer in a conversation.",
+    responses=responses.get_responses([400, 403, 404]),
+    dependencies=[Depends(require_resource_permission_for_method("conversations"))],
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Authorization.AUTHENTICATED,
+    reason=_CONVERSATION_SERVICE_ACCESS_REASON,
+)
+async def delete_message_feedback(
+    session_id: Annotated[
+        UUID, Path(description="The UUID of the conversation/session")
+    ],
+    message_id: Annotated[
+        UUID, Path(description="The UUID of the message (a question and its answer)")
+    ],
+    container: Annotated[
+        Container,
+        Depends(get_container(with_user=True, transaction_scope="function")),
+    ],
+) -> None:
+    """Only the conversation's owner can remove a rating; removing a rating that
+    is not there succeeds."""
+    session_service = container.session_service()
+    partner = await session_service.get_message_partner(
+        session_id=session_id, message_id=message_id
+    )
+    await _authorize_partner_access(
+        container,
+        assistant_id=partner.assistant_id,
+        group_chat_id=partner.group_chat_id,
+    )
+    await session_service.clear_message_feedback(
+        session_id=session_id, message_id=message_id
+    )
 
 
 @router.post(
     "/{session_id}/title/",
     response_model=SessionPublic,
     description="Generate and set the title of a conversation.",
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -1160,13 +1430,16 @@ async def set_title_of_conversation(
     # Authorize before generating the title — set_title invokes the model, so
     # the permission check must run first to keep a revoked user from triggering
     # inference on a historical session.
-    session_service = container.session_service()
-    session = await session_service.get_session_by_uuid(session_id)
-    assert session is not None
-    await _authorize_session_access(container, session)
+    await _authorized_session(container, session_id)
 
     conversation_service = container.conversation_service()
-    updated_session = await conversation_service.set_title_of_conversation(session_id)
+    try:
+        updated_session = await conversation_service.set_title_of_conversation(
+            session_id
+        )
+    except NotFoundException:
+        await container.session_service().refuse_removed_copy(session_id)
+        raise
     assert updated_session is not None
     return to_session_public(updated_session)
 
@@ -1213,15 +1486,8 @@ async def approve_tools(
             ),
         )
     except RateLimitExceededError as exc:
-        retry_after = exc.result.window_seconds
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "code": "rate_limit_exceeded",
-                "message": "Too many tool approval submissions. Please retry shortly.",
-                "retry_after_seconds": retry_after,
-            },
-            headers={"Retry-After": str(retry_after)},
+        raise_rate_limited(
+            exc.result, "Too many tool approval submissions. Please retry shortly."
         )
     except RateLimitServiceUnavailableError:
         # Fail-open on limiter outages to avoid breaking approval flows.
@@ -1355,7 +1621,7 @@ async def approve_tools(
 @router.patch(
     "/{session_id}/name/",
     response_model=SessionPublic,
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
     description="Rename a conversation (session).",
 )
@@ -1373,11 +1639,16 @@ async def rename_conversation(
 ):
     """Rename a conversation (session)"""
     session_service = container.session_service()
-    session = await session_service.get_session_by_uuid(session_id)
-    assert session is not None
-    await _authorize_session_access(container, session)
-
-    updated_session = await session_service.update_session(
-        SessionUpdate(id=session_id, name=payload.name)
+    owner = await session_service.get_session_ownership(session_id)
+    await _authorize_partner_access(
+        container, assistant_id=owner.assistant_id, group_chat_id=owner.group_chat_id
     )
+
+    try:
+        updated_session = await session_service.update_session(
+            SessionUpdate(id=session_id, name=payload.name)
+        )
+    except NotFoundException:
+        await session_service.refuse_removed_copy(session_id)
+        raise
     return to_session_public(updated_session)

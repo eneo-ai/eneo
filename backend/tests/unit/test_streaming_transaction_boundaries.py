@@ -12,6 +12,7 @@ import eneo.sessions.session_service as session_service_module
 from eneo.files.file_models import FileType
 from eneo.files.file_service import FileService
 from eneo.sessions.session_service import SessionService
+from tests.fixtures import TEST_USER
 
 
 @pytest.mark.asyncio
@@ -47,13 +48,21 @@ async def test_session_service_create_session_commits_independently(
     service = SessionService(
         session_repo=request_repo,
         question_repo=AsyncMock(),
-        user=SimpleNamespace(id=uuid4(), tenant_id=uuid4()),
+        user=TEST_USER.model_copy(deep=True),
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
+        include_user_uploads=True,
     )
 
     await service.create_session(name="new-session", assistant_id=uuid4())
 
-    session_repo_factory.assert_called_once_with(fresh_session)
+    session_repo_factory.assert_called_once_with(
+        fresh_session, None, include_user_uploads=True
+    )
     fresh_repo.add.assert_awaited_once()
+    saved = fresh_repo.add.await_args.args[0]
+    assert saved.user_id == TEST_USER.id
+    assert saved.widget_retention_days is None
     request_repo.add.assert_not_awaited()
 
 
@@ -97,7 +106,10 @@ async def test_question_placeholder_commits_independently(
     service = SessionService(
         session_repo=request_session_repo,
         question_repo=request_question_repo,
-        user=SimpleNamespace(id=uuid4(), tenant_id=uuid4()),
+        user=TEST_USER.model_copy(deep=True),
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
+        include_user_uploads=True,
     )
 
     await service.create_question_placeholder(
@@ -105,7 +117,9 @@ async def test_question_placeholder_commits_independently(
         session=SimpleNamespace(id=uuid4()),
     )
 
-    question_repo_factory.assert_called_once_with(fresh_session)
+    question_repo_factory.assert_called_once_with(
+        fresh_session, None, include_user_uploads=True
+    )
     fresh_question_repo.add.assert_awaited_once()
     request_question_repo.add.assert_not_awaited()
 
@@ -147,7 +161,10 @@ async def test_new_session_and_first_question_share_one_short_transaction(
     service = SessionService(
         session_repo=SimpleNamespace(session=MagicMock()),
         question_repo=AsyncMock(),
-        user=SimpleNamespace(id=uuid4(), tenant_id=uuid4()),
+        user=TEST_USER.model_copy(deep=True),
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
+        include_user_uploads=True,
     )
 
     (
@@ -162,8 +179,12 @@ async def test_new_session_and_first_question_share_one_short_transaction(
     assert session is created_session
     assert question_id == created_question.id
     assert question_created_at == created_question.created_at
-    session_repo_factory.assert_called_once_with(fresh_session)
-    question_repo_factory.assert_called_once_with(fresh_session)
+    session_repo_factory.assert_called_once_with(
+        fresh_session, None, include_user_uploads=True
+    )
+    question_repo_factory.assert_called_once_with(
+        fresh_session, None, include_user_uploads=True
+    )
     fresh_session_repo.add.assert_awaited_once()
     fresh_question_repo.add.assert_awaited_once()
 

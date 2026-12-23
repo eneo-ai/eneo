@@ -1,7 +1,8 @@
 <script lang="ts">
   import { formatRelativeTime } from "$lib/core/formatting/dateTime";
   import { Button } from "$lib/components/ui/button/index.js";
-  import { pushState } from "$app/navigation";
+  import { pushState, replaceState } from "$app/navigation";
+  import { page } from "$app/state";
   import ConversationView from "$lib/features/chat/components/conversation/ConversationView.svelte";
   import { fade, fly, slide } from "svelte/transition";
   import { quadInOut } from "svelte/easing";
@@ -9,6 +10,7 @@
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
   import { untrack } from "svelte";
+  import { SvelteURL } from "svelte/reactivity";
 
   let { data } = $props();
 
@@ -21,24 +23,43 @@
     chat.init(data);
   });
 
-  async function loadConversation(conversation: { id: string; name: string | null }) {
-    const loaded = await chat.loadConversation(conversation);
-    if (loaded) {
-      showHistory = false;
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic URL with assistant and conversation IDs
-      pushState(`/dashboard/${chat.partner.id}/${loaded.id}`, {
-        conversation: loaded,
-        tab: "chat"
-      });
-    }
+  // Keep a confirmed replacement session reloadable without restarting its stream.
+  $effect(() => {
+    const sessionId = chat.currentConversation.id;
+    if (chat.missingConversation) return;
+    untrack(() => {
+      const path = `/dashboard/${chat.partner.id}${sessionId ? `/${sessionId}` : ""}`;
+      const url = new SvelteURL(page.url);
+      const pathname = new URL(localizeHref(path), url).pathname;
+      if (url.pathname === pathname) return;
+      url.pathname = pathname;
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- localizeHref handles the dynamic dashboard route
+      replaceState(url, { ...page.state, conversation: undefined });
+    });
+  });
+
+  function loadConversation(conversation: { id: string; name: string | null }) {
+    chat.whenLeavable(async () => {
+      const loaded = await chat.loadConversation(conversation);
+      if (loaded) {
+        showHistory = false;
+        // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic URL with assistant and conversation IDs
+        pushState(`/dashboard/${chat.partner.id}/${loaded.id}`, {
+          conversation: loaded,
+          tab: "chat"
+        });
+      }
+    });
   }
 
   function startNewConversation() {
-    chat.newConversation();
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic URL with assistant ID
-    pushState(`/dashboard/${chat.partner.id}?tab=chat`, {
-      conversation: undefined,
-      tab: "chat"
+    chat.whenLeavable(() => {
+      chat.newConversation();
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic URL with assistant ID
+      pushState(`/dashboard/${chat.partner.id}?tab=chat`, {
+        conversation: undefined,
+        tab: "chat"
+      });
     });
   }
 </script>

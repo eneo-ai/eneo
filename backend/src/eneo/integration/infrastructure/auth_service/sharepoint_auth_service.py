@@ -15,8 +15,8 @@ from eneo.integration.infrastructure.content_service.types import OAuthResource
 from eneo.main.config import get_settings
 
 if TYPE_CHECKING:
-    from eneo.integration.application.tenant_sharepoint_app_service import (
-        TenantSharePointAppService,
+    from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+        TenantSharePointAppRepository,
     )
 
 logger = getLogger(__name__)
@@ -31,40 +31,26 @@ class SharepointAuthService(BaseOauthService):
         "User.Read",
     ]
 
-    def __init__(
-        self,
-        tenant_sharepoint_app_service: Optional["TenantSharePointAppService"] = None,
-    ) -> None:
+    def __init__(self, tenant_app_repo: "TenantSharePointAppRepository") -> None:
         super().__init__()
-        self.tenant_sharepoint_app_service = tenant_sharepoint_app_service
+        self.tenant_app_repo = tenant_app_repo
         self.default_scopes = self.DEFAULT_SCOPES
 
-    async def get_credentials(self, tenant_id: Optional[UUID] = None):
+    async def get_credentials(
+        self, tenant_id: Optional[UUID] = None, *, redirect_uri: str | None = None
+    ):
         """Get SharePoint OAuth credentials from admin panel configuration."""
         settings = get_settings()
 
-        tenant_app = None
-        if tenant_id and self.tenant_sharepoint_app_service:
-            tenant_app = (
-                await self.tenant_sharepoint_app_service.get_active_app_for_tenant(
-                    tenant_id
-                )
-            )
-
-        if not tenant_app:
+        tenant_app = (
+            await self.tenant_app_repo.get_by_tenant(tenant_id) if tenant_id else None
+        )
+        if tenant_app is None or not tenant_app.is_active:
             raise ValueError(
                 "SharePoint OAuth not configured. Please configure a SharePoint app in the admin panel."
             )
 
-        redirect_uri = settings.oauth_callback_url
-        if not redirect_uri:
-            if not settings.public_origin:
-                raise ValueError(
-                    "SharePoint OAuth requires either OAUTH_CALLBACK_URL or PUBLIC_ORIGIN to be configured. "
-                    "Set one of these environment variables to the public-facing URL of your application."
-                )
-            logger.warning("OAUTH_CALLBACK_URL not set, using public_origin fallback")
-            redirect_uri = f"{settings.public_origin}/integrations/callback/token/"
+        redirect_uri = settings.integration_callback_uri(redirect_uri)
 
         return {
             "client_id": tenant_app.client_id,
@@ -76,7 +62,11 @@ class SharepointAuthService(BaseOauthService):
 
     @override
     async def gen_auth_url(
-        self, state: Optional[str] = None, tenant_id: Optional[UUID] = None
+        self,
+        state: Optional[str] = None,
+        tenant_id: Optional[UUID] = None,
+        *,
+        redirect_uri: str | None = None,
     ) -> dict[str, str]:
         """Generate OAuth authorization URL.
 
@@ -84,7 +74,7 @@ class SharepointAuthService(BaseOauthService):
             state: OAuth state parameter
             tenant_id: Optional tenant ID to use tenant-specific configuration
         """
-        creds = await self.get_credentials(tenant_id)
+        creds = await self.get_credentials(tenant_id, redirect_uri=redirect_uri)
         auth_endpoint = f"{creds['authority']}/oauth2/v2.0/authorize"
         scope_param = " ".join(["offline_access", *self.default_scopes])
         params = {
@@ -102,7 +92,11 @@ class SharepointAuthService(BaseOauthService):
 
     @override
     async def exchange_token(
-        self, auth_code: str, tenant_id: Optional[UUID] = None
+        self,
+        auth_code: str,
+        tenant_id: Optional[UUID] = None,
+        *,
+        redirect_uri: str | None = None,
     ) -> TokenResponse | None:
         """Exchange authorization code for access token.
 
@@ -110,7 +104,7 @@ class SharepointAuthService(BaseOauthService):
             auth_code: OAuth authorization code
             tenant_id: Optional tenant ID to use tenant-specific configuration
         """
-        creds = await self.get_credentials(tenant_id)
+        creds = await self.get_credentials(tenant_id, redirect_uri=redirect_uri)
         token_endpoint = f"{creds['authority']}/oauth2/v2.0/token"
         data = {
             "client_id": creds["client_id"],

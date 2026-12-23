@@ -10,12 +10,15 @@ Tests cover:
 - Error handling
 """
 
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.pdfparser import PDFSyntaxError
 
+from eneo.files import text as text_module
 from eneo.files.extraction_limits import FileExtractionLimits
 from eneo.files.text import (
     CorruptFileError,
@@ -26,26 +29,32 @@ from eneo.files.text import (
     TextSanitizer,
     UnsupportedFormatError,
 )
+from tests.unittests.integration.sharepoint_fixtures import text_pdf
 
 
-def _text_pdf(path: Path, page_texts: list[str]) -> Path:
-    page_ids = [3 + 2 * index for index in range(len(page_texts))]
-    kids = " ".join(f"{page_id} 0 R" for page_id in page_ids)
-    font_id = page_ids[-1] + 2
+def _pdf_with_drawing(path: Path, *, in_form: bool) -> Path:
+    """A text page followed by a page of twenty lines, drawn on it or in a form."""
+    lines = "0 0 m 9 9 l S " * 20
+    drawing = "/Fm1 Do" if in_form else lines
+    streams = {
+        4: "BT /F1 12 Tf 40 700 Td (Specification) Tj ET",
+        6: f"BT /F1 12 Tf 40 700 Td (Plan) Tj ET {drawing}",
+    }
+    resources = "/Resources<</Font<</F1 7 0 R>>/XObject<</Fm1 8 0 R>>>>"
     objects = [
         "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",
-        f"2 0 obj<</Type/Pages/Kids[{kids}]/Count {len(page_texts)}>>endobj",
-        f"{font_id} 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj",
+        "2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>endobj",
+        "7 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj",
+        "8 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 612 792]"
+        f"/Length {len(lines)}>>stream\n{lines}\nendstream\nendobj",
     ]
-    for page_id, text in zip(page_ids, page_texts):
-        stream = f"BT /F1 12 Tf 40 700 Td ({text}) Tj ET"
+    for content_id, stream in streams.items():
         objects.append(
-            f"{page_id} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
-            f"/Resources<</Font<</F1 {font_id} 0 R>>>>"
-            f"/Contents {page_id + 1} 0 R>>endobj"
+            f"{content_id - 1} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
+            f"{resources}/Contents {content_id} 0 R>>endobj"
         )
         objects.append(
-            f"{page_id + 1} 0 obj<</Length {len(stream)}>>stream\n"
+            f"{content_id} 0 obj<</Length {len(stream)}>>stream\n"
             f"{stream}\nendstream\nendobj"
         )
     body = "\n".join(objects)
@@ -232,7 +241,7 @@ class TestTextExtractorPDF:
 
     def test_extract_from_pdf_over_layout_budget_reads_text_layer(self, tmp_path):
         """PDFs longer than the layout budget keep their text and page markers."""
-        path = _text_pdf(tmp_path / "long.pdf", ["First page", "Second page"])
+        path = text_pdf(tmp_path / "long.pdf", ["First page", "Second page"])
 
         within_budget = TextExtractor.extract_from_pdf(path)
         over_budget = TextExtractor.extract_from_pdf(
@@ -241,6 +250,26 @@ class TestTextExtractorPDF:
 
         assert within_budget == "[PAGE 1]\nFirst page\n\n[PAGE 2]\nSecond page"
         assert over_budget == within_budget
+
+    @pytest.mark.parametrize("in_form", [False, True], ids=["on_page", "in_form"])
+    def test_extract_from_pdf_reads_a_dense_page_from_its_text_layer(
+        self, tmp_path, in_form
+    ):
+        """A page with more objects than the layout budget keeps its text
+        without table detection; the other pages keep their table detection."""
+        path = _pdf_with_drawing(tmp_path / "plans.pdf", in_form=in_form)
+
+        with patch.object(
+            TextExtractor,
+            "_extract_pdf_page",
+            wraps=TextExtractor._extract_pdf_page,
+        ) as layout_parse:
+            result = TextExtractor.extract_from_pdf(
+                path, limits=FileExtractionLimits(pdf_layout_max_page_objects=10)
+            )
+
+        assert result == "[PAGE 1]\nSpecification\n\n[PAGE 2]\nPlan"
+        assert [call.args[0].page_number for call in layout_parse.call_args_list] == [1]
 
     def test_extract_from_pdf_renders_tables_as_markdown(self):
         """Tables should be appended as markdown, with table text excluded
@@ -477,6 +506,25 @@ class TestTextExtractorXLSX:
         assert isinstance(result, str)
         assert "File: empty.xlsx" in result
 
+    def test_extract_from_xlsx_header_only_sheet(self, tmp_path):
+        """A sheet holding only its first row is text; a blank sheet adds nothing."""
+        from openpyxl import Workbook
+
+        xlsx_path = tmp_path / "names.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Members"
+        ws["A1"] = "Name"
+        ws["C1"] = "Role\nin board"
+        wb.create_sheet("Blank")
+        wb.save(xlsx_path)
+
+        result = TextExtractor.extract_from_xlsx(xlsx_path)
+
+        assert result == (
+            "File: names.xlsx\n\nSheet: Members | headers: Name | Role in board"
+        )
+
     def test_extract_from_xlsx_with_special_characters(self, tmp_path):
         """Should handle special characters in cells."""
         from openpyxl import Workbook
@@ -668,7 +716,25 @@ class TestTextExtractorErrorHandling:
                 TextExtractor.extract_from_pdf(Path("protected.pdf"))
 
         assert exc_info.value.code == "ENCRYPTED"
-        assert "protected.pdf" in exc_info.value.message
+        assert "protected.pdf" not in exc_info.value.message
+
+    def test_a_parser_error_quoting_the_file_stays_out_of_the_extraction_error(
+        self,
+    ):
+        """A parser's message can quote the file; the error, its message and
+        the traceback a log prints from it carry neither that text nor the
+        file's name."""
+        with patch(
+            "eneo.files.text.pdfplumber.open",
+            side_effect=PDFSyntaxError("Utredning om Anna Svensson"),
+        ):
+            with pytest.raises(CorruptFileError) as exc_info:
+                TextExtractor.extract_from_pdf(Path("Utredning.pdf"))
+
+        error = exc_info.value
+        assert "Anna Svensson" not in error.message
+        assert "Utredning" not in error.message
+        assert error.__suppress_context__
 
     def test_extract_from_docx_raises_corrupt_error_on_bad_zip(self, tmp_path):
         """Should raise CorruptFileError for invalid DOCX (bad ZIP)."""
@@ -743,6 +809,48 @@ class TestTextExtractorErrorHandling:
 
             assert "Permission denied" in exc_info.value.message
 
+    @pytest.mark.parametrize(
+        "decode_failures",
+        [0, 1, 2],
+        ids=["utf-8 read", "cp1252 read", "replacing read"],
+    )
+    @pytest.mark.parametrize(
+        "error",
+        [
+            PermissionError(13, "Permission denied", "/tmp/Utredning.txt"),
+            OSError(5, "Input/output error", "/tmp/Utredning.txt"),
+        ],
+        ids=["permission", "io"],
+    )
+    def test_a_read_error_is_logged_by_type_and_errno_without_the_path(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        error: OSError,
+        decode_failures: int,
+    ):
+        """Whichever read fails, the error the caller gets says what failed;
+        the log keeps the type and errno to diagnose it, never the path."""
+        monkeypatch.setattr(text_module, "logger", logging.getLogger("eneo.test.text"))
+        caplog.set_level(logging.DEBUG, logger="eneo.test.text")
+        test_file = tmp_path / "Utredning.txt"
+        test_file.write_text("content")
+        not_text = UnicodeDecodeError("utf-8", b"\x80", 0, 1, "invalid start byte")
+
+        with patch(
+            "pathlib.Path.read_text",
+            side_effect=[not_text] * decode_failures + [error],
+        ):
+            with pytest.raises(ExtractionError) as exc_info:
+                TextExtractor.extract_from_plain_text(test_file)
+
+        assert "Utredning" not in str(exc_info.value)
+        assert exc_info.value.__suppress_context__
+        message = caplog.records[-1].getMessage()
+        assert f"({type(error).__name__}, errno {error.errno})" in message
+        assert "Utredning" not in caplog.text
+
     def test_extract_from_plain_text_handles_binary_with_replacement(self, tmp_path):
         """Should handle undecodable bytes using replacement characters."""
         # Create a file with bytes that are invalid in UTF-8
@@ -777,28 +885,25 @@ class TestTextExtractorExceptionClasses:
 
     def test_encrypted_file_error_attributes(self):
         """EncryptedFileError should set correct attributes."""
-        error = EncryptedFileError("secret.pdf")
-        assert "secret.pdf" in error.message
+        error = EncryptedFileError()
         assert "encrypted" in error.message.lower()
         assert error.code == "ENCRYPTED"
 
     def test_corrupt_file_error_with_details(self):
         """CorruptFileError should include details when provided."""
-        error = CorruptFileError("broken.docx", "Missing required element")
-        assert "broken.docx" in error.message
+        error = CorruptFileError("Missing required element")
         assert "Missing required element" in error.message
         assert error.code == "CORRUPT"
 
     def test_corrupt_file_error_without_details(self):
         """CorruptFileError should work without details."""
-        error = CorruptFileError("broken.docx")
-        assert "broken.docx" in error.message
+        error = CorruptFileError()
+        assert "corrupted" in error.message
         assert error.code == "CORRUPT"
 
     def test_unsupported_format_error_attributes(self):
         """UnsupportedFormatError should suggest conversion."""
-        error = UnsupportedFormatError("old.doc", ".doc (Legacy Word)")
-        assert "old.doc" in error.message
+        error = UnsupportedFormatError(".doc (Legacy Word)")
         assert ".doc" in error.message
         assert "not supported" in error.message.lower()
         assert error.code == "UNSUPPORTED_FORMAT"

@@ -7,6 +7,9 @@ repos:
       - id: check-added-large-files
         stages: [pre-commit]
         args: [--maxkb=750]
+        # Generated OpenAPI schemas exceed the cap by design (~1 MB); the
+        # schema-drift CI job keeps them in sync with the backend.
+        exclude: ^frontend/(packages/eneo-js/src/types|apps/web-next/src/lib/api)/schema\.d\.ts$
       - id: check-merge-conflict
         stages: [pre-commit]
       - id: detect-private-key
@@ -57,7 +60,7 @@ repos:
 
   # Keep uv.lock in sync with pyproject.toml
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.8.22
+    rev: 0.13.7
     hooks:
       - id: uv-lock
         args: [--directory, backend]
@@ -70,7 +73,7 @@ repos:
         entry: bash -c 'cd frontend && bunx --bun prettier --write --ignore-unknown "${@/#frontend\//}"' --
         language: system
         files: ^frontend/(apps|packages)/[^/]+/.*\.(svelte|ts|tsx|js|jsx|css|scss|json|md|yaml|yml|html)$
-        exclude: ^frontend/[^/]+/[^/]+/(\.svelte-kit|node_modules|build|dist)/
+        exclude: ^frontend/[^/]+/[^/]+/(\.svelte-kit|node_modules|build|dist)/|^frontend/packages/widget-loader/releases/
         stages: [pre-commit]
 
   # Frontend: lint changed Svelte/TS/JS files

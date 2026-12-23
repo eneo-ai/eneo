@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta
 from typing import Annotated, cast
 from uuid import UUID
@@ -69,6 +70,7 @@ from eneo.main.exceptions import (
 from eneo.main.logging import get_logger
 from eneo.main.models import DeleteResponse, PaginatedResponse
 from eneo.observability.debug_toggle import DebugFlag, get_debug_flag, set_debug_flag
+from eneo.observability.error_log import log_error
 from eneo.scim.schemas.token import ScimTokenCreatedResponse, ScimTokenStatusResponse
 from eneo.server import protocol
 from eneo.server.dependencies.container import (
@@ -77,6 +79,13 @@ from eneo.server.dependencies.container import (
 )
 from eneo.server.dependencies.get_repository import get_repository
 from eneo.server.protocol import responses
+from eneo.sysadmin.stored_model_configuration import (
+    ConfigurationInspection,
+    ConfigurationRepair,
+    ConfigurationRepairResult,
+    ResourceKind,
+    StoredModelConfigurationRepository,
+)
 from eneo.sysadmin.sysadmin_service import SysAdminService
 from eneo.tenants.tenant import (
     TenantBase,
@@ -85,11 +94,15 @@ from eneo.tenants.tenant import (
 )
 from eneo.users.user import (
     UserAddSuperAdmin,
+    UserInDB,
     UserSysAdminCreated,
     UserSysAdminView,
     UserUpdatePublic,
 )
-from eneo.worker.usage_stats_tasks import recalculate_tenant_usage_stats_direct
+from eneo.worker.usage_stats_tasks import (
+    recalculate_all_tenants_usage_stats,
+    recalculate_tenant_usage_stats,
+)
 
 logger = get_logger(__name__)
 
@@ -102,6 +115,67 @@ router = APIRouter(
 _DEPLOYMENT_ADMIN_ACCESS_REASON = (
     "Deployment administration requires the configured super API key."
 )
+
+
+@router.get(
+    "/tenants/{tenant_id}/model-configurations/{kind}/invalid/",
+    response_model=ConfigurationInspection,
+    summary="Inspect a page of persisted model configurations without loading applications",
+    description=(
+        "Scan up to 200 stored configurations in one tenant, including resources "
+        "hidden by validation failures. Return invalid field paths, error codes "
+        "and source fingerprints without exposing raw configuration values. "
+        "Use next_after to continue scanning; inspection never modifies data."
+    ),
+    responses=responses.get_responses([400]),
+)
+@endpoint_access(
+    authentication=Authentication.SYSADMIN,
+    authorization=Authorization.SYSADMIN,
+    reason=_DEPLOYMENT_ADMIN_ACCESS_REASON,
+)
+async def inspect_model_configurations(
+    tenant_id: UUID,
+    kind: ResourceKind,
+    container: Annotated[Container, Depends(get_container())],
+    after: UUID | None = None,
+    limit: int = Query(default=100, ge=1, le=200),
+) -> ConfigurationInspection:
+    repository = StoredModelConfigurationRepository(
+        cast(AsyncSession, container.session())
+    )
+    return await repository.inspect(tenant_id, kind, after=after, limit=limit)
+
+
+@router.post(
+    "/tenants/{tenant_id}/model-configurations/{kind}/{resource_id}/repair/",
+    response_model=ConfigurationRepairResult,
+    summary="Preview or apply an explicit repair of invalid stored model options",
+    description=(
+        "Repair one invalid configuration in the specified tenant using explicit, "
+        "validated replacement options. Defaults to dry-run. The source fingerprint "
+        "must match the inspected value, unless the requested replacement is already "
+        "stored. Reject changed or valid configurations; return 404 when the resource "
+        "does not belong to the tenant."
+    ),
+    responses=responses.get_responses([400, 404]),
+)
+@endpoint_access(
+    authentication=Authentication.SYSADMIN,
+    authorization=Authorization.SYSADMIN,
+    reason=_DEPLOYMENT_ADMIN_ACCESS_REASON,
+)
+async def repair_model_configuration(
+    tenant_id: UUID,
+    kind: ResourceKind,
+    resource_id: UUID,
+    payload: ConfigurationRepair,
+    container: Annotated[Container, Depends(get_container())],
+) -> ConfigurationRepairResult:
+    repository = StoredModelConfigurationRepository(
+        cast(AsyncSession, container.session())
+    )
+    return await repository.repair(tenant_id, kind, resource_id, payload)
 
 
 class OIDCDebugToggleRequest(BaseModel):
@@ -344,14 +418,35 @@ async def update_user(
 )
 async def get_access_token(
     user_id: UUID,
-    container: Annotated[Container, Depends(get_container())],
+    # The audit row commits before the response carries the token.
+    container: Annotated[
+        Container, Depends(get_container(transaction_scope="function"))
+    ],
 ):
-    user_service = container.user_service()
-    auth_service = container.auth_service()
+    user = await container.user_service().get_user(user_id)
 
-    user = await user_service.get_user(user_id)
+    # Stored before the token exists, whatever the tenant's audit settings:
+    # a token lets the operator act as this person.
+    await container.audit_service().log(
+        tenant_id=user.tenant_id,
+        actor_id=None,
+        actor_type=ActorType.SYSTEM,
+        action=ActionType.USER_ACCESS_TOKEN_ISSUED,
+        entity_type=EntityType.USER,
+        entity_id=user.id,
+        description=f"Sysadmin issued an access token for user {user.email}",
+        metadata={
+            "actor": {"type": "sysadmin", "via": "eneo_super_api_key"},
+            "target": {
+                "id": str(user.id),
+                "email": user.email,
+                "username": user.username,
+            },
+        },
+        required=True,
+    )
 
-    return auth_service.create_access_token_for_user(user)
+    return container.auth_service().create_access_token_for_user(user)
 
 
 @router.get(
@@ -959,31 +1054,35 @@ async def recalculate_tenant_usage_statistics(
     logger.info(f"Recalculating usage statistics for tenant {tenant_id}")
 
     try:
-        # Use the worker task function which handles the complexity
-        success = await recalculate_tenant_usage_stats_direct(container, tenant_id)
-
-        if success:
-            return {
-                "message": f"Usage statistics recalculation completed successfully for tenant {tenant_id}",
-                "tenant_id": str(tenant_id),
-                "success": True,
-            }
-        else:
+        result = await recalculate_tenant_usage_stats(container, tenant_id)
+        if result is None:
             raise HTTPException(
                 status_code=404, detail=f"Tenant {tenant_id} not found or not active"
             )
+        return {
+            "message": (
+                f"Usage statistics recalculation completed successfully for tenant {tenant_id}"
+                if result.success
+                else f"Usage statistics recalculation for tenant {tenant_id}: "
+                f"{result.updated} models updated, {result.failed} failed"
+            ),
+            "tenant_id": str(tenant_id),
+            "success": result.success,
+        }
 
     except HTTPException:
         # Preserve the explicit 404 above; only unexpected errors become 500.
         raise
     except Exception as e:
-        logger.error(
-            f"Error recalculating usage statistics for tenant {tenant_id}: {str(e)}",
-            exc_info=True,
+        log_error(
+            logger,
+            logging.ERROR,
+            f"Error recalculating usage statistics for tenant {tenant_id}",
+            error=e,
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Error recalculating usage statistics for tenant {tenant_id}: {str(e)}",
+            detail=f"Error recalculating usage statistics for tenant {tenant_id}",
         )
 
 
@@ -1010,9 +1109,6 @@ async def recalculate_all_tenants_usage_statistics(
     logger.info("Recalculating usage statistics for all tenants")
 
     try:
-        # Use the worker task function which handles the complexity
-        from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
-
         success = await recalculate_all_tenants_usage_stats(container)
 
         if success:
@@ -1027,15 +1123,37 @@ async def recalculate_all_tenants_usage_statistics(
             }
 
     except Exception as e:
-        logger.error(
-            f"Error in recalculate_all_tenants_usage_statistics endpoint: {str(e)}",
-            exc_info=True,
+        log_error(
+            logger,
+            logging.ERROR,
+            "Error in recalculate_all_tenants_usage_statistics endpoint",
+            error=e,
         )
-        from fastapi import HTTPException
-
         raise HTTPException(
-            status_code=500, detail=f"Error recalculating usage statistics: {str(e)}"
+            status_code=500, detail="Error recalculating usage statistics"
         )
+
+
+async def _migrate_as_sysadmin(
+    container: Container,
+    tenant_user: UserInDB,
+    model_id: UUID,
+    request: ModelMigrationRequest,
+) -> MigrationResult:
+    # The super API key identifies no person. Only the model repository needs
+    # a tenant user; history and events belong to the tenant's system account.
+    system_id = await container.user_repo().get_or_create_system_user_id_for_tenant(
+        tenant_user.tenant_id
+    )
+    override_user(container, tenant_user)
+    return await container.completion_model_migration_service().migrate_model_usage(
+        from_model_id=model_id,
+        to_model_id=request.to_model_id,
+        entity_types=request.entity_types,
+        user=tenant_user,
+        initiated_by=system_id,
+        confirm_migration=request.confirm_migration,
+    )
 
 
 @router.post(
@@ -1106,15 +1224,8 @@ async def migrate_completion_model_for_tenant(
                 )
 
             # Get a user from this tenant to set the context (needed for domain repo)
-            from sqlalchemy import select
-
-            from eneo.database.tables.users_table import Users
-
-            stmt = select(Users.id).where(Users.tenant_id == tenant_id).limit(1)
-            user_result = await session.execute(stmt)
-            user_id = user_result.scalar_one_or_none()
-
-            if user_id is None:
+            user = await user_repo.get_oldest_user_in_tenant(tenant_id)
+            if user is None:
                 raise HTTPException(
                     status_code=400,
                     detail=(
@@ -1123,27 +1234,9 @@ async def migrate_completion_model_for_tenant(
                     ),
                 )
 
-            # Get the user object
-            user = await user_repo.get_user_by_id(user_id)
-            if user is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"User {user_id} not found for tenant {tenant_id}",
-                )
-
-            # Override container context with this user and tenant
-            override_user(container, user)
-
-            # Get the migration service with proper context
-            migration_service = container.completion_model_migration_service()
-
             try:
-                result = await migration_service.migrate_model_usage(
-                    from_model_id=model_id,
-                    to_model_id=migration_request.to_model_id,
-                    entity_types=migration_request.entity_types,
-                    user=user,
-                    confirm_migration=migration_request.confirm_migration,
+                result = await _migrate_as_sysadmin(
+                    container, user, model_id, migration_request
                 )
             except ValidationException as exc:
                 migration_error = exc
@@ -1168,21 +1261,21 @@ async def migrate_completion_model_for_tenant(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             f"Error migrating completion model for tenant {tenant_id}",
             extra={
                 "tenant_id": str(tenant_id),
                 "from_model_id": str(model_id),
                 "to_model_id": str(migration_request.to_model_id),
-                "error": str(e),
-                "error_type": type(e).__name__,
             },
-            exc_info=True,
+            error=e,
         )
 
         raise HTTPException(
             status_code=500,
-            detail=f"Error migrating completion model for tenant {tenant_id}: {str(e)}",
+            detail=f"Error migrating completion model for tenant {tenant_id}",
         )
 
 
@@ -1272,15 +1365,8 @@ async def migrate_completion_model_for_all_tenants(
                 migration_result: MigrationResult | None = None
                 async with session.begin():
                     # Get a user from this tenant to set the context
-                    from sqlalchemy import select
-
-                    from eneo.database.tables.users_table import Users
-
-                    stmt = select(Users.id).where(Users.tenant_id == tenant.id).limit(1)
-                    user_result = await session.execute(stmt)
-                    user_id = user_result.scalar_one_or_none()
-
-                    if user_id is None:
+                    user = await user_repo.get_oldest_user_in_tenant(tenant.id)
+                    if user is None:
                         logger.warning(
                             f"No users found for tenant {tenant.id}, skipping migration",
                             extra={
@@ -1300,41 +1386,9 @@ async def migrate_completion_model_for_all_tenants(
                         failed_migrations += 1
                         continue
 
-                    # Get the user object
-                    user = await user_repo.get_user_by_id(user_id)
-                    if user is None:
-                        logger.warning(
-                            f"User {user_id} not found for tenant {tenant.id}, skipping migration",
-                            extra={
-                                "tenant_id": str(tenant.id),
-                                "tenant_name": tenant.name,
-                            },
-                        )
-                        migration_results.append(
-                            {
-                                "tenant_id": str(tenant.id),
-                                "tenant_name": tenant.name,
-                                "success": False,
-                                "error": "User not found for tenant",
-                                "migrated_count": 0,
-                            }
-                        )
-                        failed_migrations += 1
-                        continue
-
-                    # Override container context with this user and tenant
-                    override_user(container, user)
-
-                    # Get the migration service with proper context
-                    migration_service = container.completion_model_migration_service()
-
                     try:
-                        migration_result = await migration_service.migrate_model_usage(
-                            from_model_id=model_id,
-                            to_model_id=migration_request.to_model_id,
-                            entity_types=migration_request.entity_types,
-                            user=user,
-                            confirm_migration=migration_request.confirm_migration,
+                        migration_result = await _migrate_as_sysadmin(
+                            container, user, model_id, migration_request
                         )
                     except ValidationException as exc:
                         migration_error = exc
@@ -1354,6 +1408,9 @@ async def migrate_completion_model_for_all_tenants(
                         "migrated_count": migration_result.migrated_count,
                         "duration": migration_result.duration,
                         "warnings": migration_result.warnings,
+                        "requires_manual_recalculation": (
+                            migration_result.requires_manual_recalculation
+                        ),
                     }
                 )
 
@@ -1368,15 +1425,15 @@ async def migrate_completion_model_for_all_tenants(
                 )
 
             except Exception as e:
-                logger.error(
+                log_error(
+                    logger,
+                    logging.ERROR,
                     f"Error migrating completion model for tenant {tenant.id}",
                     extra={
                         "tenant_id": str(tenant.id),
                         "tenant_name": getattr(tenant, "name", "unknown"),
-                        "error": str(e),
-                        "error_type": type(e).__name__,
                     },
-                    exc_info=True,
+                    error=e,
                 )
                 failed_migrations += 1
                 migration_results.append(
@@ -1384,7 +1441,7 @@ async def migrate_completion_model_for_all_tenants(
                         "tenant_id": str(tenant.id),
                         "tenant_name": getattr(tenant, "name", "unknown"),
                         "success": False,
-                        "error": str(e),
+                        "error": "Model migration failed",
                         "migrated_count": 0,
                     }
                 )
@@ -1410,19 +1467,19 @@ async def migrate_completion_model_for_all_tenants(
         }
 
     except Exception as e:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             "Error in migrate_completion_model_for_all_tenants endpoint",
             extra={
                 "from_model_id": str(model_id),
                 "to_model_id": str(migration_request.to_model_id),
-                "error": str(e),
-                "error_type": type(e).__name__,
             },
-            exc_info=True,
+            error=e,
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Error migrating completion model for all tenants: {str(e)}",
+            detail="Error migrating completion model for all tenants",
         )
 
 

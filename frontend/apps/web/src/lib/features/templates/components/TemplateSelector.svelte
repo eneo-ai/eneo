@@ -82,6 +82,7 @@
             </div>
           </button>
           <button
+            aria-label={m.choose_template()}
             class="border-default text-secondary hover:bg-hover-default absolute top-[50%] right-2 -translate-y-[50%] rounded border p-1"
             onclick={(e) => {
               e.preventDefault();

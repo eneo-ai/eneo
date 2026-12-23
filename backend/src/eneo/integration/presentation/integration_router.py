@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated, Optional
 from uuid import UUID
 
@@ -12,7 +13,9 @@ from eneo.authentication.endpoint_access import (
     Authorization,
     endpoint_access,
 )
+from eneo.integration.domain.value_objects import TenantIntegrationFilter
 from eneo.integration.presentation.models import (
+    MAX_PAGE_OFFSET,
     Integration,
     IntegrationList,
     IntegrationPreviewDataList,
@@ -21,13 +24,27 @@ from eneo.integration.presentation.models import (
     SharePointTreeResponse,
     SyncLog,
     TenantIntegration,
-    TenantIntegrationFilter,
     TenantIntegrationList,
     UserIntegrationList,
 )
+from eneo.integration.presentation.validation import (
+    FOLDER_PATH_MAX_LENGTH,
+    FOLDER_PATH_PATTERN,
+    GRAPH_ID_MAX_LENGTH,
+    GRAPH_ID_PATTERN,
+    validate_folder_path,
+)
 from eneo.main.container.container import Container
+from eneo.observability.error_log import log_error
+from eneo.observability.error_text import user_visible_error
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
+
+_CONNECTION_UPKEEP_ON_GET = (
+    "Using the connection renews its OAuth token when needed and records the "
+    "organization app's auth health. This is the upkeep any use of the connection "
+    "does; nothing in it is chosen by the request."
+)
 
 router = APIRouter()
 
@@ -305,7 +322,10 @@ async def disconnect_user_integration(
 async def get_sync_logs(
     integration_knowledge_id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
-    skip: Annotated[int, Query(ge=0, description="Number of items to skip")] = 0,
+    skip: Annotated[
+        int,
+        Query(ge=0, le=MAX_PAGE_OFFSET, description="Number of items to skip"),
+    ] = 0,
     limit: Annotated[
         int, Query(ge=1, le=100, description="Number of items per page")
     ] = 10,
@@ -330,20 +350,7 @@ async def get_sync_logs(
     )
 
     # Convert domain entities to presentation models
-    sync_log_models = [
-        SyncLog(
-            id=log.id,
-            integration_knowledge_id=log.integration_knowledge_id,
-            sync_type=log.sync_type,
-            status=log.status,
-            metadata=log.metadata,
-            error_message=log.error_message,
-            started_at=log.started_at,
-            completed_at=log.completed_at,
-            created_at=log.created_at or log.started_at,
-        )
-        for log in sync_logs
-    ]
+    sync_log_models = [SyncLog.from_domain(log) for log in sync_logs]
 
     return PaginatedSyncLogList(
         items=sync_log_models, total_count=total_count, page_size=limit, offset=skip
@@ -361,6 +368,7 @@ async def get_sync_logs(
     authentication=Authentication.USER,
     authorization=Authorization.AUTHENTICATED,
     reason="Integration services enforce tenant, user and space access for this operation.",
+    effect_on_get=_CONNECTION_UPKEEP_ON_GET,
 )
 async def get_integration_preview(
     user_integration_id: UUID,
@@ -390,6 +398,7 @@ async def get_integration_preview(
     authentication=Authentication.USER,
     authorization=Authorization.AUTHENTICATED,
     reason="Integration services enforce tenant, user and space access for this operation.",
+    effect_on_get=_CONNECTION_UPKEEP_ON_GET,
 )
 async def search_sharepoint_library(
     user_integration_id: UUID,
@@ -398,10 +407,20 @@ async def search_sharepoint_library(
     ],
     container: Annotated[Container, Depends(get_container(with_user=True))],
     site_id: Annotated[
-        Optional[str], Query(description="SharePoint site ID (required for SharePoint)")
+        Optional[str],
+        Query(
+            description="SharePoint site ID (required for SharePoint)",
+            max_length=GRAPH_ID_MAX_LENGTH,
+            pattern=GRAPH_ID_PATTERN,
+        ),
     ] = None,
     drive_id: Annotated[
-        Optional[str], Query(description="Drive ID (required for OneDrive)")
+        Optional[str],
+        Query(
+            description="Drive ID (required for OneDrive)",
+            max_length=GRAPH_ID_MAX_LENGTH,
+            pattern=GRAPH_ID_PATTERN,
+        ),
     ] = None,
     q: Annotated[
         str,
@@ -448,6 +467,7 @@ async def search_sharepoint_library(
     authentication=Authentication.USER,
     authorization=Authorization.AUTHENTICATED,
     reason="Integration services enforce tenant, user and space access for this operation.",
+    effect_on_get=_CONNECTION_UPKEEP_ON_GET,
 )
 async def get_sharepoint_folder_tree(
     user_integration_id: UUID,
@@ -457,15 +477,36 @@ async def get_sharepoint_folder_tree(
     container: Annotated[Container, Depends(get_container(with_user=True))],
     site_id: Annotated[
         Optional[str],
-        Query(description="SharePoint site ID (required for SharePoint)"),
+        Query(
+            description="SharePoint site ID (required for SharePoint)",
+            max_length=GRAPH_ID_MAX_LENGTH,
+            pattern=GRAPH_ID_PATTERN,
+        ),
     ] = None,
     drive_id: Annotated[
-        Optional[str], Query(description="Drive ID (required for OneDrive)")
+        Optional[str],
+        Query(
+            description="Drive ID (required for OneDrive)",
+            max_length=GRAPH_ID_MAX_LENGTH,
+            pattern=GRAPH_ID_PATTERN,
+        ),
     ] = None,
     folder_id: Annotated[
-        Optional[str], Query(description="Folder ID (null for root)")
+        Optional[str],
+        Query(
+            description="Folder ID (null for root)",
+            max_length=GRAPH_ID_MAX_LENGTH,
+            pattern=GRAPH_ID_PATTERN,
+        ),
     ] = None,
-    folder_path: Annotated[str, Query(description="Current folder path")] = "",
+    folder_path: Annotated[
+        str,
+        Query(
+            description="Current folder path",
+            max_length=FOLDER_PATH_MAX_LENGTH,
+            pattern=FOLDER_PATH_PATTERN,
+        ),
+    ] = "",
 ):
     """Browse an authorized SharePoint/OneDrive connection in an importable space.
 
@@ -491,6 +532,10 @@ async def get_sharepoint_folder_tree(
     # Convert string "null" or empty string to actual None
     if folder_id == "null" or folder_id == "":
         folder_id = None
+    try:
+        validate_folder_path(folder_path)
+    except ValueError as e:
+        raise BadRequestException(str(e)) from e
 
     try:
         tree_data = await service.get_folder_tree(
@@ -508,16 +553,20 @@ async def get_sharepoint_folder_tree(
         raise
     except Exception as e:
         # Unexpected errors
-        logger.error(
-            f"Unexpected error in SharePoint tree endpoint: {type(e).__name__}: {str(e)}",
+        log_error(
+            logger,
+            logging.ERROR,
+            "Unexpected error in SharePoint tree endpoint",
+            error=e,
             extra={
                 "user_integration_id": str(user_integration_id),
                 "space_id": str(space_id),
                 "site_id": site_id,
             },
-            exc_info=True,
         )
-        raise BadRequestException(f"Failed to fetch SharePoint folder tree: {str(e)}")
+        raise BadRequestException(
+            f"Failed to fetch SharePoint folder tree: {user_visible_error(e)}"
+        )
 
 
 @router.get(

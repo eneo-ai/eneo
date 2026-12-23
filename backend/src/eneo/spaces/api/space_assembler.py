@@ -20,7 +20,9 @@ from eneo.integration.presentation.models import IntegrationKnowledgePublic
 from eneo.main.models import PaginatedPermissions, ResourcePermission
 from eneo.mcp_servers.presentation.assemblers.mcp_server_assembler import (
     MCPServerAssembler,
+    sees_connection_details,
 )
+from eneo.roles.permissions import Permission
 from eneo.security_classifications.presentation.security_classification_models import (
     SecurityClassificationPublic,
 )
@@ -58,6 +60,9 @@ if TYPE_CHECKING:
     from eneo.assistants.assistant import Assistant
     from eneo.completion_models.presentation import CompletionModelAssembler
     from eneo.governance_policy.domain.policy_resolver import EffectiveConfig
+    from eneo.integration.domain.entities.integration_knowledge import (
+        IntegrationKnowledge,
+    )
 
 
 class SpaceAssembler:
@@ -111,6 +116,9 @@ class SpaceAssembler:
                         else None
                     ),
                     insight_enabled=assistant.insight_enabled,
+                    specialist_ids=tuple(
+                        specialist.id for specialist in assistant.specialists
+                    ),
                 )
                 for assistant in space.assistants
             ),
@@ -172,8 +180,44 @@ class SpaceAssembler:
         for website in space.websites:
             website.permissions = actor.get_website_permissions()
 
+        integration_permissions = actor.get_integrations_permissions()
         for knowledge in space.integration_knowledge_list:
-            knowledge.permissions = actor.get_integrations_permissions()
+            knowledge.permissions = self._integration_item_permissions(
+                knowledge, space.id, integration_permissions
+            )
+
+    def integration_item_permissions(
+        self, knowledge: "IntegrationKnowledge", *, space_id: UUID, actor: "SpaceActor"
+    ) -> list[ResourcePermission]:
+        """What the caller may do with one item seen from ``space_id``, within
+        the API key's knowledge permission."""
+        permissions = self._integration_item_permissions(
+            knowledge, space_id, actor.get_integrations_permissions()
+        )
+        rp = self._get_api_key_resource_permissions()
+        if rp is None:
+            return permissions
+        return self._cap_permissions(permissions, rp.knowledge.value)
+
+    def _integration_item_permissions(
+        self,
+        knowledge: "IntegrationKnowledge",
+        space_id: UUID | None,
+        permissions: list[ResourcePermission],
+    ) -> list[ResourcePermission]:
+        # The integration service renames, syncs and deletes an item only from
+        # the space that owns it, and what the organization's SharePoint app
+        # imported only for an admin.
+        if knowledge.space_id == space_id and (
+            knowledge.user_integration.auth_type != "tenant_app"
+            or Permission.ADMIN in self.user.permissions
+        ):
+            return permissions
+        return [
+            permission
+            for permission in permissions
+            if permission not in (ResourcePermission.EDIT, ResourcePermission.DELETE)
+        ]
 
     def _get_api_key_resource_permissions(self) -> ResourcePermissions | None:
         """Return the effective fine-grained resource permissions from the API key, if any."""
@@ -250,6 +294,8 @@ class SpaceAssembler:
         for website in knowledge.websites.items:
             if hasattr(website, "permissions"):
                 website.permissions = cap(website.permissions, rp.knowledge.value)
+        for item in knowledge.integration_knowledge_list.items:
+            item.permissions = cap(item.permissions, rp.knowledge.value)
 
     def _apply_api_key_applications_caps(self, applications: Applications) -> None:
         rp = self._get_api_key_resource_permissions()
@@ -495,6 +541,8 @@ class SpaceAssembler:
         self,
         assistant: AssistantApplicationsProjection,
         permissions: list[ResourcePermission],
+        consultable_assistant_ids: frozenset[UUID],
+        configuration_ids: frozenset[UUID] | None,
     ) -> AssistantSparse:
         return AssistantSparse(
             created_at=assistant.created_at,
@@ -511,6 +559,20 @@ class SpaceAssembler:
             metadata_json=assistant.metadata_json,
             icon_id=assistant.icon_id,
             completion_model_id=assistant.completion_model_id,
+            specialist_ids=[
+                specialist_id
+                for specialist_id in assistant.specialist_ids
+                if specialist_id in consultable_assistant_ids
+            ],
+            configured_specialist_ids=(
+                [
+                    specialist_id
+                    for specialist_id in assistant.specialist_ids
+                    if specialist_id in configuration_ids
+                ]
+                if configuration_ids is not None
+                else None
+            ),
         )
 
     def _get_group_chat_model(
@@ -554,16 +616,34 @@ class SpaceAssembler:
         only_published: bool = False,
     ) -> Applications:
         actor = self.actor_manager.get_space_actor(projection.access)
+        listed_assistants = [
+            assistant
+            for assistant in projection.assistants
+            if actor.can_read_assistant(assistant=assistant)
+            and (not only_published or assistant.published)
+        ]
+        consultable_assistant_ids = frozenset(
+            assistant.id
+            for assistant in listed_assistants
+            if actor.can_consult_specialist(assistant)
+        )
+        # Editing uses the same session and permission boundary as draft tests.
+        # Neither list may reveal a link to an assistant omitted from this response.
+        configuration_ids = (
+            frozenset(assistant.id for assistant in listed_assistants)
+            if not only_published and actor.can_test_draft_specialists()
+            else None
+        )
         return Applications(
             assistants=PaginatedPermissions[AssistantSparse](
                 items=[
                     self._get_assistant_model(
                         assistant,
                         actor.get_assistant_permissions(assistant),
+                        consultable_assistant_ids,
+                        configuration_ids,
                     )
-                    for assistant in projection.assistants
-                    if actor.can_read_assistant(assistant=assistant)
-                    and (not only_published or assistant.published)
+                    for assistant in listed_assistants
                 ],
                 permissions=self._get_assistant_permissions_from_actor(actor),
             ),
@@ -731,7 +811,12 @@ class SpaceAssembler:
             security_classification = self._get_security_classification_model(space)
 
         mcp_servers: list[MCPServerPublicDict] = [
-            cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(server))
+            cast(
+                MCPServerPublicDict,
+                MCPServerAssembler.to_dict_with_tools(
+                    server, with_address=sees_connection_details(self.user)
+                ),
+            )
             for server in space.mcp_servers
         ]
 
@@ -756,6 +841,9 @@ class SpaceAssembler:
             skill_permissions=self._get_skill_permissions(space),
             personal=space.is_personal(),
             organization=space.is_organization(),
+            organization_space_id=(
+                space.id if space.is_organization() else space.tenant_space_id
+            ),
             permissions=self._cap_space_permissions(self._get_space_permissions(space)),
             available_roles=available_roles,
             security_classification=security_classification,
@@ -866,10 +954,26 @@ class SpaceAssembler:
 
         return UpdateSpaceDryRunResponse(
             capabilities=result.affected_capabilities,
-            assistants=applications.assistants.items,
-            group_chats=applications.group_chats.items,
-            apps=applications.apps.items,
-            services=applications.services.items,
+            assistants=[
+                item
+                for item in applications.assistants.items
+                if item.id in result.affected_assistant_ids
+            ],
+            group_chats=[
+                item
+                for item in applications.group_chats.items
+                if item.id in result.affected_group_chat_ids
+            ],
+            apps=[
+                item
+                for item in applications.apps.items
+                if item.id in result.affected_app_ids
+            ],
+            services=[
+                item
+                for item in applications.services.items
+                if item.id in result.affected_service_ids
+            ],
             completion_models=[
                 self.completion_model_assembler.from_completion_model_to_model(
                     cm, show_pricing=self.user.can_view_model_pricing
@@ -885,7 +989,12 @@ class SpaceAssembler:
                 for tm in result.affected_transcription_models
             ],
             mcp_servers=[
-                cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(s))
+                cast(
+                    MCPServerPublicDict,
+                    MCPServerAssembler.to_dict_with_tools(
+                        s, with_address=sees_connection_details(self.user)
+                    ),
+                )
                 for s in result.affected_mcp_servers
             ],
         )

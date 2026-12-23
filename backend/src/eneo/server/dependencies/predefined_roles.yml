@@ -10,8 +10,6 @@ roles:
       - web_search
       - image_generation
       - file_analysis
-      - file_creation
-      - charts
 
   - name: 'AI Configurator'
     permissions:
@@ -29,18 +27,18 @@ roles:
       - web_search
       - image_generation
       - file_analysis
-      - file_creation
-      - charts
 
   - name: 'Owner'
     permissions:
       - admin
+      - widgets
       - storage
       - modules
       - personal_chat
       - assistants
       - skills
       - skills_management
+      - personal_skills
       - group_chats
       - apps
       - services
@@ -57,3 +55,4 @@ roles:
       - file_analysis
       - file_creation
       - charts
+      - compute

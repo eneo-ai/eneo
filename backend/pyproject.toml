@@ -3,7 +3,7 @@ name = "eneo"
 version = "0.1.0"
 description = ""
 authors = [{ name = "Sundsvalls Kommun" }]
-requires-python = ">=3.11,<3.12"
+requires-python = ">=3.11.5,<3.12"
 dependencies = [
     "fastapi>=0,<1",
     "uvicorn[standard]>=0.30.0,<1",
@@ -21,7 +21,7 @@ dependencies = [
     "sse-starlette>=1.6.1,<2",
     "gunicorn>=23.0.0,<24",
     "pdfplumber>=0.11,<1",
-    "pillow>=10,<13",  # image downscaling for vision input (also transitive via pdfplumber)
+    "pillow>=13.0.0,<14",  # image downscaling for vision input (also transitive via pdfplumber)
     "pillow-heif>=0.18,<2",  # HEIC/HEIF decode (iPhone photos) -> converted to JPEG
     "langchain-core>=1.4.8,<2",  # output parsers; pulls patched langsmith
     "langchain-text-splitters>=1.1.2,<2",  # RecursiveCharacterTextSplitter; >=1.1.2 clears GHSA-fv5p
@@ -42,9 +42,10 @@ dependencies = [
     "redis>=5.0.8,<6",
     "sentry-sdk[fastapi]==2.8.0",
     "greenlet>=3.2.2,<4",
-    "litellm==1.104.2",
+    "litellm==1.105.7",
+    "openai>=2.44.0,<3",  # Base exception type shared by LiteLLM/provider errors
     "jsonschema>=4.26,<5",  # Native export contract validation
-    "mcp>=1.2.0,<2", # Model Context Protocol SDK for MCP server integration
+    "mcp>=1.30.0,<2", # Model Context Protocol SDK for MCP server integration
     # MCP memory-stream types; 4.14.2 contains the security fixes. Starlette
     # 1.3.1 TestClient warns on AnyIO 4.15; remove the cap after its upgrade.
     "anyio>=4.14.2,<4.15",
@@ -52,7 +53,7 @@ dependencies = [
     "httpx~=0.28.0",
     "yarl>=1.24.2,<2", # Credential origins use the aiohttp transport's URL rules
     "pandas>=2.2.3,<3",
-    "orjson>=3.9,<4",
+    "tzdata>=2026.2",  # IANA catalog for deployment time zone validation
     "aiofiles>=23.0,<24",
     "python-calamine>=0.3.1,<1",  # Fast Excel reader engine for pandas
     "typing-extensions>=4.12.0,<5",
@@ -63,10 +64,11 @@ dependencies = [
     "opentelemetry-instrumentation-httpx>=0.41b0",
     "opentelemetry-instrumentation-aiohttp-client>=0.41b0",
     "botocore>=1.43,<2",
+    "altcha>=2.1.0",
 ]
 
 [project.scripts]
-start = "eneo.server.main:start"
+start = "eneo.server.dev:start"
 worker = "eneo.worker.cli:start"
 run-cron = "eneo.worker.run_cron:main"
 
@@ -100,6 +102,27 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# The relative `exclude-newer` below needs a uv that writes it to uv.lock as a
+# span. Older versions reject it or record a timestamp that changes on each lock.
+required-version = ">=0.13.7"
+# Resolve only versions uploaded to PyPI at least 7 days ago.
+# Exceptions go in `exclude-newer-package`, one package each, set to a time just
+# after the last file of the needed release was uploaded (PyPI shows the upload
+# times). uv then admits that package's releases up to that time. Add an
+# advisory link and a removal date at most 7 days out. Never `false`, which
+# would lift the limit for every future release of that package. Example:
+#   exclude-newer-package = { example = "2026-11-18T09:30:00Z" }
+exclude-newer = "7 days"
+# LiteLLM's <4 cap excludes the fixes for UnixFileLock and SoftFileLock used
+# by huggingface-hub. Remove this override when LiteLLM permits patched 4.x.
+override-dependencies = ["filelock==4.3.3"]
+# orjson has unfixed memory-safety and key-cache advisories (PYSEC-2026-4403,
+# -4405, -4406; no fixed release as of 3.13.0). Eneo does not import it, and
+# langsmith, which requires it, falls back to the standard library's json when
+# it is absent. Remove this exclusion when a fixed orjson is released.
+exclude-dependencies = ["orjson"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/eneo"]
 
@@ -121,6 +144,7 @@ select = [
     "F",
     "E9",
     "I",
+    "TID251",
 ]
 
 # Basic ignores for formatter compatibility (kept for when E/W are enabled later)
@@ -128,6 +152,14 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "**/__init__.py" = ["F401"]  # Allow re-exports without being flagged as unused
+"tests/**" = ["TID251"]  # A test's own timeout guard ends with the test
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Python 3.11's wait_for returns the awaited result, dropping the caller's
+# cancellation, when both land in the same step (fixed in 3.12). A loop,
+# lease or job that carries on after being cancelled hangs whatever waits
+# for it to stop.
+"asyncio.wait_for".msg = "Use `async with asyncio.timeout(...)`: on Python 3.11 asyncio.wait_for can swallow a cancellation that arrives as the awaited call completes."
 
 [tool.ruff.format]
 quote-style = "double"
@@ -167,7 +199,7 @@ extend_exclude = ["src/eneo/server/example_mcp_server.py"]
 # sentry-sdk is declared for the planned Sentry integration but not yet wired up
 # (no sentry_sdk.init call) — kept available rather than dropping observability.
 [tool.deptry.per_rule_ignores]
-DEP003 = ["sqlalchemy", "starlette", "aiohttp", "pdfminer", "pypdfium2", "pydantic_core", "yaml"]
+DEP003 = ["sqlalchemy", "starlette", "aiohttp", "multidict", "pdfminer", "pypdfium2", "pydantic_core", "yaml"]
 DEP002 = [
     "alembic",
     "asyncpg",
@@ -196,6 +228,7 @@ exclude = ["*/completion_models/infrastructure/adapters/base_adapter.py"]
 ignore_names = [
     "exc_val",                     # __aexit__ context-manager protocol params
     "exc_tb",
+    "memo",                        # __deepcopy__ protocol param
     "priority",                    # accepted-but-not-yet-persisted API param (documented in code)
     "BaseDBModel",                 # imports below are used only in string/future annotations
     "DomainIntegrationKnowledge",
@@ -208,4 +241,5 @@ ignore_names = [
     "DomainUserTokenUsageSummary",
     "TranscriptionModelsDB",
     "Options",                     # jwt.types.Options; used only in a string cast: cast("Options", ...)
+    "CursorResult",                # sqlalchemy.engine.CursorResult; used only in a string cast
 ]

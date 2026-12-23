@@ -1,0 +1,279 @@
+import { useAnnounce } from "@astryxdesign/core/hooks";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download } from "lucide-react";
+import { useTranslations } from "use-intl";
+import { useEffect, useState } from "react";
+import { ListError } from "@/components/composites/query-state";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@/components/ui/select";
+import { API_BASE } from "@/lib/api/base";
+import { browserApi } from "@/lib/api/browser";
+import { EneoApiError, unwrap } from "@/lib/api/errors";
+import { pollWhile } from "@/lib/api/query";
+import { toastApiError } from "@/lib/api/toast";
+import { saveUrl } from "@/features/files/signed-file-url";
+import {
+  AUDIT_LOGS_KEY,
+  auditExportRequest,
+  MIN_LOG_SEARCH_LENGTH,
+  type ExportJobRequest,
+  type AuditExportFormat,
+  type AuditFilters
+} from "./audit";
+
+const POLL_MS = 2000;
+const RUNNING = new Set(["pending", "processing"]);
+
+/**
+ * Refresh the authorized status before each download, then let the browser
+ * stream its signed file. Large exports never need a browser-sized blob.
+ */
+export function ExportDialog({
+  open,
+  onOpenChange,
+  filters,
+  isListLoading = false
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** A failed list has no filters that can be exported. */
+  filters: AuditFilters | null;
+  /** The list still shows other filters than these: a new export waits for it. */
+  isListLoading?: boolean;
+}) {
+  const t = useTranslations();
+  const queryClient = useQueryClient();
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [format, setFormat] = useState<AuditExportFormat>("csv");
+
+  function onRefusal(error: unknown) {
+    // The access session has ended: the list finds out too, and the page asks
+    // for a new reason.
+    if (error instanceof EneoApiError && error.status === 401)
+      void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+    else toastApiError(error, t);
+  }
+
+  const request = filters && auditExportRequest(filters, format);
+  const start = useMutation({
+    mutationFn: (body: ExportJobRequest) =>
+      unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body })),
+    onSuccess: (job) => setJobId(job.job_id),
+    onError: onRefusal
+  });
+
+  const {
+    data: status,
+    error: statusError,
+    isError: statusIsError,
+    isFetching: statusIsFetching,
+    refetch: refetchStatus
+  } = useQuery({
+    queryKey: ["audit-export", jobId],
+    enabled: open && jobId !== null,
+    refetchInterval: pollWhile((job) => RUNNING.has(job?.status ?? ""), POLL_MS),
+    queryFn: () =>
+      unwrap(
+        browserApi.GET("/api/v1/audit/logs/export/{job_id}/status", {
+          params: { path: { job_id: jobId as string } }
+        })
+      )
+  });
+
+  // The access session can also end while a long export runs.
+  const hasAccessEnded = statusError instanceof EneoApiError && statusError.status === 401;
+  useEffect(() => {
+    if (hasAccessEnded) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+  }, [hasAccessEnded, queryClient]);
+
+  const cancel = useMutation({
+    mutationFn: () =>
+      unwrap(
+        browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", {
+          params: { path: { job_id: jobId as string } }
+        })
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["audit-export", jobId] });
+    },
+    onError: onRefusal
+  });
+
+  const download = useMutation({
+    mutationFn: async () => {
+      const latest = await unwrap(
+        browserApi.GET("/api/v1/audit/logs/export/{job_id}/status", {
+          params: { path: { job_id: jobId as string } }
+        })
+      );
+      if (!latest.signed_download_url)
+        throw new EneoApiError("Export is no longer available", { status: 404 });
+      const url = new URL(latest.signed_download_url, window.location.origin);
+      if (
+        url.pathname !==
+          `/api/v1/audit/logs/export/${encodeURIComponent(jobId as string)}/signed-download` ||
+        !url.searchParams.get("token")
+      ) {
+        throw new Error("Unexpected audit export URL");
+      }
+      return `${API_BASE}${url.pathname}${url.search}`;
+    },
+    onSuccess: (url) => saveUrl(url, ""),
+    onError: onRefusal
+  });
+
+  const running = status
+    ? RUNNING.has(status.status)
+    : start.isPending || (jobId !== null && !statusIsError);
+  const complete = status?.status === "completed";
+  const failed = status?.status === "failed";
+  const cancelled = status?.status === "cancelled";
+  const expired =
+    statusIsError && statusError instanceof EneoApiError && statusError.status === 404;
+  const terminal = complete || failed || cancelled || statusIsError;
+  const statusMessage = complete
+    ? t("audit_export_completed")
+    : cancelled
+      ? t("audit_export_cancelled")
+      : expired
+        ? t("audit_export_expired")
+        : statusIsError
+          ? t("audit_export_status_error")
+          : failed
+            ? (status.error_message ?? t("audit_export_failed"))
+            : status
+              ? t("audit_exporting")
+              : t("audit_export_preparing");
+  const announce = useAnnounce();
+  useEffect(() => {
+    // Each change of the export's state is announced once; polling that keeps
+    // the same text says nothing.
+    if (jobId) announce(statusMessage);
+  }, [jobId, statusMessage, announce]);
+
+  function reset() {
+    setJobId(null);
+    onOpenChange(false);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setJobId(null);
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("export")}</DialogTitle>
+          <DialogDescription>{t("audit_logs_description")}</DialogDescription>
+        </DialogHeader>
+
+        {jobId ? (
+          <div className="flex flex-col gap-3">
+            {statusIsError && !expired ? (
+              <ListError
+                error={statusError}
+                title={t("audit_export_status_error")}
+                isRetrying={statusIsFetching}
+                onRetry={() => void refetchStatus()}
+              />
+            ) : (
+              <>
+                {!statusIsError && <Progress value={status?.progress ?? 0} />}
+                <p className="text-muted-foreground text-sm">{statusMessage}</p>
+              </>
+            )}
+          </div>
+        ) : !request ? (
+          <p role="alert">
+            {filters
+              ? t("audit_search_too_short", { min: MIN_LOG_SEARCH_LENGTH })
+              : t("audit_error_loading")}
+          </p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <p className="text-muted-foreground text-sm">{t("audit_export_hint")}</p>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="audit-export-format">{t("audit_export_format")}</Label>
+              <Select
+                value={format}
+                onValueChange={(value) => setFormat(value as AuditExportFormat)}
+              >
+                <SelectTrigger id="audit-export-format" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="csv">CSV</SelectItem>
+                  <SelectItem value="json">JSON</SelectItem>
+                  <SelectItem value="jsonl">JSONL</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
+
+        <DialogFooter>
+          {complete ? (
+            <>
+              <Button variant="outline" onClick={reset}>
+                {t("close")}
+              </Button>
+              <Button aria-busy={download.isPending || undefined} onClick={() => download.mutate()}>
+                <Download className="size-4" /> {t("download")}
+              </Button>
+            </>
+          ) : running ? (
+            // Busy, a button stays enabled so it keeps focus; a second press is ignored.
+            <Button
+              variant="destructive"
+              disabled={!jobId}
+              aria-busy={cancel.isPending || undefined}
+              onClick={() => cancel.mutate()}
+            >
+              {t("cancel")}
+            </Button>
+          ) : terminal && jobId ? (
+            <>
+              <Button variant="outline" onClick={reset}>
+                {t("close")}
+              </Button>
+              <Button onClick={() => setJobId(null)}>{t("try_again")}</Button>
+            </>
+          ) : !request ? (
+            <Button onClick={reset}>{t("close")}</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={reset}>
+                {t("cancel")}
+              </Button>
+              <Button
+                aria-busy={start.isPending || isListLoading || undefined}
+                onClick={() => start.mutate(request)}
+              >
+                {t("export")}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

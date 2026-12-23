@@ -20,6 +20,10 @@ from eneo.mcp_apps.application.view_snapshots import snapshot_app_views
 from eneo.mcp_apps.domain.csp import declared_domains
 from eneo.mcp_apps.domain.mcp_app_view import get_ui_resource_uri
 from eneo.mcp_servers.application.bundled_tools import forget_catalogs
+from eneo.mcp_servers.domain.credential_transport import (
+    CREDENTIAL_TRANSPORT_REQUIREMENT,
+    credential_transport_violation,
+)
 from eneo.mcp_servers.domain.entities.mcp_server import (
     AUDIENCE_EVERYONE,
     AUDIENCE_GROUPS,
@@ -52,10 +56,27 @@ from eneo.mcp_servers.infrastructure.identity_headers import build_identity_head
 from eneo.model_providers.infrastructure.litellm_provider import (
     load_active_litellm_provider,
 )
+from eneo.observability.error_log import log_error
 from eneo.roles.permissions import Permission, validate_permissions
 
 _NAME_CONSTRAINT = "uq_mcp_servers_tenant_name_purpose"
 _ACTIVE_CAPABILITY_INDEX = "uq_mcp_servers_tenant_active_capability"
+
+
+class MCPServerCredentialTransportError(BadRequestException):
+    """The saved server would send its credential to a plain-http address."""
+
+    code = "mcp_credential_requires_https"
+
+    def __init__(self) -> None:
+        super().__init__(CREDENTIAL_TRANSPORT_REQUIREMENT)
+
+
+def _require_credential_transport(http_auth_type: str, http_url: str) -> None:
+    """Refuse a server state that would expose its credential, before any
+    connection test sends it."""
+    if credential_transport_violation(http_auth_type, http_url) is not None:
+        raise MCPServerCredentialTransportError()
 
 
 def _violated_constraint(error: IntegrityError) -> str:
@@ -193,7 +214,8 @@ BUNDLED_TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "compute": (
         "Runs JavaScript over JSON in an isolated sandbox for exact "
-        "calculations. No network, files or state between calls."
+        "calculations, and can export a tabular result as a CSV file for "
+        "charts, spreadsheets and documents. No network or state between calls."
     ),
 }
 
@@ -335,10 +357,10 @@ class MCPServerService:
     ) -> None:
         """Validate a plaintext auth config before it is tested or stored.
 
-        Enforces that credentials ride in headers (never URLs), that an
-        api_key_header name is legal HTTP token syntax and not a reserved
-        transport/session header, and that no secret can smuggle CR/LF into
-        the request stream.
+        Enforces that an api_key_header name is legal HTTP token syntax and
+        not a reserved transport/session header, and that no secret can
+        smuggle CR/LF into the request stream. Which addresses may receive a
+        credential is decided by ``credential_transport_violation``.
         """
         if http_auth_type == "none":
             return
@@ -581,6 +603,7 @@ class MCPServerService:
                 )
             forward_identity = spec.forward_identity
         http_url = str(http_url)
+        _require_credential_transport(http_auth_type, http_url)
         user_groups = await self._resolve_audience(
             purpose, audience, list(user_group_ids or [])
         )
@@ -652,7 +675,10 @@ class MCPServerService:
                 meta=tool_def.get("meta"),
                 is_enabled_by_default=True,
             )
-            await self.tool_repo.upsert_by_server_and_name(tool)
+            # The server was read before discovery was persisted. Include the
+            # saved tools so the create response reports the same readiness.
+            saved_tool = await self.tool_repo.upsert_by_server_and_name(tool)
+            mcp_server.tools.append(saved_tool)
 
         deactivated_server_ids = []
         if activate:
@@ -869,6 +895,12 @@ class MCPServerService:
                 )
             mcp_server.image_model_id = None
             mcp_server.image_model = None
+        # The state being saved: requested values over stored ones. Checked
+        # before anything below writes or the connection test runs.
+        _require_credential_transport(
+            effective_auth_type,
+            str(http_url) if http_url is not None else mcp_server.http_url,
+        )
 
         # Apply changes to domain object
         if name is not None:
@@ -1043,9 +1075,7 @@ class MCPServerService:
             Tuple of (list of tool definitions as dicts, connection result)
         """
         try:
-            logger.info(
-                f"Testing connection to MCP server: {mcp_server.name} at {endpoint_url(mcp_server)}"
-            )
+            logger.info(f"Testing connection to MCP server: {mcp_server.name}")
 
             # Connect with shorter timeout for faster feedback during creation.
             # The acting admin's identity rides along so a forward_identity
@@ -1072,12 +1102,22 @@ class MCPServerService:
                 error_msg = f"Could not connect to {endpoint_url(mcp_server)}. Please verify the URL and that the server is running."
             elif "timed out" in error_msg.lower():
                 error_msg = f"Connection to {endpoint_url(mcp_server)} timed out. The server may be slow or unreachable."
-            logger.warning(f"Connection test failed for {mcp_server.name}: {e}")
+            log_error(
+                logger,
+                logging.WARNING,
+                "Connection test failed for %s",
+                mcp_server.name,
+                error=e,
+            )
             return [], ConnectionResult(success=False, error_message=error_msg)
 
         except Exception as e:
-            logger.error(
-                f"Unexpected error testing connection to {mcp_server.name}: {e}"
+            log_error(
+                logger,
+                logging.ERROR,
+                "Unexpected error testing connection to %s",
+                mcp_server.name,
+                error=e,
             )
             return [], ConnectionResult(
                 success=False, error_message=f"Connection failed: {e}"
@@ -1133,13 +1173,25 @@ class MCPServerService:
                 error_msg = f"Could not connect to {endpoint_url(mcp_server)}. Please verify the URL and that the server is running."
             elif "timed out" in error_msg.lower():
                 error_msg = f"Connection to {endpoint_url(mcp_server)} timed out. The server may be slow or unreachable."
-            logger.warning(f"Failed to discover tools for {mcp_server.name}: {e}")
+            log_error(
+                logger,
+                logging.WARNING,
+                "Failed to discover tools for %s",
+                mcp_server.name,
+                error=e,
+            )
             return ToolSyncResult(
                 connection=ConnectionResult(success=False, error_message=error_msg)
             )
 
         except Exception as e:
-            logger.error(f"Failed to discover tools for {mcp_server.name}: {e}")
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to discover tools for %s",
+                mcp_server.name,
+                error=e,
+            )
             return ToolSyncResult(
                 connection=ConnectionResult(
                     success=False, error_message=f"Failed to connect: {e}"
@@ -1521,20 +1573,8 @@ class MCPServerService:
         await self.repo.session.commit()
 
         # Return tool with tenant setting applied
-        tool.is_enabled_by_default = is_enabled
+        tool.enabled_override = is_enabled
         return tool
-
-    def _usable_tools(self, tools: list[MCPServerTool]) -> list[MCPServerTool]:
-        """Tools that can actually serve a request: enabled, present on the
-        remote, and with an admin-approved definition (a never-approved new
-        tool has no active description/schema yet)."""
-        return [
-            tool
-            for tool in tools
-            if tool.is_enabled_by_default
-            and not tool.removed_from_remote
-            and (tool.description is not None or tool.input_schema is not None)
-        ]
 
     @validate_permissions(Permission.ADMIN)
     async def activate_capability_server(
@@ -1567,8 +1607,7 @@ class MCPServerService:
             await self._resolve_builtin_image_model(
                 server.purpose, server.image_model_id
             )
-        tools = await self.get_tools_with_tenant_settings(mcp_server_id)
-        if not self._usable_tools(tools):
+        if not server.usable_tools:
             raise BadRequestException(
                 "Provider has no enabled tools. Sync and approve its tools "
                 "before activating."
@@ -1642,33 +1681,6 @@ class MCPServerService:
             NotFoundException: If server doesn't exist
             UnauthorizedException: If server belongs to a different tenant
         """
-        # Verify server exists and belongs to current tenant
-        await self._get_server_for_tenant(mcp_server_id)
-
-        import sqlalchemy as sa
-
-        from eneo.database.tables.mcp_server_table import MCPServerToolSettings
-
-        # Get all tools for this server
-        tools = await self.tool_repo.by_server(mcp_server_id)
-
-        # Load tenant-level tool settings
-        tenant_settings_query = sa.select(MCPServerToolSettings).where(
-            MCPServerToolSettings.tenant_id == self.user.tenant_id
-        )
-        tenant_settings_result = await self.repo.session.execute(tenant_settings_query)
-        tenant_settings_db = tenant_settings_result.scalars().all()
-
-        # Create map: tool_id -> is_enabled (tenant level)
-        tenant_tool_settings = {
-            setting.mcp_server_tool_id: setting.is_enabled
-            for setting in tenant_settings_db
-        }
-
-        # Apply tenant settings to tools
-        for tool in tools:
-            if tool.id in tenant_tool_settings:
-                # Override with tenant setting
-                tool.is_enabled_by_default = tenant_tool_settings[tool.id]
-
-        return tools
+        # The server read applies the tenant's tool settings.
+        server = await self._get_server_for_tenant(mcp_server_id)
+        return sorted(server.tools, key=lambda tool: tool.name)

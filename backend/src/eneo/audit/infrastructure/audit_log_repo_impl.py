@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Any, Optional, cast
+from typing import Any, Optional, TypeVar, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -16,6 +16,7 @@ from eneo.audit.domain.actor_types import ActorType
 from eneo.audit.domain.audit_log import AuditLog
 from eneo.audit.domain.entity_types import EntityType
 from eneo.audit.domain.outcome import Outcome
+from eneo.audit.domain.removable_names import without_removable_names
 from eneo.audit.domain.repositories.audit_log_repository import (
     AuditLogRawRow,
     AuditLogRepository,
@@ -24,6 +25,8 @@ from eneo.database.affected_rows import affected_row_count
 from eneo.database.tables.audit_log_table import AuditLog as AuditLogTable
 
 logger = logging.getLogger(__name__)
+
+_FilteredSelect = TypeVar("_FilteredSelect", bound=sa.Select[Any])
 
 # Batch size for retention deletions to prevent transaction timeouts
 RETENTION_BATCH_SIZE = 5000
@@ -82,7 +85,14 @@ class AuditLogRepositoryImpl(AuditLogRepository):
 
     @override
     async def create(self, audit_log: AuditLog) -> AuditLog:
-        """Create a new audit log entry."""
+        """Create a new audit log entry, without names retention removes.
+
+        Every row is stored here, from a request or from a queued job, so a
+        job queued in an older form is stored without the names too.
+        """
+        description, metadata = without_removable_names(
+            audit_log.action, audit_log.description, audit_log.metadata
+        )
         query = (
             sa.insert(AuditLogTable)
             .values(
@@ -94,8 +104,8 @@ class AuditLogRepositoryImpl(AuditLogRepository):
                 entity_type=audit_log.entity_type.value,
                 entity_id=audit_log.entity_id,
                 timestamp=audit_log.timestamp,
-                description=audit_log.description,
-                log_metadata=audit_log.metadata,
+                description=description,
+                log_metadata=metadata,
                 outcome=audit_log.outcome.value,
                 ip_address=audit_log.ip_address,
                 user_agent=audit_log.user_agent,
@@ -127,6 +137,61 @@ class AuditLogRepositoryImpl(AuditLogRepository):
 
         return self._to_domain(result)
 
+    async def _filtered(
+        self,
+        query: _FilteredSelect,
+        *,
+        actor_id: Optional[UUID],
+        action: Optional[ActionType],
+        actions: Optional[list[ActionType]],
+        from_date: Optional[datetime],
+        to_date: Optional[datetime],
+        search: Optional[str],
+    ) -> _FilteredSelect:
+        """Narrow a query to the logs these filters ask for.
+
+        The list, the export and the count of either share this, so an exported
+        file holds the logs the list shows for the same filters.
+        """
+        if actor_id:
+            query = query.where(AuditLogTable.actor_id == actor_id)
+
+        # Support both single action (deprecated) and multiple actions
+        if actions:
+            action_values = [a.value for a in actions]
+            query = query.where(AuditLogTable.action.in_(action_values))
+        elif action:
+            query = query.where(AuditLogTable.action == action.value)
+
+        if from_date:
+            query = query.where(AuditLogTable.timestamp >= from_date)
+
+        if to_date:
+            query = query.where(AuditLogTable.timestamp <= to_date)
+
+        # Search entity names in description (uses pg_trgm GIN index)
+        # Escape wildcards to prevent injection (e.g., "100% CPU" -> "100\% CPU")
+        if search:
+            safe_search = escape_like(search)
+            search_pattern = f"%{safe_search}%"
+            # The trigram index is on lower(description); ILIKE cannot use it.
+            # Postgres lowercases both sides of ILIKE the same way, so this
+            # matches the same rows.
+            query = query.where(
+                sa.func.lower(AuditLogTable.description).like(
+                    sa.func.lower(search_pattern), escape="\\"
+                )
+            )
+            # A pooled connection reuses the prepared count and page. After
+            # five runs Postgres may plan them once for any pattern, and that
+            # plan scans the trigram index even for terms matching most of the
+            # log. Custom plans let the statistics on lower(description) choose.
+            await self.session.execute(
+                sa.text("SET LOCAL plan_cache_mode = force_custom_plan")
+            )
+
+        return query
+
     @override
     async def get_logs(
         self,
@@ -149,30 +214,15 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         if not include_deleted:
             query = query.where(AuditLogTable.deleted_at.is_(None))
 
-        if actor_id:
-            query = query.where(AuditLogTable.actor_id == actor_id)
-
-        # Support both single action (deprecated) and multiple actions
-        if actions:
-            action_values = [a.value for a in actions]
-            query = query.where(AuditLogTable.action.in_(action_values))
-        elif action:
-            query = query.where(AuditLogTable.action == action.value)
-
-        if from_date:
-            query = query.where(AuditLogTable.timestamp >= from_date)
-
-        if to_date:
-            query = query.where(AuditLogTable.timestamp <= to_date)
-
-        # Search entity names in description (uses pg_trgm GIN index)
-        # Escape wildcards to prevent injection (e.g., "100% CPU" -> "100\% CPU")
-        if search:
-            safe_search = escape_like(search)
-            search_pattern = f"%{safe_search}%"
-            query = query.where(
-                AuditLogTable.description.ilike(search_pattern, escape="\\")
-            )
+        query = await self._filtered(
+            query,
+            actor_id=actor_id,
+            action=action,
+            actions=actions,
+            from_date=from_date,
+            to_date=to_date,
+            search=search,
+        )
 
         # Get total count
         count_query = sa.select(sa.func.count()).select_from(query.subquery())
@@ -444,8 +494,10 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         tenant_id: UUID,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
         batch_size: int = 20000,
     ) -> AsyncIterator[AuditLogRawRow]:
         """Stream audit logs as raw dicts using SQLAlchemy Core (no ORM hydration).
@@ -459,9 +511,11 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         Args:
             tenant_id: Tenant ID for isolation
             actor_id: Optional filter by actor
-            action: Optional filter by action type
+            action: Optional filter by single action type
+            actions: Optional filter by several action types
             from_date: Optional filter from date
             to_date: Optional filter to date
+            search: Optional filter by text in the description
             batch_size: Records to fetch per DB round-trip (default 20000)
 
         Yields:
@@ -491,17 +545,15 @@ class AuditLogRepositoryImpl(AuditLogRepository):
             )
         )
 
-        if actor_id:
-            query = query.where(AuditLogTable.actor_id == actor_id)
-
-        if action:
-            query = query.where(AuditLogTable.action == action.value)
-
-        if from_date:
-            query = query.where(AuditLogTable.timestamp >= from_date)
-
-        if to_date:
-            query = query.where(AuditLogTable.timestamp <= to_date)
+        query = await self._filtered(
+            query,
+            actor_id=actor_id,
+            action=action,
+            actions=actions,
+            from_date=from_date,
+            to_date=to_date,
+            search=search,
+        )
 
         # Order by timestamp desc for consistent export ordering
         query = query.order_by(AuditLogTable.timestamp.desc(), AuditLogTable.id.desc())
@@ -728,17 +780,21 @@ class AuditLogRepositoryImpl(AuditLogRepository):
         tenant_id: UUID,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
     ) -> int:
         """Count total logs matching filters (for progress calculation).
 
         Args:
             tenant_id: Tenant ID
             actor_id: Optional filter by actor
-            action: Optional filter by action type
+            action: Optional filter by single action type
+            actions: Optional filter by several action types
             from_date: Optional filter from date
             to_date: Optional filter to date
+            search: Optional filter by text in the description
 
         Returns:
             Total count of matching logs
@@ -754,17 +810,15 @@ class AuditLogRepositoryImpl(AuditLogRepository):
             )
         )
 
-        if actor_id:
-            query = query.where(AuditLogTable.actor_id == actor_id)
-
-        if action:
-            query = query.where(AuditLogTable.action == action.value)
-
-        if from_date:
-            query = query.where(AuditLogTable.timestamp >= from_date)
-
-        if to_date:
-            query = query.where(AuditLogTable.timestamp <= to_date)
+        query = await self._filtered(
+            query,
+            actor_id=actor_id,
+            action=action,
+            actions=actions,
+            from_date=from_date,
+            to_date=to_date,
+            search=search,
+        )
 
         return await self.session.scalar(query) or 0
 

@@ -1,6 +1,4 @@
 # Copyright (c) 2025 Sundsvalls Kommun
-#
-# Licensed under the MIT License.
 
 from typing import Annotated
 from uuid import UUID
@@ -13,6 +11,7 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.group_chat.domain.entities.group_chat import GroupChatAssistantData
+from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.group_chat.presentation.models import GroupChatPublic, GroupChatUpdateSchema
 from eneo.main.container.container import Container
 from eneo.main.models import NOT_PROVIDED
@@ -27,8 +26,11 @@ ContainerDep = Annotated[Container, Depends(get_container(with_user=True))]
 @router.patch(
     "/{id}/",
     response_model=GroupChatPublic,
-    description="Updates an existing group chat. Omitted fields are not updated",
+    description=deprecated_description(
+        "Updates an existing group chat. Omitted fields are not updated."
+    ),
     status_code=200,
+    deprecated=True,
     responses=responses.get_responses([400, 403, 404]),
 )
 @endpoint_access(
@@ -81,8 +83,9 @@ async def update_group_chat(
 @router.get(
     "/{id}/",
     response_model=GroupChatPublic,
-    description="""Get an existing group chat by its ID.""",
+    description=deprecated_description("Get an existing group chat by its ID."),
     status_code=200,
+    deprecated=True,
     responses=responses.get_responses([403, 404]),
 )
 @endpoint_access(
@@ -106,8 +109,9 @@ async def get_group_chat(
 
 @router.delete(
     "/{id}/",
-    description=""" Delete an existing group chat by its ID.""",
+    description=deprecated_description("Delete an existing group chat by its ID."),
     status_code=204,
+    deprecated=True,
     responses=responses.get_responses([403, 404]),
 )
 @endpoint_access(
@@ -127,8 +131,11 @@ async def delete_group_chat(
 @router.post(
     "/{id}/publish/",
     response_model=GroupChatPublic,
-    description="Publishes or unpublishes an existing group chat by its ID.",
+    description=deprecated_description(
+        "Publishes or unpublishes an existing group chat by its ID."
+    ),
     responses=responses.get_responses([403, 404]),
+    deprecated=True,
 )
 @endpoint_access(
     authentication=Authentication.USER,

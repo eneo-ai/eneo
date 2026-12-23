@@ -22,7 +22,8 @@ const MODE_MAP: Record<ModelType, string> = {
   completion: "completion",
   embedding: "embedding",
   transcription: "transcription",
-  image: "image"
+  image: "image",
+  rerank: "rerank"
 };
 
 export interface LoadResult {
@@ -38,7 +39,7 @@ export async function loadLiveModels(
   try {
     const result = (await eneo.modelProviders.listModels({
       id: providerId,
-      mode: MODE_MAP[modelType] as "completion" | "embedding" | "transcription" | "image"
+      mode: MODE_MAP[modelType] as "completion" | "embedding" | "transcription" | "image" | "rerank"
     })) as unknown as Record<string, unknown>[];
 
     if (!Array.isArray(result)) {
@@ -59,6 +60,7 @@ export async function loadLiveModels(
       supports_vision: (item.supports_vision as boolean | undefined) ?? false,
       supports_function_calling: (item.supports_function_calling as boolean | undefined) ?? false,
       supports_reasoning: (item.supports_reasoning as boolean | undefined) ?? false,
+      reasoning_effort_options: item.reasoning_effort_options as string[] | undefined,
       output_vector_size: item.output_vector_size as number | undefined,
       // Pass cost fields through. The backend returns numbers (or null);
       // ModelDraftForm.applyCatalogModelToDraft handles missing values.

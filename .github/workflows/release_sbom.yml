@@ -21,8 +21,11 @@ on:
         default: false
         type: boolean
 
+# One SBOM publication per tag at a time, manual or called by image publication; a
+# waiting one is never replaced by a later one.
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.tag }}
+  group: eneo-release-sbom-${{ inputs.tag }}
+  queue: max
   cancel-in-progress: false
 
 env:
@@ -132,7 +135,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.4.4
 
       - name: Install frontend dependencies for source SBOM
         working-directory: frontend

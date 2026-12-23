@@ -36,11 +36,13 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     duplicate_capability_purposes,
     is_capability_purpose,
 )
+from eneo.roles.permissions import Permission
 from eneo.spaces.api.space_models import SpaceGroupMember, SpaceMember, SpaceRoleValue
 from eneo.spaces.space import SECURITY_CLASSIFICATION_EXCEPTION_MESSAGE, Space
 from eneo.spaces.space_applications_projection import SpaceApplicationsProjection
 from eneo.spaces.space_factory import SpaceFactory
 from eneo.spaces.space_repo import SpaceRepository
+from eneo.spaces.space_update import SpaceUpdate
 from eneo.transcription_models.application.transcription_model_crud_service import (
     TranscriptionModelCRUDService,
 )
@@ -53,6 +55,7 @@ from eneo.users.user_repo import UsersRepository
 
 if TYPE_CHECKING:
     from eneo.actors import ActorManager
+    from eneo.actors.actors.space_actor import SpaceActor
     from eneo.apps import App
     from eneo.assistants.assistant import Assistant
     from eneo.completion_models.domain.completion_model import CompletionModel
@@ -76,12 +79,16 @@ def _empty_mcp_server_list() -> list["MCPServer"]:
     return []
 
 
-@dataclass
+@dataclass(frozen=True)
 class SpaceSecurityClassificationImpactAnalysis:
     space: Space
     affected_completion_models: list["CompletionModel"]
     affected_embedding_models: list["EmbeddingModel"]
     affected_transcription_models: list["TranscriptionModel"]
+    affected_assistant_ids: frozenset[UUID] = frozenset()
+    affected_group_chat_ids: frozenset[UUID] = frozenset()
+    affected_app_ids: frozenset[UUID] = frozenset()
+    affected_service_ids: frozenset[UUID] = frozenset()
     affected_capabilities: list[CapabilityPurpose] = field(
         default_factory=list[CapabilityPurpose]
     )
@@ -91,6 +98,12 @@ class SpaceSecurityClassificationImpactAnalysis:
 
 
 TENANT_SPACE_NAME = "Organization space"
+# The effect_on_get of a GET that calls get_or_create_tenant_space.
+TENANT_HUB_ON_GET = (
+    "Resolving the tenant hub creates it when missing and makes its members exactly "
+    "the tenant's admins. Idempotent, and the outcome follows from tenant state, "
+    "not from the request."
+)
 
 
 class SpaceService:
@@ -253,10 +266,8 @@ class SpaceService:
 
         return await self.repo.add(space)
 
-    async def get_space(self, id: UUID) -> Space:
-        space = await self.repo.one(id)
-
-        actor = self._get_actor(space)
+    @staticmethod
+    def _require_read_space(actor: "SpaceActor") -> None:
         if not actor.can_read_space():
             raise UnauthorizedException(
                 "You do not have permission to read this space.",
@@ -267,6 +278,18 @@ class SpaceService:
                     "auth_layer": "domain_policy",
                 },
             )
+
+    async def get_actor_for_read(self, space_id: UUID) -> "SpaceActor":
+        facts = await self.repo.get_space_access_facts(space_id)
+        actor = self.actor_manager.get_space_actor(facts)
+        self._require_read_space(actor)
+        return actor
+
+    async def get_space(self, id: UUID) -> Space:
+        space = await self.repo.one(id)
+
+        actor = self._get_actor(space)
+        self._require_read_space(actor)
 
         return space
 
@@ -275,16 +298,7 @@ class SpaceService:
     ) -> SpaceApplicationsProjection:
         projection = await self.repo.get_applications_projection(id)
         actor = self.actor_manager.get_space_actor(projection.access)
-        if not actor.can_read_space():
-            raise UnauthorizedException(
-                "You do not have permission to read this space.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "space",
-                    "action": "read",
-                    "auth_layer": "domain_policy",
-                },
-            )
+        self._require_read_space(actor)
         return projection
 
     async def _validate_capability_markers(
@@ -313,18 +327,22 @@ class SpaceService:
         if space_security_classification is None:
             return
         from eneo.mcp_servers.application.capability_resolver import (
-            get_active_capability_servers,
+            active_capability_providers,
             meets_security_classification,
         )
 
-        for purpose in {
+        purposes = {
             server.purpose
             for server in mcp_servers
             if is_capability_purpose(server.purpose)
-        }:
-            providers = await get_active_capability_servers(
-                self.repo.session, self.user.tenant_id, purpose
-            )
+        }
+        if not purposes:
+            return
+        all_providers = await active_capability_providers(
+            self.repo.session, self.user.tenant_id, purposes
+        )
+        for purpose in purposes:
+            providers = [p for p in all_providers if p.purpose == purpose]
             if providers and not any(
                 meets_security_classification(provider, space_security_classification)
                 for provider in providers
@@ -346,11 +364,20 @@ class SpaceService:
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
     ) -> Space:
+        if is_provided(icon_id) or is_provided(security_classification):
+            await self.repo.lock(id)
         space = await self.get_space(id)
         actor = self._get_actor(space)
 
         if not actor.can_edit_space():
             raise UnauthorizedException("User does not have permission to edit space")
+        previous_icon_id = space.icon_id
+        await self.icon_repo.ensure_attachable(
+            previous_icon_id,
+            icon_id,
+            tenant_id=self.user.tenant_id,
+            user_id=self.user.id,
+        )
 
         space_security_classification = None
         if is_provided(security_classification):
@@ -494,6 +521,9 @@ class SpaceService:
                 else space.security_classification,
             )
 
+        level_changed = is_provided(
+            security_classification
+        ) and space.changes_security_level(space_security_classification)
         space.update(
             name=name,
             description=description,
@@ -515,7 +545,38 @@ class SpaceService:
         if mcp_tools is not None:
             mcp_tool_settings = [(tool.tool_id, tool.is_enabled) for tool in mcp_tools]
 
-        return await self.repo.update(space, mcp_tool_settings=mcp_tool_settings)
+        classification_changed = is_provided(security_classification)
+        await self.repo.update_settings(
+            id,
+            SpaceUpdate(
+                name=name if name is not None else NOT_PROVIDED,
+                description=description if description is not None else NOT_PROVIDED,
+                security_classification_id=(
+                    space.security_classification.id
+                    if space.security_classification
+                    else None
+                )
+                if classification_changed
+                else NOT_PROVIDED,
+                minimum_security_level=(
+                    space.security_classification.security_level
+                    if level_changed
+                    and space.security_classification
+                    and space.security_classification.security_enabled
+                    else None
+                ),
+                data_retention_days=data_retention_days,
+                icon_id=icon_id,
+                completion_model_ids=completion_model_ids,
+                embedding_model_ids=embedding_model_ids,
+                transcription_model_ids=transcription_model_ids,
+                mcp_server_ids=mcp_server_ids,
+                enabled_capabilities=enabled_capabilities,
+                mcp_tools=mcp_tool_settings,
+            ),
+        )
+        await self.icon_repo.release_replaced(previous_icon_id, icon_id)
+        return await self.get_space(id)
 
     async def security_classification_impact_analysis(
         self, id: UUID, security_classification_id: UUID
@@ -531,19 +592,42 @@ class SpaceService:
                 security_classification_id
             )
         )
+        # The same rule as the update: the same level removes nothing.
+        if not space.changes_security_level(security_classification):
+            return SpaceSecurityClassificationImpactAnalysis(
+                space=space,
+                affected_completion_models=[],
+                affected_embedding_models=[],
+                affected_transcription_models=[],
+            )
+
         current_completion_models = space.completion_models
         current_embedding_models = space.embedding_models
         current_transcription_models = space.transcription_models
         current_mcp_servers = space.mcp_servers
 
-        space.update(
-            security_classification=security_classification,
-        )
-
-        remaining_completion_model_ids = [cm.id for cm in space.completion_models]
-        remaining_embedding_model_ids = [em.id for em in space.embedding_models]
-        remaining_transcription_model_ids = [tm.id for tm in space.transcription_models]
-        remaining_mcp_server_ids = [s.id for s in space.mcp_servers]
+        remaining_completion_model_ids = [
+            cm.id
+            for cm in space.completion_models
+            if not security_classification.is_greater_than(cm.security_classification)
+        ]
+        remaining_embedding_model_ids = [
+            em.id
+            for em in space.embedding_models
+            if not security_classification.is_greater_than(em.security_classification)
+        ]
+        remaining_transcription_model_ids = [
+            tm.id
+            for tm in space.transcription_models
+            if not security_classification.is_greater_than(tm.security_classification)
+        ]
+        remaining_mcp_server_ids = [
+            server.id
+            for server in space.mcp_servers
+            if not security_classification.is_greater_than(
+                server.security_classification
+            )
+        ]
 
         affected_completion_models: list["CompletionModel"] = [
             cm
@@ -575,19 +659,24 @@ class SpaceService:
                 for state in space.available_capabilities
                 if state.available
             }
-            space.available_capabilities = await capability_availability(
+            proposed_capabilities = await capability_availability(
                 self.repo.session, self.user.tenant_id, security_classification
             )
             affected_capabilities = [
                 state.purpose
-                for state in space.available_capabilities
+                for state in proposed_capabilities
                 if state.purpose in space.enabled_capabilities
                 and state.purpose in previous_available
                 and not state.available
             ]
 
         affected_assistants: list["Assistant"] = []
-        for assistant in space.assistants:
+        all_assistants = (
+            [*space.assistants, space.default_assistant]
+            if space.default_assistant is not None
+            else space.assistants
+        )
+        for assistant in all_assistants:
             if set(assistant.enabled_capabilities) & set(affected_capabilities):
                 affected_assistants.append(assistant)
             if (
@@ -642,11 +731,6 @@ class SpaceService:
                     if service not in affected_services:
                         affected_services.append(service)
 
-        space.assistants = affected_assistants
-        space.group_chats = affected_group_chats
-        space.apps = affected_apps
-        space.services = affected_services
-
         return SpaceSecurityClassificationImpactAnalysis(
             space=space,
             affected_completion_models=affected_completion_models,
@@ -654,6 +738,10 @@ class SpaceService:
             affected_transcription_models=affected_transcription_models,
             affected_mcp_servers=affected_mcp_servers,
             affected_capabilities=affected_capabilities,
+            affected_assistant_ids=frozenset(a.id for a in affected_assistants),
+            affected_group_chat_ids=frozenset(c.id for c in affected_group_chats),
+            affected_app_ids=frozenset(a.id for a in affected_apps if a.id is not None),
+            affected_service_ids=frozenset(s.id for s in affected_services),
         )
 
     async def delete_personal_space(self, user: UserInDB):
@@ -661,8 +749,7 @@ class SpaceService:
 
         if space is not None:
             assert space.id is not None
-            await self._revoke_space_api_keys(space)
-            await self.repo.delete(space.id)
+            await self._delete_with_icons(space)
 
     async def delete_space(self, id: UUID):
         space = await self.get_space(id)
@@ -671,14 +758,18 @@ class SpaceService:
         if not actor.can_delete_space():
             raise UnauthorizedException("User does not have permission to delete space")
 
-        icon_id = space.icon_id
+        await self._delete_with_icons(space)
+
+    async def _delete_with_icons(self, space: Space) -> None:
+        """Delete the space; its resources cascade, so their icons are released here."""
         assert space.id is not None
+        icon_ids = await self.icon_repo.lock_shown_in_space(space.id)
 
         await self._revoke_space_api_keys(space)
         await self.repo.delete(space.id)
 
-        if icon_id:
-            await self.icon_repo.delete(icon_id)
+        for icon_id in icon_ids:
+            await self.icon_repo.delete_if_unreferenced(icon_id)
 
     async def _revoke_space_api_keys(self, space: Space) -> None:
         if self.api_key_scope_revoker is None:
@@ -738,6 +829,10 @@ class SpaceService:
         spaces = await self.repo.get_spaces_for_member(
             include_applications=include_applications
         )
+        # The organization space belongs to the current admins (SpaceActor); a
+        # membership row can outlive the admin role that added it.
+        if Permission.ADMIN not in self.user.permissions:
+            spaces = [space for space in spaces if not self.is_org_space(space)]
 
         if include_personal:
             personal_space = await self.get_personal_space()
@@ -769,9 +864,9 @@ class SpaceService:
         )
 
         space.add_member(member)
-        space = await self.repo.update(space)
+        await self.repo.add_member(id, member)
 
-        return space.get_member(member.id)
+        return member
 
     async def remove_member(self, id: UUID, user_id: UUID):
         if user_id == self.user.id:
@@ -785,7 +880,7 @@ class SpaceService:
 
         space.remove_member(user_id)
 
-        await self.repo.update(space)
+        await self.repo.remove_member(id, user_id)
 
         # Revoke all API keys the removed user owns for this space and its resources
         if self.api_key_scope_revoker is not None:
@@ -848,7 +943,7 @@ class SpaceService:
             )
 
         space.change_member_role(user_id, new_role)
-        space = await self.repo.update(space)
+        await self.repo.change_member_role(id, user_id, new_role)
 
         return space.get_member(user_id)
 
@@ -868,21 +963,22 @@ class SpaceService:
         if space.is_personal():
             raise BadRequestException("Cannot add group members to personal spaces")
 
-        user_group = await self.user_groups_repo.get_user_group(group_id)
-        if user_group is None or user_group.tenant_id != self.user.tenant_id:
+        found = await self.user_groups_repo.get_user_group_with_user_count(group_id)
+        if found is None or found[0].tenant_id != self.user.tenant_id:
             raise NotFoundException(f"User group {group_id} not found")
+        user_group, user_count = found
 
         group_member = SpaceGroupMember(
             id=user_group.id,
             name=user_group.name,
             role=role,
-            user_count=len(user_group.users) if user_group.users else 0,
+            user_count=user_count,
         )
 
         space.add_group_member(group_member)
-        space = await self.repo.update(space)
+        await self.repo.add_group_member(space_id, group_member)
 
-        return space.get_group_member(group_id)
+        return group_member
 
     async def remove_group_member(self, space_id: UUID, group_id: UUID):
         """Remove a user group from a space.
@@ -904,7 +1000,7 @@ class SpaceService:
             )
 
         space.remove_group_member(group_id)
-        await self.repo.update(space)
+        await self.repo.remove_group_member(space_id, group_id)
 
     async def change_group_member_role(
         self, space_id: UUID, group_id: UUID, new_role: SpaceRoleValue
@@ -930,7 +1026,7 @@ class SpaceService:
             raise UnauthorizedException("Only Admins can change group member roles")
 
         space.change_group_member_role(group_id, new_role)
-        space = await self.repo.update(space)
+        await self.repo.change_group_member_role(space_id, group_id, new_role)
 
         return space.get_group_member(group_id)
 
@@ -983,16 +1079,7 @@ class SpaceService:
 
         actor = self._get_actor(space)
 
-        if not actor.can_read_space():
-            raise UnauthorizedException(
-                "You do not have permission to read this space.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "space",
-                    "action": "read",
-                    "auth_layer": "domain_policy",
-                },
-            )
+        self._require_read_space(actor)
 
         return space
 
@@ -1033,8 +1120,16 @@ class SpaceService:
         )
 
     async def ensure_org_admin_members(self, hub: "Space") -> "Space":
+        """Make the organization space's members exactly the tenant's admins.
+
+        Access there follows the admin permission (SpaceActor), so a former
+        admin's row grants nothing; it is removed so the space's members are
+        the people who are admins now.
+        """
+        assert hub.id is not None
         admins = await self.user_repo.list_tenant_admins(self.user.tenant_id)
-        added = False
+        admin_ids = {admin.id for admin in admins}
+        changed = False
         for u in admins:
             if u.id not in hub.members:
                 hub.members[u.id] = SpaceMember(
@@ -1043,9 +1138,16 @@ class SpaceService:
                     email=u.email,
                     role=SpaceRoleValue.ADMIN,
                 )
-                added = True
-        if added:
-            hub = await self.repo.update(hub)
+                await self.repo.add_member(hub.id, hub.members[u.id])
+                changed = True
+        for former_admin_id in [
+            member_id for member_id in hub.members if member_id not in admin_ids
+        ]:
+            hub.remove_member(former_admin_id)
+            await self.repo.remove_member(hub.id, former_admin_id)
+            changed = True
+        if changed:
+            hub = await self.repo.one(hub.id)
         return hub
 
     async def get_or_create_tenant_space(self) -> "Space":

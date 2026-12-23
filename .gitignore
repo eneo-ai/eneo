@@ -38,6 +38,8 @@ REVIEW_PLAN.md
 REVIEW_REPORT.md
 chat-*.png
 frontend/apps/web/src/**/__screenshots__/
+frontend/packages/widget-loader/src/**/__screenshots__/
+frontend/packages/widget-loader/.vitest-attachments/
 notes/
 !docs/goals/*/notes/
 !docs/goals/*/notes/*.md
@@ -49,7 +51,16 @@ backend/.release-please-manifest.json
 
 # Claude Code configuration
 CLAUDE.md
-.claude/
+# Share only Eneo skill links at the root. Keep real directories, local
+# settings and nested Claude workspaces private.
+**/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/eneo-engineering-quality
+!/.claude/skills/eneo-architecture
+!/.claude/skills/eneo-testing
+!/.claude/skills/eneo-pr-workflow
+/.claude/skills/*/
 .specify/
 .devcontainer/claude-config/
 .code/
@@ -66,6 +77,8 @@ specs/
 AGENTS.md
 # Shared documentation placement rules; other agent files stay local.
 !/AGENTS.md
+# Shared UI rules for web-next (Astryx, tokens, CSP, i18n), linked from its README.
+!/frontend/apps/web-next/AGENTS.md
 
 # ── GSD baseline (auto-generated) ──
 .gsd

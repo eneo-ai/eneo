@@ -3,13 +3,22 @@ set -euf -o pipefail
 
 # Ensure .env files are present
 env_file_errors=()
-env_files=("backend/.env" "frontend/apps/web/.env")
+env_files=("backend/.env" "frontend/apps/web-next/.env.local" "frontend/apps/web/.env")
 for file in "${env_files[@]}"; do
     if [ ! -f "/workspace/$file" ]; then
         template_file="/workspace/${file}.template"
-        example_file="/workspace/${file}.example"
+        example_file="/workspace/${file%.local}.example"
         if [ -f "$template_file" ]; then
-            cp "$template_file" "/workspace/$file"
+            # New local backends use Vite's loopback origin. Leave existing
+            # settings and the production templates alone.
+            if [ "$file" = "backend/.env" ]; then
+                sed -e 's|^PUBLIC_ORIGIN=$|PUBLIC_ORIGIN=http://localhost:3101|' \
+                    -e 's|^# BROWSER_SESSION_ENABLED=false$|BROWSER_SESSION_ENABLED=true|' \
+                    -e 's|^# WIDGET_LOADER_DIR=|WIDGET_LOADER_DIR=|' \
+                    "$template_file" > "/workspace/$file"
+            else
+                cp "$template_file" "/workspace/$file"
+            fi
             echo "Created $file from template file"
         elif [ -f "$example_file" ]; then
             cp "$example_file" "/workspace/$file"
@@ -84,6 +93,7 @@ echo -e "${GREEN}# Start the backend:${NC}"
 echo "uv run start"
 echo ""
 echo -e "${GREEN}Frontend --------------------------------------------${NC}"
+echo "For existing backend/.env files, check the Vite dev server settings in frontend/apps/web-next/README.md."
 echo "cd frontend"
 echo "bun run dev"
 echo ""
@@ -94,10 +104,9 @@ echo ""
 echo -e "${GREEN}Optional: local S3 object storage -------------------${NC}"
 echo "docker compose -p eneo_devcontainer -f .devcontainer/docker-compose.yml --profile object-content up -d object-content"
 echo ""
-echo -e "${BLUE}Open your browser and go to ${BOLD}http://localhost:3000${NC}"
-echo -e "${BLUE}Login with${NC}"
-echo -e "${BOLD}email: user@example.com"
-echo -e "password: Password1!${NC}"
+echo -e "${BLUE}Open your browser and go to ${BOLD}http://localhost:3101${NC}"
+echo -e "${BLUE}Login with ${BOLD}DEFAULT_USER_EMAIL${NC}${BLUE} and ${BOLD}DEFAULT_USER_PASSWORD${NC}${BLUE} from backend/.env${NC}"
+echo "The seeded password is one-time: Eneo asks you to choose your own at the first login."
 echo ""
 echo -e "${GREEN}${BOLD}You can now start developing!${NC}"
 echo ""

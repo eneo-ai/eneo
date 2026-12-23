@@ -140,6 +140,49 @@ def test_jwt_expiry_time_rejects_values_beyond_thirty_days(minutes: int) -> None
         )
 
 
+def test_browser_session_max_age_defaults_to_thirty_days() -> None:
+    assert Settings.model_fields["browser_session_max_age"].default == (
+        JWT_EXPIRY_TIME_MAXIMUM_MINUTES
+    )
+
+
+@pytest.mark.parametrize("minutes", [1440, 10080, JWT_EXPIRY_TIME_MAXIMUM_MINUTES])
+def test_browser_session_max_age_accepts_minutes_from_the_token_lifetime_up(
+    minutes: int,
+) -> None:
+    settings = Settings.model_validate(
+        {
+            **get_settings().model_dump(),
+            "jwt_expiry_time": 1440,
+            "browser_session_max_age": minutes,
+        }
+    )
+
+    assert settings.browser_session_max_age == minutes
+
+
+@pytest.mark.parametrize(
+    "minutes,message",
+    [
+        (0, "positive"),
+        (JWT_EXPIRY_TIME_MAXIMUM_MINUTES + 1, "30 days"),
+        # Shorter than one token: a session would outlive its own maximum.
+        (60, "at least JWT_EXPIRY_TIME"),
+    ],
+)
+def test_browser_session_max_age_rejects_values_outside_its_range(
+    minutes: int, message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Settings.model_validate(
+            {
+                **get_settings().model_dump(),
+                "jwt_expiry_time": 1440,
+                "browser_session_max_age": minutes,
+            }
+        )
+
+
 @pytest.mark.parametrize("key", ["", "   ", "short-key", "x" * 31])
 def test_url_signing_key_rejects_blank_or_short_keys(key: str) -> None:
     with pytest.raises(ValidationError, match="URL_SIGNING_KEY") as exc_info:
@@ -147,6 +190,49 @@ def test_url_signing_key_rejects_blank_or_short_keys(key: str) -> None:
 
     if key.strip():
         assert key not in str(exc_info.value)
+
+
+def test_default_timezone_is_stockholm() -> None:
+    assert Settings.model_fields["default_timezone"].default == "Europe/Stockholm"
+
+
+@pytest.mark.parametrize("zone", ["Europe/Helsinki", "UTC"])
+def test_default_timezone_accepts_iana_zones(zone: str) -> None:
+    settings = Settings.model_validate(
+        {**get_settings().model_dump(), "default_timezone": zone}
+    )
+
+    assert settings.default_timezone == zone
+
+
+def test_default_timezone_ignores_surrounding_spaces() -> None:
+    settings = Settings.model_validate(
+        {**get_settings().model_dump(), "default_timezone": " America/New_York "}
+    )
+
+    assert settings.default_timezone == "America/New_York"
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        "",
+        "   ",
+        "Stockholm",
+        "Europe",
+        "Europe/Atlantis",
+        "+01:00",
+        "../etc/passwd",
+        "posixrules",
+        "localtime",
+        "right/Europe/Stockholm",
+    ],
+)
+def test_default_timezone_rejects_what_is_not_an_iana_zone(zone: str) -> None:
+    with pytest.raises(ValidationError, match="DEFAULT_TIMEZONE"):
+        Settings.model_validate(
+            {**get_settings().model_dump(), "default_timezone": zone}
+        )
 
 
 def test_url_signing_key_accepts_thirty_two_bytes() -> None:
@@ -212,3 +298,49 @@ def test_get_settings_exits_with_a_readable_message(monkeypatch, caplog) -> None
     assert "  JWT_EXPIRY_TIME is the session lifetime in minutes" in message
     assert "86400" not in message
     assert "Traceback" not in message
+
+
+def test_mcp_app_host_origins_are_validated_like_the_public_origin() -> None:
+    settings = Settings.model_validate(
+        {
+            **get_settings().model_dump(),
+            "public_origin": "https://eneo.example.org",
+            "mcp_app_host_origins": [
+                "https://next.example.org/",
+                "https://next.example.org",
+                "http://localhost:3100",
+            ],
+        }
+    )
+
+    assert settings.mcp_app_host_origins == [
+        "https://next.example.org",
+        "http://localhost:3100",
+    ]
+    assert settings.mcp_app_view_host_origins() == [
+        "https://eneo.example.org",
+        "https://next.example.org",
+        "http://localhost:3100",
+    ]
+
+
+def test_mcp_app_host_origins_reject_an_insecure_remote_origin() -> None:
+    with pytest.raises(ValidationError, match="MCP_APP_HOST_ORIGINS entry 0"):
+        Settings.model_validate(
+            {
+                **get_settings().model_dump(),
+                "mcp_app_host_origins": ["http://next.example.org"],
+            }
+        )
+
+
+def test_view_host_origins_list_the_public_origin_once() -> None:
+    settings = Settings.model_validate(
+        {
+            **get_settings().model_dump(),
+            "public_origin": "https://eneo.example.org",
+            "mcp_app_host_origins": ["https://eneo.example.org"],
+        }
+    )
+
+    assert settings.mcp_app_view_host_origins() == ["https://eneo.example.org"]

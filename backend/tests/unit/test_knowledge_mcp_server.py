@@ -47,6 +47,7 @@ from eneo.internal_mcp.knowledge import (
 )
 from eneo.main.exceptions import AuthenticationException, NotFoundException
 from tests.fixtures import TEST_USER
+from tests.log_capture import SENTINEL, emitted
 
 
 async def _no_title_matches(**_kwargs):
@@ -82,7 +83,10 @@ def _patch_read_source_context(monkeypatch, *, blob=None, repo_error=None):
     )
 
     @asynccontextmanager
-    async def fake_context(_ctx):
+    async def fake_context(_ctx, *, visitors: bool = False):
+        # The knowledge tools are the ones open to widget visitors.
+        assert visitors is True
+
         async def get_assistant(_assistant_id):
             return assistant, []
 
@@ -198,6 +202,19 @@ class TestTokenScoping:
 
         assert assistant_id_from_token(token) == assistant_id
 
+    def test_scoped_token_carries_the_table_tools_claim_only_when_asked(self):
+        from eneo.internal_mcp.foundation import table_tools_from_token
+
+        with_tools = AuthService().create_scoped_mcp_token(
+            self._user(), assistant_id=uuid4(), table_tools=True
+        )
+        without = AuthService().create_scoped_mcp_token(
+            self._user(), assistant_id=uuid4()
+        )
+
+        assert table_tools_from_token(with_tools) is True
+        assert table_tools_from_token(without) is False
+
     def test_unscoped_access_token_is_rejected(self):
         token = AuthService().create_access_token_for_user(self._user())
 
@@ -227,6 +244,35 @@ class TestSearchResultContent:
             "info_blob_id": str(chunk.info_blob_id),
             "score": 0.87,
         }
+
+    def test_a_crawled_page_carries_its_address_and_an_upload_none(self):
+        page = _chunk(info_blob_url="https://www.kommun.se/avfall")
+        upload = _chunk(info_blob_url=None)
+
+        content = _search_result_content("q", [page, upload])
+
+        assert content[1].resource.meta["url"] == "https://www.kommun.se/avfall"
+        assert "url" not in content[2].resource.meta
+
+    def test_context_passages_keep_the_address_of_their_page(self):
+        blob_id = uuid4()
+        merged = _merge_adjacent_chunks(
+            [
+                _chunk(
+                    info_blob_id=blob_id,
+                    chunk_no=5,
+                    info_blob_url="https://www.kommun.se/avfall",
+                )
+            ],
+            [SimpleNamespace(info_blob_id=blob_id, chunk_no=6, text="Context")],
+        )
+
+        resources = _search_result_content("q", merged)[1:]
+
+        assert [r.resource.meta["url"] for r in resources] == [
+            "https://www.kommun.se/avfall",
+            "https://www.kommun.se/avfall",
+        ]
 
     def test_untitled_chunk_gets_placeholder_title(self):
         content = _search_result_content("q", [_chunk(info_blob_title=None)])
@@ -378,6 +424,19 @@ class TestDocumentPageContent:
         assert str(resource.uri) == f"eneo://info-blob/{blob.id}"
         assert resource.meta["title"] == "Waste policy"
 
+    def test_a_crawled_page_names_its_address(self):
+        page = SimpleNamespace(
+            id=uuid4(), title="Waste policy", text="Text.", url="https://kommun.se/p"
+        )
+
+        [page_block] = _document_page_content(page, offset=0, page_cap=100)
+        [upload_block] = _document_page_content(
+            self._blob("Text."), offset=0, page_cap=100
+        )
+
+        assert page_block.resource.meta["url"] == "https://kommun.se/p"
+        assert "url" not in upload_block.resource.meta
+
     def test_long_document_truncates_with_resume_offset(self):
         blob = self._blob("a" * 250)
         content = _document_page_content(blob, offset=0, page_cap=100)
@@ -426,6 +485,8 @@ class TestReadSourceErrors:
 
 def _assistant_with_sources(collections=(), websites=(), integrations=()):
     return SimpleNamespace(
+        space_id=uuid4(),
+        rerank_model_id=None,
         collections=[
             SimpleNamespace(id=i, name=n, embedding_model=MagicMock())
             for i, n in collections
@@ -508,7 +569,10 @@ def _patch_search_context(
         return list(neighbors)
 
     @asynccontextmanager
-    async def fake_context(_ctx):
+    async def fake_context(_ctx, *, visitors: bool = False):
+        # The knowledge tools are the ones open to widget visitors.
+        assert visitors is True
+
         async def get_assistant(_assistant_id):
             return assistant, []
 
@@ -877,6 +941,22 @@ class TestOverviewContent:
 
         assert "2 excerpt(s) sampled from 1 of these documents" in content[1].text
 
+    def test_an_excerpt_of_a_crawled_page_carries_its_address(self):
+        page, upload = uuid4(), uuid4()
+        content = _overview_content(
+            scope=self._scope(),
+            total=2,
+            offset=0,
+            title_lines=["- Avfall", "- Taxa.pdf"],
+            excerpts=[self._excerpt(page), self._excerpt(upload)],
+            excerpt_titles={page: "Avfall", upload: "Taxa.pdf"},
+            excerpt_urls={page: "https://www.kommun.se/avfall"},
+        )
+
+        page_meta, upload_meta = (block.resource.meta for block in content[-2:])
+        assert page_meta["url"] == "https://www.kommun.se/avfall"
+        assert "url" not in upload_meta
+
     def test_excerpts_are_citable_resources(self):
         blob_id = uuid4()
         content = _overview_content(
@@ -956,7 +1036,10 @@ class TestOverviewContent:
 
 def _patch_describe_context(monkeypatch, assistant, *, listings=(), excerpts=()):
     @asynccontextmanager
-    async def fake_context(_ctx):
+    async def fake_context(_ctx, *, visitors: bool = False):
+        # The knowledge tools are the ones open to widget visitors.
+        assert visitors is True
+
         async def get_assistant(_assistant_id):
             return assistant, []
 
@@ -985,6 +1068,43 @@ def _patch_describe_context(monkeypatch, assistant, *, listings=(), excerpts=())
     monkeypatch.setattr(
         "eneo.internal_mcp.knowledge.internal_tool_context", fake_context
     )
+
+
+class TestLoggedSources:
+    """The log says which source by id: its title or address is content."""
+
+    async def test_a_search_in_one_document(self, monkeypatch):
+        cid, blob_id = uuid4(), uuid4()
+        assistant = _assistant_with_sources(collections=[(cid, "Waste FAQ")])
+        blob = SimpleNamespace(
+            id=blob_id,
+            title=SENTINEL,
+            group_id=cid,
+            website_id=None,
+            integration_knowledge_id=None,
+        )
+        _patch_search_context(monkeypatch, assistant, blob=blob)
+
+        with emitted() as records:
+            await search_knowledge("garden waste", ctx=None, within=str(blob_id))
+
+        lines = [record.getMessage() for record in records]
+        assert [line for line in lines if f"source={blob_id}" in line]
+        assert SENTINEL not in " ".join(lines)
+
+    async def test_an_overview_of_an_unnamed_website(self, monkeypatch):
+        wid = uuid4()
+        assistant = _assistant_with_sources(
+            websites=[(wid, None, f"https://kommun.se/{SENTINEL}")]
+        )
+        _patch_describe_context(monkeypatch, assistant)
+
+        with emitted() as records:
+            await describe_source(ctx=None)
+
+        lines = [record.getMessage() for record in records]
+        assert [line for line in lines if f"source={wid}" in line]
+        assert SENTINEL not in " ".join(lines)
 
 
 class TestDescribeSource:
@@ -1122,6 +1242,7 @@ class TestOriginalLinks:
             ],
             websites=[],
             integration_knowledge_list=[],
+            rerank_model_id=None,
         )
 
         async def get_assistant(_id):
@@ -1144,7 +1265,7 @@ class TestOriginalLinks:
             return []
 
         @asynccontextmanager
-        async def fake_context(_ctx):
+        async def fake_context(_ctx, *, visitors: bool = False):
             container = SimpleNamespace(
                 assistant_service=lambda: SimpleNamespace(get_assistant=get_assistant),
                 info_blob_repo=lambda: SimpleNamespace(
@@ -1280,3 +1401,76 @@ class TestOriginalLinks:
         assert any(f"- sales.xlsx  document_id: {blob.id}" in text for text in texts)
         links = [block for block in content if isinstance(block, ResourceLink)]
         assert [link.name for link in links] == ["sales.xlsx"]
+
+
+class TestSearchReranking:
+    async def test_the_assistants_reranker_is_handed_to_the_search(self, monkeypatch):
+        """The assistant chose a reranker: the tool resolves it against the
+        assistant's space and the datastore gets the spec with the model's own
+        search query."""
+        cid = uuid4()
+        assistant = _assistant_with_sources(collections=[(cid, "Waste FAQ")])
+        assistant.rerank_model_id = uuid4()
+        space = SimpleNamespace(security_classification=object())
+        spec = object()
+        seen: dict = {}
+
+        async def semantic_search(query, **kwargs):
+            seen["rerank"] = kwargs.get("rerank")
+            return []
+
+        async def get_space(space_id):
+            seen["space_id"] = space_id
+            return space
+
+        async def spec_for_model(model_id, *, query, security_classification):
+            seen["model_id"], seen["query"] = model_id, query
+            seen["classification"] = security_classification
+            return spec
+
+        @asynccontextmanager
+        async def fake_context(_ctx, *, visitors: bool = False):
+            # The knowledge tools are the ones open to widget visitors.
+            assert visitors is True
+
+            async def get_assistant(_assistant_id):
+                return assistant, []
+
+            yield (
+                SimpleNamespace(
+                    assistant_service=lambda: SimpleNamespace(
+                        get_assistant=get_assistant
+                    ),
+                    datastore=lambda: SimpleNamespace(semantic_search=semantic_search),
+                    info_blob_repo=lambda: SimpleNamespace(
+                        find_titles_by_sources=AsyncMock(return_value=[])
+                    ),
+                    space_service=lambda: SimpleNamespace(get_space=get_space),
+                    rerank_service=lambda: SimpleNamespace(
+                        spec_for_model=spec_for_model
+                    ),
+                ),
+                SimpleNamespace(),
+                uuid4(),
+            )
+
+        monkeypatch.setattr(
+            "eneo.internal_mcp.knowledge.internal_tool_context", fake_context
+        )
+
+        await search_knowledge("garden waste", ctx=None)
+
+        assert seen["rerank"] is spec
+        assert seen["model_id"] == assistant.rerank_model_id
+        assert seen["query"] == "garden waste"
+        assert seen["space_id"] == assistant.space_id
+        assert seen["classification"] is space.security_classification
+
+    async def test_no_choice_means_no_spec_and_no_space_lookup(self, monkeypatch):
+        cid = uuid4()
+        assistant = _assistant_with_sources(collections=[(cid, "Waste FAQ")])
+        calls = _patch_search_context(monkeypatch, assistant, chunks=[])
+
+        await search_knowledge("garden waste", ctx=None)
+
+        assert calls[0]["rerank"] is None

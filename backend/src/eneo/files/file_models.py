@@ -1,5 +1,5 @@
 from enum import Enum, StrEnum
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -108,6 +108,7 @@ class FileBaseWithContent(FileBase):
 class FileInfo(InDB, FileBase):
     user_id: UUID
     tenant_id: UUID
+    revises_file_id: Optional[UUID] = None
 
 
 class FileMetadataCreate(BaseModel):
@@ -117,6 +118,7 @@ class FileMetadataCreate(BaseModel):
     user_id: UUID
     tenant_id: UUID
     parent_file_id: Optional[UUID] = None
+    revises_file_id: Optional[UUID] = None
 
 
 class FileMetadata(InDB, FileMetadataCreate):
@@ -127,11 +129,35 @@ class File(InDB, FileBaseWithContent):
     user_id: UUID
     tenant_id: UUID
     parent_file_id: Optional[UUID] = None
+    # The earlier version of a conversation document this file was saved
+    # from, when a user edited it in Eneo.
+    revises_file_id: Optional[UUID] = None
     # True when a signed original-download URL can serve this file: the exact
     # original upload is durably stored, or (for images) the generated artifact
     # that is the file's only original. False for rows predating durable
     # originals and for derived images (rendered pages, embedded images).
     original_available: bool = False
+
+
+class FileContentNotLoadedError(RuntimeError):
+    """Code read the content of a file that was loaded for its facts only."""
+
+
+class FileWithoutContent(File):
+    """An attachment's facts, for reads that never use its content.
+
+    Reading ``text`` or ``blob`` raises: ``None`` would pass as an empty file
+    and a model would silently get nothing.
+    """
+
+    @model_validator(mode="after")
+    def require_one_of_text_or_image(self) -> "FileWithoutContent":
+        return self
+
+    def __getattribute__(self, name: str) -> Any:
+        if name in ("text", "blob"):
+            raise FileContentNotLoadedError(f"File content was not loaded: {name}")
+        return super().__getattribute__(name)
 
 
 class FilePublic(InDB):
@@ -148,6 +174,9 @@ class FilePublic(InDB):
     # conversation attachment can actually be represented by a signed URL
     # (a TEXT file whose exact original is durably stored).
     has_download_reference: bool = False
+    # The earlier version of a conversation document this file was saved
+    # from; clients chain a document's versions by it.
+    revises_file_id: Optional[UUID] = None
 
 
 class AcceptedFileType(BaseModel):

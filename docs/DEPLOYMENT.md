@@ -6,6 +6,8 @@ This guide provides a streamlined, step-by-step process to deploy Eneo in a prod
 
 > **Quick Reference Available:** Already familiar with the process? Use the [Quick Reference Guide](./deployment/README.md) for condensed commands.
 
+Upgrading from 2.3? Start with the [upgrade checklist](https://docs.eneo.ai/dev/guides/upgrade-notes#before-you-upgrade) and [choose Svelte, both apps or React](https://docs.eneo.ai/dev/guides/deployment#choose-web-app) before replacing any files.
+
 ## 📁 Required Files Location
 
 All deployment files (`docker-compose.yml` and environment templates) are located in the [`docs/deployment/`](https://github.com/eneo-ai/eneo/tree/develop/docs/deployment) folder:
@@ -49,8 +51,8 @@ Review this checklist before you begin deployment. Ensure your setup meets these
 The provided `docker-compose.yml` file defines all the services needed to run Eneo as a complete, ready-to-use stack:
 
 - **`traefik`**: A reverse proxy that handles incoming traffic, routes it to the correct service, and automatically manages SSL certificates
-- **`frontend`**: The web interface for Eneo
-- **`backend`**: The main API and application logic
+- **`frontend`** serves Svelte, available alongside React or for UI rollback.
+- **`backend`** serves the API and, by default, React on the main host.
 - **`tool-runtime`**: Isolated execution for bundled tools, enabled by administrators
 - **`worker`**: A background service for processing heavy tasks like document ingestion, crawling, and audit log exports
 - **`db`**: A PostgreSQL database with the pgvector extension for storing all application data
@@ -90,7 +92,7 @@ You need to tell Traefik (our reverse proxy) which domain to use and what email 
 
 Open `docker-compose.yml` and replace the following placeholders:
 - **`your-email@domain.com`**: Replace with your actual email address
-- **`your-domain.com`**: Replace in all four locations with your actual domain name
+- Replace every **`your-domain.com`** with your main hostname, including the `eneo-web-app-main-secure` rule.
 
 <details>
 <summary>💡 Click for an example using sed</summary>
@@ -129,10 +131,10 @@ echo "URL_SIGNING_KEY=$(openssl rand -hex 32)" >> env_backend.env
 
 #### D. Frontend Configuration in `env_frontend.env`
 
-The frontend needs three URLs configured and must share the exact same `JWT_SECRET` as the backend.
+Keep the Svelte service configured even if you choose React. Svelte uses the addresses below. The backend owns `JWT_SECRET` and the Svelte app does not read it.
 
 ```bash
-# 1. Set the URLs (replace eneo.your-company.com with your actual domain)
+# Set the URLs (replace eneo.your-company.com with your actual domain)
 # Server-side URL - used by frontend SSR
 echo "ENEO_BACKEND_URL=https://eneo.your-company.com" >> env_frontend.env
 
@@ -147,14 +149,9 @@ echo "ORIGIN=https://eneo.your-company.com" >> env_frontend.env
 
 # Public origin - required for OIDC authentication
 echo "PUBLIC_ORIGIN=https://eneo.your-company.com" >> env_frontend.env
-
-# 2. Copy the JWT_SECRET from the backend's .env file
-JWT_SECRET_VALUE=$(grep '^JWT_SECRET=' env_backend.env | cut -d= -f2-)
-echo "JWT_SECRET=$JWT_SECRET_VALUE" >> env_frontend.env
 ```
 
 > **Important**:
-> - The `JWT_SECRET` must be identical in both `env_backend.env` and `env_frontend.env` for authentication to work correctly.
 > - `ENEO_BACKEND_SERVER_URL` must be `http://backend:8000` (using Docker service name, not `localhost`).
 > - `PUBLIC_ENEO_BACKEND_URL` is the URL the browser uses - must be your public domain.
 > - `PUBLIC_ORIGIN` is required for OIDC authentication.
@@ -254,61 +251,27 @@ from the old overlay, diagnostics, and deployments that omit the runtime.
 
 ### Before You Upgrade
 
-> **⚠️ IMPORTANT:** Always back up your data before upgrading to a new version.
-
-```bash
-# Back up your database
-docker compose exec db pg_dump -U postgres eneo > backup_$(date +%Y%m%d).sql
-
-# Back up your volumes
-docker compose down
-docker run --rm -v eneo_eneo_postgres_data:/data -v $(pwd):/backup ubuntu tar czf /backup/postgres_data_backup.tar.gz /data
-```
+Use the [upgrade procedure](https://docs.eneo.ai/dev/guides/deployment#updating-eneo)
+for your target release. Save the current configuration and release bundle,
+stop old writers and take a database backup with a matching snapshot of any
+object storage. Test recovery in staging.
 
 ### Upgrading Between Minor Versions
 
-Download the next completed bundle, preserve the previous bundle, and apply it:
-
-```bash
-docker compose --env-file .env --env-file release.env pull
-docker compose --env-file .env --env-file release.env up -d
-```
-
-Check service health and Admin → Tools after deployment. To roll back, apply the
-previous complete bundle with the same commands, after checking database compatibility.
+For an upgrade from 2.3, the new reference Compose file defaults to React.
+[Choose the web app](https://docs.eneo.ai/dev/guides/deployment#choose-web-app)
+before starting the new release. Keep your selected profiles and overlays
+on every command. Check the migration result, sign-in on each host and
+Admin → Tools before reopening access.
 
 ### Upgrading Between Major Versions or After Long Gaps
 
-If upgrading from a very old image or across major versions (e.g., develop branch to release branch), you may encounter database migration issues.
-
-**Symptoms:**
-- "Unauthorized" errors in the frontend after upgrade
-- Backend fails to start with database errors
-- User authentication no longer works
-
-**Resolution:**
-
-The safest approach is to start fresh:
-
-```bash
-# 1. Back up your data (if needed)
-docker compose exec db pg_dump -U postgres eneo > backup.sql
-
-# 2. Stop all containers
-docker compose down
-
-# 3. Remove volumes (ensures clean state)
-docker volume rm eneo_eneo_postgres_data eneo_eneo_redis_data eneo_eneo_backend_data
-# Verify volumes are removed: docker volume ls
-
-# 4. Start with fresh installation
-docker compose --env-file .env --env-file release.env up -d
-
-# 5. Restore data if needed (advanced)
-# docker compose exec -T db psql -U postgres eneo < backup.sql
-```
-
-> **Note:** If you need to preserve your data across major migrations, use `pg_dump` to export, then restore to the fresh database. This may require manual schema adjustments depending on the changes between versions.
+Check the [upgrade notes](https://docs.eneo.ai/dev/guides/upgrade-notes)
+for each release you cross. If sign-in fails after switching to React,
+[route the main host back to Svelte](https://docs.eneo.ai/dev/guides/deployment#main-host-and-ui-rollback)
+and check the proxy and provider settings. Keep the existing volumes.
+Restoring an older release can also require the matching database and
+object storage backups.
 
 ## ✨ Advanced Configuration & Features
 
@@ -422,12 +385,10 @@ If you encounter issues, here are some common problems and their solutions.
 
 ### "Unauthorized" or General Login Errors
 
-**First, check JWT configuration:**
-- Ensure the `JWT_SECRET` is exactly the same in both `env_backend.env` and `env_frontend.env`
-
-**If upgrading from an old version:**
-- Database migration issues can cause authentication failures
-- See the [Upgrading Your Eneo Instance](#upgrading-your-eneo-instance) section for guidance on starting fresh
+After an upgrade, check which app the proxy serves, the public `Host` header,
+`PUBLIC_ORIGIN` and the callback registered with the identity provider.
+Follow the [sign-in checklist](https://docs.eneo.ai/dev/guides/upgrade-notes#oidc-checklist)
+and verify that `db-init` completed successfully before opening access.
 
 ### Default User Not Created (Can't Login)
 If the database tables exist but you can't login with `user@example.com` / `ChangeMePassword1!`:
@@ -488,8 +449,8 @@ If you see `middleware "redirect-to-https@docker" does not exist` in Traefik log
   effective limits in **Admin > File storage**. Policy updates apply without
   restarting backend or worker.
 - For PostgreSQL-inline session uploads, the effective limit is the smaller of
-  the admin policy and the operator-owned
-  `OBJECT_CONTENT_INLINE_MAXIMUM_BYTES` safety ceiling.
+  the admin policy and the
+  [storage limit for files stored in PostgreSQL](deployment/OBJECT_CONTENT.md#storage-limit-for-files-stored-in-postgresql).
 - For object-store session uploads, the effective limit is the smaller of the
   admin policy and the portable multipart envelope derived from deployment
   transport settings.
@@ -511,7 +472,9 @@ extraction-limit error; the backend and the workers keep running.
 - **"exceeded the document resource limit"**: the extracted text is larger than
   `FILE_EXTRACTION_MAX_OUTPUT_BYTES` (default 10 MB), or the parser ran out of
   `FILE_EXTRACTION_CPU_SECONDS` or `FILE_EXTRACTION_MEMORY_BYTES`. Large
-  spreadsheets usually hit the output limit first.
+  spreadsheets usually hit the output limit first. A PDF that runs out of CPU
+  or memory is read once more from its text layer, without table detection,
+  and is rejected only if that reading fails too.
 - **"exceeded the extraction deadline"**: parsing took longer than
   `FILE_EXTRACTION_TIMEOUT_SECONDS`.
 
@@ -520,6 +483,12 @@ detection, which is slow (tens of milliseconds of CPU per page). Longer PDFs
 are read from their text layer instead: a 700-page report takes one to two
 seconds and well under 200 MB of memory, but tables come out as plain lines
 of text.
+
+Table detection costs CPU and memory per object on a page, not per page. A
+drawing or a plan can hold tens of thousands of lines and take ten seconds on
+its own. A page with more than `FILE_EXTRACTION_PDF_LAYOUT_MAX_PAGE_OBJECTS`
+objects (default 5,000) is therefore read from its text layer, while the other
+pages of the same PDF keep their table detection.
 
 To accept very long PDFs, for example 10,000 pages:
 

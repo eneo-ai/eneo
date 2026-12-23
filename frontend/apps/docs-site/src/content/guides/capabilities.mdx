@@ -1,6 +1,6 @@
 # Functions
 
-Web search, image generation, ask a file, create files and charts are **functions**
+Web search, image generation, ask a file, create files, charts and compute are **functions**
 (Swedish: *Funktioner*) that an
 assistant switches on, not servers it connects to. An administrator decides
 which source serves each function for the organisation; spaces, assistants and
@@ -13,11 +13,11 @@ import { Callout } from 'nextra/components'
 <Callout type="info">
   Functions ride on the same Model Context Protocol (MCP) plumbing as ordinary
   tool servers. For general tool servers, catalog approval and identity
-  forwarding, see [MCP Servers](/guides/mcp-servers). For the engineering view
-  of Eneo's built-in loopback servers, see [Built-in Tool
-  Servers](/docs/builtin-tool-servers). For the relationship between Skills,
-  Functions, tools and views, see
-  [Architecture](/docs/architecture#skills-functions-tools-and-views).
+  forwarding, see [MCP Servers](/guides/mcp-servers). For where each kind of
+  provider runs and why, and the relationship between Skills, Functions, tools
+  and views, see [Tools and MCP Architecture](/docs/tool-architecture). For
+  the engineering view of Eneo's built-in loopback servers, see [Built-in Tool
+  Servers](/docs/builtin-tool-servers).
 </Callout>
 
 ## Overview
@@ -26,9 +26,10 @@ import { Callout } from 'nextra/components'
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | **Web search** | Lets the assistant search the web and cite live pages | An external MCP search server (for example Tavily or Exa behind an MCP endpoint) |
 | **Image generation** | Lets the assistant create images from a description, and edit or vary images | Either a catalog **image model** called by Eneo itself, or an external MCP image server |
-| **Ask a file** (*Fråga fil*) | Lets the assistant answer questions about attached files: today it inspects, queries, joins and checks CSV and Excel files and exports full results; more formats will follow | The provider **built into Eneo** (the bundled tool runtime), or an external MCP server |
+| **Ask a file** (*Fråga fil*) | Inspects, queries and joins CSV and Excel data, exports results and extracts pictures from PDF, Word and PowerPoint attachments with the built-in provider | The provider **built into Eneo** (the bundled tool runtime), or an external MCP server |
 | **Create a file** (_Skapa fil_) | Lets the assistant draft and revise Markdown documents in Eneo, export Word (DOCX) and PDF, fill templates, and create Excel (XLSX) workbooks                                 | The provider **built into Eneo**, or an external MCP server                             |
 | **Charts** (_Diagram_)          | Lets the assistant compare values and show trends with interactive bar, line, pie and scatter charts, or export PNG images when requested                                     | The provider **built into Eneo**, or an external MCP server                             |
+| **Compute** (_Beräkning_)       | Lets the assistant run exact arithmetic, statistics, date and text calculations in an isolated JavaScript sandbox, show the result as a table and export it as CSV           | The provider **built into Eneo**, or an external MCP server                             |
 
 The key ideas:
 
@@ -43,6 +44,12 @@ The key ideas:
   the assistant must enable it, and the user's role must hold the matching
   permission. If any gate is closed the tool is silently not offered to the
   model for that turn.
+- **Web widget visitors have no role.** For an assistant published as a web
+  widget, visitors can use web search when the widget policy, space and
+  assistant allow it and the tenant selects an external search server.
+  The organisation can require approval of the provider and tools at activation. Removing the permission from every role does not stop
+  it. Visitors never get image generation. See
+  [What visitors can reach](/guides/embed-widget#what-visitors-can-reach).
 
 ```mermaid
 flowchart LR
@@ -114,6 +121,27 @@ MCP tools, ask for an app or know which file format Eneo uses internally.
 
 ---
 
+## Formatted answers in the React app [#formatted-answers-in-the-react-beta]
+
+The React app displays Markdown headings, lists, tables, highlighted
+code and Mermaid diagrams directly in answers. Code blocks have copy and
+download actions. Diagrams also have zoom and fullscreen controls.
+
+Mathematical expressions can use `$…$` or `\(...\)` inline, and `$$…$$`,
+`\[...\]` or a fenced `math` block for a separate formula. A fenced `latex`
+block displays the source. Currency amounts such as `$5` and `$10` remain text.
+Wide formulas and tables scroll inside the answer instead of widening the page.
+
+The answer's **Copy** button copies formatted text until you choose another
+format. Its menu offers **Copy as formatted text** (*Kopiera som formaterad
+text*) and **Copy as markdown** (*Kopiera som markdown*); to make Markdown what
+**Copy** gives, choose it under **Account → Copy format** (*Konto →
+Kopieringsformat*). Formatted text preserves headings, lists and tables;
+equations use MathML, whose appearance depends on the application receiving
+the paste. Code and Mermaid diagrams copy as source text. Copying Markdown
+preserves the formula notation. To obtain a document file instead, ask an
+assistant with **Create a file** enabled.
+
 ## Administrator setup
 
 Open **Admin → Tools** (`/admin/tools`). Two tabs are shown:
@@ -178,11 +206,13 @@ PDF document on request, in the same turn or a later one.
 
 ### Using the bundled tool runtime
 
-Ask a file, create files and charts can be served by the provider **built into Eneo**,
-the bundled tool runtime: an isolated container included in the standard Eneo
-deployment. It is not part of the backend process and holds no Eneo
-credentials; see `docs/deployment/TOOL_RUNTIME.md` in the repository for how an
-operator configures or omits it. When it runs:
+Ask a file, create files, charts and compute can be served by the provider
+**built into Eneo**, the bundled tool runtime: an isolated container included
+in the standard Eneo deployment. It is not part of the backend process and
+holds no Eneo credentials. [Tool Runtime Security](/docs/tool-runtime-security)
+describes how it keeps one conversation's files from another; the
+[operator guide](https://github.com/eneo-ai/eneo/blob/develop/docs/deployment/TOOL_RUNTIME.md)
+in the repository covers how an operator configures or omits it. When it runs:
 
 1. On the **Functions** tab, a function without a source shows **Built into
    Eneo** (*Inbyggd i Eneo*) with a **Turn on** (*Slå på*) button. When the
@@ -193,15 +223,19 @@ operator configures or omits it. When it runs:
    source the default; added from the menu while another default is active,
    it is saved inactive, ready to be activated as a replacement.
 
-The runtime also offers **Compute** (exact JavaScript calculations), added
-from the **MCP servers** tab through **Add MCP Server** under _Built into Eneo_.
-It is enabled per space like any other general MCP server.
-
 For **Charts**, enable the function in the space and assistant settings and
 grant the **Charts** role permission. On an existing installation, roles are
 not granted this new permission automatically. Existing general chart servers
 remain unchanged; an administrator can add the function's provider separately
 and retire the old server when the function is configured.
+
+**Compute** (_Beräkning_) follows the same pattern. Its provider built into Eneo
+runs model-written JavaScript in an isolated sandbox for calculations that must
+be exact, shows a tabular result as an interactive table, and can export it as
+a CSV file that **Create a file** and **Charts** take as a source. Upgrading
+grants the **Compute** permission to the predefined User, AI Configurator and
+Owner roles. A compute server added earlier from the **MCP servers** tab keeps
+working as a general server until an administrator retires it.
 
 A bundled source is an ordinary source in other respects: audiences,
 permissions and classification apply unchanged, and an external MCP server can
@@ -244,8 +278,9 @@ external server.
 Each function has a role permission of the same name, edited under **Admin →
 Roles**: **Web search** (`web_search`), **Image generation**
 (`image_generation`), **Ask a file** (`file_analysis`), **Create a file**
-(`file_creation`) and **Charts** (`charts`). New predefined User, AI Configurator
-and Owner roles include all five. Existing roles need the new **Charts**
+(`file_creation`), **Charts** (`charts`) and **Compute** (`compute`). New
+predefined User, AI Configurator and Owner roles include all six. Existing
+predefined roles receive **Compute** on upgrade but need the **Charts**
 permission added by an administrator; custom roles only have the permissions
 an administrator adds. Without the
 permission the tools are never attached for that user, even where an assistant
@@ -465,6 +500,17 @@ signed link before dispatch. With the provider built into Eneo
 The source forwards the user's identity, which the bundled runtime uses only
 to keep each user's parsed files apart.
 
+### Seeing a calculation
+
+Compute shows a calculated table of several rows as an interactive table under
+the answer, with the code, input and logs behind **Visa kod**. Ask to see the
+result or the calculation and a single value or a key/value list is shown too.
+When the calculation took a flat set of values as input (a rate, a year, an
+amount), the view offers those as fields and a **Beräkna igen** button that runs
+the same code again; the answer above is not rewritten, and the new value
+reaches the conversation only if you quote it. Ask for a file and the table is
+exported as CSV, which **Create a file** and **Charts** take as a source.
+
 ### Browsing query results
 
 When MCP Apps are enabled, a multi-row query result selected for display appears
@@ -522,6 +568,12 @@ large results then travel as file references rather than copied rows.
   through the model.
 - The file travels back inside the tool result as a standard MCP embedded
   resource. The bundled runtime keeps no copy and serves no download links.
+
+### Reuse pictures from an attachment
+
+With the built-in **Ask a file** provider, attach a PDF, DOCX or PPTX file and ask the assistant to extract its pictures. The pictures appear in the conversation as individual PNG or JPEG files. The tool skips small decorations and cannot extract vector charts or diagrams. The tool returns up to four pictures per call. The assistant can request the next set.
+
+To put the pictures in a new report, also enable **Create a file** on the assistant. For example, ask it to put the photos from an attached presentation into a Word report with a caption for each photo.
 
 ### Images in Word and PDF reports
 
@@ -715,37 +767,69 @@ saved document versions or guarantee restoration after a page reload.
 
 ### Word templates
 
-A Word document can be created from a template: the organisation's letterhead,
-a *tjänsteskrivelse* layout, a report shell. Nothing is configured for it in
-the assistant; the template is an ordinary attachment:
+Every Word and PDF file from **Create a file** is rendered into a Word
+template: the organisation's letterhead, a *tjänsteskrivelse* layout, a report
+shell. There are three ways a template reaches the tool:
 
-- **Ad hoc:** the user attaches the `.docx` in the chat and asks for the
-  document "using the attached template".
-- **Per assistant:** an administrator attaches the `.docx` to the assistant
-  (**Bilagor**) and tells the assistant in its instructions to use it for
-  documents, for example "Create reports with the template *Rapportmall.docx*".
-  Attachments are handed to the assistant as files it opens when needed, so a
-  template does not load into every answer.
+- **The organisation's library.** Administrators keep templates under
+  **Admin → Tools → Create a file**, with one default per organisation. An
+  assistant inherits the default, selects another template, or uses Eneo's
+  built-in template (Swedish or English), which administrators can download
+  and adapt. Eneo hands the selected template to `create_document` itself
+  whenever the call renders Word or PDF; the model does not need to know about
+  it. Uploads are checked for macros and bounds,
+  then inspected by the runtime, whose field and style findings the admin view
+  shows. Every library change is audited. The personal chat follows the
+  organisation's default.
+- **Per assistant, as an attachment.** An administrator attaches the `.docx`
+  to the assistant (**Bilagor**) and tells it in its instructions to use that
+  template. Attachments open on demand, so the template does not load into
+  every answer. A template the assistant is set up with this way takes
+  precedence over the library.
+- **Ad hoc, where the library is empty.** In an organisation with no template
+  in its library, the user attaches a `.docx` in the chat and asks for the
+  document "using the attached template", and the model passes the
+  attachment's file reference as the call's `template`.
 
-The model passes the template's file reference to `create_document`, which
-renders the content into it. The template keeps its styles, headers, footers,
-numbering and page setup. A paragraph in the template that reads
-`{{content}}` marks where the content goes; without one, the template's body
-is replaced and only its page furniture remains. Rendering content into a
-template applies to Word output only and needs a plain `.docx` (macro-enabled
-files are refused). A template that only has `{{placeholders}}` to fill in goes
-through `fill_template`, which also accepts `.txt` and `.md` templates. The
-result goes through the same checks as any created document.
+Where the library has a template, a Word file a user attaches in a
+conversation never takes its place, whether the assistant names it as the
+template or revises it: the document is rendered in the library's template,
+and the assistant is told so. A Word file the assistant made earlier in the
+conversation keeps its layout when it is revised. Whatever becomes of the Word
+or PDF file, the document's text is also kept as a Markdown document beside
+the conversation.
+
+The template keeps its styles, headers, footers, numbering and page setup, and
+the content is written in the template's own styles, resolved by name (a
+Swedish template's *Rubrik 1* is heading 1), with its list styles where it has
+them. A rich content control tagged `content` (or `dokument`), or a paragraph
+reading `{{content}}`, marks where the document goes; without one, the
+template's body is replaced and only its page furniture remains. Other fields
+are content controls as Word's Developer tab makes them (a text control takes
+one value) or `{{name}}` placeholders. Title, date, year and organisation are
+filled from the call; the assistant supplies the rest through `fields`, and an
+empty value removes a control. The date and year are those of the deployment's
+time zone (`DEFAULT_TIMEZONE`, default `Europe/Stockholm`), so a document
+created just after midnight carries the new day's date. A PDF follows the same template: its page
+setup, fonts, header, footer and logo become the layout of a tagged PDF/UA
+document.
+
+A template that only has placeholders to fill in goes through
+`fill_template`, which also accepts `.txt` and `.md` templates and returns the
+file in the template's own format. Macro-enabled Word files are refused.
+Word's own mail-merge fields are left as they are, repeating rows and
+conditions are not supported, and a PDF cannot serve as a template. The result
+goes through the same checks as any created document.
 
 ### Generated files
 
-Eneo admits a file from a tool result only when the producing source serves a
-function that delivers that type:
+Eneo accepts an embedded file resource only from a function that delivers its type. Images returned as image content, including [pictures from attachments](#reuse-pictures-from-an-attachment), are handled separately.
 
 | Function | Accepted types |
 | ------------- | ------------------------------------- |
 | Create a file | Markdown, plain text, DOCX, PDF, XLSX |
 | Ask a file | CSV (query exports) |
+| Compute | CSV (calculation results) |
 
 The same file from any other server stays an ordinary result, and file bytes
 never reach the model. Before saving, Eneo checks the bytes against the
@@ -805,7 +889,11 @@ when all of these hold:
    image model source) meets the space's classification;
 6. the completion model supports tool calling.
 
-Otherwise the function is silently unavailable for that turn. The conversation
+Otherwise the function is silently unavailable for that turn. For a
+[web widget visitor](/guides/embed-widget#what-visitors-can-reach), step 1 does
+not apply, step 2 always resolves to the tenant default, only an external web
+search source allowed by the widget policy and any required approval qualifies,
+and image generation never does. The conversation
 request carries purpose-based opt-outs (`disabled_capabilities`); ordinary
 server opt-outs stay in `disabled_mcp_server_ids`.
 
@@ -882,9 +970,7 @@ organisation.
 ### A created document does not appear in the chat
 
 The file failed Eneo's checks (wrong type for the function, active content, or
-over `MCP_TOOL_FILE_MAX_BYTES`). The backend log names the reason. Only
-sources serving create files, or ask a file for CSV exports, can deliver
-files.
+over `MCP_TOOL_FILE_MAX_BYTES`). The backend log names the reason. Check the [file types accepted for each function](#generated-files).
 
 ## Interactive charts
 

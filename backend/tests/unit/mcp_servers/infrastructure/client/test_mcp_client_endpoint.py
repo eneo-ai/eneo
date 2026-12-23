@@ -38,6 +38,7 @@ def configured_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
             public_origin=None,
             mcp_apps_enabled=False,
             mcp_app_content_base_url=None,
+            default_timezone="Europe/Stockholm",
         ),
     )
 

@@ -171,6 +171,19 @@ Unhandled exceptions produce a response body of the form:
 
 The same `error_id` appears in the log line for the originating exception. `error_id` is short (8 chars) and stable across the response and the logs so it can be quoted by an end user. Unlike `trace_id`, it does not exist on successful responses.
 
+That line has severity `ERROR` and says which exception was raised and where, not what its message said, because the message can quote the content it failed on:
+
+| Attribute | Content |
+|---|---|
+| `error_id` | The identifier the person was given. |
+| `method`, `path` | The request that failed. |
+| `error_type` | The exception and its causes, outermost first, such as `RuntimeError <- ValueError`. |
+| `error_at` | File, line and function where the failure began. |
+| `error_stack` | The same for every step on the way there. |
+| `error_status` | The HTTP status code in that chain, if any. |
+
+`error_id` is written at every `LOGLEVEL` up to and including `ERROR`. The line is one JSON object with `JSON_LOGS=true` (the default) and one plain text line, without the attributes other than `error_type` and `error_at`, with `JSON_LOGS=false`.
+
 ---
 
 ## 6. Trace Flow
@@ -181,7 +194,7 @@ The OTel FastAPI instrumentation creates a server span for each request. If the 
 
 `TraceIdResponseMiddleware` sets `X-Trace-Id` (and `X-Correlation-ID`) on `http.response.start`, which guarantees the headers are present on every status code including 4xx and 5xx. The middleware is pure-ASGI rather than `BaseHTTPMiddleware`, which would create a context-copy boundary that loses the active server span.
 
-CORS exposes both headers via `Access-Control-Expose-Headers`. The list of exposed trace headers is defined once in [backend/src/eneo/server/main.py](../backend/src/eneo/server/main.py) as `_TRACE_EXPOSE_HEADERS` and reused in the normal CORS configuration and in the manual CORS blocks used by 500-error responses.
+CORS exposes both headers via `Access-Control-Expose-Headers`. The list is defined once, as `CORS_OPTIONS["expose_headers"]` in [backend/src/eneo/server/middleware/cors.py](../backend/src/eneo/server/middleware/cors.py). The CORS middleware and `add_cors_headers`, which the unhandled-error handler uses for 500 responses, both read it.
 
 ### Outbound backend-to-backend calls
 
@@ -240,6 +253,8 @@ The same redaction applies to both:
 ### Request and response bodies
 
 Not logged by default. Adding body logging requires a deliberate code change and a redaction review.
+
+A refusal raised as a domain error (`4xx`) is logged as a `WARNING` with the request's method and path, the status and the kind of refusal, such as `GET /api/v1/spaces/… → 403: UnauthorizedException`. The message in the response body can repeat what was sent and is left out.
 
 ### `user_email`
 

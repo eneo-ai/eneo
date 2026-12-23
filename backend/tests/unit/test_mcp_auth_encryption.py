@@ -22,11 +22,15 @@ from eneo.mcp_servers.presentation.models import (
     MCPServerPublic,
     MCPServerUpdate,
 )
+from eneo.roles.permissions import Permission
 from eneo.settings.encryption_service import EncryptionService
 
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# The credential preview is shown to administrators only.
+_ADMIN = MagicMock(permissions=[Permission.ADMIN])
 
 
 def _make_encryption_service() -> EncryptionService:
@@ -465,14 +469,11 @@ class TestAssemblerHasCredentials:
         server.documentation_url = None
         server.security_classification = None
 
-        assembler = MCPServerAssembler(encryption_service=enc)
+        assembler = MCPServerAssembler(encryption_service=enc, user=_ADMIN)
         dto = assembler.from_domain_to_model(server)
         assert dto.has_credentials is True
-        assert dto.credential_preview is not None
-        # Should end with last 4 chars of the original token
-        assert dto.credential_preview.endswith("2345")
-        # Should contain masking characters
-        assert "*" in dto.credential_preview
+        # The mask, then the last 4 chars of the original token.
+        assert dto.credential_preview == "********2345"
 
     def test_credential_preview_without_encryption_service(self):
         """Test that credential_preview still works with plaintext tokens."""
@@ -501,12 +502,10 @@ class TestAssemblerHasCredentials:
         server.documentation_url = None
         server.security_classification = None
 
-        assembler = MCPServerAssembler(encryption_service=None)
+        assembler = MCPServerAssembler(encryption_service=None, user=_ADMIN)
         dto = assembler.from_domain_to_model(server)
         assert dto.has_credentials is True
-        assert dto.credential_preview is not None
-        assert dto.credential_preview.endswith("5678")
-        assert "*" in dto.credential_preview
+        assert dto.credential_preview == "********5678"
 
 
 # =============================================================================
@@ -643,7 +642,7 @@ class TestUpdateConnectionValidation:
 
         result = await service.update_mcp_server(
             mcp_server_id=existing.id,
-            http_url="http://bad-host:9999",
+            http_url="https://bad-host:9999",
         )
 
         assert result.connection is not None
@@ -665,7 +664,7 @@ class TestUpdateConnectionValidation:
 
         result = await service.update_mcp_server(
             mcp_server_id=existing.id,
-            http_url="http://new-host:8080",
+            http_url="https://new-host:8080",
         )
 
         assert result.connection is None or result.connection.success is not False
@@ -879,7 +878,7 @@ class TestUpdateConnectionValidation:
 
         await service.update_mcp_server(
             mcp_server_id=existing.id,
-            http_url="http://new-host:8080",
+            http_url="https://new-host:8080",
         )
 
         # Verify decrypted existing credentials were used

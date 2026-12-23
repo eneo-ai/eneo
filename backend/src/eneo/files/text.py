@@ -1,9 +1,9 @@
 import logging
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import magic
 import pdfplumber
@@ -33,7 +33,13 @@ logger = logging.getLogger(__name__)
 
 
 class ExtractionError(Exception):
-    """Base exception for text extraction failures."""
+    """Base exception for text extraction failures.
+
+    An error names what went wrong, never the file: its message is logged and
+    returned to the client, and a file's name is often what it is about, which
+    retention removes with the file. Nor does it carry a parser's own text,
+    which can quote the file's content.
+    """
 
     def __init__(self, message: str, code: str = "EXTRACTION_FAILED"):
         self.message = message
@@ -44,36 +50,33 @@ class ExtractionError(Exception):
 class NoExtractableTextError(ExtractionError):
     """Raised when extraction or transcription produces no usable text."""
 
-    def __init__(self, filename: str):
-        super().__init__(
-            f"File '{filename}' contains no extractable text", "NO_EXTRACTABLE_TEXT"
-        )
+    def __init__(self) -> None:
+        super().__init__("The file contains no extractable text", "NO_EXTRACTABLE_TEXT")
 
 
 class ExtractionLimitError(ExtractionError):
-    def __init__(self, filename: str, limit: str):
-        super().__init__(f"File '{filename}' exceeded the {limit}", "EXTRACTION_LIMIT")
+    def __init__(self, limit: str):
+        self.limit = limit
+        super().__init__(f"The file exceeded the {limit}", "EXTRACTION_LIMIT")
 
 
 class PdfPageLimitError(ExtractionLimitError):
-    def __init__(self, filename: str, max_pages: int):
-        super().__init__(filename, f"PDF page limit ({max_pages} pages)")
+    def __init__(self, max_pages: int):
+        super().__init__(f"PDF page limit ({max_pages} pages)")
 
 
 class EncryptedFileError(ExtractionError):
     """Raised for password-protected files."""
 
-    def __init__(self, filename: str):
-        super().__init__(
-            f"File '{filename}' is encrypted/password-protected", "ENCRYPTED"
-        )
+    def __init__(self) -> None:
+        super().__init__("The file is encrypted/password-protected", "ENCRYPTED")
 
 
 class CorruptFileError(ExtractionError):
     """Raised for corrupted or malformed files."""
 
-    def __init__(self, filename: str, details: str = ""):
-        message = f"File '{filename}' is corrupted or malformed"
+    def __init__(self, details: str = ""):
+        message = "The file is corrupted or malformed"
         if details:
             message = f"{message}. {details}"
         super().__init__(message, "CORRUPT")
@@ -82,10 +85,10 @@ class CorruptFileError(ExtractionError):
 class UnsupportedFormatError(ExtractionError):
     """Raised for unsupported file formats."""
 
-    def __init__(self, filename: str, format_type: str):
+    def __init__(self, format_type: str):
         super().__init__(
             f"Format '{format_type}' not supported. "
-            f"Please convert '{filename}' to a supported format.",
+            "Please convert the file to a supported format.",
             "UNSUPPORTED_FORMAT",
         )
 
@@ -143,6 +146,15 @@ class TextSanitizer:
         return text
 
 
+def _log_read_error(error: OSError) -> None:
+    # The error's message holds the path, so only its type and errno.
+    logger.warning(
+        "Reading a file for extraction failed (%s, errno %s)",
+        type(error).__name__,
+        error.errno,
+    )
+
+
 class TextExtractor:
     @staticmethod
     def _looks_binary(filepath: Path) -> bool:
@@ -155,8 +167,7 @@ class TextExtractor:
             return False
 
     @staticmethod
-    def extract_from_plain_text(filepath: Path, filename: str | None = None) -> str:
-        display_name = filename or filepath.name
+    def extract_from_plain_text(filepath: Path) -> str:
         # Try UTF-8 first, then cp1252 (Windows), then UTF-8 with replacement
         # Avoid latin-1 as it accepts any byte sequence including binary garbage
         try:
@@ -164,20 +175,26 @@ class TextExtractor:
         except UnicodeDecodeError:
             pass
         except PermissionError as e:
-            raise ExtractionError(f"Permission denied reading '{display_name}': {e}")
+            _log_read_error(e)
+            raise ExtractionError("Permission denied reading the file") from None
         except OSError as e:
-            raise ExtractionError(f"Error reading '{display_name}': {e}")
+            _log_read_error(e)
+            raise ExtractionError("Error reading the file") from None
 
         try:
             return filepath.read_text("cp1252")
         except UnicodeDecodeError:
             pass
+        except OSError as e:
+            _log_read_error(e)
+            raise ExtractionError("Error reading the file") from None
 
         # Final fallback: UTF-8 with replacement characters for undecodable bytes
         try:
             return filepath.read_text("utf-8", errors="replace")
-        except (PermissionError, OSError) as e:
-            raise ExtractionError(f"Error reading '{display_name}': {e}")
+        except OSError as e:
+            _log_read_error(e)
+            raise ExtractionError("Error reading the file") from None
 
     @staticmethod
     def _table_to_markdown(table: list[list[str | None]]) -> str:
@@ -230,27 +247,126 @@ class TextExtractor:
         return "\n\n".join(parts)
 
     @classmethod
-    def _layout_page_texts(cls, pdf: Any, display_name: str) -> Iterator[str]:
-        for page in pdf.pages:
-            try:
+    def _layout_page_texts(
+        cls, pdf: Any, filepath: Path, max_page_objects: int
+    ) -> Iterator[str]:
+        import pypdfium2  # pyright: ignore[reportMissingTypeStubs]  # no stubs published
+
+        text_layer: Any = None
+        try:
+            text_layer = pypdfium2.PdfDocument(filepath)
+        except Exception as e:
+            # The two parsers do not accept exactly the same files. One that
+            # only the layout parser reads keeps its layout parsing.
+            logger.warning(
+                "PDF pages cannot be measured before layout parsing (%s)",
+                type(e).__name__,
+            )
+        dense_pages = 0
+        try:
+            for index, page in enumerate(pdf.pages):
+                page_text = cls._dense_page_text(text_layer, index, max_page_objects)
+                if page_text is not None:
+                    dense_pages += 1
+                    yield page_text
+                    continue
                 try:
-                    page_text = cls._extract_pdf_page(page)
-                except Exception as e:
-                    logger.warning(
-                        f"Table-aware extraction failed on page "
-                        f"{page.page_number} of '{display_name}', "
-                        f"falling back to plain text: {e}"
-                    )
-                    page_text = str(page.extract_text() or "")
+                    try:
+                        page_text = cls._extract_pdf_page(page)
+                    except Exception as e:
+                        logger.warning(
+                            "Table-aware extraction failed on page %s (%s), "
+                            "falling back to plain text",
+                            page.page_number,
+                            type(e).__name__,
+                        )
+                        page_text = str(page.extract_text() or "")
+                finally:
+                    # pdfplumber keeps every parsed page's objects alive until
+                    # the document closes; releasing them per page keeps memory
+                    # flat instead of growing by megabytes per page.
+                    page.close()
+                yield page_text
+        finally:
+            if text_layer is not None:
+                text_layer.close()
+            if dense_pages:
+                logger.info(
+                    "PDF has %s pages with over %s objects; read their text "
+                    "layer without table detection",
+                    dense_pages,
+                    max_page_objects,
+                )
+
+    @classmethod
+    def _dense_page_text(
+        cls, text_layer: Any, index: int, max_page_objects: int
+    ) -> str | None:
+        """The text layer of a page too dense for layout parsing, else None."""
+        if text_layer is None:
+            return None
+        try:
+            page = text_layer[index]
+            try:
+                if cls._page_object_count(page, max_page_objects) <= max_page_objects:
+                    return None
+                return cls._text_layer_page_text(page)
             finally:
-                # pdfplumber keeps every parsed page's objects alive until the
-                # document closes; releasing them per page keeps memory flat
-                # instead of growing by megabytes per page.
                 page.close()
-            yield page_text
+        except Exception as e:
+            logger.warning(
+                "PDF page %s cannot be measured before layout parsing (%s)",
+                index + 1,
+                type(e).__name__,
+            )
+            return None
 
     @staticmethod
-    def _text_layer_page_texts(filepath: Path) -> Iterator[str]:
+    def _page_object_count(page: Any, stop_after: int) -> int:
+        """Count a page's objects, those inside forms included.
+
+        Counting stops once it passes ``stop_after``, so a dense page costs no
+        more to measure than a page just over that number.
+        """
+        import pypdfium2.raw as raw  # pyright: ignore[reportMissingTypeStubs]  # no stubs published
+
+        pdfium: Any = raw
+        total = 0
+        # A form is one object to its parent and holds further objects itself.
+        containers: list[tuple[Any, Any, Any]] = [
+            (page.raw, pdfium.FPDFPage_CountObjects, pdfium.FPDFPage_GetObject)
+        ]
+        while containers:
+            container, count_objects, get_object = containers.pop()
+            count = max(int(count_objects(container)), 0)
+            total += count
+            if total > stop_after:
+                break
+            for position in range(count):
+                item = get_object(container, position)
+                if pdfium.FPDFPageObj_GetType(item) == pdfium.FPDF_PAGEOBJ_FORM:
+                    containers.append(
+                        (
+                            item,
+                            pdfium.FPDFFormObj_CountObjects,
+                            pdfium.FPDFFormObj_GetObject,
+                        )
+                    )
+        return total
+
+    @staticmethod
+    def _text_layer_page_text(page: Any) -> str:
+        text_page = page.get_textpage()
+        try:
+            text = str(text_page.get_text_bounded())
+        finally:
+            text_page.close()
+        # PDFium ends lines with CRLF and marks a hyphen that breaks a word
+        # across lines as U+0002; write both the way the layout path does.
+        return text.replace("\r\n", "\n").replace("\x02", "-\n")
+
+    @classmethod
+    def _text_layer_page_texts(cls, filepath: Path) -> Iterator[str]:
         import pypdfium2  # pyright: ignore[reportMissingTypeStubs]  # no stubs published
 
         document: Any = pypdfium2.PdfDocument(filepath)
@@ -258,17 +374,10 @@ class TextExtractor:
             for index in range(len(document)):
                 page = document[index]
                 try:
-                    text_page = page.get_textpage()
-                    try:
-                        text = str(text_page.get_text_bounded())
-                    finally:
-                        text_page.close()
+                    text = cls._text_layer_page_text(page)
                 finally:
                     page.close()
-                # PDFium ends lines with CRLF and marks a hyphen that breaks a
-                # word across lines as U+0002; write both the way the layout
-                # path does.
-                yield text.replace("\r\n", "\n").replace("\x02", "-\n")
+                yield text
         finally:
             document.close()
 
@@ -276,28 +385,27 @@ class TextExtractor:
     def extract_from_pdf(
         cls,
         filepath: Path,
-        filename: str | None = None,
         *,
         limits: FileExtractionLimits | None = None,
     ) -> str:
-        display_name = filename or filepath.name
         try:
             with pdfplumber.open(filepath) as pdf:
                 page_count = len(pdf.pages)
                 if limits is not None and page_count > limits.max_pdf_pages:
-                    raise PdfPageLimitError(display_name, limits.max_pdf_pages)
-                layout_max_pages = (
-                    limits or get_file_extraction_limits()
-                ).pdf_layout_max_pages
+                    raise PdfPageLimitError(limits.max_pdf_pages)
+                layout_limits = limits or get_file_extraction_limits()
+                layout_max_pages = layout_limits.pdf_layout_max_pages
                 if page_count > layout_max_pages:
                     logger.info(
-                        f"PDF '{display_name}' has {page_count} pages (over "
+                        f"PDF has {page_count} pages (over "
                         f"{layout_max_pages}); reading its text layer without "
                         "table detection"
                     )
                     texts = cls._text_layer_page_texts(filepath)
                 else:
-                    texts = cls._layout_page_texts(pdf, display_name)
+                    texts = cls._layout_page_texts(
+                        pdf, filepath, layout_limits.pdf_layout_max_page_objects
+                    )
 
                 page_texts: list[str] = []
                 output_bytes = 0
@@ -309,7 +417,7 @@ class TextExtractor:
                         2 if page_texts else 0
                     )
                     if limits is not None and output_bytes > limits.max_output_bytes:
-                        raise ExtractionLimitError(display_name, "text output limit")
+                        raise ExtractionLimitError("text output limit")
                     page_texts.append(marked_text)
 
                 extracted_text = "\n\n".join(page_texts)
@@ -317,8 +425,7 @@ class TextExtractor:
             # Warn if no text extracted (likely image-only/scanned PDF)
             if not has_content:
                 logger.warning(
-                    f"No text extracted from PDF '{display_name}' - "
-                    "file may be image-only or scanned"
+                    "No text extracted from PDF - file may be image-only or scanned"
                 )
                 # Return empty rather than bare page markers, so downstream
                 # empty-content handling keeps working.
@@ -329,37 +436,29 @@ class TextExtractor:
         except ExtractionLimitError:
             raise
         except PDFPasswordIncorrect as e:
-            logger.warning(f"Password-protected PDF rejected: {display_name}")
-            raise EncryptedFileError(display_name) from e
-        except PDFSyntaxError as e:
-            logger.warning(f"PDF read error for {display_name}: {e}")
-            raise CorruptFileError(display_name, str(e))
+            logger.warning("Password-protected PDF rejected")
+            raise EncryptedFileError() from e
+        except PDFSyntaxError:
+            logger.warning("PDF read error")
+            raise CorruptFileError() from None
         except Exception as e:
-            logger.error(f"Unexpected PDF extraction error for {display_name}: {e}")
-            raise ExtractionError(
-                f"PDF extraction failed for '{display_name}': {str(e)}"
-            )
+            logger.error("Unexpected PDF extraction error (%s)", type(e).__name__)
+            raise ExtractionError("PDF extraction failed") from None
 
     @staticmethod
-    def extract_from_docx(filepath: Path, filename: str | None = None) -> str:
-        display_name = filename or filepath.name
+    def extract_from_docx(filepath: Path) -> str:
         try:
             with docx2python(filepath) as docx_content:
                 return docx_content.text
         except zipfile.BadZipFile:
             raise CorruptFileError(
-                display_name,
                 "Invalid ZIP structure - file may be corrupted or in legacy .doc format",
-            )
-        except KeyError as e:
-            raise CorruptFileError(
-                display_name, f"Missing required document component: {e}"
-            )
+            ) from None
+        except KeyError:
+            raise CorruptFileError("Missing required document component") from None
         except Exception as e:
-            logger.error(f"Unexpected DOCX extraction error for {display_name}: {e}")
-            raise ExtractionError(
-                f"DOCX extraction failed for '{display_name}': {str(e)}"
-            )
+            logger.error("Unexpected DOCX extraction error (%s)", type(e).__name__)
+            raise ExtractionError("DOCX extraction failed") from None
 
     @classmethod
     def extract_from_delimited(
@@ -376,7 +475,7 @@ class TextExtractor:
         text is all the model has.
         """
         display_name = filename or filepath.name
-        text = cls.extract_from_plain_text(filepath, display_name)
+        text = cls.extract_from_plain_text(filepath)
         if not index_tabular:
             return text
         return delimited_index_text(display_name, text)
@@ -404,16 +503,34 @@ class TextExtractor:
                         xls, sheet_name=sheet_name, engine="calamine"
                     )
 
-                    if df.empty:  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
-                        continue
-
-                    # Handle merged cells - forward fill values
-                    df = df.ffill()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-
                     # Clean column names (ensure strings, remove newlines)
                     df.columns = (  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
                         df.columns.astype(str).str.replace("\n", " ")  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
                     )
+
+                    if df.empty:  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
+                        # The first row is the header; a sheet holding only
+                        # that row (a list of names, say) is still text.
+                        column_names = [
+                            str(name)
+                            for name in cast(
+                                Iterable[object],
+                                df.columns,  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
+                            )
+                        ]
+                        headers = [
+                            name
+                            for name in column_names
+                            if not name.startswith("Unnamed: ")
+                        ]
+                        if headers:
+                            parts.append(
+                                f"Sheet: {sheet_name} | headers: " + " | ".join(headers)
+                            )
+                        continue
+
+                    # Handle merged cells - forward fill values
+                    df = df.ffill()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
 
                     # Serialize each row as self-contained key-value pairs
                     # This ensures every chunk has full context, even if split
@@ -440,17 +557,14 @@ class TextExtractor:
                 return tabular_sample_text(display_name, sheets)
             finally:
                 xls.close()  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]  # pandas-stubs miss ExcelFile.close
-        except ValueError as e:
-            raise CorruptFileError(display_name, f"Cannot parse Excel format: {e}")
+        except ValueError:
+            raise CorruptFileError("Cannot parse Excel format") from None
         except Exception as e:
-            logger.error(f"Unexpected Excel extraction error for {display_name}: {e}")
-            raise ExtractionError(
-                f"Excel extraction failed for '{display_name}': {str(e)}"
-            )
+            logger.error("Unexpected Excel extraction error (%s)", type(e).__name__)
+            raise ExtractionError("Excel extraction failed") from None
 
     @staticmethod
-    def extract_from_pptx(filepath: Path, filename: str | None = None) -> str:
-        display_name = filename or filepath.name
+    def extract_from_pptx(filepath: Path) -> str:
         try:
             # Extract text from pptx using python-pptx
             # Use list join instead of string concatenation for O(n) vs O(n^2) complexity
@@ -485,30 +599,21 @@ class TextExtractor:
             return "\n".join(parts)
         except (zipfile.BadZipFile, PackageNotFoundError):
             raise CorruptFileError(
-                display_name,
                 "Invalid ZIP structure - file may be corrupted or in legacy .ppt format",
-            )
-        except KeyError as e:
-            raise CorruptFileError(
-                display_name, f"Missing required presentation component: {e}"
-            )
+            ) from None
+        except KeyError:
+            raise CorruptFileError("Missing required presentation component") from None
         except Exception as e:
-            logger.error(f"Unexpected PPTX extraction error for {display_name}: {e}")
-            raise ExtractionError(
-                f"PPTX extraction failed for '{display_name}': {str(e)}"
-            )
+            logger.error("Unexpected PPTX extraction error (%s)", type(e).__name__)
+            raise ExtractionError("PPTX extraction failed") from None
 
     @staticmethod
-    def _reject_legacy_format(mimetype: str | None, display_name: str) -> None:
+    def _reject_legacy_format(mimetype: str | None) -> None:
         if mimetype == TextMimeTypes.DOC.value:
-            raise UnsupportedFormatError(
-                display_name,
-                ".doc (Legacy Word) - please save as .docx",
-            )
+            raise UnsupportedFormatError(".doc (Legacy Word) - please save as .docx")
         if mimetype == TextMimeTypes.PPT.value:
             raise UnsupportedFormatError(
-                display_name,
-                ".ppt (Legacy PowerPoint) - please save as .pptx",
+                ".ppt (Legacy PowerPoint) - please save as .pptx"
             )
 
     def extract(
@@ -528,10 +633,7 @@ class TextExtractor:
         attachments and other callers get the whole table.
         """
         mimetype = mimetype or magic.from_file(filepath, mime=True)  # pyright: ignore[reportUnknownMemberType]  # python-magic stubs are incomplete
-        # Use original filename for error messages, fallback to temp filepath
-        display_name = filename or filepath.name
-
-        self._reject_legacy_format(mimetype, display_name)
+        self._reject_legacy_format(mimetype)
 
         match mimetype:
             case (
@@ -541,30 +643,31 @@ class TextExtractor:
                 | TextMimeTypes.XML
                 | TextMimeTypes.XML_APP
             ):
-                extracted_text = self.extract_from_plain_text(filepath, display_name)
+                extracted_text = self.extract_from_plain_text(filepath)
             case TextMimeTypes.TEXT_CSV | TextMimeTypes.APP_CSV:
                 extracted_text = self.extract_from_delimited(
-                    filepath, display_name, index_tabular=index_tabular
+                    filepath, filename or filepath.name, index_tabular=index_tabular
                 )
             case TextMimeTypes.PDF:
-                extracted_text = self.extract_from_pdf(
-                    filepath, display_name, limits=limits
-                )
+                extracted_text = self.extract_from_pdf(filepath, limits=limits)
             case TextMimeTypes.DOCX:
-                extracted_text = self.extract_from_docx(filepath, display_name)
+                extracted_text = self.extract_from_docx(filepath)
             case TextMimeTypes.PPTX:
-                extracted_text = self.extract_from_pptx(filepath, display_name)
+                extracted_text = self.extract_from_pptx(filepath)
             case TextMimeTypes.XLSX | TextMimeTypes.XLS:
+                # The workbook's name heads its text, as context for its chunks.
                 extracted_text = self.extract_from_xlsx(
-                    filepath, display_name, index_tabular=index_tabular
+                    filepath,
+                    filename or filepath.name,
+                    index_tabular=index_tabular,
                 )
             case _:
                 # Unknown mimetype: only treat as text if it is not binary.
                 # Guards against binary uploads (e.g. unsupported image formats)
                 # being decoded into garbage and written to the TEXT column.
                 if self._looks_binary(filepath):
-                    raise UnsupportedFormatError(display_name, mimetype or "binary")
-                extracted_text = self.extract_from_plain_text(filepath, display_name)
+                    raise UnsupportedFormatError(mimetype or "binary")
+                extracted_text = self.extract_from_plain_text(filepath)
 
         return extracted_text.strip()
 
@@ -581,7 +684,7 @@ class TextExtractor:
 
         # The child reports failures as an exit status, so the conversion
         # hint for legacy formats is raised here, before it is spawned.
-        self._reject_legacy_format(mimetype, filename or filepath.name)
+        self._reject_legacy_format(mimetype)
         return await extract_in_process(
             filepath,
             mimetype,

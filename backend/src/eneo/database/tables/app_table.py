@@ -1,7 +1,7 @@
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index
+from sqlalchemy import ForeignKey, Index, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -60,6 +60,11 @@ class Apps(BasePublic):
             "id",
             unique=True,
         ),
+        Index(
+            "ix_apps_icon_id",
+            "icon_id",
+            postgresql_where=text("icon_id IS NOT NULL"),
+        ),
     )
 
 
@@ -89,6 +94,7 @@ class AppRuns(BasePublic):
     job: Mapped[Jobs] = relationship()
 
     __table_args__ = (
+        Index("ix_app_runs_retention_owner_created_id", "app_id", "created_at", "id"),
         Index(
             "ix_app_runs_skill_provenance_gin",
             "skill_provenance",

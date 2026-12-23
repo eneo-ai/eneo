@@ -1,7 +1,8 @@
 from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Any, NoReturn, Optional, Protocol, cast
 
+from fastapi import HTTPException
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from eneo.ai_models.completion_models.completion_model import (
@@ -16,17 +17,19 @@ from eneo.info_blobs.info_blob import (
     InfoBlobAskAssistantPublic,
     InfoBlobMetadata,
 )
+from eneo.main.exceptions import OpenAIException
 from eneo.main.logging import get_logger
 from eneo.questions.question import (
+    ConsultationInfo,
     McpToolReferencePublic,
     UseTools,
 )
+from eneo.server.protocol.sse import ClosingEventSourceResponse, closing
 from eneo.sessions.session import (
     AskChatResponse,
     AskResponse,
-    EneoEventType,
     SessionInDB,
-    SSEEneoEvent,
+    SSEConsultation,
     SSEError,
     SSEFiles,
     SSEFirstChunk,
@@ -37,6 +40,7 @@ from eneo.sessions.session import (
     SSEToolApprovalTimeout,
     SSEToolCall,
     SSEToolCallDelta,
+    SSEWidgetSpecialistAnswer,
     TokenUsageEvent,
     ToolCallInfo,
 )
@@ -86,6 +90,7 @@ def to_ask_response(
     completion_model: CompletionModel | CompletionModelPublic | None = None,
     show_pricing: bool = True,
     mcp_tool_references: Sequence[McpToolReference] = (),
+    generated_files: Sequence[File] = (),
 ) -> AskResponse:
     if completion_model is None:
         public_model = None
@@ -104,7 +109,7 @@ def to_ask_response(
     return AskResponse(
         question=question,
         files=[FilePublic(**file.model_dump()) for file in files],
-        generated_files=[],
+        generated_files=[FilePublic(**file.model_dump()) for file in generated_files],
         session_id=session.id,
         answer=answer,
         references=[
@@ -144,6 +149,7 @@ def to_ask_conversation_response(
     created_at: Optional[datetime] = None,
     updated_at: Optional[datetime] = None,
     mcp_tool_references: Sequence[McpToolReference] = (),
+    generated_files: Sequence[File] = (),
 ) -> AskChatResponse:
     if completion_model is None:
         public_model = None
@@ -166,7 +172,7 @@ def to_ask_conversation_response(
         id=question_id,
         completion_model=public_model,
         files=[FilePublic(**file.model_dump()) for file in files],
-        generated_files=[],
+        generated_files=[FilePublic(**file.model_dump()) for file in generated_files],
         question=question,
         answer=answer,
         references=[
@@ -193,7 +199,20 @@ def to_ask_conversation_response(
 
 
 def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
-    if chunk.response_type == ResponseType.TEXT:
+    if chunk.response_type == ResponseType.WIDGET_SPECIALIST_ANSWER:
+        data = SSEWidgetSpecialistAnswer(
+            session_id=session_id,
+            widget_specialist_answers=chunk.widget_specialist_answers or [],
+        )
+    elif chunk.response_type == ResponseType.CONSULTATION:
+        data = SSEConsultation(
+            session_id=session_id,
+            consultations=[
+                ConsultationInfo.from_execution(item).public()
+                for item in chunk.consultations or []
+            ],
+        )
+    elif chunk.response_type == ResponseType.TEXT:
         data = SSEText(
             session_id=session_id,
             answer=chunk.text or "",
@@ -218,12 +237,6 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
             session_id=session_id,
             generated_files=[FilePublic(**chunk.generated_file.model_dump())],
             tool_call_id=chunk.image.tool_call_id if chunk.image else None,
-        )
-
-    elif chunk.response_type == ResponseType.ENEO_EVENT:
-        data = SSEEneoEvent(
-            session_id=session_id,
-            eneo_event_type=EneoEventType.GENERATING_IMAGE,
         )
 
     elif chunk.response_type == ResponseType.TOOL_CALL:
@@ -355,6 +368,7 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
             session_id=session_id,
             error=chunk.error or "",
             error_code=chunk.error_code,
+            code=chunk.error_reason,
         )
 
     else:
@@ -380,6 +394,56 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
     return ServerSentEvent(data.model_dump_json(), event=event_name)
 
 
+def _raise_failed_turn(chunk: Completion) -> NoReturn:
+    """The stream's error event, with its status, for a client that does not stream.
+
+    Only a provider outage is reported as one: a client may try that again.
+    """
+    message = chunk.error or "The assistant execution failed."
+    code = chunk.error_reason or "assistant_execution_failed"
+    if chunk.error_code in (None, 503):
+        raise OpenAIException(message, code=code)
+    raise HTTPException(chunk.error_code, {"code": code, "message": message})
+
+
+async def _drain_answer(
+    response: "AssistantResponse",
+) -> tuple[list[InfoBlobAskAssistantPublic], list[ConsultationInfo]]:
+    """Run a turn with specialists to its end for a client that does not stream.
+
+    Such a turn always answers as a stream. Its text, files and MCP references
+    end up on `response`; the cited knowledge and the consultations are returned.
+    """
+    if isinstance(response.answer, str):
+        return [], []
+    consultations: dict["UUID", ConsultationInfo] = {}
+    references: dict["UUID", InfoBlobAskAssistantPublic] = {}
+    answer_parts: list[str] = []
+    async with closing(response.answer, "answer stream") as answer:
+        async for chunk in answer:
+            if chunk.response_type == ResponseType.ERROR:
+                _raise_failed_turn(chunk)
+            if chunk.response_type == ResponseType.TEXT:
+                answer_parts.append(chunk.text or "")
+                for blob in chunk.reference_chunks or []:
+                    public = InfoBlobAskAssistantPublic(
+                        **blob.model_dump(),
+                        metadata=InfoBlobMetadata(**blob.model_dump()),
+                    )
+                    references[public.id] = public
+            if chunk.generated_file is not None:
+                response.generated_files.append(chunk.generated_file)
+            for reference in chunk.mcp_tool_references or []:
+                if all(ref.id != reference.id for ref in response.mcp_tool_references):
+                    response.mcp_tool_references.append(reference)
+            for consultation in chunk.consultations or []:
+                consultations[consultation.id] = ConsultationInfo.from_execution(
+                    consultation
+                ).public()
+    response.answer = "".join(answer_parts)
+    return list(references.values()), list(consultations.values())
+
+
 async def to_response(
     response: "AssistantResponse",
     stream: bool,
@@ -390,23 +454,27 @@ async def to_response(
 
         async def event_stream():
             assert not isinstance(response.answer, str)
-            async for chunk in response.answer:
-                if chunk.response_type == ResponseType.TEXT:
-                    yield to_ask_response(
-                        question=response.question,
-                        files=response.files,
-                        session=response.session,
-                        answer=chunk.text or "",
-                        info_blobs=chunk.reference_chunks or [],
-                        completion_model=response.completion_model,
-                        show_pricing=show_pricing,
-                        tools=response.tools,
-                    ).model_dump_json()
+            async with closing(response.answer, "answer stream") as answer:
+                async for chunk in answer:
+                    if chunk.response_type == ResponseType.TEXT:
+                        yield to_ask_response(
+                            question=response.question,
+                            files=response.files,
+                            session=response.session,
+                            answer=chunk.text or "",
+                            info_blobs=chunk.reference_chunks or [],
+                            completion_model=response.completion_model,
+                            show_pricing=show_pricing,
+                            tools=response.tools,
+                        ).model_dump_json()
 
-        return EventSourceResponse(event_stream(), ping=15)
+        return ClosingEventSourceResponse(
+            event_stream(), ping=15, closes=[response.answer]
+        )
 
+    references, consultations = await _drain_answer(response)
     assert isinstance(response.answer, str)
-    return to_ask_response(
+    public_response = to_ask_response(
         question=response.question,
         files=response.files,
         session=response.session,
@@ -416,7 +484,12 @@ async def to_response(
         show_pricing=show_pricing,
         tools=response.tools,
         mcp_tool_references=response.mcp_tool_references,
+        generated_files=response.generated_files,
     )
+    public_response.consultations = consultations
+    if references:
+        public_response.references = references
+    return public_response
 
 
 async def to_conversation_response(
@@ -448,13 +521,17 @@ async def to_conversation_response(
             )
 
             assert not isinstance(response.answer, str)
-            async for chunk in response.answer:
-                yield to_sse_response(chunk=chunk, session_id=response.session.id)
+            async with closing(response.answer, "answer stream") as answer:
+                async for chunk in answer:
+                    yield to_sse_response(chunk=chunk, session_id=response.session.id)
 
-        return EventSourceResponse(event_stream(), ping=15)
+        return ClosingEventSourceResponse(
+            event_stream(), ping=15, closes=[response.answer]
+        )
 
+    references, consultations = await _drain_answer(response)
     assert isinstance(response.answer, str)
-    return to_ask_conversation_response(
+    public_response = to_ask_conversation_response(
         question=response.question,
         files=response.files,
         session=response.session,
@@ -467,4 +544,9 @@ async def to_conversation_response(
         created_at=response.created_at,
         updated_at=response.updated_at,
         mcp_tool_references=response.mcp_tool_references,
+        generated_files=response.generated_files,
     )
+    public_response.consultations = consultations
+    if references:
+        public_response.references = references
+    return public_response

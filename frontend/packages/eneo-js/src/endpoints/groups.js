@@ -52,29 +52,9 @@ export function initGroups(client) {
     },
 
     /**
-     * Transfer a group into a different space. Needs matching embedding model to be available
-     * Will throw error if not possible
-     * @param {{group: {id: string}, targetSpace: {id: string}}} params
-     * @throws {EneoError}
-     * */
-    transfer: async ({ group, targetSpace }) => {
-      const { id } = group;
-      await client.fetch("/api/v1/groups/{id}/transfer/", {
-        method: "post",
-        params: { path: { id } },
-        requestBody: {
-          "application/json": {
-            target_space_id: targetSpace.id
-          }
-        }
-      });
-      return true;
-    },
-
-    /**
      * Get info of a group via its id.
      * @param  {{id: string} | Group} group group
-     * @returns {Promise<Group>} Full info about the queried group
+     * @returns {Promise<Group & Pick<import("../types/schema").components["schemas"]["CollectionDetailsPublic"], "widget_exposure" | "serves_active_widget" | "exposed_on_publication">>} Full info about the queried group
      * @throws {EneoError}
      * */
     get: async (group) => {

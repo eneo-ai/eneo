@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import InstrumentedAttribute, selectinload
 
 from eneo.database.repositories.base import BaseRepositoryDelegate
 from eneo.database.tables.module_table import Modules
@@ -88,6 +88,19 @@ class TenantRepository:
             return await self.delegate.filter_by(conditions={Tenants.domain: domain})
 
         return await self.delegate.get_all()
+
+    async def get_all_tenant_ids(self) -> list[UUID]:
+        """Every tenant's id, oldest first, without validating the rows.
+
+        Platform sweeps that only scope work per tenant use this so one row
+        the tenant model refuses (a state value written outside the code)
+        cannot stop the sweep for every other tenant; the row still fails
+        wherever the tenant itself is loaded.
+        """
+        result = await self.session.execute(
+            sa.select(Tenants.id).order_by(Tenants.created_at)
+        )
+        return list(result.scalars().all())
 
     async def enable_module(
         self, tenant_id: UUID, module_id: UUID
@@ -167,16 +180,81 @@ class TenantRepository:
         tenant_id: UUID,
         policy_updates: dict[str, Any],
     ) -> TenantInDB:
+        return await self._merge_policy_column(
+            tenant_id, Tenants.api_key_policy, policy_updates
+        )
+
+    async def update_password_policy(
+        self,
+        tenant_id: UUID,
+        policy_updates: dict[str, Any],
+    ) -> TenantInDB:
+        return await self._merge_policy_column(
+            tenant_id, Tenants.password_policy, policy_updates
+        )
+
+    async def _merge_policy_column(
+        self,
+        tenant_id: UUID,
+        column: InstrumentedAttribute[dict[str, Any]],
+        policy_updates: dict[str, Any],
+    ) -> TenantInDB:
+        """Shallow-merge updates into one JSONB policy column.
+
+        The merge happens inside the UPDATE (``column || updates``) so two
+        admins patching disjoint keys at once both land; a Python-side merge of
+        a pre-read snapshot would let the later writer undo the earlier one.
+        An explicit JSON null in ``policy_updates`` is kept as a null value.
+        """
+        merged = column.op("||", return_type=JSONB)(
+            sa.literal(policy_updates, type_=JSONB)
+        )
+        stmt = (
+            sa.update(Tenants)
+            .where(Tenants.id == tenant_id)
+            .values({column: merged, Tenants.updated_at: datetime.now(timezone.utc)})
+            .returning(Tenants)
+            .options(selectinload(Tenants.modules))
+        )
+        model = await self.delegate.get_model_from_query(stmt)
+        if model is None:
+            raise exceptions.NotFoundException(f"Tenant {tenant_id} not found.")
+        return model
+
+    async def lock_widget_policy(
+        self, tenant_id: UUID, *, shared: bool = False
+    ) -> dict[str, object]:
+        """The stored widget policy, row-locked until the transaction ends.
+
+        A partial update merges into this value rather than into the policy
+        loaded with the user at request start, so two administrators saving
+        different fields at the same time never overwrite each other.
+        Shared locks allow publishers to proceed concurrently but keep the
+        publication rules stable until their changes commit.
+        """
+        stmt = (
+            sa.select(Tenants.widget_policy)
+            .where(Tenants.id == tenant_id)
+            .with_for_update(read=shared)
+        )
+        row = (await self.session.execute(stmt)).one_or_none()
+        if row is None:
+            raise exceptions.NotFoundException(f"Tenant {tenant_id} not found.")
+        return dict(row[0] or {})
+
+    async def update_widget_policy(
+        self,
+        tenant_id: UUID,
+        policy: dict[str, Any],
+    ) -> TenantInDB:
         tenant = await self.get(tenant_id)
         if tenant is None:
             raise exceptions.NotFoundException(f"Tenant {tenant_id} not found.")
-        policy = dict(tenant.api_key_policy or {})
-        policy.update(policy_updates)
 
         stmt = (
             sa.update(Tenants)
             .where(Tenants.id == tenant_id)
-            .values(api_key_policy=policy, updated_at=datetime.now(timezone.utc))
+            .values(widget_policy=policy, updated_at=datetime.now(timezone.utc))
             .returning(Tenants)
             .options(selectinload(Tenants.modules))
         )
@@ -547,6 +625,7 @@ class TenantRepository:
         """Set or update federation config for tenant.
 
         IMPORTANT: client_secret must be encrypted BEFORE calling this method.
+        The caller's transaction commits it, together with its audit row.
 
         Args:
             tenant_id: The UUID of the tenant
@@ -561,10 +640,9 @@ class TenantRepository:
             )
         )
         await self.session.execute(stmt)
-        await self.session.commit()
 
     async def delete_federation_config(self, tenant_id: UUID) -> None:
-        """Remove federation config for tenant.
+        """Remove federation config for tenant; the caller's transaction commits.
 
         Args:
             tenant_id: The UUID of the tenant
@@ -578,7 +656,21 @@ class TenantRepository:
             )
         )
         await self.session.execute(stmt)
-        await self.session.commit()
+
+    async def lock_federation_config(self, tenant_id: UUID) -> dict[str, Any] | None:
+        """The stored federation config, with the tenant row locked until commit.
+
+        Every federation write reads under this lock, so two writers serialize
+        and the second one sees the first one's result. None when the tenant
+        does not exist.
+        """
+        stmt = (
+            sa.select(Tenants.federation_config)
+            .where(Tenants.id == tenant_id)
+            .with_for_update()
+        )
+        config = await self.session.scalar(stmt)
+        return None if config is None else dict(config)
 
     async def get_federation_config_with_metadata(
         self, tenant_id: UUID
@@ -597,6 +689,7 @@ class TenantRepository:
             - masked_secret: str (last 4 chars)
             - issuer: str
             - allowed_domains: list[str]
+            - signing_algorithms, email_verified_claims: list[str] | None
             - encrypted_at: str (ISO timestamp)
             - encryption_status: "encrypted" | "plaintext"
 
@@ -636,6 +729,11 @@ class TenantRepository:
         def _str_or_none(v: object) -> str | None:
             return v if isinstance(v, str) else None
 
+        def _strs_or_none(v: object) -> list[str] | None:
+            if not isinstance(v, list):
+                return None
+            return [s for s in cast(list[object], v) if isinstance(s, str)]
+
         domains_raw = config_typed.get("allowed_domains", [])
         domains: list[str] = (
             [d for d in cast(list[object], domains_raw) if isinstance(d, str)]
@@ -656,6 +754,10 @@ class TenantRepository:
             "issuer": _str_or_none(config_typed.get("issuer")),
             "allowed_domains": domains,
             "additional_redirect_uris": redirect_uris,
+            "signing_algorithms": _strs_or_none(config_typed.get("signing_algorithms")),
+            "email_verified_claims": _strs_or_none(
+                config_typed.get("email_verified_claims")
+            ),
             "encrypted_at": _str_or_none(config_typed.get("encrypted_at")),
             "encryption_status": encryption_status,
         }

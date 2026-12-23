@@ -12,7 +12,14 @@ from eneo.assistants.api.assistant_models import (
     AssistantCreatePublic,
     AssistantPublic,
     AssistantUpdatePublic,
+    AssistantWidgetStatus,
+    SpecialistInstructions,
 )
+from eneo.assistants.delegation import (
+    CONSULTATION_INSTRUCTION,
+    SOURCE_READING_INSTRUCTION,
+)
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 
 # Audit logging - module level imports for consistency
 from eneo.audit.application.audit_metadata import AuditMetadata
@@ -37,9 +44,8 @@ from eneo.authentication.endpoint_access import (
 )
 from eneo.database.database import AsyncSession
 from eneo.document_templates.domain import DocumentTemplateChoice
-from eneo.main.config import get_settings
 from eneo.main.container.container import Container
-from eneo.main.exceptions import BadRequestException
+from eneo.main.exceptions import BadRequestException, NotFoundException
 from eneo.main.models import (
     NOT_PROVIDED,
     CursorPaginatedResponse,
@@ -57,14 +63,14 @@ from eneo.sessions.session import (
     SessionPublic,
 )
 from eneo.sessions.session_protocol import (
+    to_session_metadata_paginated_response,
     to_session_public,
-    to_sessions_paginated_response,
 )
 from eneo.skills.presentation.skill_assembler import (
     assistant_skill_binding_intents_from_input,
     skill_binding_audit_entries,
 )
-from eneo.spaces.api.space_models import TransferApplicationRequest
+from eneo.spaces.api.space_models import TransferRequest
 
 if TYPE_CHECKING:
     from eneo.assistants.assistant import Assistant
@@ -253,11 +259,35 @@ async def _assistant_response(
         effective_config,
     ) = await service.get_assistant_with_effective_config(assistant_id=assistant_id)
     is_help_assistant = await service.is_help_assistant(assistant_id=assistant_id)
+    help_specialist_ids = await service.help_assistant_ids(
+        [specialist.id for specialist in assistant.specialists]
+    )
     return assembler.from_assistant_to_model(
         assistant=assistant,
         permissions=permissions,
         effective_config=effective_config,
         is_help_assistant=is_help_assistant,
+        help_specialist_ids=help_specialist_ids,
+    )
+
+
+@router.get(
+    "/specialist-instructions/",
+    response_model=SpecialistInstructions,
+    description="Read Eneo's fixed specialist instructions. Requires a user session.",
+    dependencies=[Depends(get_container(with_user=True))],
+    responses=responses.get_responses([403]),
+)
+@endpoint_access(
+    authentication=Authentication.SESSION,
+    authorization=Authorization.AUTHENTICATED,
+    reason="All signed-in users can inspect the same fixed text without assistant or chat data.",
+)
+async def get_specialist_instructions() -> SpecialistInstructions:
+    return SpecialistInstructions(
+        consultation=CONSULTATION_INSTRUCTION,
+        source_reading=SOURCE_READING_INSTRUCTION,
+        specialist=SPECIALIST_INSTRUCTION,
     )
 
 
@@ -276,6 +306,36 @@ async def get_assistant(
     container: Annotated[Container, Depends(get_container(with_user=True))],
 ):
     return await _assistant_response(container, id)
+
+
+@router.get(
+    "/{id}/widget-status/",
+    response_model=AssistantWidgetStatus,
+    description=(
+        "Whether an active web widget publishes the assistant, for anyone who "
+        "can read it. Says nothing else about the widget. Requires a session token."
+    ),
+    responses=responses.get_responses([403, 404]),
+)
+@endpoint_access(
+    authentication=Authentication.SESSION,
+    authorization=Authorization.AUTHENTICATED,
+    reason=(
+        "Assistant readers learn whether a widget publishes the assistant;"
+        " AssistantService enforces read access, and the session-only policy"
+        " keeps widgets invisible to API keys."
+    ),
+)
+async def get_assistant_widget_status(
+    id: UUID,
+    container: Annotated[Container, Depends(get_container(with_user=True))],
+):
+    await container.assistant_service().authorize_assistant_read(id)
+    exposure = await container.widget_service().assistant_exposure(id)
+    return AssistantWidgetStatus(
+        widget_exposure=exposure.current,
+        exposed_on_publication=exposure.exposed_on_publication,
+    )
 
 
 def _build_assistant_update_changes(
@@ -428,18 +488,14 @@ def _build_assistant_update_changes(
 
         def extract_item_info(
             item: object, assistant_space_id: UUID | None
-        ) -> tuple[str, str, str | None]:
+        ) -> tuple[str, str | None, str | None]:
             """Extract ID, name, and scope from an item, handling attachments specially."""
             item_id = str(getattr(item, "id", item))
 
-            # Special handling for FileAttachment objects
+            # A file is recorded by its id alone: retention removes its name.
+            item_name: str | None
             if is_attachment:
-                # For attachments, extract just the filename and optionally blob ID
-                item_name = str(getattr(item, "name", "unknown_file"))
-                # Add blob ID if it exists and is not None
-                blob = getattr(item, "blob", None)
-                if blob:
-                    item_name = f"{item_name} (blob: {blob})"
+                item_name = None
             else:
                 # For other types, use the specified attribute or a safe fallback
                 if hasattr(item, name_attr):
@@ -469,10 +525,9 @@ def _build_assistant_update_changes(
         added: list[dict[str, str | None]] = []
         for k in new_items:
             if k not in old_items:
-                item_data: dict[str, str | None] = {
-                    "id": k,
-                    "name": new_items[k]["name"],
-                }
+                item_data: dict[str, str | None] = {"id": k}
+                if new_items[k]["name"] is not None:
+                    item_data["name"] = new_items[k]["name"]
                 if new_items[k]["scope"]:
                     item_data["scope"] = new_items[k]["scope"]
                 added.append(item_data)
@@ -480,10 +535,9 @@ def _build_assistant_update_changes(
         removed: list[dict[str, str | None]] = []
         for k in old_items:
             if k not in new_items:
-                item_data: dict[str, str | None] = {
-                    "id": k,
-                    "name": old_items[k]["name"],
-                }
+                item_data: dict[str, str | None] = {"id": k}
+                if old_items[k]["name"] is not None:
+                    item_data["name"] = old_items[k]["name"]
                 if old_items[k]["scope"]:
                     item_data["scope"] = old_items[k]["scope"]
                 removed.append(item_data)
@@ -531,7 +585,6 @@ def _build_assistant_update_changes(
     attachment_modes_changed: list[dict[str, str | None]] = [
         {
             "id": str(file.id),
-            "name": file.name,
             "mode": (
                 "inline"
                 if updated_assistant.attachment_inline_text.get(file.id, True)
@@ -585,7 +638,8 @@ def _build_assistant_update_changes(
         new_tool_map = {str(t.tool_id): t.is_enabled for t in assistant.mcp_tools}
 
         tool_changes: list[dict[str, object]] = []
-        for tid, is_enabled in new_tool_map.items():
+        for tid in sorted(old_mcp_tool_overrides.keys() | new_tool_map.keys()):
+            is_enabled = new_tool_map.get(tid)
             old_enabled = old_mcp_tool_overrides.get(tid)
             if old_enabled != is_enabled:
                 tool_changes.append(
@@ -751,6 +805,17 @@ async def update_assistant(
     if "icon_id" in request_dict:
         icon_id = assistant.icon_id
 
+    rerank_model_id = NOT_PROVIDED
+    if "rerank_model_id" in request_dict:
+        rerank_model_id = assistant.rerank_model_id
+
+    specialists = None
+    if assistant.specialists is not None:
+        specialists = [
+            (specialist.id, specialist.user_description)
+            for specialist in assistant.specialists
+        ]
+
     updated_assistant, _ = await service.update_assistant(
         assistant_id=id,
         name=assistant.name,
@@ -765,6 +830,7 @@ async def update_assistant(
         mcp_server_ids=mcp_server_ids,
         enabled_capabilities=assistant.enabled_capabilities,
         mcp_tools=mcp_tool_settings,
+        specialists=specialists,
         description=description,
         insight_enabled=assistant.insight_enabled,
         inline_file_text=assistant.inline_file_text,
@@ -772,6 +838,7 @@ async def update_assistant(
         data_retention_days=data_retention_days,
         metadata_json=metadata_json,
         icon_id=icon_id,
+        rerank_model_id=rerank_model_id,
         skill_binding_intents=skill_binding_intents,
         document_template=document_template,
     )
@@ -805,12 +872,17 @@ async def update_assistant(
             space = None
 
     # Build extra context
-    extra = {
+    extra: dict[str, object] = {
         "type": updated_assistant.type.value if updated_assistant.type else "standard",
         "summary": f"Modified {', '.join(change_summary)}"
         if change_summary
         else "No changes detected",
     }
+
+    if "mcp_servers" in changes or "mcp_tools" in changes:
+        extra["serves_active_widget"] = await container.widget_repo().serves_target(
+            current_user.tenant_id, id
+        )
 
     audit_service = container.audit_service()
     await audit_service.log_async(
@@ -1034,7 +1106,7 @@ async def get_assistant_sessions(
         previous=previous,
     )
 
-    return to_sessions_paginated_response(
+    return to_session_metadata_paginated_response(
         sessions=sessions,
         limit=limit,
         cursor=cursor,
@@ -1046,7 +1118,7 @@ async def get_assistant_sessions(
 @router.get(
     "/{id}/sessions/{session_id}/",
     response_model=SessionPublic,
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -1063,7 +1135,13 @@ async def get_assistant_session(
     session_service = container.session_service()
 
     await assistant_service.get_assistant(id)
-    session = await session_service.get_session_by_uuid(session_id, assistant_id=id)
+    try:
+        session = await session_service.get_session_by_uuid(session_id, assistant_id=id)
+    except NotFoundException:
+        # The partner was authorized above; the owner check comes first.
+        await session_service.get_session_ownership(session_id, assistant_id=id)
+        await session_service.refuse_removed_copy(session_id)
+        raise
     return to_session_public(session)
 
 
@@ -1182,7 +1260,7 @@ async def ask_followup(
     "/{id}/sessions/{session_id}/feedback/",
     response_model=SessionPublic,
     description="Leave feedback on a session.",
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 403, 404, 410]),
     dependencies=[Depends(require_resource_permission_for_method("conversations"))],
 )
 @endpoint_access(
@@ -1203,9 +1281,15 @@ async def leave_feedback(
     session_service = container.session_service()
 
     await assistant_service.get_assistant(id)
-    session = await session_service.leave_feedback(
-        session_id=session_id, assistant_id=id, feedback=feedback
-    )
+    try:
+        session = await session_service.leave_feedback(
+            session_id=session_id, assistant_id=id, feedback=feedback
+        )
+    except NotFoundException:
+        # The partner was authorized above; the owner check comes first.
+        await session_service.get_session_ownership(session_id, assistant_id=id)
+        await session_service.refuse_removed_copy(session_id)
+        raise
 
     return to_session_public(session)
 
@@ -1213,8 +1297,11 @@ async def leave_feedback(
 @router.post(
     "/{id}/transfer/",
     status_code=204,
-    description="Transfer an assistant to another space.",
-    responses=responses.get_responses([403, 404]),
+    description=(
+        "Transfer an assistant to another space. Refused with 400 while the "
+        "assistant has Skill bindings or a web widget that is not archived."
+    ),
+    responses=responses.get_responses([400, 403, 404]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -1223,7 +1310,7 @@ async def leave_feedback(
 )
 async def transfer_assistant_to_space(
     id: UUID,
-    transfer_req: TransferApplicationRequest,
+    transfer_req: TransferRequest,
     container: Annotated[Container, Depends(get_container(with_user=True))],
 ):
     # Get assistant info BEFORE transfer to capture source space
@@ -1245,7 +1332,6 @@ async def transfer_assistant_to_space(
     await service.move_assistant_to_space(
         assistant_id=id,
         space_id=transfer_req.target_space_id,
-        move_resources=transfer_req.move_resources,
     )
 
     # Get target space info
@@ -1265,7 +1351,6 @@ async def transfer_assistant_to_space(
             "source_space_name": source_space.name if source_space else None,
             "target_space_id": str(transfer_req.target_space_id),
             "target_space_name": target_space.name if target_space else None,
-            "move_resources": transfer_req.move_resources,
         },
     }
 
@@ -1291,7 +1376,6 @@ async def transfer_assistant_to_space(
     response_model=PaginatedResponse[PromptSparse],
     description="List the prompt history for an assistant.",
     responses=responses.get_responses([404]),
-    include_in_schema=get_settings().dev,
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -1464,6 +1548,11 @@ async def add_mcp_to_assistant(
                     "added": [{"id": str(mcp_server.id), "name": mcp_server.name}]
                 }
             },
+            extra={
+                "serves_active_widget": await container.widget_repo().serves_target(
+                    user.tenant_id, id
+                )
+            },
         ),
     )
 
@@ -1516,6 +1605,11 @@ async def remove_mcp_from_assistant(
                 "mcp_servers": {
                     "removed": [{"id": str(mcp_server.id), "name": mcp_server.name}]
                 }
+            },
+            extra={
+                "serves_active_widget": await container.widget_repo().serves_target(
+                    user.tenant_id, id
+                )
             },
         ),
     )

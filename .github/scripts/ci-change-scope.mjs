@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 
-import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const outputNames = [
   "full",
   "backend",
+  "frontend_shared",
   "frontend",
   "frontend_e2e",
   "schema",
@@ -14,54 +16,136 @@ const outputNames = [
   "docker_backend",
   "docker_frontend",
   "docker_devcontainer",
+  "web_next",
+  "web_next_e2e",
 ];
 
-if (process.argv.includes("--self-test")) {
-  runSelfTest();
-  process.exit(0);
+const dockerImages = [
+  { image: "backend", context: "./backend", file: "./backend/Dockerfile", build_contexts: "web=./frontend" },
+  { image: "frontend", context: "./frontend", file: "./frontend/Dockerfile" },
+  { image: "devcontainer", context: "./.devcontainer", file: "./.devcontainer/Dockerfile" },
+];
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const eventName = process.env.GITHUB_EVENT_NAME || "pull_request";
+  let files = [];
+  try {
+    if (process.argv.includes("--github-event")) {
+      const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+      if (eventName === "pull_request") {
+        files = changedFiles(event.pull_request?.base?.sha, process.env.GITHUB_SHA);
+      }
+    } else {
+      const filesPath = getArgValue("--files");
+      files = filesPath ? fs.readFileSync(filesPath, "utf8").split("\n") : process.argv.slice(2);
+    }
+  } catch (error) {
+    console.error(`::warning::Cannot determine changed files; running full CI. ${error.message}`);
+  }
+  const plan = planCi(files, eventName, { publication: process.env.CI_PUBLICATION === "true" });
+  writeOutputs(plan);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const jobs = Object.entries(plan.expected_jobs).filter(([, required]) => required).map(([job]) => job);
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      `## CI scope\n\nEvent: \`${eventName}\`; ${plan.full ? "full validation" : `${files.length} changed paths`}.\n\n`
+      + `Required jobs: ${jobs.map((job) => `\`${job}\``).join(", ")}.\n\n`
+      + `Docker images: ${plan.docker_matrix.include.map(({ image }) => image).join(", ") || "none"}.\n`);
+  }
 }
 
-try {
-  const filesPath = getArgValue("--files");
-  const files = filesPath
-    ? fs.readFileSync(filesPath, "utf8").split("\n")
-    : process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
-
-  writeOutputs(classify(files));
-} catch (error) {
-  console.error(`::warning::Failed to classify changed files. Running full CI. ${error.message}`);
-  writeOutputs(allTrue());
+export function changedFiles(base, head, cwd = process.cwd()) {
+  // Never substitute HEAD^: a pull request can hold several commits.
+  if (![base, head].every((sha) => typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha))) {
+    throw new Error("A valid base and head SHA are required for scoped CI");
+  }
+  return execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", base, head, "--"], {
+    cwd, encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024,
+  }).split("\0").filter(Boolean);
 }
 
-function classify(rawFiles) {
+export function planCi(files, eventName, { publication = false } = {}) {
+  // Only a pull request is scoped to its diff. The merge queue validates everything:
+  // its candidate is what lands on develop, image publication reuses that result, and
+  // a queued entry's diff leaves out the entries ahead of it. Reusable workflows
+  // inherit the caller's event, so pushes, tags and manual publication do the same.
+  const scope = eventName === "pull_request" ? classify(files) : allTrue();
+  // Publication builds and checks the backend and frontend images it publishes.
+  const images = dockerImages.filter(({ image }) => scope[`docker_${image.replaceAll("-", "_")}`]
+    && !(publication && ["backend", "frontend"].includes(image)));
+  return {
+    ...scope,
+    docker: images.length > 0,
+    docker_matrix: { include: images },
+    expected_jobs: {
+      changes: true,
+      security: true,
+      dependencies: true,
+      "backend-quality": scope.backend,
+      "backend-tests": scope.backend,
+      "frontend-shared": scope.frontend_shared,
+      frontend: scope.frontend,
+      "frontend-e2e": scope.frontend_e2e,
+      "frontend-web-next": scope.web_next,
+      "frontend-web-next-tests": scope.web_next,
+      "frontend-web-next-e2e": scope.web_next_e2e,
+      "schema-drift": scope.schema,
+      "docker-builds": images.length > 0,
+    },
+  };
+}
+
+export function classify(rawFiles) {
   const files = normalizeFiles(rawFiles);
 
   if (files.length === 0) {
     return allTrue();
   }
 
-  const full = files.some(isFullCiFile);
+  // New or unrecognised runtime/configuration paths must not silently lose
+  // coverage when merge candidates are scoped. Documentation alone is safe.
+  const full = files.some((file) => isFullCiFile(file) || !isKnownScopeFile(file));
   // Both Python consumers and the web package validate this shared contract.
   const whatsNewContract = files.some((file) => [
     "frontend/packages/whats-new/version-order.cases.json",
     "frontend/packages/whats-new/releases.schema.json",
   ].includes(file));
-  const backend = full || whatsNewContract || files.some(isBackendFile)
+  const browserRedirectContract = files.includes("frontend/apps/web-next/src/lib/auth/safe-next.cases.json");
+  const backend = full || whatsNewContract || browserRedirectContract || files.some(isBackendFile)
     || files.includes("scripts/backend_test_shard.py");
-  // The release-notes check runs in the frontend job against the real file.
-  const frontend =
-    full || files.some(isShippedFrontendFile) || files.includes("scripts/check_whats_new.py");
-  const frontendE2e = full || backend || frontend || files.some(isE2eFile);
+  // Shared packages and developer tooling have an independent gate. The
+  // Svelte app and its UI library still run together on maintenance changes.
+  const shared = full || files.some((file) =>
+    isShippedFrontendFile(file) && !isWebNextFile(file) && !isSvelteAppFile(file));
+  const svelteInputs = files.filter(isSvelteInput);
+  const frontend = full || svelteInputs.length > 0;
+  // Both apps test the release data and the repository validates it on every
+  // PR. Content edits alone do not need a Svelte browser stack or image.
+  const dockerFrontend = full || svelteInputs.some((file) => file !== "frontend/packages/whats-new/releases.json");
+  const webNext =
+    full || files.some((file) => isShippedFrontendFile(file) && !isSvelteAppFile(file));
+  // A backend test or a React redirect fixture can require Python tests
+  // without changing the server the Svelte browser suite runs against.
+  const frontendE2e = dockerFrontend || files.some(isE2eFile)
+    || files.some((file) => isBackendFile(file) && !file.startsWith("backend/tests/"));
+  // Only an entire PR made of isolated test modules can omit browser stacks
+  // and images. Keep the normal language checks, including tests and typing.
+  // changedFiles includes both paths on a rename, so moving production code
+  // into a test directory still exercises the original runtime.
+  const unitTestsOnly = files.every(isIsolatedUnitTest);
+  const webNextE2e = full || (!unitTestsOnly && (backend || webNext || files.some(isE2eFile)));
   const schema = full || backend || files.some(isSchemaFile);
-  const scripts = full || whatsNewContract || files.some(isScriptTestFile);
+  // The news vocabulary contract test also depends on the backend permission enum.
+  const scripts = full || whatsNewContract || files.some(isScriptTestFile)
+    || files.includes("backend/src/eneo/roles/permissions.py");
   const routeMetadata = full || backend || files.includes("scripts/check_route_metadata.py");
-  const dockerBackend = full || backend;
-  const dockerFrontend = full || frontend;
+  // The backend image also contains the Vite app built from this source revision.
+  const dockerBackend = full || (!unitTestsOnly && (backend || webNext));
   const dockerDevcontainer = full || files.some((file) => file.startsWith(".devcontainer/"));
 
   return {
     full,
     backend,
+    frontend_shared: shared,
     frontend,
     frontend_e2e: frontendE2e,
     schema,
@@ -70,17 +154,34 @@ function classify(rawFiles) {
     docker_backend: dockerBackend,
     docker_frontend: dockerFrontend,
     docker_devcontainer: dockerDevcontainer,
+    web_next: webNext,
+    web_next_e2e: webNextE2e,
   };
+}
+
+function isKnownScopeFile(file) {
+  return isBackendFile(file) || file.startsWith("frontend/")
+    || isScriptTestFile(file) || isE2eFile(file)
+    || file.startsWith(".devcontainer/") || /\.mdx?$/i.test(file);
 }
 
 function isFullCiFile(file) {
   return file.startsWith(".github/workflows/")
-    || file === ".github/scripts/ci-change-scope.mjs"
+    || file.startsWith(".github/actions/")
+    || file.startsWith(".github/scripts/ci-")
     || file === ".pre-commit-config.yaml"
     || file === "Taskfile.yml"
     || file === ".gitignore"
     || file === "docker-compose.e2e.yml"
     || file === "docker-compose.e2e.ci.yml";
+}
+
+// Keep fixtures, browser specs, routes, shared setup and build inputs out of
+// the allowlist. Extend it only when their owning suite is known to run.
+function isIsolatedUnitTest(file) {
+  if (/\/(?:fixtures|__fixtures__|__snapshots__|testing)\//.test(file)) return false;
+  return /^backend\/tests\/(?:unit|unittests)\/(?:[\w-]+\/)*test_[\w-]+\.py$/.test(file)
+    || /^frontend\/apps\/web-next\/src\/(?:components|features|lib)\/(?:[\w-]+\/)*[\w.-]+\.test\.tsx?$/.test(file);
 }
 
 function isBackendFile(file) {
@@ -89,6 +190,24 @@ function isBackendFile(file) {
 
 function isShippedFrontendFile(file) {
   return file.startsWith("frontend/") && !file.startsWith("frontend/apps/docs-site/");
+}
+
+function isWebNextFile(file) {
+  return file.startsWith("frontend/apps/web-next/");
+}
+
+function isSvelteAppFile(file) {
+  return file.startsWith("frontend/apps/web/");
+}
+
+function isSvelteInput(file) {
+  if (!isShippedFrontendFile(file) || isWebNextFile(file)) return false;
+  // Only exempt known developer inputs. New workspace files, the lockfile,
+  // patches and any runtime package must still exercise the shipped app.
+  return !/^frontend\/[^/]+\.md$/.test(file)
+    && !/^frontend\/scripts\/frontend-dev(?:\.boundary)?(?:\.test)?\.mjs$/.test(file)
+    && file !== "frontend/scripts/fixtures/frontend-dev-fake-bun.mjs"
+    && file !== "frontend/packages/whats-new/PLAYBOOK.md";
 }
 
 function isE2eFile(file) {
@@ -100,7 +219,9 @@ function isSchemaFile(file) {
 }
 
 function isScriptTestFile(file) {
-  return file.startsWith("scripts/") || file.startsWith(".github/scripts/");
+  return file.startsWith("scripts/") || file.startsWith(".github/scripts/")
+    || /^\.agents\/skills\/[^/]+\/SKILL\.md$/.test(file)
+    || /^\.claude\/skills\/eneo-[a-z0-9-]+$/.test(file);
 }
 
 function normalizeFiles(rawFiles) {
@@ -118,6 +239,9 @@ function writeOutputs(scope) {
   for (const name of outputNames) {
     console.log(`${name}=${scope[name] ? "true" : "false"}`);
   }
+  console.log(`docker=${scope.docker}`);
+  console.log(`docker_matrix=${JSON.stringify(scope.docker_matrix)}`);
+  console.log(`expected_jobs=${JSON.stringify(scope.expected_jobs)}`);
 }
 
 function getArgValue(name) {
@@ -133,69 +257,4 @@ function getArgValue(name) {
   }
 
   return value;
-}
-
-function runSelfTest() {
-  assert.deepEqual(
-    classify(["frontend/apps/docs-site/src/content/contributing/project-roadmap.mdx"]),
-    {
-      full: false,
-      backend: false,
-      frontend: false,
-      frontend_e2e: false,
-      schema: false,
-      scripts: false,
-      route_metadata: false,
-      docker_backend: false,
-      docker_frontend: false,
-      docker_devcontainer: false,
-    },
-    "docs-site-only changes should not run expensive app/backend CI",
-  );
-
-  assert.equal(classify(["backend/src/eneo/server/main.py"]).backend, true);
-  assert.equal(classify(["backend/src/eneo/server/main.py"]).frontend_e2e, true);
-  assert.equal(classify(["backend/src/eneo/server/main.py"]).schema, true);
-  assert.equal(classify(["backend/src/eneo/server/main.py"]).route_metadata, true);
-  assert.equal(classify(["backend/src/eneo/server/main.py"]).docker_backend, true);
-
-  assert.equal(classify(["scripts/backend_test_shard.py"]).backend, true);
-  assert.equal(classify(["scripts/backend_test_shard.py"]).scripts, true);
-
-  assert.equal(classify(["frontend/apps/web/src/routes/+page.svelte"]).frontend, true);
-  assert.equal(classify(["frontend/apps/web/src/routes/+page.svelte"]).frontend_e2e, true);
-  assert.equal(classify(["frontend/apps/web/src/routes/+page.svelte"]).docker_frontend, true);
-  assert.equal(classify(["frontend/apps/web/src/routes/+page.svelte"]).schema, false);
-
-  assert.equal(classify(["frontend/knip.json"]).frontend, true);
-  assert.equal(classify(["frontend/knip.json"]).frontend_e2e, true);
-  assert.equal(classify(["frontend/packages/eneo-js/src/types/schema.d.ts"]).schema, true);
-  assert.equal(classify([".github/scripts/project-intake.mjs"]).scripts, true);
-  assert.equal(classify(["scripts/check_whats_new.py"]).frontend, true);
-  assert.equal(classify(["scripts/check_whats_new.py"]).scripts, true);
-  for (const name of ["version-order.cases.json", "releases.schema.json"]) {
-    const contractScope = classify([`frontend/packages/whats-new/${name}`]);
-    assert.equal(contractScope.backend, true);
-    assert.equal(contractScope.frontend, true);
-    assert.equal(contractScope.scripts, true);
-  }
-  assert.equal(classify(["e2e/mock_model_server.py"]).frontend_e2e, true);
-  assert.equal(classify([".devcontainer/Dockerfile"]).docker_devcontainer, true);
-
-  const fullScope = classify([".github/workflows/ci.yml"]);
-  for (const name of outputNames) {
-    assert.equal(fullScope[name], true, `CI workflow changes should enable ${name}`);
-  }
-
-  const docsWorkflowScope = classify([".github/workflows/deploy_docs.yml"]);
-  for (const name of outputNames) {
-    assert.equal(docsWorkflowScope[name], true, `workflow changes should enable ${name}`);
-  }
-
-  const emptyScope = classify([]);
-  for (const name of outputNames) {
-    assert.equal(emptyScope[name], true, `empty change lists should fail open for ${name}`);
-  }
-
-  console.log("ci-change-scope self-test passed");
 }

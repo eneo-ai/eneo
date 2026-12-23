@@ -6,6 +6,7 @@
 // added to the numbering part first (numbering.ts).
 import { PatchType, TextRun, patchDocument, type IPatch } from "docx";
 import { ToolError } from "../../../../errors";
+import { localDate } from "../../../../time-zone";
 import { parseMarkdown, type Block } from "../../markdown/parse";
 import type { DocumentSpec } from "../../ports";
 import { listNeeds, renderBlocks, titleParagraph } from "../docx";
@@ -24,22 +25,38 @@ import {
   type Zip,
 } from "./inspect";
 import { ensureListDefinitions, type ListIds, type ListNeeds } from "./numbering";
-import { element, find, rootElement, serializeXml, textNode, type Element } from "./ooxml";
+import {
+  attr,
+  element,
+  find,
+  findAll,
+  remove,
+  rootElement,
+  serializeXml,
+  textNode,
+  type Element,
+} from "./ooxml";
 
 type MarkdownDocument = Extract<DocumentSpec, { kind: "markdown" }>;
 /** A value for one placeholder: text, or Markdown for a rich control. */
 export type Fill = { placeholder: Placeholder; value: string };
 export type Filled = { buffer: Buffer; placeholders: string[] };
 
-/** Names the template may use for values a document carries itself. */
-const AUTO_VALUES: Record<string, (document: MarkdownDocument, organisation: string) => string> = {
+/**
+ * Names the template may use for values a document carries itself. `today` is the date
+ * (YYYY-MM-DD) in the deployment's time zone, read once so the date and the year agree.
+ */
+const AUTO_VALUES: Record<
+  string,
+  (document: MarkdownDocument, organisation: string, today: string) => string
+> = {
   title: (document) => document.title,
   titel: (document) => document.title,
   rubrik: (document) => document.title,
-  date: () => new Date().toISOString().slice(0, 10),
-  datum: () => new Date().toISOString().slice(0, 10),
-  year: () => String(new Date().getFullYear()),
-  år: () => String(new Date().getFullYear()),
+  date: (_, __, today) => today,
+  datum: (_, __, today) => today,
+  year: (_, __, today) => today.slice(0, 4),
+  år: (_, __, today) => today.slice(0, 4),
   organisation: (_, organisation) => organisation,
   organization: (_, organisation) => organisation,
   organisationen: (_, organisation) => organisation,
@@ -205,6 +222,7 @@ async function patchTemplate(
           : children,
     };
   });
+  await detachTemplate(zip);
   let buffer = Buffer.from(await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
   if (Object.keys(patches).length)
     buffer = Buffer.from(
@@ -220,6 +238,32 @@ async function patchTemplate(
     language: options.language,
     creator: options.organisationName,
   });
+}
+
+const SETTINGS_RELS = "word/_rels/settings.xml.rels";
+
+/**
+ * A Word file made from a template (.dotx) names that template by a link to where it was
+ * stored, which Word follows when the file opens. The document carries the template's
+ * styles itself, so the link adds nothing to it, and a file that loads something from
+ * elsewhere when opened is one Eneo refuses to store. The link is left out of the result.
+ */
+async function detachTemplate(zip: Zip): Promise<void> {
+  const rels = await parsedPart(zip, SETTINGS_RELS);
+  if (!rels) return;
+  const relationships = rootElement(rels);
+  const attached = findAll(relationships, "Relationship").filter((relationship) =>
+    attr(relationship, "Type")?.endsWith("/attachedTemplate"),
+  );
+  if (!attached.length) return;
+  for (const relationship of attached) remove(relationships, relationship);
+  if (findAll(relationships, "Relationship").length) zip.file(SETTINGS_RELS, serializeXml(rels));
+  else zip.remove(SETTINGS_RELS);
+  const settings = await parsedPart(zip, "word/settings.xml");
+  if (!settings) return;
+  const root = rootElement(settings);
+  for (const reference of findAll(root, "w:attachedTemplate")) remove(root, reference);
+  zip.file("word/settings.xml", serializeXml(settings));
 }
 
 /** Sets the document properties readers and accessibility checkers look at. */
@@ -250,16 +294,18 @@ async function setCoreProperties(
  * Renders a Markdown document into a Word template. The document goes where the template
  * says (a rich content control with a content tag, a {{content}} paragraph, or the whole
  * body); the template's other placeholders take the document's own values (title, date,
- * organisation) and `fields`, which must then cover the rest.
+ * organisation) and `fields`, which must then cover the rest. The date and the year are
+ * those of `timeZone` (an IANA name) at the time of the call, and of UTC without one.
  */
 export async function renderIntoTemplate(
   template: Buffer,
   document: MarkdownDocument,
-  options: { images: DocumentImages; organisationName?: string },
+  options: { images: DocumentImages; organisationName?: string; timeZone?: string },
 ): Promise<Buffer> {
   const zip = await openWordTemplate(template);
   const inspection = await inspectTemplate(zip);
   const organisation = options.organisationName ?? "Eneo";
+  const today = localDate(options.timeZone);
   const blocks = parseMarkdown(document.content);
   const startsWithTitle = blocks[0]?.type === "heading" && blocks[0].level === 1;
   const others = fillable(inspection).filter(
@@ -268,7 +314,7 @@ export async function renderIntoTemplate(
   const values = new Map<string, string>();
   for (const placeholder of others) {
     const auto = AUTO_VALUES[placeholder.name.toLowerCase()];
-    if (auto) values.set(placeholder.name, auto(document, organisation));
+    if (auto) values.set(placeholder.name, auto(document, organisation, today));
   }
   for (const [name, value] of Object.entries(document.fields ?? {})) values.set(name.trim(), value);
   if (document.fields) requireValues(others, values);

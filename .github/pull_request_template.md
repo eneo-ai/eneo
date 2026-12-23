@@ -16,10 +16,21 @@
 ## User-facing
 <!-- One or two sentences from the user's point of view, or "No".
      Feeds the What's new page at release time — see frontend/packages/whats-new/PLAYBOOK.md.
+     "No" for anything a person does not see or do differently inside Eneo:
+     IdP, environment or deployment configuration, operator-only fixes, performance, CI.
      Give anything worth pointing at a data-tour="..." anchor. -->
 
 ## Testing
 <!-- How did you test this? -->
+
+## Accessibility
+<!-- Required when the PR changes UI; otherwise write "No UI change".
+     Standard: WCAG 2.2 AA, see frontend/apps/web-next/ACCESSIBILITY.md. -->
+
+- [ ] Meets WCAG 2.2 AA: keyboard operable with visible, unobscured focus; names and labels from i18n; errors in text; status messages announced; colour never the only signal; targets at least 24×24 px
+- [ ] Automated checks pass: `bun run lint` (jsx-a11y, `eneo/*` rules), `bun run test` (axe, contrast), axe page scans (`tests/a11y.spec.ts`)
+- [ ] Checked by hand (ACCESSIBILITY.md → Manual test protocol): keyboard only, screen reader (VoiceOver or NVDA), 200%/400% zoom and a 320 px wide window, text spacing, reduced motion, forced colours, light and dark mode
+- [ ] No new lint suppressions or axe exclusions (fixed ones pruned from `eslint-suppressions.json`)
 
 ## Screenshots
 <!-- If UI changes, add before/after -->

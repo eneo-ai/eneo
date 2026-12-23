@@ -17,7 +17,13 @@ const execFileAsync = promisify(execFile);
 const scriptPath = fileURLToPath(import.meta.url);
 const frontendRoot = resolve(dirname(scriptPath), "..");
 const runtimeRoot = join(frontendRoot, "node_modules", ".cache", "eneo");
-const lockDirectory = join(runtimeRoot, "frontend-dev.lock");
+const react = process.argv[3] === "react";
+const devCommand = react ? "dev" : "dev:svelte";
+// Keep Svelte's original lock so existing sessions can still be stopped.
+const lockDirectory = join(
+  runtimeRoot,
+  react ? "web-next-dev.lock" : "frontend-dev.lock",
+);
 const lockOwnerPath = join(lockDirectory, "owner");
 const configuredTestPort = Number(
   process.env.NODE_ENV === "test"
@@ -27,13 +33,22 @@ const configuredTestPort = Number(
 const frontendPort =
   Number.isInteger(configuredTestPort) && configuredTestPort > 0
     ? configuredTestPort
-    : 3000;
+    : react
+      ? 3101
+      : 3000;
 const frontendUrl = `http://localhost:${frontendPort}`;
 const shutdownTimeoutMs = 5_000;
 const processGroupArguments = {
-  build: "run --cwd packages/ui build:dev",
-  ui: "run --cwd packages/ui dev",
-  web: "run --cwd apps/web dev",
+  loader: "run --cwd packages/widget-loader build:dev",
+  ...(react
+    ? {
+        web: "run --cwd apps/web-next dev",
+      }
+    : {
+        build: "run --cwd packages/ui build:dev",
+        ui: "run --cwd packages/ui dev",
+        web: "run --cwd apps/web dev",
+      }),
 };
 const processGroupKinds = new Set(Object.keys(processGroupArguments));
 
@@ -54,18 +69,23 @@ export function isSameCheckoutViteProcess(processRecord, workspaceRoot) {
   const viteEntrypoint = join(
     workspaceRoot,
     "apps",
-    "web",
+    react ? "web-next" : "web",
     "node_modules",
     ".bin",
     "vite",
   );
-  return (
-    processRecord.command.includes(viteEntrypoint) &&
-    /(?:^|\s)dev(?:\s|$)/.test(processRecord.command)
-  );
+  // The React dev script runs bare Vite. Never treat a build or preview
+  // process in the same checkout as a development server.
+  const index = processRecord.command.indexOf(viteEntrypoint);
+  if (index < 0) return false;
+  const args = processRecord.command
+    .slice(index + viteEntrypoint.length)
+    .trim();
+  return (react && !args) || /^dev(?:\s|$)/.test(args);
 }
 
 export function isSameCheckoutUiWatcherProcess(processRecord, workspaceRoot) {
+  if (react) return false;
   const watcherEntrypoint = join(
     workspaceRoot,
     "packages",
@@ -85,7 +105,14 @@ export function isControllerProcess(processRecord, workspaceRoot) {
   const runsController =
     processRecord.command.includes(absoluteScriptPath) ||
     processRecord.command.includes("scripts/frontend-dev.mjs");
-  return runsController && processRecord.cwd === workspaceRoot;
+  const managesReact = /\bfrontend-dev\.mjs\s+\S+\s+react(?:\s|$)/.test(
+    processRecord.command,
+  );
+  return (
+    runsController &&
+    managesReact === react &&
+    processRecord.cwd === workspaceRoot
+  );
 }
 
 function isExpectedProcessGroupLeader(
@@ -108,8 +135,11 @@ function isExpectedProcessGroupLeader(
 
 function inferProcessGroupKind(processRecord) {
   if (processRecord.pid !== processRecord.processGroupId) return undefined;
-  return Object.entries(processGroupArguments).find(([, expectedArguments]) =>
-    processRecord.command.includes(expectedArguments),
+  // Both stacks build the same loader. Only the lock that recorded this
+  // short-lived group may stop it.
+  return Object.entries(processGroupArguments).find(
+    ([kind, expectedArguments]) =>
+      kind !== "loader" && processRecord.command.includes(expectedArguments),
   )?.[0];
 }
 
@@ -438,7 +468,7 @@ function printStatus(status) {
       );
       if (!status.controllerPid) {
         console.log(
-          '[eneo] Frontend workers are running without their controller. Run "bun run dev:restart" to recover them.',
+          `[eneo] Frontend workers are running without their controller. Run "bun run ${devCommand}:restart" to recover them.`,
         );
       }
       return;
@@ -452,7 +482,7 @@ function printStatus(status) {
         "[eneo] Frontend workers are running without their controller.",
       );
       console.log(
-        '[eneo] Run "bun run dev:stop" or "bun run dev:restart" to recover them.',
+        `[eneo] Run "bun run ${devCommand}:stop" or "bun run ${devCommand}:restart" to recover them.`,
       );
       return;
     case "conflict":
@@ -579,20 +609,38 @@ async function runDevelopmentStack() {
   process.on("SIGTERM", handleTermination);
   process.on("SIGHUP", handleTermination);
 
+  const runOnce = async (kind) => {
+    const child = spawnBun(processGroupArguments[kind].split(" "));
+    children.add(child);
+    const group = await recordProcessGroup(kind, child);
+    const exit = await waitForChild(child);
+    children.delete(child);
+    await removeRecordedProcessGroup(group);
+    return exit;
+  };
+
   try {
-    console.log("[eneo] Building the UI package for development...");
-    const build = spawnBun(["run", "--cwd", "packages/ui", "build:dev"]);
-    children.add(build);
-    const buildGroup = await recordProcessGroup("build", build);
-    const buildExit = await waitForChild(build);
-    children.delete(build);
-    await removeRecordedProcessGroup(buildGroup);
+    if (!react) {
+      console.log("[eneo] Building the UI package for development...");
+      const buildExit = await runOnce("build");
+      if (requestedSignal) return requestedSignal === "SIGINT" ? 130 : 143;
+      if (buildExit.error || buildExit.code !== 0) {
+        console.error(
+          `[eneo] UI development build exited with code ${buildExit.code ?? 1}.`,
+        );
+        return buildExit.code ?? 1;
+      }
+    }
+
+    console.log("[eneo] Building the widget loader for development...");
+    const loaderExit = await runOnce("loader");
     if (requestedSignal) return requestedSignal === "SIGINT" ? 130 : 143;
-    if (buildExit.error || buildExit.code !== 0) {
-      console.error(
-        `[eneo] UI development build exited with code ${buildExit.code ?? 1}.`,
+    // The rest of the app works without it; /widget/<channel>/eneo.js keeps
+    // the previous build, or answers 503 until one succeeds.
+    if (loaderExit.error || loaderExit.code !== 0) {
+      console.warn(
+        `[eneo] Widget loader build exited with code ${loaderExit.code ?? 1}; starting without a fresh loader.`,
       );
-      return buildExit.code ?? 1;
     }
 
     const postBuildStatus = await snapshotFrontendStatus();
@@ -602,17 +650,25 @@ async function runDevelopmentStack() {
       return postBuildStatus.kind === "conflict" ? 1 : 0;
     }
 
-    console.log("[eneo] Starting the UI watcher and web frontend...");
-    const ui = spawnBun(["run", "--cwd", "packages/ui", "dev"]);
-    children.add(ui);
-    await recordProcessGroup("ui", ui);
-    const web = spawnBun(["run", "--cwd", "apps/web", "dev"]);
-    children.add(web);
-    await recordProcessGroup("web", web);
-    const firstExit = await Promise.race([
-      waitForChild(ui).then((exit) => ({ name: "UI watcher", exit })),
+    const startWorker = async (kind) => {
+      const child = spawnBun(processGroupArguments[kind].split(" "));
+      children.add(child);
+      await recordProcessGroup(kind, child);
+      return child;
+    };
+    const workers = [];
+    if (!react) {
+      const ui = await startWorker("ui");
+      workers.push(
+        waitForChild(ui).then((exit) => ({ name: "UI watcher", exit })),
+      );
+      if (requestedSignal) return requestedSignal === "SIGINT" ? 130 : 143;
+    }
+    const web = await startWorker("web");
+    workers.push(
       waitForChild(web).then((exit) => ({ name: "web frontend", exit })),
-    ]);
+    );
+    const firstExit = await Promise.race(workers);
     if (requestedSignal) return requestedSignal === "SIGINT" ? 130 : 143;
     console.error(
       `[eneo] ${firstExit.name} stopped unexpectedly ` +
@@ -703,7 +759,13 @@ async function stopDevelopmentStack() {
 }
 
 async function main() {
-  const command = process.argv[2] ?? "start";
+  if (!["react", "svelte"].includes(process.argv[3])) {
+    console.error(
+      "[eneo] Select a frontend with bun run dev or bun run dev:svelte.",
+    );
+    return 1;
+  }
+  const command = process.argv[2];
   if (command === "status") {
     printStatus(await snapshotFrontendStatus());
     return 0;

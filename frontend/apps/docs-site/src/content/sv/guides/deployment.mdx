@@ -1,0 +1,709 @@
+---
+title: Driftsätt Eneo
+translationSource: guides/deployment.mdx@be9581b6908b
+---
+
+import { Callout } from "nextra/components";
+
+# Driftsätt Eneo
+
+Den här guiden hjälper dig att installera en ny Eneo-instans med Docker Compose
+på en egen server. Referenskonfigurationen använder Traefik för HTTPS,
+PostgreSQL med pgvector för databasen, Redis för köer, separata workers för
+bakgrundsjobb och crawlning samt en isolerad körmiljö för inbyggda verktyg.
+React/Vite-appen serveras av backend på huvuddomänen. Svelte-appen finns kvar
+för att kunna återställa webbgränssnittet utan att ändra databasen.
+
+<Callout type="warning">
+  Exempelfilerna måste anpassas. Ersätt alla förekomster av `your-domain.com`,
+  `changeme` och `CHANGEME`. Använd installationsfiler från den källrevision som
+  releasens `release.json` anger, så att mallarna matchar avbildningarna.
+</Callout>
+
+Uppgraderar du från 2.3? [Välj Svelte, båda apparna eller React](#choose-web-app)
+innan du byter Compose-fil.
+
+## Förberedelser
+
+Du behöver Docker med Compose v2 eller senare, ett domännamn med DNS till
+servern, öppna portar 80 och 443 och en API-nyckel till minst en AI-leverantör.
+Referensinstallationen använder Let's Encrypt. En egen reverse proxy och egna
+certifikat går också bra om routningen nedan bevaras.
+
+Räkna med minst 2 CPU-kärnor, 4 GB RAM och 20 GB disk för att utvärdera
+referensinstallationen. Anpassa kapaciteten efter belastning och datamängd.
+
+Du behöver inte en S3-tjänst för att börja. Standardinställningen lagrar
+varaktigt innehåll inom storleksgränser i PostgreSQL. Välj SeaweedFS, MinIO eller
+annan S3-kompatibel lagring först när kapacitet och återställningskrav motiverar
+det. Följ då [lagringsguiden](/guides/object-content-storage).
+
+## Installera en ny instans
+
+### Hämta rätt installationsfiler
+
+Varje release på [GitHub Releases](https://github.com/eneo-ai/eneo/releases)
+har ett paket med `release.env` och `release.json`. Paketet låser alla
+applikationsavbildningar till sina digest-värden och publiceras först när de
+gemensamma avbildningskontrollerna har gått igenom. Det finns inga `latest`-taggar
+för applikationen. Hämta paketet till en egen katalog och ta installationsfilerna
+från exakt den källrevision som `release.json` anger:
+
+```bash
+mkdir eneo-deployment && cd eneo-deployment
+# Ladda ner release.json och release.env från den valda releasen till den här katalogen.
+ENEO_SOURCE_REVISION=$(python3 -c 'import json; print(json.load(open("release.json"))["revision"])')
+for f in docker-compose.yml docker-compose.object-content.yml docker-compose.without-tools.yml \
+  docker-compose.web-next.yml env_backend.template env_frontend.template env_db.template .env.template setup.py; do
+  curl -fLO "https://raw.githubusercontent.com/eneo-ai/eneo/$ENEO_SOURCE_REVISION/docs/deployment/$f"
+done
+cp env_backend.template env_backend.env
+cp env_frontend.template env_frontend.env
+cp env_db.template env_db.env
+cp .env.template .env
+python3 setup.py
+chmod 600 .env env_backend.env env_frontend.env env_db.env
+```
+
+`python3 setup.py` skapar den körmiljöhemlighet som saknas utan att ändra
+befintliga inställningar eller skriva ut hemligheter. Klonar du i stället
+repot, checka ut revisionen i `release.json` innan du kopierar filerna. Alla
+Compose-kommandon tar båda miljöfilerna, även de som nedan skrivs utan dem:
+`docker compose --env-file .env --env-file release.env …`. För att slippa
+upprepa dem kan du köra `export COMPOSE_ENV_FILES=.env,release.env` en gång i
+skalet (Docker Compose 2.24 eller senare). Eneos image-taggar har inget
+`v`-prefix.
+
+### Skapa hemligheter
+
+Generera separata värden och spara dem i miljöfilerna:
+
+```bash
+openssl rand -hex 32     # JWT_SECRET i env_backend.env
+openssl rand -hex 32     # URL_SIGNING_KEY i env_backend.env
+openssl rand -base64 24  # POSTGRES_PASSWORD i env_backend.env OCH env_db.env
+```
+
+Databaslösenordet måste vara identiskt i backendens och databasens miljöfiler.
+Behåll mallarnas `POSTGRES_USER=postgres` och `POSTGRES_DB=eneo` om du inte också
+anpassar alla anslutningar. Redis nås bara på det interna nätverket och körs
+utan lösenord som standard; vill du kräva ett sätter du `REDIS_PASSWORD` i `.env`
+bredvid `docker-compose.yml`, så läser Redis, backend, worker och
+databasinitieringen samma värde.
+
+För att spara AI-leverantörernas autentiseringsuppgifter krävs en
+`ENCRYPTION_KEY`. Backend-containern ansluter till det externa nätverket
+`proxy_tier`, så skapa nätverket först och generera sedan nyckeln med samma
+backendavbildning som ska köras. Releasepaketet avgör vilken avbildning det blir:
+
+```bash
+docker network create proxy_tier
+docker compose --env-file .env --env-file release.env run --rm --no-deps backend python -m eneo.cli.generate_encryption_key
+```
+
+Spara resultatet som `ENCRYPTION_KEY` i `env_backend.env` och behåll en säker
+kopia för återställning. Nyckeln används också för andra krypterade
+integrationshemligheter.
+
+### Ställ in tidszon
+
+Eneo använder tidszonen `Europe/Stockholm` om ni inte anger en annan. I den
+zonen anger Eneo dagens datum och, i en chatt, klockslaget för modellen, så
+assistenter behöver inget separat tidsverktyg. Datum och år som fylls i
+automatiskt i dokumentmallar följer samma zon. Har användarna inte svensk tid,
+sätt `DEFAULT_TIMEZONE` i `env_backend.env` till er tidszon som IANA-namn,
+exempelvis `Europe/Helsinki`. Ett okänt namn stoppar backend vid start.
+
+### Ställ in adresser och TLS
+
+I `env_backend.env`, sätt `PUBLIC_ORIGIN` till den externa adressen, exempelvis
+`https://eneo.example.se`.
+
+Behåll `env_frontend.env` konfigurerad för Svelte-tjänsten som används vid
+återställning av webbgränssnittet:
+
+| Variabel                     | Värde i referensinstallationen |
+| ---------------------------- | ------------------------------ |
+| `PUBLIC_ORIGIN` och `ORIGIN` | `https://eneo.example.se`      |
+| `ENEO_BACKEND_URL`           | `https://eneo.example.se`      |
+| `ENEO_BACKEND_SERVER_URL`    | `http://backend:8000`          |
+| `PUBLIC_ENEO_BACKEND_URL`    | `https://eneo.example.se`      |
+
+Lägg inte till `/api` i `PUBLIC_ENEO_BACKEND_URL`: klienten lägger till API-sökvägen.
+SSR-anrop till `ENEO_BACKEND_URL` skrivs om till `ENEO_BACKEND_SERVER_URL` och
+går därmed förbi proxyn; lämna variabeln tom för att i stället gå via proxyn.
+När `ENEO_BACKEND_URL` är appens egen adress, som ovan, är dessa anrop rena
+server-till-server-anrop utan webbläsarens `Origin`-huvud och beror inte på
+CORS-tillåtelselistan. En backend på en annan adress måste tillåta appens
+adress, precis som för webbläsaren.
+Byt alla förekomster av `your-domain.com` i Compose-filen och ersätt
+`your-email@domain.com` med adressen för Let's Encrypt.
+
+Lämna det valfria objektlagringsblocket i `.env` utkommenterat om du använder
+PostgreSQL. För inbyggd objektlagring krävs både profil och overlay enligt
+[lagringsguiden](/guides/object-content-storage); använd samma Compose-val vid
+start, stopp, uppgradering och återställning.
+
+### Starta och kontrollera
+
+```bash
+docker compose --env-file .env --env-file release.env up -d
+docker compose ps
+docker compose logs --tail=100 backend worker db-init
+curl -fsS https://eneo.example.se/api/livez
+curl -fsS https://eneo.example.se/api/healthz
+curl -fsS https://eneo.example.se/version
+```
+
+Om backend stannar under uppstarten, leta efter `Startup failed:` i loggen.
+Raden visar typen av fel och var det uppstod. Till exempel betyder
+`ObjectStoreKeepsVersionsError` att lagringshinken behåller äldre versioner.
+Loggposten utelämnar felmeddelanden eftersom de kan innehålla frågeparametrar.
+
+`/api/livez` visar att API-processen svarar. `/api/healthz` kontrollerar också
+worker och innehållslagring. På aktuella avbildningar finns `/api/readyz` som
+alias; äldre utgåvor har bara `/api/healthz`.
+
+Om objektlagring är konfigurerad ska du även kontrollera att
+`detail.object_content.code` är `ready`. Enbart HTTP 200 kan betyda att inline-
+innehåll fungerar medan objektlagringen är degraderad.
+
+Öppna den domän du har konfigurerat. Referensstacken har ingen localhost-route.
+Standardkontot är `user@example.com` med lösenordet `ChangeMePassword1!`.
+`DEFAULT_USER_PASSWORD` måste innehålla minst 12 tecken, annars stoppar
+`db-init` med ett fel. Lösenordet är ett engångslösenord: kontot måste välja
+ett eget vid första inloggningen. `DEFAULT_USER_PASSWORD_CHANGE_REQUIRED`
+är `true` som standard; sätt det till `false` endast i testmiljöer där det
+förvalda lösenordet behöver fortsätta fungera.
+
+För enkel inloggning (OIDC) rekommenderas att inställningarna lagras i Eneo.
+Sätt `FEDERATION_ENABLED=true` tillsammans med `ENCRYPTION_KEY` och
+`ENEO_SUPER_API_KEY`, starta om backend och registrera identitetsleverantören en
+gång med sysadmin-API:t. Därefter ändrar organisationens administratörer
+klient-ID, klienthemlighet och tillåtna e-postdomäner under **Administration →
+Inloggning (SSO)** utan omstart, och varje ändring loggas. `OIDC_*`-variablerna
+i serverns konfiguration fungerar fortfarande, till exempel för konfiguration
+som kod, men då kan inget ändras i Eneo. Befintliga installationer påverkas inte
+vid uppgradering. Se [OIDC för en organisation](/guides/oidc-federation/single-tenant).
+
+Lägg sedan till en leverantör och aktivera modeller under **Admin → Modeller**.
+Se [Konfigurera AI-leverantörer](/guides/ai-providers). Skapa därefter en yta och
+en assistent.
+
+Standardstacken innehåller den isolerade körmiljön för inbyggda verktyg. Under
+**Admin → Verktyg** visas dess anslutning, uppgifter, version och eventuella
+problem; att körmiljön finns aktiverar inga funktioner i sig. Vill du köra utan
+den lägger du till `-f docker-compose.yml -f docker-compose.without-tools.yml`
+i Compose-kommandona. Dokumentuppladdning kräver den allmänna workern och
+webbcrawlning kräver både den allmänna workern och crawler-workern.
+
+## Reverse proxy och nätverk
+
+En egen reverse proxy skickar normalt all publik webbtrafik till backend på
+port 8000: React-sidor, byggda resurser, autentiseringscallbacks, `/api/*`,
+`/scim/*`, `/version` och `/openapi.json`. Undanta `/internal-mcp` och dess
+undersökvägar från alla publika routrar. När webbläsarsessioner är aktiverade
+svarar `/docs` och `/redoc` med 404; använd `/openapi.json` för API-verktyg.
+
+För en domän med Svelte, följ [anvisningarna för egen proxy](#prepare-web-app).
+Referenskonfigurationen ger API-routningen prioritet 10, React-appen 5 och
+Svelte 1. Vid återställning av gränssnittet får Svelte prioritet 7, medan
+API-anrop fortsätter till backend. Bevara strömmande svar; buffring kan hindra
+att chattsvaren visas löpande. Läs den engelska versionens avsnitt _Reverse
+Proxy Requirements_ för detaljer och konfigurationsexempel.
+
+Databas och Redis ligger på det interna nätverket `data_net`. Frontend och
+Traefik har ingen direkt åtkomst dit. Moduler använder `module_net`, verktygens
+körmiljö använder `tool_runtime_net` (utan väg till internet, databas eller
+Redis) och valfri objektlagring använder `object_content_net`. Externa backupjobb som
+förut anslöt till databasen via `proxy_tier` behöver köras genom `docker exec`
+eller anslutas till `eneo_data_net`.
+
+## Uppgradera och återställ
+
+Från 2.3 behöver du [välja webbgränssnitt](#choose-web-app) före bytet.
+Behåll valda Compose-filer och profiler i alla kommandon nedan.
+
+Efter migreringen kan de nya workerprocesserna för den allmänna kön ta emot
+både gamla och nya appjobb.
+Om en ny körning tappar sin plats i kön skickas samma jobb till kön igen efter
+fem minuter. Workern måste begära jobbet i databasen inom två timmar från det
+att körningen skickades in. Om workern begär jobbet i tid kan den starta det
+även om den måste vänta på att ett nytt köförsök släpper låset. Om en worker
+försvinner under arbetet markeras körningen som misslyckad vid en
+underhållskörning efter fem minuters inaktivitet. Användaren
+kan då öppna resultatet, ladda ner ett sparat transkript och använda samma
+inspelning i en ny körning.
+
+Om uppgraderingen inför permanent lagring av originalfiler och flyttar äldre
+filer och ikoner behöver du låta pågående jobb bli klara och stoppa tjänster
+som skriver till databasen. Kör inte en rullande uppdatering för den övergången. Följ
+[uppgraderingsguiden för filer och ikoner](/guides/file-icon-storage-upgrade)
+och [backup- och återställningsrutinen](/guides/object-content-storage#back-up-and-restore).
+
+Inför 2.4 pausar du nya jobb, stänger den publika åtkomsten till API:t och
+låter pågående jobb bli klara. Stoppa alla backend- och workerinstanser i den
+tidigare versionen innan du säkerhetskopierar databasen. Om en gammal instans
+sparar en frågelogg under migreringen kan innehållet bli kvar. Kontrollera att
+det andra kommandot inte listar någon container som körs.
+Med Compose-filen från 2.2 utelämnar du `crawler-worker`
+i båda kommandona. Tjänsten tillkom i 2.3.
+
+```bash
+docker compose --env-file .env --env-file release.env stop backend worker crawler-worker
+docker compose --env-file .env --env-file release.env ps --status running backend worker crawler-worker
+```
+
+Stoppa instanser på andra värdar på samma sätt.
+
+Ta databasbackupen i driftsättningskatalogen medan alla skrivningar är stoppade.
+Behåll valda profiler och Compose-filer på raden med `docker compose`. Kommandot
+kontrollerar att den komprimerade kopian går att läsa och innehåller data innan
+det skriver ut en unik sökväg. Avbryt om kommandot misslyckas eller om ingen
+sökväg skrivs ut.
+
+```bash
+bash <<'BACKUP'
+set -euo pipefail
+umask 077
+dir=$(mktemp -d ./eneo-backup.XXXXXXXX)
+partial="$dir/eneo.sql.gz.partial"
+trap 'rm -f "$partial"' EXIT
+docker compose --env-file .env --env-file release.env exec -T db pg_dump -U postgres eneo </dev/null | gzip > "$partial"
+bytes=$(gzip -dc "$partial" | wc -c)
+test "$bytes" -gt 0
+mv "$partial" "$dir/eneo.sql.gz"
+printf '%s\n' "$dir/eneo.sql.gz"
+BACKUP
+```
+
+Om objektlagrade poster finns, ta en matchande ögonblicksbild av objektlagringen
+medan skrivningar är stoppade. Behandla kopiorna som en gemensam återställningspunkt.
+Inline-innehåll följer med PostgreSQL-backupen.
+
+Prova återställningen i en **isolerad installation** med den ursprungliga
+versionen. Byt ut båda sökvägarna nedan. Kontrollera att testprojektet har en
+egen databascontainer och volym. Kommandot skapar en ny databas och avbryter
+om namnet redan används.
+
+```bash
+bash <<'RESTORE'
+set -euo pipefail
+cd /path/to/isolated-deployment
+docker compose --env-file .env --env-file release.env exec -T db createdb -U postgres -T template0 eneo_restore_check </dev/null
+gzip -dc /path/to/eneo.sql.gz | docker compose --env-file .env --env-file release.env exec -T db psql -X -v ON_ERROR_STOP=1 -1 -f - -U postgres -d eneo_restore_check
+RESTORE
+```
+
+Avbryt vid fel. Kontrollera att tabellerna och deras exakta radantal (`count(*)`
+per tabell) stämmer med originalet innan du kör `db-init`. Migreringen tömmer
+innehållet i befintliga frågeloggar
+permanent. Ta bort den isolerade testmiljön efter kontrollen.
+
+Vid uppgradering byter du ut hela releasepaketet (`release.env` och
+`release.json`) på en gång och behåller det gamla för återställning. Uppdatera
+inte verktygsavbildningen för sig. Från 2.2 vägrar `db-init`, backend, worker
+och webbappen att starta medan en omdöpt miljövariabel är satt utan sin
+ersättare; följ [Uppgradera till 2.2.0](/guides/upgrade-2-2-0) innan du
+uppgraderar dit.
+
+Håll den publika åtkomsten stängd under starten. Referensfilen för Compose
+startar backend före workern. Kontrollera att den nya workern kan bearbeta
+jobb i den allmänna kön och att lagringen är redo innan du öppnar för trafik.
+Om du återställer en säkerhetskopia på 2.4 ska du följa [Efter en
+återställning](/guides/data-retention#after-a-restore) innan du startar några workers.
+
+Behåll en kopia av miljöfiler, krypteringsnyckel, releasepaket och exakt
+Compose-kommando. Vid återställning ska databasen och objektlagringen höra
+till samma återställningspunkt, och avbildningarna ska matcha databasschemat.
+
+Vid uppgradering från 2.2 eller från 2.3.0-rc.3 eller tidigare: de utgåvorna
+behöll sökdata (textbitar och inbäddningar) för varje ersatt dokumentversion.
+De räknas mot lagringskvoten men söks aldrig. När den nya versionen kör, ta
+bort dem en gång enligt [Frigör utrymme från tidigare
+versioner](/guides/free-space-earlier-versions). Eneo är tillgängligt under
+tiden, och rensningen kan stoppas och köras igen.
+
+Har du en egen Compose-fil, ge även tjänsten `db` `shm_size: 1gb` och
+`stop_grace_period: 2m`, som referensfilen gör; se nästa avsnitt.
+
+## Felsökning och nästa steg
+
+- **502 från proxyn:** kontrollera domänen, containrarnas status och backendloggar.
+- **Inloggning misslyckas:** kontrollera `PUBLIC_ORIGIN` och identitetsleverantörens
+  callback-adress. Se [OIDC-guiderna](/guides/oidc-federation).
+- **Modell saknas eller kan inte sparas:** kontrollera leverantörens uppgifter,
+  att modellen är aktiverad och att `ENCRYPTION_KEY` är satt.
+- **Jobb fastnar:** läs loggarna för båda workrarna och `/api/healthz/crawler`,
+  som kräver installationens super-API-nyckel i `X-API-Key`. Kontrollera
+  kapacitet och anslutning till databas och Redis.
+- **Delat minne i databasen tar slut:** vissa anrop ger HTTP 500 och
+  databasloggen visar `could not resize shared memory segment ... No space left
+on device`. Disken är inte full: PostgreSQL har slut på `/dev/shm`, ett litet
+  minnesområde i containern som Docker och Podman begränsar till 64 MB om
+  tjänsten inte sätter `shm_size`. Sätt `shm_size: 1gb` på tjänsten `db`, som
+  referensfilens `docker-compose.yml` gör, och skapa om containern med
+  `docker compose up -d db`. Värdet är ett tak, inte reserverat minne. Sätt
+  också `stop_grace_period: 2m`, annars kan en upptagen databas dödas innan
+  dess checkpoint är klar. Tills containern kan skapas om: stoppa parallella
+  frågor utan omstart med `ALTER SYSTEM SET max_parallel_workers_per_gather =
+0;` följt av `SELECT pg_reload_conf();` i `psql`, starta om backend så att
+  anslutningarna görs om, och återställ med `ALTER SYSTEM RESET
+max_parallel_workers_per_gather;` när `shm_size` är höjt.
+
+För fler konfigurationstabeller, proxyexempel och driftsrutiner, byt till
+**English** på den här sidan. Andra fördjupningar finns i guiderna om
+[SCIM](/guides/scim-provisioning), [SharePoint](/guides/sharepoint-integration)
+och [modulinloggning](/docs/module-authentication).
+
+## Välj webbgränssnitt vid uppgradering från 2.3 [#choose-web-app]
+
+React är standard för nya installationer. Alla nya funktioner i
+webbgränssnittet kommer endast i React. Svelte fasas ut och finns kvar för
+befintliga installationer och för att kunna byta tillbaka.
+
+Anvisningarna gäller referensfilerna för Docker Compose och Traefik.
+Ersätt värdnamnen i exemplen med era egna.
+
+| Välj ett alternativ | Huvuddomän (`eneo.example.com`) | Extra domän (`beta.example.com`) |
+| --- | --- | --- |
+| [1. Behåll enbart Svelte](#svelte-only) | Svelte | Ingen |
+| [2. Erbjud React vid sidan av Svelte](#run-the-react-beta-alongside-the-existing-app) | Svelte med valfri inbjudan | React |
+| [3. Byt till React](#react-main) | React | Ingen |
+
+**Om du bara byter avbildningar behåller du routningen från 2.3.** Basfilen
+från 2.3 skickar sidor till Svelte och läser inte `FRONTEND_ROUTER_PRIORITY`.
+Den **nya** `docker-compose.yml` skickar som standard sidor till React.
+Stegen nedan förutsätter att du har uppdaterat Compose-filerna för den nya
+versionen.
+
+### Förbered uppgraderingen [#prepare-web-app]
+
+1. Följ [checklistan för uppgradering](/guides/upgrade-notes#before-you-upgrade).
+   Prova först i en testmiljö. Spara nuvarande Compose-filer, miljöfiler,
+   releasepaket och exakt startkommando. Planera en [säkerhetskopiering och
+   migrering](#uppgradera-och-återställ) för den gemensamma installationen
+   även om du kör båda apparna.
+2. Använd `release.env` och `release.json` från samma release. Hämta
+   [installationsfilerna](#hämta-rätt-installationsfiler) från revisionen i
+   `release.json` till en separat katalog. Jämför filerna och för över lokala
+   anpassningar, volymer och nätverk. Uppdatera befintliga `.env` och `env_*.env`
+   på plats. Skriv aldrig över dem med mallar eller ersätt befintliga hemligheter.
+3. Ersätt **alla** förekomster av `your-domain.com` i nya `docker-compose.yml`
+   med huvuddomänens värdnamn, även i den nya regeln `eneo-web-app-main-secure`.
+   Ersätt `your-email@domain.com` med er befintliga adress för certifikat.
+   Behåll huvuddomänens HTTPS-adress i `PUBLIC_ORIGIN` i `env_backend.env`.
+   Behåll Sveltes inställningar i `env_frontend.env` så att du kan byta tillbaka.
+4. Välj **ett** alternativ nedan. Ange routning och webbläsarflaggor i
+   installationens `.env`. Compose skriver över motsvarande flaggor i
+   `env_backend.env`. Ta med alla befintliga profiler och tilläggsfiler för
+   exempelvis lagring och moduler i varje kommando. Exemplen förutsätter
+   att du saknar sådana tillägg.
+
+Med egen proxy går API-anrop fortsatt till `backend:8000`. Skicka sidor och
+callback-anrop för inloggning till `frontend:3000` på Svelte-domänen och
+`backend:8000` på React-domänen. Bevara det publika `Host`-huvudet och
+undanta `/internal-mcp` och dess undersökvägar från publik routning. Om du
+konfigurerar backend direkt aktiverar du React där med `WEB_APP_ENABLED=true`
+och `BROWSER_SESSION_ENABLED=true`.
+
+**Kör du redan Next.js-betan från 2.3?** Byt ut den gamla betafilen mot
+den nya tilläggsfilen för alternativ 2. Utelämna filen för alternativ 1 och 3.
+Ta bort `--profile web-next` och posten `web-next` i `COMPOSE_PROFILES`.
+Flytta publika länkar du vill behålla från `env_web_next.env` till
+`env_backend.env`. Den nya appen använder backendens inloggning och behöver
+ingen `SESSION_SECRET`. Avveckla den gamla `web-next`-containern vid bytet.
+Använd `up -d --remove-orphans` först när du har kontrollerat att inga andra
+tjänster i samma projekt skulle tas bort. React ingår nu i backendavbildningen.
+
+### 1. Behåll enbart Svelte [#svelte-only]
+
+Sätt följande i `.env` och utelämna `docker-compose.web-next.yml`.
+
+```dotenv
+FRONTEND_ROUTER_PRIORITY=7
+WEB_APP_ENABLED=false
+BROWSER_SESSION_ENABLED=false
+```
+
+Sätt `SHOW_NEW_APP_BANNER=false` i `env_frontend.env`. Du behöver ingen
+extra domän eller callback för inloggning. Prioritet `7` behövs även när
+React är avstängt. Annars skickar routern sidförfrågningar till backend
+som då saknar en aktiv webbapp.
+
+[Kontrollera konfigurationen och driftsätt](#check-web-app). Logga in på
+huvudadressen och kontrollera att Svelte öppnas utan betainbjudan.
+
+<span id="run-the-next-beta-alongside-the-existing-app" />
+<span id="kör-react-betan-bredvid-den-befintliga-appen" />
+
+### 2. Erbjud React vid sidan av Svelte [#run-the-react-beta-alongside-the-existing-app]
+
+Användarna fortsätter i Svelte på `https://eneo.example.com` och kan prova
+React på `https://beta.example.com`. **Båda apparna ändrar samma data.**
+De delar konton, behörigheter, konversationer, assistenter, filer och en
+gemensam backend. Användaren loggar in separat på varje domän. Lokal
+utloggning i den ena appen avslutar inte sessionen i den andra.
+
+1. Peka ett separat DNS-namn mot samma proxy och aktivera HTTPS. Låt proxyn
+   skicka vidare ursprungligt `Host`. Använd ett värdnamn i stället för en
+   sökväg som `/beta`. Behåll `PUBLIC_ORIGIN` på huvuddomänen. För en länk
+   tillbaka till Svelte, sätt `LEGACY_APP_URL=https://eneo.example.com` i
+   `env_backend.env`.
+
+2. Sätt följande i `.env`. Ange `WEB_NEXT_HOST` utan `https://`.
+
+   ```dotenv
+   FRONTEND_ROUTER_PRIORITY=7
+   WEB_APP_ENABLED=true
+   BROWSER_SESSION_ENABLED=true
+   WEB_NEXT_HOST=beta.example.com
+   ```
+
+   Lägg till `-f docker-compose.web-next.yml` efter `-f docker-compose.yml`
+   i varje Compose-kommando. Tilläggsfilen skickar betadomänen till samma
+   backend och aktiverar alltid båda flaggorna. **Utan prioritet `7` visar
+   båda domänerna React.** Sätt `SHOW_NEW_APP_BANNER=false` i
+   `env_frontend.env` tills du har testat båda adresserna.
+
+3. **Om ni använder SSO**, behåll den befintliga callback-adressen. Med
+   inställningar lagrade i Eneo (`FEDERATION_ENABLED=true`) lägger du till
+   `https://beta.example.com/login/callback` i `additional_redirect_uris`
+   för varje berörd organisation och registrerar samma adress hos
+   identitetsleverantören. Med enbart miljövariablerna `OIDC_*` godtar Eneo
+   bara callback-adressen på `PUBLIC_ORIGIN`. För SSO på båda domänerna,
+   [ställ först in leverantören i Eneo](/guides/oidc-federation/single-tenant#move-the-settings-into-eneo).
+   Om ni använder Sveltes särskilda Zitadel-inloggning,
+   [byt till OIDC](/guides/oidc-federation#migrate-from-the-zitadel-settings)
+   innan ni provar React. React använder backendens federationsflöde även
+   för MobilityGuard och har ingen egen OIDC-klient.
+
+4. För SharePoint och Confluence behåller du `OAUTH_CALLBACK_URL` för det
+   befintliga gränssnittet. Lägg till betans callback i `OAUTH_CALLBACK_URLS`
+   i `env_backend.env`. Behåll befintliga adresser. Exemplet visar en extra adress.
+
+   ```dotenv
+   OAUTH_CALLBACK_URLS=["https://beta.example.com/integrations/callback/token/"]
+   ```
+
+   Registrera båda fullständiga callback-adresserna hos leverantören, inklusive
+   avslutande snedstreck. Backend accepterar bara exakt registrerade adresser
+   och binder valet till den inloggade användarens OAuth-engångstillstånd.
+   Klienter som inte skickar en adress använder standardadressen. Slutför eller
+   starta om pågående integrationsinloggningar vid uppgraderingen.
+
+5. Om MCP Apps används, lägg till beta-origin i `MCP_APP_HOST_ORIGINS` i
+   `env_backend.env` och behåll befintliga värden.
+
+   ```dotenv
+   MCP_APP_HOST_ORIGINS=["https://beta.example.com"]
+   ```
+
+   Behåll `MCP_APP_CONTENT_BASE_URL` på en separat origin från båda apparna.
+
+6. [Kontrollera konfigurationen och driftsätt](#check-web-app).
+   Öppna båda adresserna direkt. Kontrollera att huvuddomänen visar Svelte
+   och betadomänen React. Prova varje inloggningssätt, utloggning, strömmande
+   chatt, filer, organisationsbehörigheter, verktygsvyer och era integrationer
+   i båda apparna. Därefter kan du [visa inbjudan i Svelte](#visa-inbjudan-till-betan).
+
+### 3. Byt till React på huvuddomänen [#react-main]
+
+<Callout type="warning">
+  **Använder ni en egen proxy?** När du ändrar målet för `/` från
+  `frontend:3000` till `backend:8000` kan interna MCP-sökvägar bli publikt åtkomliga.
+  Undanta först `/internal-mcp` och alla undersökvägar från publik routning
+  till backend för alla HTTP-metoder. Traefiks referensregler gör redan detta.
+  [Kontrollera routningen](#check-internal-mcp) innan du släpper in användarna.
+</Callout>
+
+Sätt följande i `.env`. Utelämna `docker-compose.web-next.yml` och ta bort
+`WEB_NEXT_HOST` för att avveckla betadomänen.
+
+```dotenv
+FRONTEND_ROUTER_PRIORITY=1
+WEB_APP_ENABLED=true
+BROWSER_SESSION_ENABLED=true
+```
+
+- Ta bort `LEGACY_APP_URL` i `env_backend.env` så att länken tillbaka inte
+  leder till React. Sätt `SHOW_NEW_APP_BANNER=false` i `env_frontend.env`.
+- Låt proxyn skicka vidare det publika `Host`-huvudet till backend.
+  För SSO, registrera `https://eneo.example.com/login/callback` hos
+  identitetsleverantören. Behåll huvuddomänens callback-adresser för
+  integrationer. Om ni använder Sveltes särskilda Zitadel-inloggning,
+  [byt till OIDC](/guides/oidc-federation#migrate-from-the-zitadel-settings)
+  före bytet. Meddela användarna att de behöver logga in igen.
+- [Kontrollera konfigurationen och driftsätt](#check-web-app). Öppna den
+  vanliga adressen, kontrollera att React visas och prova inloggning och
+  chatt. Om inloggningen misslyckas kan du [låta huvuddomänen gå tillbaka
+  till Svelte](#main-host-and-ui-rollback).
+
+### Kontrollera konfigurationen och driftsätt [#check-web-app]
+
+Kontrollera filerna före driftstoppet. Kör bara kommandot för ditt alternativ.
+`config --quiet` kontrollerar Compose utan att starta containrar. DNS, TLS
+och inloggning behöver du prova separat.
+
+**Alternativ 1 och 3**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml config --quiet
+```
+
+**Alternativ 2**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml -f docker-compose.web-next.yml config --quiet
+```
+
+Följ [Uppgradera och återställ](#uppgradera-och-återställ) med samma filer
+och profiler genom hela uppgraderingen. När du har stoppat alla gamla
+processer som skriver data och tagit en säkerhetskopia, ersätt `config --quiet`
+i valt kommando med först `pull` och sedan `run --rm db-init`. Avbryt om
+migreringen misslyckas. Om du kontrollerar migreringshistoriken med
+`alembic heads` i den nya backendavbildningen ska du se ett enda huvud.
+
+**När migreringen har lyckats**, eller om du bara byter gränssnitt inom
+samma version, kör motsvarande kommando nedan. En vanlig `restart` läser
+inte in ändrade miljöfiler eller Traefik-regler. Kontrollera tjänsterna
+genom att ersätta `up -d` med `ps`.
+
+**Alternativ 1 och 3**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml up -d
+```
+
+**Alternativ 2**
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml -f docker-compose.web-next.yml up -d
+```
+
+Kontrollera varje aktiv domän över HTTPS. Byt ut exemplets värdnamn och
+kontrollera att `/version` visar rätt release och att `/api/healthz` svarar
+utan fel. På en domän med React ska även `HEAD /healthz` ge `200`.
+Kontrollera sedan vilken app som visas och prova inloggningen. Att API:t
+svarar säger inget om vilken app som visar sidorna.
+
+```bash
+curl -fsS https://eneo.example.com/version
+curl -fsS https://eneo.example.com/api/healthz
+```
+
+#### Kontrollera att proxyn skyddar interna MCP-sökvägar [#check-internal-mcp]
+
+Innan du lägger om trafiken, kontrollera att ingen publik regel skickar
+`/internal-mcp` eller någon sökväg under `/internal-mcp/` till backend.
+Undantaget ska gälla alla HTTP-metoder på huvuddomänen och på eventuell
+betadomän.
+
+Prova den nya konfigurationen från ett nätverk utanför installationen.
+Kör följande en gång per publik domän och byt ut exempeladressen.
+Aktivera åtkomstloggning i proxyn så att du ser vilken tjänst som tar
+emot varje anrop.
+
+```bash
+origin=https://eneo.example.com
+for path in /api/healthz /internal-mcp /internal-mcp/ /internal-mcp/route-check; do
+  curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{url_effective}\n' "$origin$path"
+done
+```
+
+Kontrollera att `/api/healthz` når backend och ger `200`. Kontrollera i samma
+logg att **inget av de tre anropen till interna sökvägar når backend**.
+I den engelska guidens nginx-exempel svarar proxyn med `404`. Med Traefiks
+referensregler kan Svelte ta emot anropen på huvuddomänen och omdirigera
+till inloggningen. Enbart `404` räcker inte som bevis eftersom även backend
+kan ge det svaret för en okänd sökväg.
+
+## Huvuddomän och återställning av webbgränssnittet [#main-host-and-ui-rollback]
+
+När React är aktiverat kan du styra vilken app som visas på huvuddomänen
+genom att ändra Traefiks prioritet. En separat betadomän påverkas inte.
+Båda apparna har egna sessioner. Användarna kan behöva logga in igen.
+
+För att låta huvuddomänen återgå till Svelte, sätt följande i installationens
+`.env`, inte i `env_backend.env`:
+
+```dotenv
+FRONTEND_ROUTER_PRIORITY=7
+```
+
+Skapa om frontend-tjänsten med samma miljöfiler och eventuella overlays som
+vid ordinarie driftsättning:
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml up -d --no-deps frontend
+```
+
+API-anropen går fortfarande till backend. En beta på ett separat värdnamn
+fortsätter att visa React. Om båda webbläsarflaggorna fortfarande är
+aktiverade kan du återgå till React genom att sätta prioriteten till `1`
+och köra samma kommando.
+Om du stängde av React följer du i stället [alternativ 3](#react-main).
+Återställningen ändrar bara routningen. Användarnas ändringar och
+databasens migreringar finns kvar.
+
+## Backendavbildning och körmiljö
+
+I referensinstallationen sätter du `WEB_APP_ENABLED` och
+`BROWSER_SESSION_ENABLED` i `.env`. Båda är `true` som standard i Compose.
+Utan Compose är backendens standardvärden `false`. Backend vägrar starta
+med webbappen aktiverad och webbläsarsessioner avstängda.
+
+Backendavbildningen innehåller Vite-bygget i `/app/web-dist`. Node och Bun
+används bara när avbildningen byggs; den körande avbildningen använder Python.
+Egna backendbyggen behöver frontendkällan som namngiven byggkontext:
+
+```bash
+docker buildx build --build-context web=./frontend -t eneo-backend:local backend
+```
+
+Publicerade backendavbildningar innehåller redan bygget. React-appen läser
+publika körmiljöinställningar från backend på `/api/v1/runtime-config`.
+Sätt exempelvis `SHOW_HELP_CENTER`, `HELP_CENTER_URL`, `LEGACY_APP_URL` och
+`ACCESSIBILITY_STATEMENT_URL` i `env_backend.env`. För MCP-vyer används origin
+från `MCP_APP_CONTENT_BASE_URL`; ingen separat frontendinställning
+`MCP_APP_CONTENT_ORIGIN` behövs. Se den engelska versionen för hela tabellen.
+
+### Visa inbjudan till betan
+
+När du har testat båda adresserna, sätt följande i `env_frontend.env`.
+
+```dotenv
+SHOW_NEW_APP_BANNER=true
+NEW_APP_URL=https://beta.example.com
+```
+
+Skapa om Svelte-tjänsten med samma filer och profiler som vid driftsättningen.
+
+```bash
+docker compose --env-file .env --env-file release.env \
+  -f docker-compose.yml -f docker-compose.web-next.yml up -d --no-deps frontend
+```
+
+Logga in i Svelte och välj **Testa nya appen (öppnas i ny flik)**.
+Kontrollera att React öppnas på betadomänen. Inbjudan är avstängd som
+standard och kräver både flaggan och en giltig HTTP(S)-adress.
+Med `SHOW_NEW_APP_BANNER=false` döljs inbjudan när du skapar om tjänsten.
+Den som har adressen kan fortfarande nå betan.
+
+För att stänga betan och behålla Svelte, följ [alternativ 1](#svelte-only).
+Kör `up -d` utan betafilen så att Compose uppdaterar både backend och
+frontend. Kontrollera att betadomänen inte längre visar appen och ta bort
+betans callback-adresser och posten i `MCP_APP_HOST_ORIGINS` när de inte
+längre används. Behåll den gemensamma databasen och dess migreringar.
+
+Inför release krävs ordinarie CI/E2E-kontroller, granskning av källkod,
+beroenden och hemligheter samt installationens säkerhetskontroller av
+avbildningar. Läs den tillfälliga beroendeåtgärden i
+`frontend/patches/SECURITY.md`. Automatiska kontroller ersätter inte provning av
+autentisering, organisationsisolering och tillgänglighet i testmiljön med de
+konfigurerade leverantörerna.

@@ -1,18 +1,21 @@
 # Copyright (c) 2025 Sundsvalls Kommun
-#
-# Licensed under the MIT License.
 
-from typing import Optional
+from datetime import datetime
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from eneo.group_chat.presentation.deprecation import (
+    DEPRECATED_JSON_SCHEMA,
+    deprecated_description,
+)
 from eneo.main.models import ModelId
 from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
 from eneo.questions.question import UseTools
-from eneo.skills.domain.skill import SkillActivationEvidenceV1
+from eneo.skills.domain.skill import SkillActivationEvidence
 
 
 class _ConversationTarget(BaseModel):
@@ -25,7 +28,13 @@ class _ConversationTarget(BaseModel):
 
     session_id: Optional[UUID] = None
     assistant_id: Optional[UUID] = None
-    group_chat_id: Optional[UUID] = None
+    group_chat_id: Optional[UUID] = Field(
+        default=None,
+        description=deprecated_description(
+            "The group chat to start a new conversation with."
+        ),
+        json_schema_extra=DEPRECATED_JSON_SCHEMA,
+    )
 
     @model_validator(mode="after")
     def _validate_exactly_one_target(self) -> "_ConversationTarget":
@@ -160,6 +169,10 @@ class ConversationRequest(_ConversationTarget):
     files: list[ModelId] = Field(default=[])
     stream: bool = False
     tools: Optional[UseTools] = None
+    test_draft_specialists: bool = Field(
+        default=False,
+        description="Start a separate assistant editor conversation including readable drafts.",
+    )
     require_tool_approval: bool = False
     # MCP servers the user turned off in the composer for this message. Narrows
     # the otherwise-active set (assistant's own servers, or policy-granted ones
@@ -168,6 +181,14 @@ class ConversationRequest(_ConversationTarget):
     disabled_capabilities: list[CapabilityPurpose] = Field(
         default_factory=list[CapabilityPurpose]
     )
+
+    @model_validator(mode="after")
+    def _test_starts_with_an_assistant(self) -> "ConversationRequest":
+        if self.test_draft_specialists and self.assistant_id is None:
+            raise ValueError(
+                "A specialist test must start a new assistant conversation."
+            )
+        return self
 
 
 class ConversationRenameRequest(BaseModel):
@@ -188,4 +209,42 @@ class ChatTurnDiagnostics(BaseModel):
 
     session_id: UUID
     message_id: UUID
-    skill_activation: SkillActivationEvidenceV1 | None
+    skill_activation: SkillActivationEvidence | None
+
+
+class RecentConversationPartner(BaseModel):
+    """The assistant or group chat a recent conversation is held with."""
+
+    type: Literal["assistant", "default-assistant", "group-chat"] = Field(
+        description=(
+            "`default-assistant` is the space's own assistant; in the personal "
+            "space that is the personal chat."
+        )
+    )
+    id: UUID
+    name: str
+
+
+class RecentConversationSpace(BaseModel):
+    """The space the conversation's assistant or group chat belongs to."""
+
+    id: UUID
+    name: str
+    personal: bool
+    organization: bool
+
+
+class RecentConversation(BaseModel):
+    """One of the caller's own conversations, with what it takes to show and open it."""
+
+    id: UUID = Field(description="The conversation (session) id.")
+    name: str
+    created_at: datetime
+    last_activity_at: datetime = Field(
+        description=(
+            "When the latest question was asked; the creation time for a "
+            "conversation without questions."
+        )
+    )
+    partner: RecentConversationPartner
+    space: RecentConversationSpace

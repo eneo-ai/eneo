@@ -30,6 +30,7 @@ from eneo.websites.application.crawl_dispatch import (
     reconcile_crawl_work,
 )
 from eneo.websites.crawl_dependencies.crawl_models import CrawlTask
+from eneo.widgets.application.widget_retention import purge_expired_widget_sessions
 from eneo.worker.analysis_tasks import analyze_conversation_insights_task
 from eneo.worker.crawl_tasks import crawl_task, queue_website_crawls
 from eneo.worker.object_content_tasks import (
@@ -121,7 +122,7 @@ async def transcription(job_id: UUID, params: Transcription, container: Containe
 async def redispatch_durable_knowledge_jobs(container: Container) -> None:
     session = cast(AsyncSession, container.session())
     async with session.begin():
-        await redispatch_stale_jobs(session, enqueue=job_manager.enqueue)
+        await redispatch_stale_jobs(session, enqueue=job_manager.redispatch_knowledge)
 
 
 @worker.cron_job(manages_own_session=True)
@@ -209,7 +210,7 @@ async def crawl_all_websites(container: Container) -> bool:
     return await queue_website_crawls(container=container)
 
 
-@worker.function()
+@worker.function(raise_on_false=True)
 async def update_model_usage_stats(
     job_id: UUID, params: dict[str, object], container: Container
 ):
@@ -239,18 +240,23 @@ async def recalculate_tenant_usage_stats_job(
     # Extract tenant_id from params
     tenant_id = UUID(str(params["tenant_id"]))
 
-    return await recalculate_tenant_usage_stats(
-        container=container, tenant_id=tenant_id
-    )
+    result = await recalculate_tenant_usage_stats(container, tenant_id)
+    if result is None:
+        return False  # Absent or inactive tenant, skipped as before.
+    if not result.success:
+        raise RuntimeError("Tenant usage recalculation failed")
+    return True
 
 
-@worker.cron_job(hour=19, minute=00)  # Daily at 02:00 UTC
+@worker.cron_job(hour=19, minute=0, manages_own_session=True)
 async def recalculate_usage_stats(container: Container) -> bool:
-    """Nightly recalculation of all tenant usage statistics"""
-    return await recalculate_all_tenants_usage_stats(container=container)
+    """Each tenant has already committed before the sweep reports failure."""
+    if not await recalculate_all_tenants_usage_stats(container=container):
+        raise RuntimeError("Nightly usage recalculation failed")
+    return True
 
 
-@worker.function(with_user=False)
+@worker.function(with_user=False, keep_result=0)
 async def log_audit_event(
     job_id: UUID, params: dict[str, object], container: Container
 ):
@@ -299,7 +305,7 @@ async def export_audit_logs(
     )
 
 
-@worker.function()
+@worker.function(keep_result=0)
 async def analyze_conversation_insights(
     job_id: UUID,
     params: AnalyzeConversationInsightsTask,
@@ -462,6 +468,13 @@ async def api_key_maintenance(container: Container) -> dict[str, object]:
         logger.info("API key maintenance completed", extra=results)
 
     return results
+
+
+@worker.cron_job(hour=3, minute=30, manages_own_session=True)  # Daily at 03:30 UTC
+async def purge_widget_sessions(container: Container) -> dict[str, int]:
+    """Delete widget conversations past each widget's retention window."""
+    del container
+    return await purge_expired_widget_sessions()
 
 
 @worker.cron_job(hour=2, minute=0)  # Daily at 02:00 UTC
@@ -645,68 +658,4 @@ async def purge_old_audit_logs(container: Container) -> AuditPurgeResult:
         "successful_tenants": successful_tenants,
         "total_purged": total_purged,
         "success": len(errors) == 0,
-    }
-
-
-@worker.cron_job(hour=4, minute=0)  # Daily at 04:00 UTC
-async def purge_old_conversations(container: Container) -> dict[str, object]:
-    """
-    Daily cron job to purge old conversation data based on retention policies.
-
-    Runs at 04:00 UTC (5:00 AM Swedish winter, 6:00 AM summer) to minimize user impact.
-    Scheduled 2 hours after audit log purge to ensure no overlap (audit purge may take 1-2 hours).
-
-    Deletes:
-    - Old questions (based on assistant/space/tenant retention hierarchy)
-    - Old app runs (based on app/space/tenant retention hierarchy)
-    - Orphaned sessions (sessions with no questions, older than cleanup threshold)
-
-    Uses hierarchical retention policy resolution:
-    1. Entity-level (Assistant/App) - highest priority
-    2. Space-level
-    3. Tenant-level (if enabled)
-    4. NULL = keep forever (default)
-
-    Returns:
-        Dictionary with deletion statistics
-    """
-    from eneo.data_retention.infrastructure.data_retention_service import (
-        DataRetentionService,
-    )
-    from eneo.main.logging import get_logger
-
-    logger = get_logger(__name__)
-
-    logger.info("Starting conversation data retention purge")
-
-    session = cast(AsyncSession, container.session())
-    retention_service = DataRetentionService(session)
-
-    # Delete old questions based on hierarchical retention policies
-    questions_deleted = await retention_service.delete_old_questions()
-
-    # Delete old app runs based on hierarchical retention policies
-    app_runs_deleted = await retention_service.delete_old_app_runs()
-
-    # Delete orphaned sessions (no questions, past cleanup threshold)
-    sessions_deleted = await retention_service.delete_old_sessions()
-
-    total_deleted = questions_deleted + app_runs_deleted + sessions_deleted
-
-    logger.info(
-        "Conversation data retention purge completed",
-        extra={
-            "questions_deleted": questions_deleted,
-            "app_runs_deleted": app_runs_deleted,
-            "sessions_deleted": sessions_deleted,
-            "total_deleted": total_deleted,
-        },
-    )
-
-    return {
-        "questions_deleted": questions_deleted,
-        "app_runs_deleted": app_runs_deleted,
-        "sessions_deleted": sessions_deleted,
-        "total_deleted": total_deleted,
-        "success": True,
     }

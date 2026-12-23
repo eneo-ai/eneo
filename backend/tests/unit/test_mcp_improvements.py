@@ -27,7 +27,6 @@ from starlette.responses import JSONResponse, StreamingResponse
 
 from eneo.files.model_file_references import FILE_HANDLE_INSTRUCTION
 from eneo.main.exceptions import (
-    BadRequestException,
     MCPAuthenticationError,
     NotFoundException,
     UnauthorizedException,
@@ -39,6 +38,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     MCP_TOOL_CATALOG_HARD_MAX_COUNT,
     MCP_TOOL_DEFINITION_DEFAULT_MAX_BYTES,
     MCPServer,
+    MCPServerTool,
 )
 from eneo.mcp_servers.infrastructure.client import mcp_client as mcp_client_module
 from eneo.mcp_servers.infrastructure.client.mcp_client import (
@@ -848,6 +848,65 @@ class TestMCPClientAuthenticationErrorMapping:
             await client.list_tools()
 
 
+class TestMCPClientCancellation:
+    """A cancelled caller is not a failed MCP request."""
+
+    @staticmethod
+    def _client() -> MCPClient:
+        server = MagicMock()
+        server.name = "test-server"
+        server.http_url = "http://localhost:8080"
+        server.http_auth_type = "none"
+        client = MCPClient(server)
+        client.session = AsyncMock()
+        return client
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "call"),
+        [
+            ("list_tools", lambda client: client.list_tools()),
+            ("call_tool", lambda client: client.call_tool("tool", {})),
+        ],
+    )
+    async def test_cancellation_during_a_request_propagates(self, method, call):
+        client = self._client()
+
+        async def never_responds(*_args, **_kwargs):
+            await asyncio.Event().wait()
+
+        getattr(client.session, method).side_effect = never_responds
+        request = asyncio.create_task(call(client))
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+        request.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await request
+
+    @pytest.mark.asyncio
+    async def test_cancellation_as_a_tool_call_completes_propagates(self):
+        # The caller is cancelled in the same step as the response arrives.
+        client = self._client()
+        request: asyncio.Task | None = None
+
+        async def respond(*_args, **_kwargs):
+            assert request is not None
+            request.cancel()
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text="done")],
+                isError=False,
+                meta=None,
+            )
+
+        client.session.call_tool.side_effect = respond
+        request = asyncio.create_task(client.call_tool("tool", {}))
+
+        with pytest.raises(asyncio.CancelledError):
+            await request
+
+
 # =============================================================================
 # P2: Tool name collision handling (skip + warn)
 # =============================================================================
@@ -865,13 +924,15 @@ class TestMCPProxySessionToolCollision:
 
         mock_tools = []
         for tool_def in tools:
-            tool = MagicMock()
-            tool.name = tool_def["name"]
-            tool.title = tool_def.get("title")
-            tool.display_name = tool_def.get("display_name")
-            tool.description = tool_def.get("description", "")
-            tool.input_schema = tool_def.get("input_schema", {})
-            tool.is_enabled_by_default = tool_def.get("is_enabled", True)
+            tool = MCPServerTool(
+                mcp_server_id=server.id,
+                name=tool_def["name"],
+                title=tool_def.get("title"),
+                display_name=tool_def.get("display_name"),
+                description=tool_def.get("description", ""),
+                input_schema=tool_def.get("input_schema", {}),
+                is_enabled_by_default=tool_def.get("is_enabled", True),
+            )
             mock_tools.append(tool)
 
         server.tools = mock_tools
@@ -899,7 +960,10 @@ class TestMCPProxySessionToolCollision:
             # The registered tool should be from server1
             tools = proxy.get_tools_for_llm()
             assert len(tools) == 1
-            assert tools[0]["function"]["description"] == FILE_HANDLE_INSTRUCTION + "\n\n" + "First server's list"
+            assert (
+                tools[0]["function"]["description"]
+                == FILE_HANDLE_INSTRUCTION + "\n\n" + "First server's list"
+            )
 
             # Warning should have been logged
             mock_logger.warning.assert_called()
@@ -946,7 +1010,10 @@ class TestMCPProxySessionToolCollision:
 
             # First one wins
             tools = proxy.get_tools_for_llm()
-            assert tools[0]["function"]["description"] == FILE_HANDLE_INSTRUCTION + "\n\n" + "Dot version"
+            assert (
+                tools[0]["function"]["description"]
+                == FILE_HANDLE_INSTRUCTION + "\n\n" + "Dot version"
+            )
 
             # Warning logged
             mock_logger.warning.assert_called()
@@ -956,20 +1023,19 @@ class TestMCPProxySessionToolDisplayName:
     """The MCP title reaches the model through the function description."""
 
     def _proxy(self, title: str | None) -> MCPProxySession:
-        tool = MagicMock()
-        tool.name = "ingest_urls"
-        tool.title = title
-        tool.display_name = None
-        tool.description = "Fetch files from HTTPS links."
-        tool.input_schema = {"type": "object", "properties": {}}
-        tool.is_enabled_by_default = True
-        tool.requires_approval = False
-
         server = MagicMock()
         server.id = uuid4()
         server.name = "files"
         server.http_url = "http://localhost:8080"
-        server.tools = [tool]
+        server.tools = [
+            MCPServerTool(
+                mcp_server_id=server.id,
+                name="ingest_urls",
+                title=title,
+                description="Fetch files from HTTPS links.",
+                input_schema={"type": "object", "properties": {}},
+            )
+        ]
         return MCPProxySession([server])
 
     def test_title_is_prepended_to_the_description(self):
@@ -983,12 +1049,18 @@ class TestMCPProxySessionToolDisplayName:
     def test_description_is_untouched_without_a_title(self):
         [tool] = self._proxy(None).get_tools_for_llm()
 
-        assert tool["function"]["description"] == FILE_HANDLE_INSTRUCTION + "\n\n" + "Fetch files from HTTPS links."
+        assert (
+            tool["function"]["description"]
+            == FILE_HANDLE_INSTRUCTION + "\n\n" + "Fetch files from HTTPS links."
+        )
 
     def test_title_equal_to_the_tool_name_adds_nothing(self):
         [tool] = self._proxy("ingest_urls").get_tools_for_llm()
 
-        assert tool["function"]["description"] == FILE_HANDLE_INSTRUCTION + "\n\n" + "Fetch files from HTTPS links."
+        assert (
+            tool["function"]["description"]
+            == FILE_HANDLE_INSTRUCTION + "\n\n" + "Fetch files from HTTPS links."
+        )
 
 
 # =============================================================================
@@ -1248,109 +1320,5 @@ class TestMCPServerURLValidation:
         assert dto.http_url == "192.168.1.100:8080"
 
 
-# =============================================================================
-# P6: Tool ownership validation in space updates
-# =============================================================================
-
-
-class TestSpaceRepoToolOwnershipValidation:
-    """Test that _set_mcp_tools validates tool ownership."""
-
-    @pytest.mark.asyncio
-    async def test_rejects_invalid_tool_ids(self):
-        """Should raise BadRequestException for tool IDs not belonging to selected servers."""
-        from eneo.spaces.space_repo import SpaceRepository
-
-        # Create mock session with query support
-        mock_session = AsyncMock()
-
-        # When querying for valid tools, return empty (no valid tools)
-        mock_result = MagicMock()
-        mock_result.fetchall.return_value = []
-        mock_session.execute.return_value = mock_result
-
-        # Create minimal repo (we'll call _set_mcp_tools directly)
-        repo = object.__new__(SpaceRepository)
-        repo.session = mock_session
-
-        mock_space_in_db = MagicMock()
-        mock_space_in_db.id = uuid4()
-
-        invalid_tool_id = uuid4()
-        valid_server_id = uuid4()
-
-        # Call _set_mcp_tools with a tool that doesn't belong to any selected server
-        with pytest.raises(BadRequestException) as exc_info:
-            await repo._set_mcp_tools(
-                mock_space_in_db,
-                tool_settings=[(invalid_tool_id, True)],
-                valid_server_ids=[valid_server_id],
-            )
-
-        assert "Invalid tool IDs" in str(exc_info.value)
-        assert str(invalid_tool_id) in str(exc_info.value)
-
-    @pytest.mark.asyncio
-    async def test_accepts_valid_tool_ids(self):
-        """Should accept tool IDs that belong to selected servers."""
-        from eneo.spaces.space_repo import SpaceRepository
-
-        valid_tool_id = uuid4()
-        valid_server_id = uuid4()
-
-        # Create mock session
-        mock_session = AsyncMock()
-
-        # First execute: DELETE existing settings
-        # Second execute: SELECT valid tools (returns our tool)
-        # Third execute: INSERT new settings
-        call_count = [0]
-
-        async def mock_execute(stmt):
-            call_count[0] += 1
-            if call_count[0] == 2:  # Second call is the validation query
-                mock_result = MagicMock()
-                mock_result.fetchall.return_value = [(valid_tool_id,)]
-                return mock_result
-            return MagicMock()
-
-        mock_session.execute = mock_execute
-
-        repo = object.__new__(SpaceRepository)
-        repo.session = mock_session
-
-        mock_space_in_db = MagicMock()
-        mock_space_in_db.id = uuid4()
-
-        # Should NOT raise - tool is valid
-        await repo._set_mcp_tools(
-            mock_space_in_db,
-            tool_settings=[(valid_tool_id, True)],
-            valid_server_ids=[valid_server_id],
-        )
-
-        # Verify all three queries were executed (delete, select, insert)
-        assert call_count[0] == 3
-
-    @pytest.mark.asyncio
-    async def test_empty_tool_settings_skips_validation(self):
-        """Should handle empty tool settings without error."""
-        from eneo.spaces.space_repo import SpaceRepository
-
-        mock_session = AsyncMock()
-
-        repo = object.__new__(SpaceRepository)
-        repo.session = mock_session
-
-        mock_space_in_db = MagicMock()
-        mock_space_in_db.id = uuid4()
-
-        # Should not raise - empty list
-        await repo._set_mcp_tools(
-            mock_space_in_db,
-            tool_settings=[],
-            valid_server_ids=[],
-        )
-
-        # Only DELETE should have been called
-        assert mock_session.execute.call_count == 1
+# Persistence ownership/override cases execute real rows in
+# spaces/test_space_write_ownership.py.

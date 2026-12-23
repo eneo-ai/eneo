@@ -1,0 +1,538 @@
+import { Button } from "@astryxdesign/core/Button";
+import { ChatComposer, ChatComposerDrawer, useChatComposerContext } from "@astryxdesign/core/Chat";
+import { useAnnounce, useMediaQuery, useMergedRefs } from "@astryxdesign/core/hooks";
+import { Popover } from "@astryxdesign/core/Popover";
+import { isImeKeyEvent } from "@astryxdesign/core/utils";
+import {
+  ArrowUp,
+  BookOpen,
+  ChevronDown,
+  CircleAlert,
+  Folder,
+  Globe,
+  Paperclip,
+  Square,
+  TextQuote,
+  TriangleAlert,
+  X
+} from "lucide-react";
+import { clipboardHasFormattedText, clipboardMarkdown } from "@eneo/rich-paste";
+import { useTranslations } from "use-intl";
+import {
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref
+} from "react";
+import { useFileDrop } from "@/features/files/use-file-drop";
+import { revealProblems } from "@/components/composites/field-problem";
+import type { ChatPartner, KnowledgeOrigin } from "@/lib/chat/types";
+import { cn } from "@/lib/utils";
+import { ComposerAttachments } from "./attachments";
+import { tableQuoteSummary } from "./side-panel/question-quote";
+import type { useAttachments } from "./use-attachments";
+
+type Attachments = ReturnType<typeof useAttachments>;
+
+/** Shared look of the composer's pill buttons (attach, knowledge). */
+const PILL_CLASS =
+  "focus-visible:outline-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:text-ax-text-disabled pointer-coarse:h-11 pointer-coarse:min-w-11";
+const PILL_ACTIVE_CLASS = "bg-ax-accent-muted text-ax-text-accent";
+
+/**
+ * The composer's text field. A real <textarea> (e2e and assistive tech rely
+ * on it) wired to Astryx ChatComposer's context. Where there is a keyboard
+ * (`returnSends`) Return sends and Shift+Return adds a line, as in other
+ * chats; on a touch screen Return adds a line, as in any text field. ⌘ or
+ * Ctrl+Return sends everywhere; the hint is in its description. Return that
+ * commits an input method's word never sends, pasted files become attachments,
+ * pasted formatted text becomes Markdown and Backspace in an empty field
+ * removes the last attachment.
+ */
+function ComposerTextarea({
+  label,
+  describedBy,
+  invalid,
+  placeholder,
+  onSend,
+  onPasteFiles,
+  onBackspaceEmpty,
+  rows,
+  returnSends,
+  ref
+}: {
+  label: string;
+  describedBy: string;
+  invalid: boolean;
+  placeholder: string;
+  onSend: () => void;
+  onPasteFiles: (files: File[]) => void;
+  onBackspaceEmpty: () => void;
+  rows: number;
+  returnSends: boolean;
+  ref?: Ref<HTMLTextAreaElement>;
+}) {
+  const composer = useChatComposerContext();
+  const [composing, setComposing] = useState(false);
+  // Shift held at the paste is the browser's "paste as plain text" shortcut;
+  // Shift+Insert is an ordinary paste.
+  const plainPaste = useRef(false);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    plainPaste.current = event.shiftKey && event.key !== "Insert";
+    if (
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey || (returnSends && !event.shiftKey))
+    ) {
+      // keyCode 229: Safari's Return that commits a word, after compositionend.
+      if (composing || isImeKeyEvent(event.nativeEvent)) return;
+      event.preventDefault();
+      onSend();
+      return;
+    }
+    if (event.key === "Backspace" && event.currentTarget.value === "") {
+      onBackspaceEmpty();
+    }
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files: File[] = [];
+    for (const item of event.clipboardData?.items ?? []) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    // A word processor adds a picture of the copied text; the text is the paste.
+    if (files.length > 0 && !clipboardHasFormattedText(event.clipboardData)) {
+      event.preventDefault();
+      onPasteFiles(files);
+      return;
+    }
+    const markdown = plainPaste.current ? null : clipboardMarkdown(event.clipboardData);
+    if (markdown === null) return;
+    event.preventDefault();
+    const field = event.currentTarget;
+    // execCommand is the one way to insert text that the field's own undo
+    // takes back; where an engine lacks it the text is set directly.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- no replacement keeps undo
+    if (!document.execCommand?.("insertText", false, markdown)) {
+      field.setRangeText(markdown, field.selectionStart, field.selectionEnd, "end");
+      composer?.onChange(field.value);
+    }
+  };
+
+  return (
+    <textarea
+      ref={ref}
+      name="message"
+      rows={rows}
+      value={composer?.value ?? ""}
+      onChange={(event) => composer?.onChange(event.currentTarget.value)}
+      onKeyDown={onKeyDown}
+      onKeyUp={(event) => {
+        plainPaste.current = event.shiftKey;
+      }}
+      onPaste={onPaste}
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={() => setComposing(false)}
+      aria-label={label}
+      aria-describedby={describedBy}
+      aria-invalid={invalid || undefined}
+      placeholder={placeholder}
+      // The Astryx ChatComposer around this textarea draws the 3:1 focus ring
+      // (focus-within), so the field itself has none.
+      // eslint-disable-next-line eneo/no-weak-focus-indicator -- ring drawn by ChatComposer
+      className="text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none"
+    />
+  );
+}
+
+/**
+ * "Kunskap: <källa>" pill for partners with knowledge attached. Knowledge is
+ * read-only per conversation: the popover explains the configured search
+ * timing and lists the collections and websites the assistant can use.
+ */
+function KnowledgePill({
+  knowledge,
+  mode
+}: {
+  knowledge: KnowledgeOrigin[];
+  mode?: ChatPartner["knowledgeMode"];
+}) {
+  const t = useTranslations();
+  const [open, setOpen] = useState(false);
+  const first = knowledge[0];
+  if (!first) return null;
+  const more = knowledge.length - 1;
+  return (
+    <Popover
+      isOpen={open}
+      onOpenChange={setOpen}
+      placement="above"
+      label={t("chat_knowledge_popover_label")}
+      closeButtonLabel={t("close")}
+      width={288}
+      content={
+        <div className="flex flex-col gap-2 p-1">
+          <p className="text-ax-text-secondary text-xs">
+            {t(
+              mode === "inject"
+                ? "knowledge_mode_inject_hint"
+                : mode === "tool"
+                  ? "knowledge_mode_tool_hint"
+                  : "chat_knowledge_popover_hint"
+            )}
+          </p>
+          <ul className="flex flex-col gap-1">
+            {knowledge.map((origin) => {
+              const Icon = origin.kind === "website" ? Globe : Folder;
+              return (
+                <li key={origin.id} className="flex min-w-0 items-center gap-2 text-[13px]">
+                  <Icon aria-hidden="true" className="text-ax-text-secondary size-3.5 shrink-0" />
+                  <span className="truncate pointer-coarse:break-words pointer-coarse:whitespace-normal">
+                    {origin.name}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      }
+    >
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={cn(PILL_CLASS, PILL_ACTIVE_CLASS, "max-w-[14rem]")}
+      >
+        <BookOpen aria-hidden="true" className="size-[15px] shrink-0" />
+        <span className="truncate max-sm:sr-only">
+          {t("chat_knowledge_pill", { name: first.name })}
+          {more > 0 ? ` +${more}` : ""}
+        </span>
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+      </button>
+    </Popover>
+  );
+}
+
+export type ComposerProps = {
+  value: string;
+  onChange: (value: string) => void;
+  /** Sends the draft when it has text or attachments. The caller clears it. */
+  onSubmit: () => void;
+  /**
+   * Why the question cannot be sent now, besides an empty draft (the context
+   * is full). Shown at the field and announced when the user tries; Send
+   * stays enabled (ACCESSIBILITY.md, forms).
+   */
+  sendBlocked?: string | null;
+  /**
+   * Nobody can answer here (no usable AI model): said under the field from
+   * the start and read with it, and the reason every send stops. The field
+   * and the footer stay usable, so a model can still be picked.
+   */
+  unavailable?: string | null;
+  busy: boolean;
+  onStop: () => void;
+  /** Persistent accessible name of the text field. */
+  label: string;
+  placeholder: string;
+  attachments: Attachments;
+  onOpenFileDialog: () => void;
+  knowledge?: KnowledgeOrigin[];
+  knowledgeMode?: ChatPartner["knowledgeMode"];
+  /** Verktyg pill: a switch per capability and MCP server, and the personal chat's Skills. */
+  tools?: ReactNode;
+  /** Group chats: @-mention picker. */
+  mention?: ReactNode;
+  /** Personal assistant: model picker on the right. */
+  modelSelector?: ReactNode;
+  /** Context-usage bar, shown under the composer. */
+  contextBar?: ReactNode;
+  /** A passage quoted from a file or a view, sent as the opening lines of the question. */
+  quote?: ComposerQuote | null;
+  variant?: "docked" | "start";
+  /**
+   * No answer in the conversation yet (a phone's or tablet's docked start composer):
+   * the line under the field, on checking an answer against its sources, has nothing
+   * to apply to and is hidden. It keeps its room, so the field does not move when the
+   * first answer brings it in.
+   */
+  beforeAnswer?: boolean;
+  textareaRef?: Ref<HTMLTextAreaElement>;
+};
+
+export type ComposerQuote = {
+  text: string;
+  /** Where the text is from: the file, or what the view shows. */
+  source: string;
+  onRemove: () => void;
+};
+
+/** The quote waiting in the composer's drawer, with where it is from and a way to drop it. */
+function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
+  const t = useTranslations();
+  // No room for a quoted table itself here: its columns and size stand in.
+  const table = tableQuoteSummary(quote.text);
+  return (
+    <div
+      role="group"
+      aria-label={t("chat_quote_label")}
+      className="border-ax-accent bg-ax-surface rounded-ax-element flex items-start gap-2.5 border-s-2 py-2 ps-3 pe-1"
+    >
+      <TextQuote aria-hidden="true" className="text-ax-text-secondary mt-0.5 size-4 shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {table ? (
+          <>
+            <p className="truncate text-[13.5px] leading-snug">{table.columns.join(" · ")}</p>
+            <p className="text-ax-text-secondary text-xs">
+              {table.rows === 1
+                ? t("file_quote_table_row")
+                : t("file_quote_table_rows", { count: table.rows })}
+            </p>
+          </>
+        ) : (
+          <p className="line-clamp-3 text-[13.5px] leading-snug whitespace-pre-wrap">
+            {quote.text}
+          </p>
+        )}
+        <p className="text-ax-text-secondary truncate text-xs">{quote.source}</p>
+      </div>
+      <button
+        type="button"
+        aria-label={t("chat_quote_remove")}
+        onClick={quote.onRemove}
+        className="text-ax-text-secondary hover:bg-ax-hover hover:text-ax-text focus-visible:outline-ring rounded-ax-element flex size-7 shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:size-11"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The chat composer (Astryx ChatComposer): drawer with attachment cards,
+ * a textarea, and a row with attach, the knowledge pill (accent tint, clearly
+ * lighter than Send), tools, the model picker and send/stop. Files
+ * can be dropped anywhere on it; the attach button is the non-drag
+ * alternative (WCAG 2.5.7). Footer: reminder to check sources.
+ */
+export function Composer({
+  value,
+  onChange,
+  onSubmit,
+  sendBlocked = null,
+  unavailable = null,
+  busy,
+  onStop,
+  label,
+  placeholder,
+  attachments,
+  onOpenFileDialog,
+  knowledge = [],
+  knowledgeMode,
+  tools,
+  mention,
+  modelSelector,
+  contextBar,
+  quote = null,
+  variant = "docked",
+  beforeAnswer = false,
+  textareaRef
+}: ComposerProps) {
+  const t = useTranslations();
+  // A touch screen has no Shift, Ctrl or Enter key to point at, and its
+  // Return adds a line.
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const announce = useAnnounce();
+  const hintId = useId();
+  const problemId = useId();
+  const unavailableId = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const fieldRef = useMergedRefs(field, textareaRef);
+  const [showProblem, setShowProblem] = useState(false);
+  const canAttach = attachments.maxFiles !== 0;
+  const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
+    enabled: canAttach && attachments.canAddMore
+  });
+  const hasAttachments = attachments.attachments.length > 0;
+  // A file can arrive from the picker, a drop or a paste without a text change.
+  const blocked =
+    !hasAttachments && value.trim() === ""
+      ? t(canAttach ? "chat_composer_empty_with_attachments" : "chat_composer_empty")
+      : sendBlocked;
+  const problem = showProblem ? blocked : null;
+
+  const change = (next: string) => {
+    setShowProblem(false);
+    onChange(next);
+  };
+
+  // Send is never disabled (decision 44): an attempt that cannot go says why
+  // at the field, out loud, and leaves focus there to fix it.
+  const send = () => {
+    if (busy) return;
+    if (unavailable) {
+      // Already said at the field: said again out loud, with focus kept there.
+      field.current?.focus();
+      announce(unavailable);
+      return;
+    }
+    if (blocked) {
+      // Rendered first, so the field is read with its new description.
+      revealProblems(() => setShowProblem(true), field.current);
+      announce(blocked);
+      return;
+    }
+    setShowProblem(false);
+    onSubmit();
+  };
+
+  return (
+    // Toasts rise above the whole composer while focus is in it (toast-lift.ts),
+    // so Send stays in view while the user types.
+    <div
+      // A size container: the pickers in the footer give way by the composer's own
+      // width, which a side panel narrows on a wide screen.
+      className="group/composer phone:gap-3 @container/composer flex w-full flex-col gap-2"
+      data-clear-of-toasts=""
+    >
+      <div className="relative" {...handlers}>
+        <ChatComposer
+          value={value}
+          onChange={change}
+          // Submission runs through `send` (the textarea's Return keys and
+          // the send button) so a blocked send never clears the field.
+          onSubmit={send}
+          onStop={onStop}
+          isStopShown={busy}
+          elevation="none"
+          className={cn(
+            "rounded-ax-chat [&>div:has(textarea)]:shadow-ax-med",
+            // On the start page the composer is the only thing on the page: the
+            // faintest edge, and the shadow carries its shape.
+            variant === "start" &&
+              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]"
+          )}
+          drawer={
+            hasAttachments || quote ? (
+              <ChatComposerDrawer label={t("attachments")}>
+                <div className="flex w-full flex-col gap-2">
+                  {quote && <ComposerQuoteCard quote={quote} />}
+                  {hasAttachments && <ComposerAttachments attachments={attachments} />}
+                </div>
+              </ChatComposerDrawer>
+            ) : undefined
+          }
+          input={
+            <ComposerTextarea
+              ref={fieldRef}
+              label={label}
+              describedBy={[problem && problemId, unavailable && unavailableId, hintId]
+                .filter(Boolean)
+                .join(" ")}
+              invalid={problem !== null}
+              placeholder={placeholder}
+              rows={variant === "start" ? 2 : 1}
+              returnSends={!coarse}
+              onSend={send}
+              onPasteFiles={(files) => void attachments.addFiles(files)}
+              onBackspaceEmpty={() => {
+                const last = attachments.attachments.at(-1);
+                if (last) attachments.removeAttachment(last.key);
+              }}
+            />
+          }
+          footerActions={
+            // Named for `composer-crowded:` (globals.css), which counts the panels in it.
+            <div data-composer-tools="" className="flex min-w-0 flex-wrap items-center gap-1">
+              {canAttach && (
+                <button
+                  type="button"
+                  aria-label={t("chat_attach_files")}
+                  disabled={!attachments.canAddMore}
+                  onClick={onOpenFileDialog}
+                  // An icon like the pills beside it, with no ring of its own: a ringed plus
+                  // was the largest thing in the footer for what is only attaching a file.
+                  className={cn(
+                    PILL_CLASS,
+                    "text-ax-text-secondary hover:bg-ax-hover hover:text-ax-text size-8 justify-center px-0 pointer-coarse:size-11"
+                  )}
+                >
+                  <Paperclip aria-hidden="true" className="size-4" />
+                </button>
+              )}
+              <KnowledgePill knowledge={knowledge} mode={knowledgeMode} />
+              {tools}
+              {mention}
+            </div>
+          }
+          sendActions={modelSelector}
+          sendButton={
+            <Button
+              label={busy ? t("stop_generating") : t("send_message")}
+              // The keys live on the button they stand for: beside it, with Verktyg,
+              // Skills and a reasoning level, they crowded the row into two at 720 px.
+              // A touch screen's Return makes a line; the field's description says so.
+              tooltip={busy || coarse ? undefined : t("chat_send_tooltip")}
+              isIconOnly
+              variant="primary"
+              icon={
+                busy ? (
+                  <Square aria-hidden="true" className="size-3.5 fill-current" />
+                ) : (
+                  <ArrowUp aria-hidden="true" className="size-[17px]" strokeWidth={2.3} />
+                )
+              }
+              onClick={busy ? onStop : send}
+              className="size-[34px] shrink-0 rounded-full pointer-coarse:size-11"
+            />
+          }
+        />
+        {dragging && (
+          <div
+            aria-hidden="true"
+            className="border-ax-accent bg-ax-accent-muted text-ax-text-accent rounded-ax-chat pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed text-sm font-semibold"
+          >
+            {t("chat_drop_files")}
+          </div>
+        )}
+      </div>
+      {problem && (
+        <p id={problemId} className="text-ax-error flex items-center gap-1.5 px-1 text-xs">
+          <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+          {problem}
+        </p>
+      )}
+      {unavailable && (
+        <p
+          id={unavailableId}
+          className="text-ax-text-secondary flex items-center justify-center gap-1.5 px-1 text-center text-xs"
+        >
+          <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+          {unavailable}
+        </p>
+      )}
+      <span id={hintId} className="sr-only">
+        {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
+      </span>
+      {contextBar}
+      {/* Not shown on the start view, which holds the greeting and the field only. Under a
+          docked field (a phone, a tablet) it keeps its room there, so the field stays where
+          it is when the conversation starts and the line appears. */}
+      {variant === "start" ? null : (
+        <p
+          aria-hidden={beforeAnswer || undefined}
+          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
+        >
+          {t("chat_check_sources_hint")}
+        </p>
+      )}
+    </div>
+  );
+}

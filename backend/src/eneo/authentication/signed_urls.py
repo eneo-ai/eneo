@@ -33,6 +33,10 @@ FILE_ORIGINAL_DOWNLOAD_AUDIENCE = "file_original_download"
 INFO_BLOB_ORIGINAL_DOWNLOAD_AUDIENCE = "info_blob_original_download"
 DOCUMENT_TEMPLATE_DOWNLOAD_AUDIENCE = "document_template_download"
 MCP_APP_VIEW_AUDIENCE = "mcp_app_view"
+AUDIT_EXPORT_DOWNLOAD_AUDIENCE = "audit_export_download"
+
+# Issued immediately before the browser starts a streaming download.
+AUDIT_EXPORT_DOWNLOAD_MAXIMUM_EXPIRY_SECONDS = 60
 
 # Longest life of the link that serves one MCP App view's HTML.
 MCP_APP_VIEW_TOKEN_MAXIMUM_EXPIRY_SECONDS = 60 * 60
@@ -51,6 +55,7 @@ _FILE_ORIGINAL_DOWNLOAD_KEY = _derive_key(b"eneo:file-original-download:v2")
 _INFO_BLOB_ORIGINAL_DOWNLOAD_KEY = _derive_key(b"eneo:info-blob-original-download:v2")
 _DOCUMENT_TEMPLATE_DOWNLOAD_KEY = _derive_key(b"eneo:document-template-download:v2")
 _MCP_APP_VIEW_KEY = _derive_key(b"eneo:mcp-app-view:v2")
+_AUDIT_EXPORT_DOWNLOAD_KEY = _derive_key(b"eneo:audit-export-download:v2")
 
 
 def _generate_token(
@@ -64,11 +69,14 @@ def _generate_token(
     resource_claim: str,
     maximum_lifetime_seconds: int,
     issued_at: int | None = None,
+    purpose_claims: Mapping[str, str] | None = None,
 ) -> str:
     """Sign a version-2 download token.
 
     The lifetime is checked here as well as at the API boundary so no caller
-    can mint a link that outlives its purpose's maximum.
+    can mint a link that outlives its purpose's maximum. ``purpose_claims``
+    are claims only one purpose's verifier reads; they never replace a claim
+    of the contract.
     """
     issued_at = int(time.time()) if issued_at is None else issued_at
     lifetime = expires_at - issued_at
@@ -81,6 +89,7 @@ def _generate_token(
         )
 
     payload: dict[str, Any] = {
+        **(purpose_claims or {}),
         "v": TOKEN_VERSION,
         "aud": audience,
         resource_claim: str(resource_id),
@@ -651,6 +660,59 @@ def build_signed_info_blob_original_download_url(
         f"{base_url.rstrip('/')}/api/v1/{route}/{info_blob_id}/original/download/"
         f"?token={token}"
     )
+
+
+def generate_audit_export_download_token(
+    job_id: UUID,
+    expires_at: int,
+    tenant_id: UUID,
+    *,
+    access_session_id: str,
+    actor_id: UUID | None,
+    issued_at: int | None = None,
+) -> str:
+    """Authorize one completed export without adopting an ambient cookie.
+
+    The token names the audit access session it was issued under, so the
+    download is refused once that session has ended and is recorded with the
+    session's reason. ``actor_id`` is the user the download is recorded for;
+    a caller without a user row has none.
+    """
+    purpose_claims = {"access_session_id": access_session_id}
+    if actor_id is not None:
+        purpose_claims["actor_id"] = str(actor_id)
+    return _generate_token(
+        job_id,
+        expires_at,
+        ContentDisposition.ATTACHMENT,
+        signing_key=_AUDIT_EXPORT_DOWNLOAD_KEY,
+        audience=AUDIT_EXPORT_DOWNLOAD_AUDIENCE,
+        tenant_id=tenant_id,
+        resource_claim="job_id",
+        maximum_lifetime_seconds=AUDIT_EXPORT_DOWNLOAD_MAXIMUM_EXPIRY_SECONDS,
+        issued_at=issued_at,
+        purpose_claims=purpose_claims,
+    )
+
+
+def verify_audit_export_download_token(token: str) -> dict[str, Any] | None:
+    """The claims of a valid export token, which always name an access session
+    and name an actor only as a user id."""
+    claims = _verify_token(
+        token,
+        signing_key=_AUDIT_EXPORT_DOWNLOAD_KEY,
+        audience=AUDIT_EXPORT_DOWNLOAD_AUDIENCE,
+        resource_claim="job_id",
+        maximum_lifetime_seconds=AUDIT_EXPORT_DOWNLOAD_MAXIMUM_EXPIRY_SECONDS,
+    )
+    if claims is None:
+        return None
+    access_session_id = claims.get("access_session_id")
+    if not isinstance(access_session_id, str) or not access_session_id:
+        return None
+    if "actor_id" in claims and not _is_uuid_string(claims["actor_id"]):
+        return None
+    return claims
 
 
 def generate_document_template_download_token(

@@ -77,7 +77,7 @@ def is_table_index_text(text: str) -> bool:
     """Whether ``text`` is a table's index form rather than its content.
 
     True for the schema-plus-sample of :func:`tabular_sample_text` and for the
-    header-only placeholder of an unreadable workbook. Such a document's rows
+    name-only stub of a workbook too heavy to extract. Such a document's rows
     live in its retained original, so a reader wanting the data goes to the
     table tools through the document's file reference instead of its text.
     """

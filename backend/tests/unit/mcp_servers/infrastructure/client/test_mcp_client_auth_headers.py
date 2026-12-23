@@ -13,7 +13,7 @@ def _make_server() -> MCPServer:
         id=uuid4(),
         tenant_id=uuid4(),
         name="Provider",
-        http_url="http://provider.example/mcp",
+        http_url="https://provider.example/mcp",
     )
 
 
@@ -54,6 +54,7 @@ class TestAuthHeaderConstruction:
                 "tool_runtime_token": "runtime-secret",
                 "file_reference_base_url": "http://backend:8000/",
                 "mcp_apps_enabled": False,
+                "default_timezone": "Europe/Helsinki",
             }
         )
         monkeypatch.setattr(client_module, "get_settings", lambda: settings)
@@ -68,6 +69,8 @@ class TestAuthHeaderConstruction:
         assert headers == {
             "Authorization": "Bearer runtime-secret",
             "X-Eneo-File-Origin": "http://backend:8000",
+            # The runtime dates what it writes in the deployment's time zone.
+            "X-Eneo-Time-Zone": "Europe/Helsinki",
         }
 
     async def test_external_servers_never_get_the_file_origin(self):
@@ -78,6 +81,7 @@ class TestAuthHeaderConstruction:
         headers = await client._build_auth_headers()
 
         assert "X-Eneo-File-Origin" not in headers
+        assert "X-Eneo-Time-Zone" not in headers
 
     async def test_bundled_server_is_told_when_tool_views_are_shown(self, monkeypatch):
         base = {
@@ -127,6 +131,7 @@ async def test_existing_bundled_registration_forwards_only_opaque_identity(monke
     assert headers["X-Eneo-Tenant-Id"] == identity["X-Eneo-Tenant-Id"]
     assert "X-Eneo-User-Email" not in headers
     server.http_auth_type = "bearer"
+    server.http_url = "https://provider.example/mcp"
     headers = await MCPClient(
         server, None, identity_headers=identity
     )._build_auth_headers()

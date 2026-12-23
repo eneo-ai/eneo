@@ -8,7 +8,12 @@ from eneo.actors import SpaceActor
 from eneo.ai_models.completion_models.completion_model import (
     CompletionModel,
 )
-from eneo.analysis.analysis import AnalysisJobStatus, AnalysisProcessingMode
+from eneo.analysis import analysis_service as service_module
+from eneo.analysis.analysis import (
+    AnalysisJobStatus,
+    AnalysisProcessingMode,
+    MessageFeedbackCounts,
+)
 from eneo.analysis.analysis_job import AnalysisJob
 from eneo.analysis.analysis_job_manager import AnalysisJobManager
 from eneo.analysis.analysis_router import get_conversation_insight_job
@@ -17,6 +22,7 @@ from eneo.analysis.analysis_service import (
     NO_QUESTIONS_ANSWER,
     AnalysisService,
 )
+from eneo.data_retention.derivations import DerivedSourceRemovedError
 from eneo.main.exceptions import (
     BadRequestException,
     NotFoundException,
@@ -24,7 +30,9 @@ from eneo.main.exceptions import (
 )
 from eneo.questions.questions_repo import QuestionSessionPartner
 from eneo.roles.permissions import Permission
+from eneo.sessions.sessions_repo import SessionOwnership
 from tests.fixtures import TEST_UUID
+from tests.log_capture import chained_error, emitted, logged_errors
 
 
 def _make_completion_model() -> CompletionModel:
@@ -84,6 +92,9 @@ def analysis_service(user, mock_space_service):
     repo.get_group_chat_question_texts_since.return_value = []
     repo.count_assistant_questions_since.return_value = 0
     repo.count_group_chat_questions_since.return_value = 0
+    repo.get_message_feedback_counts.return_value = MessageFeedbackCounts(
+        positive=0, negative=0
+    )
 
     # Configure assistant for insight checks
     mock_assistant = AsyncMock()
@@ -109,6 +120,52 @@ def analysis_service(user, mock_space_service):
         group_chat_service=group_chat_service,
         completion_service=AsyncMock(),
     )
+
+
+@pytest.mark.parametrize("target", ["assistant", "group_chat"])
+@pytest.mark.parametrize("has_access", [True, False])
+@pytest.mark.parametrize("removed_copy", [True, False])
+async def test_unreadable_insight_session_is_explained_only_after_authorization(
+    service: AnalysisService,
+    mock_actor: SpaceActor,
+    target: str,
+    has_access: bool,
+    removed_copy: bool,
+):
+    target_id = uuid4()
+    service.session_repo.get_ownership.return_value = SessionOwnership(
+        user_id=TEST_UUID,
+        api_key_id=None,
+        widget_id=None,
+        visitor_id=None,
+        assistant_id=target_id if target == "assistant" else None,
+        group_chat_id=target_id if target == "group_chat" else None,
+    )
+    service.session_repo.get.return_value = None
+    service.session_repo.is_removed_copy.return_value = removed_copy
+    mock_actor.can_access_insight_assistant.return_value = has_access
+    mock_actor.can_access_insight_group_chat.return_value = has_access
+
+    expected_error = (
+        UnauthorizedException
+        if not has_access
+        else DerivedSourceRemovedError
+        if removed_copy
+        else NotFoundException
+    )
+    with pytest.raises(expected_error):
+        await service.get_insight_session(uuid4())
+
+
+async def test_draft_tests_are_excluded_from_insight_session_reads(
+    service: AnalysisService,
+):
+    service.session_repo.get_ownership.return_value = SessionOwnership(
+        TEST_UUID, None, None, None, uuid4(), None, test_draft_specialists=True
+    )
+    with pytest.raises(NotFoundException):
+        await service.get_insight_session(uuid4())
+    service.session_repo.get.assert_not_awaited()
 
 
 @pytest.mark.parametrize("target", ["assistant", "group_chat"])
@@ -343,6 +400,11 @@ async def test_ask_question_personal_space_with_access(service: AnalysisService)
     [
         ("get_questions_since", "get_assistant_sessions_since", {}),
         (
+            "get_assistant_feedback_counts",
+            "get_message_feedback_counts",
+            {"include_followups": False},
+        ),
+        (
             "get_assistant_question_history_page",
             "get_assistant_question_history_page",
             {"include_followups": False, "limit": 20},
@@ -497,6 +559,9 @@ async def test_get_conversation_stats_assistant(service: AnalysisService):
 
     # Mock repository response - now using optimized count method
     service.repo.get_assistant_conversation_counts.return_value = (2, 3)
+    service.repo.get_message_feedback_counts.return_value = MessageFeedbackCounts(
+        positive=5, negative=1
+    )
 
     # Call the service method
     result = await service.get_conversation_stats(
@@ -506,11 +571,20 @@ async def test_get_conversation_stats_assistant(service: AnalysisService):
     # Verify results
     assert result.total_conversations == 2
     assert result.total_questions == 3
+    assert result.feedback == MessageFeedbackCounts(positive=5, negative=1)
     service.repo.get_assistant_conversation_counts.assert_called_once_with(
         assistant_id=assistant_id,
         from_date=ANY,
         to_date=ANY,
         tenant_id=service.user.tenant_id,
+    )
+    # Every answer in the window counts, follow-ups included, like the totals.
+    service.repo.get_message_feedback_counts.assert_awaited_once_with(
+        tenant_id=service.user.tenant_id,
+        assistant_id=assistant_id,
+        group_chat_id=None,
+        from_date=ANY,
+        to_date=ANY,
     )
 
 
@@ -523,6 +597,9 @@ async def test_get_conversation_stats_group_chat(service: AnalysisService):
 
     # Mock repository response - now using optimized count method
     service.repo.get_group_chat_conversation_counts.return_value = (3, 4)
+    service.repo.get_message_feedback_counts.return_value = MessageFeedbackCounts(
+        positive=0, negative=2
+    )
 
     # Call the service method
     result = await service.get_conversation_stats(
@@ -532,6 +609,14 @@ async def test_get_conversation_stats_group_chat(service: AnalysisService):
     # Verify results
     assert result.total_conversations == 3
     assert result.total_questions == 4
+    assert result.feedback == MessageFeedbackCounts(positive=0, negative=2)
+    service.repo.get_message_feedback_counts.assert_awaited_once_with(
+        tenant_id=service.user.tenant_id,
+        assistant_id=None,
+        group_chat_id=group_chat_id,
+        from_date=ANY,
+        to_date=ANY,
+    )
 
 
 async def test_get_assistant_question_history_page_passes_tenant_and_cursor(
@@ -548,6 +633,8 @@ async def test_get_assistant_question_history_page_passes_tenant_and_cursor(
         question="test question",
         created_at=datetime(2026, 2, 11, 11, 0, 0),
         session_id=uuid4(),
+        feedback_value=None,
+        feedback_text=None,
     )
     service.repo.get_assistant_question_history_page = AsyncMock(
         return_value=([row], 123, True)
@@ -579,6 +666,126 @@ async def test_get_assistant_question_history_page_passes_tenant_and_cursor(
         cursor_created_at=datetime(2026, 2, 10, 12, 30, 0, tzinfo=timezone.utc),
         cursor_id=UUID("3fa85f64-5717-4562-b3fc-2c963f66afa6"),
     )
+
+
+async def test_get_assistant_question_history_page_carries_answer_ratings(
+    service: AnalysisService,
+):
+    service.assistant_service.get_assistant.return_value = (
+        AsyncMock(space_id=None, user=service.user),
+        MagicMock(),
+    )
+    rated = MagicMock(
+        id=uuid4(),
+        question="Rated",
+        created_at=datetime(2026, 2, 11, 11, 0, 0),
+        session_id=uuid4(),
+        feedback_value=-1,
+        feedback_text="Missade LOU-gränsen",
+    )
+    unrated = MagicMock(
+        id=uuid4(),
+        question="Unrated",
+        created_at=datetime(2026, 2, 11, 10, 0, 0),
+        session_id=uuid4(),
+        feedback_value=None,
+        feedback_text=None,
+    )
+    service.repo.get_assistant_question_history_page = AsyncMock(
+        return_value=([rated, unrated], 2, False)
+    )
+
+    items, _, _ = await service.get_assistant_question_history_page(
+        assistant_id=uuid4(),
+        from_date=datetime(2026, 2, 1),
+        to_date=datetime(2026, 2, 11),
+        include_followups=True,
+        limit=100,
+    )
+
+    assert items[0].feedback is not None
+    assert items[0].feedback.value == -1
+    assert items[0].feedback.text == "Missade LOU-gränsen"
+    assert items[1].feedback is None
+
+
+async def test_get_assistant_feedback_counts_checks_access_and_passes_filters(
+    service: AnalysisService,
+):
+    assistant_id = uuid4()
+    space_id = uuid4()
+    service.assistant_service.get_assistant.return_value = (
+        MagicMock(space_id=space_id),
+        MagicMock(),
+    )
+    service.repo.get_message_feedback_counts.return_value = MessageFeedbackCounts(
+        positive=4, negative=1
+    )
+    space = service.space_service.get_space.return_value
+    space.is_personal.return_value = False
+
+    counts = await service.get_assistant_feedback_counts(
+        assistant_id=assistant_id,
+        from_date=datetime(2026, 2, 1),
+        to_date=datetime(2026, 2, 11),
+        include_followups=False,
+    )
+
+    assert counts == MessageFeedbackCounts(positive=4, negative=1)
+    service.assistant_service.get_assistant.assert_awaited_once_with(assistant_id)
+    service.space_service.get_space.assert_awaited_once_with(space_id)
+    service.repo.get_message_feedback_counts.assert_awaited_once_with(
+        tenant_id=service.user.tenant_id,
+        assistant_id=assistant_id,
+        from_date=datetime(2026, 2, 1),
+        to_date=datetime(2026, 2, 11),
+        include_followups=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "permissions, allowed", [([], False), ([Permission.INSIGHTS], True)]
+)
+async def test_personal_assistant_feedback_requires_insights_permission(
+    service: AnalysisService, permissions: list[Permission], allowed: bool
+):
+    service.user.permissions = permissions
+    service.assistant_service.get_assistant.return_value = (
+        MagicMock(space_id=uuid4()),
+        [],
+    )
+    service.space_service.get_space.return_value.is_personal.return_value = True
+    arguments = dict(
+        assistant_id=uuid4(),
+        from_date=datetime(2026, 2, 1),
+        to_date=datetime(2026, 2, 11),
+        include_followups=True,
+    )
+    if allowed:
+        assert await service.get_assistant_feedback_counts(
+            **arguments
+        ) == MessageFeedbackCounts(positive=0, negative=0)
+    else:
+        with pytest.raises(UnauthorizedException, match="Need permission"):
+            await service.get_assistant_feedback_counts(**arguments)
+        service.repo.get_message_feedback_counts.assert_not_awaited()
+
+
+async def test_get_assistant_feedback_counts_denied_without_assistant_access(
+    service: AnalysisService,
+):
+    service.assistant_service.get_assistant.side_effect = UnauthorizedException(
+        "no access"
+    )
+
+    with pytest.raises(UnauthorizedException):
+        await service.get_assistant_feedback_counts(
+            assistant_id=uuid4(),
+            from_date=datetime(2026, 2, 1),
+            to_date=datetime(2026, 2, 11),
+            include_followups=True,
+        )
+    service.repo.get_message_feedback_counts.assert_not_awaited()
 
 
 async def test_get_assistant_question_history_page_invalid_cursor_raises(
@@ -805,3 +1012,51 @@ async def test_chunk_partial_failure(service: AnalysisService):
 
     assert len(summaries) >= 1
     assert all("Summary" in s for s in summaries)
+
+
+async def test_a_failed_chunk_logs_the_kind_of_error_not_its_text(
+    service: AnalysisService,
+):
+    """A provider's error can echo the questions of the chunk. Mutant: the
+    failed chunk is logged with the error's message."""
+
+    async def failing_response(*, question, completion_service, prompt, stream):
+        raise chained_error()
+
+    model = AsyncMock()
+    model.get_response = failing_response
+
+    with emitted(service_module.logger) as records:
+        summaries = await service._summarize_question_chunks(
+            model=model, questions=["Question"], days=30
+        )
+
+    assert summaries == []
+    assert logged_errors(records), [record.getMessage() for record in records]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_hourly_metadata_retains_insights_permission(
+    service: AnalysisService, allowed: bool
+):
+    service.user.permissions = [Permission.INSIGHTS] if allowed else []
+    readers = [
+        service.repo.get_assistant_counts_by_hour_for_tenant,
+        service.repo.get_session_counts_by_hour_for_tenant,
+        service.repo.get_question_counts_by_hour_for_tenant,
+    ]
+    for reader in readers:
+        reader.return_value = []
+    start = datetime(2026, 4, 10, tzinfo=timezone.utc)
+    end = datetime(2026, 4, 11, tzinfo=timezone.utc)
+    if allowed:
+        assert await service.get_metadata_statistics_aggregated(
+            start, end, time_zone="Asia/Kolkata"
+        ) == ([], [], [])
+    else:
+        with pytest.raises(UnauthorizedException, match="Need permission"):
+            await service.get_metadata_statistics_aggregated(
+                start, end, time_zone="Asia/Kolkata"
+            )
+        for reader in readers:
+            reader.assert_not_awaited()

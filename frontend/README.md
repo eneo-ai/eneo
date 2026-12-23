@@ -1,47 +1,44 @@
 # Eneo Frontend
 
-Multirepo containing:
-
-- The Eneo Web GUI, a SvelteKit app in `/apps/web`
-- The Eneo.js API client, a plain JS client wrapping all Eneo endpoints used in the Web GUI in `packages/eneo.js`
-- The Eneo design tokens, themes and icons shared by the frontend apps in `packages/ui` (UI components live in `apps/web` on shadcn-svelte)
+**React/Vite with Astryx in `apps/web-next` is the primary frontend.**
+All new features and improvements go there. SvelteKit in `apps/web` is being
+phased out. See [the frontend development policy](../AGENTS.md#frontend-development).
 
 ## Setup
 
-### Installing
-
-```bash
-bun -w run setup
-```
-
-Will install all required dependencies. Have a look at the README files in the respective subfolders for further instructions.
+Run these commands from `frontend/`. A fresh Dev Container prepares the
+environment files and dependencies automatically. For a manual setup, copy
+`apps/web-next/.env.example` to `apps/web-next/.env.local` if absent and run
+`bun run setup`. Check `ENEO_BACKEND_URL` and the
+[backend development settings](apps/web-next/README.md#vite-dev-server),
+especially if you already have a `backend/.env`.
 
 ### Local dev server
 
-If you want to develop the Web GUI while also working on the UI library at the same time, run
+`bun run dev` starts React at `http://localhost:3101`. The server proxies API
+requests to FastAPI. Use `bun run dev:svelte` for maintenance on port 3000
+with the Svelte UI watcher. See [Svelte setup](apps/web/README.md#local-development).
 
-```bash
-bun run dev
-```
+Both commands build the shared widget loader once for `/widget/v1/eneo.js` and
+“Test in Eneo”. Run `bun run --filter @eneo/widget-loader build:dev` again
+after changing the loader.
 
-This is the canonical frontend start command. It starts both the UI package watcher and the
-web app on the fixed development URL `http://localhost:3000`.
+| Action | React | Svelte |
+| --- | --- | --- |
+| Start | `bun run dev` | `bun run dev:svelte` |
+| Status | `bun run dev:status` | `bun run dev:svelte:status` |
+| Restart | `bun run dev:restart` | `bun run dev:svelte:restart` |
+| Clear caches and restart | `bun run dev:clean` | `bun run dev:svelte:clean` |
+| Stop | `bun run dev:stop` | `bun run dev:svelte:stop` |
 
-The command is safe to run more than once: it reports an existing Eneo frontend instead of
-trying to start a second Vite server. Use the lifecycle commands when a previous terminal was
-closed without stopping the server:
-
-```bash
-bun run dev:status   # Show whether this checkout owns the local frontend
-bun run dev:restart  # Safely stop this checkout's frontend and start a clean instance
-bun run dev:stop     # Stop this checkout's frontend
-```
-
-The stop and restart commands only signal a Vite process that is verified to belong to this
-checkout. If another application owns port 3000, they report the conflict and leave it running.
-Production build and runtime commands do not use this development lifecycle.
+Each command manages its own app in this checkout. Running it twice reports
+the existing server. A different process on the port is left running.
+`bun run dev:web-next` still starts Vite directly.
 
 ### Formatting & Linting
+
+Workspace-wide `build`, `check`, `lint` and `test` commands include both frontend
+apps so shared changes are validated in both.
 
 Prettier is configured for this project, you can format your code before committing either through a format action in your code editor, or by running:
 
@@ -55,17 +52,19 @@ The same goes for linting, you can run it via
 bun run lint
 ```
 
-__Hint:__ The linter will also check formatting, so it makes sense to first format your code befor running the linter.
+**Hint:** The linter will also check formatting, so it makes sense to first format your code befor running the linter.
 
 ### Testing
 
 The stack is **Vitest** (unit + component) and **Playwright** (E2E). From this directory:
 
 ```bash
-bun run test          # unit + component (one-shot)
-bun run test:watch    # same, watch mode for local dev
-bun run test:e2e      # E2E against an isolated throwaway backend (needs Docker)
-bun run test:e2e:ui   # E2E in Playwright's interactive runner
+bun run test          # lifecycle and both web apps' unit + component tests
+bun run test:web-next # React/Vite unit + component tests only
+bun run test:watch    # React/Vite watch mode for local dev
+bun run test:watch:web # Svelte maintenance watch mode
+bun run test:e2e      # E2E for both web apps against an isolated throwaway backend (needs Docker)
+bun run test:e2e:ui   # React/Vite E2E in Playwright's interactive runner
 bun run test:all      # everything (installs Chromium if missing)
 ```
 

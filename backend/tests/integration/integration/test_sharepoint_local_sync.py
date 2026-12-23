@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
 from dependency_injector import providers
 from openpyxl import load_workbook
@@ -33,8 +32,8 @@ from eneo.integration.domain.entities.integration_knowledge import (
 )
 from eneo.integration.domain.entities.tenant_integration import TenantIntegration
 from eneo.integration.domain.entities.user_integration import UserIntegration
-from eneo.integration.infrastructure.content_service.sharepoint_content_service import (
-    SharePointContentService,
+from eneo.integration.infrastructure.content_service.sharepoint_originals import (
+    SharePointOriginals,
 )
 from eneo.object_content.content import ContentState
 from tests.integration.fixtures.sharepoint_local_client import (
@@ -189,7 +188,6 @@ def _edit_row(path: Path, index: int) -> None:
     path.write_text(edited)
 
 
-@pytest.mark.integration
 async def test_tabular_originals_follow_the_document_through_syncs(
     db_container, tmp_path, monkeypatch
 ):
@@ -253,7 +251,6 @@ async def test_tabular_originals_follow_the_document_through_syncs(
         assert versions[0].text  # text history stays
 
 
-@pytest.mark.integration
 async def test_original_is_dropped_not_the_document_when_quota_is_full(
     db_container, tmp_path, monkeypatch
 ):
@@ -293,7 +290,6 @@ async def test_original_is_dropped_not_the_document_when_quota_is_full(
         assert "North" in (sheet.text or "")
 
 
-@pytest.mark.integration
 async def test_same_size_edit_near_the_quota_keeps_its_new_original(
     db_container, tmp_path, monkeypatch
 ):
@@ -349,7 +345,6 @@ async def test_same_size_edit_near_the_quota_keeps_its_new_original(
         assert current.sha256 != first_original.sha256
 
 
-@pytest.mark.integration
 async def test_large_table_whose_bytes_are_dropped_is_indexed_in_full(
     db_container, tmp_path, monkeypatch
 ):
@@ -369,13 +364,13 @@ async def test_large_table_whose_bytes_are_dropped_is_indexed_in_full(
         assert await InfoBlobRepository(session).get_original(first.id) is not None
 
     # The deployment's knowledge-file limit now sits below the file.
-    real_admission = SharePointContentService._upload_admission
+    real_admission = SharePointOriginals._upload_admission
 
     async def small_limit(self):
         snapshot = await real_admission(self)
         return replace(snapshot, knowledge_file_maximum_bytes=1_000)
 
-    monkeypatch.setattr(SharePointContentService, "_upload_admission", small_limit)
+    monkeypatch.setattr(SharePointOriginals, "_upload_admission", small_limit)
 
     _edit_row(folder / "big.csv", 10_000)
     async with db_container() as container:

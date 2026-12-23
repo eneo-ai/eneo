@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import logging
+import time
+from contextlib import suppress
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
+import anyio
 import httpx
 import pytest
 
@@ -13,10 +18,10 @@ from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
     ResponseType,
 )
+from eneo.audit.domain.action_types import ActionType
+from eneo.completion_models.infrastructure.adapters import tenant_model_adapter
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     MCP_IMAGE_PLACEHOLDER_TEMPLATE,
-    PROVIDER_UNAVAILABLE_CODE,
-    PROVIDER_UNAVAILABLE_MESSAGE,
     TOOL_RESULT_BUDGET_NOTICE,
     PreparedModelStream,
     TenantModelAdapter,
@@ -25,12 +30,22 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
     _ToolResultBudget,
 )
 from eneo.files.model_file_references import file_handle
+from eneo.main import stream_lifecycle
+from eneo.main.config import get_settings
 from eneo.main.exceptions import OpenAIException
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
+from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
+from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session
 from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalDecision,
     ToolApprovalWaitResult,
 )
+from eneo.model_providers.infrastructure.litellm_transport import (
+    PROVIDER_UNREACHABLE,
+)
+from eneo.widgets.application import widget_ask_service
+from eneo.widgets.domain.widget import Widget, WidgetPrivacy
+from tests.log_capture import CHAIN, SENTINEL, chained_error, emitted, logged_errors
 
 
 class _AsyncChunkStream:
@@ -98,30 +113,41 @@ def _text_chunk(text: str, finish_reason: str | None = None):
     return SimpleNamespace(choices=[choice])
 
 
-def _response(*, content=None, tool_calls=None, finish_reason="stop"):
+def _reasoning_chunk(reasoning: str):
+    delta = SimpleNamespace(content=None, reasoning_content=reasoning, tool_calls=None)
+    choice = SimpleNamespace(delta=delta, finish_reason=None)
+    return SimpleNamespace(choices=[choice])
+
+
+def _response(
+    *, content=None, reasoning_content=None, tool_calls=None, finish_reason="stop"
+):
     message = SimpleNamespace(
         content=content,
-        reasoning_content=None,
+        reasoning_content=reasoning_content,
         tool_calls=tool_calls,
     )
     choice = SimpleNamespace(message=message, finish_reason=finish_reason)
     return SimpleNamespace(choices=[choice], usage=None)
 
 
-def _response_tool_call(tool_call_id: str, arguments: str):
+def _response_tool_call(tool_call_id: str, arguments: str, name: str = "server__tool"):
     return SimpleNamespace(
         id=tool_call_id,
-        function=SimpleNamespace(name="server__tool", arguments=arguments),
+        function=SimpleNamespace(name=name, arguments=arguments),
     )
 
 
 class _FakeMCPProxy:
+    tool_context_without_uploads = True
+
     def model_result_text(self, text):
         return text
 
     def __init__(self):
         self.calls = []
         self.admitted_references = {}
+        self.refreshed = []
 
     def verify_reference_link(self, url):
         # A plain fake admits no tool-result link; tests that exercise
@@ -156,6 +182,43 @@ class _FakeMCPProxy:
             {"content": [{"type": "text", "text": "tool-ok"}], "is_error": False}
             for _ in proxy_calls
         ]
+
+    async def refresh_tools(self, touched_tool_names: list[str] | None = None) -> bool:
+        # A static tool set: re-listing after a round never changes it.
+        self.refreshed.append(touched_tool_names)
+        return False
+
+
+class _ProgressiveMCPProxy(_FakeMCPProxy):
+    """A progressive-discovery server: calling its loader activates a tool."""
+
+    def __init__(self):
+        super().__init__()
+        self.tools = {"server__load_tools"}
+
+    def get_allowed_tool_names(self):
+        return set(self.tools)
+
+    def get_tools_for_llm(self):
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": name,
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+            for name in sorted(self.tools)
+        ]
+
+    async def refresh_tools(self, touched_tool_names: list[str] | None = None) -> bool:
+        self.refreshed.append(touched_tool_names)
+        if "server__load_tools" not in (touched_tool_names or []):
+            return False
+        before = set(self.tools)
+        self.tools.add("server__search")
+        return self.tools != before
 
 
 class _ResourceMCPProxy(_FakeMCPProxy):
@@ -274,6 +337,13 @@ def test_build_tool_result_with_references_uses_self_describing_resource_blocks(
     )
     assert "Tool summary." in llm_text
     assert '<inref id="<source_id>"/>' in llm_text
+    assert "after the punctuation ending its complete sourced sentence" in llm_text
+    assert "If a list item or table cell has no sentence" in llm_text
+    assert "Never put it after a heading, bold label" in llm_text
+    assert (
+        'Example: **Smakprofil:** Brasilianskt kaffe är fylligt och milt. <inref id="<source_id>"/>'
+        in llm_text
+    )
 
     # No standalone JSON index, and _meta is not forwarded to the model.
     assert "MCP referenced resources:" not in llm_text
@@ -510,6 +580,22 @@ async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["stop", "length", "content_filter", None])
+async def test_last_provider_finish_reason_survives_a_usage_only_chunk(reason):
+    final_usage = SimpleNamespace(
+        choices=[],
+        usage=SimpleNamespace(prompt_tokens=30, completion_tokens=7, total_tokens=37),
+    )
+    stream = _AsyncChunkStream(
+        [_text_chunk("Only if", finish_reason=reason), final_usage]
+    )
+    chunks = await _collect(_make_completion_adapter(), stream)
+    assert chunks[-1].stop
+    assert chunks[-1].finish_reason == (reason or "unknown")
+    assert chunks[-1].usage.completion_tokens == 7
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method_name", "phase"),
     [
@@ -517,7 +603,7 @@ async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
         ("prepare_streaming", "stream_preparation"),
     ],
 )
-async def test_provider_connectivity_failure_returns_clear_unavailable_error(
+async def test_provider_connectivity_failure_returns_unreachable_error(
     method_name: str,
     phase: str,
 ):
@@ -546,23 +632,72 @@ async def test_provider_connectivity_failure_returns_clear_unavailable_error(
                 )
 
     exc = exc_info.value
-    assert str(exc) == PROVIDER_UNAVAILABLE_MESSAGE
-    assert exc.code == PROVIDER_UNAVAILABLE_CODE
-    assert exc.details == {"reason": PROVIDER_UNAVAILABLE_CODE, "retryable": True}
+    assert str(exc) == PROVIDER_UNREACHABLE.message
+    assert exc.code == "provider_unreachable"
+    assert exc.details == {"reason": "provider_unreachable", "retryable": True}
     span.set_attribute.assert_any_call("gen_ai.operation.name", "chat")
     span.set_attribute.assert_any_call("gen_ai.provider.name", "openai")
     span.set_attribute.assert_any_call("gen_ai.request.model", "test-model")
     span.set_attribute.assert_any_call(
         "gen_ai.request.stream", method_name == "prepare_streaming"
     )
-    span.set_attribute.assert_any_call("error.type", PROVIDER_UNAVAILABLE_CODE)
+    span.set_attribute.assert_any_call("error.type", "provider_unreachable")
     span.set_attribute.assert_any_call("eneo.ai.provider_unavailable", True)
     span.set_attribute.assert_any_call("eneo.ai.operation", phase)
     span.record_exception.assert_called_once()
 
 
+def _unreachable_error() -> RuntimeError:
+    """A provider that cannot be reached, its errors quoting `SENTINEL`."""
+    try:
+        try:
+            raise httpx.ConnectError(f"cannot reach {SENTINEL}")
+        except httpx.ConnectError as cause:
+            raise RuntimeError(f"failed on {SENTINEL}") from cause
+    except RuntimeError as error:
+        return error
+
+
+class _FailingStream:
+    def __aiter__(self) -> "_FailingStream":
+        return self
+
+    async def __anext__(self) -> object:
+        raise chained_error()
+
+
 @pytest.mark.asyncio
-async def test_wrapped_provider_failure_returns_clear_unavailable_error():
+@pytest.mark.parametrize(
+    "path",
+    ["completion", "provider_unavailable", "stream_preparation", "stream_iteration"],
+)
+async def test_a_failed_response_logs_the_kind_of_error_not_its_text(path: str):
+    """A provider's error can echo the prompt it was sent. Mutant: one of the
+    failure paths logs it with its message or a traceback that ends in it."""
+    adapter = _make_completion_adapter()
+    error = _unreachable_error() if path == "provider_unavailable" else chained_error()
+
+    with (
+        emitted(tenant_model_adapter.logger) as records,
+        patch(
+            "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+            AsyncMock(side_effect=error),
+        ),
+        suppress(Exception),
+    ):
+        if path == "stream_preparation":
+            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+        elif path == "stream_iteration":
+            await _collect(adapter, _FailingStream())
+        else:
+            await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
+
+    chain = "RuntimeError <- ConnectError" if path == "provider_unavailable" else CHAIN
+    assert logged_errors(records, chain), [record.getMessage() for record in records]
+
+
+@pytest.mark.asyncio
+async def test_wrapped_provider_failure_returns_unreachable_error():
     adapter = _make_completion_adapter()
     outer_error = RuntimeError("upstream call failed")
     outer_error.__cause__ = httpx.ConnectError("Temporary failure in name resolution")
@@ -575,13 +710,13 @@ async def test_wrapped_provider_failure_returns_clear_unavailable_error():
             await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
 
     exc = exc_info.value
-    assert str(exc) == PROVIDER_UNAVAILABLE_MESSAGE
-    assert exc.code == PROVIDER_UNAVAILABLE_CODE
-    assert exc.details == {"reason": PROVIDER_UNAVAILABLE_CODE, "retryable": True}
+    assert str(exc) == PROVIDER_UNREACHABLE.message
+    assert exc.code == "provider_unreachable"
+    assert exc.details == {"reason": "provider_unreachable", "retryable": True}
 
 
 @pytest.mark.asyncio
-async def test_text_only_provider_failure_returns_clear_unavailable_error():
+async def test_text_only_provider_failure_returns_unreachable_error():
     adapter = _make_completion_adapter()
 
     with patch(
@@ -592,9 +727,9 @@ async def test_text_only_provider_failure_returns_clear_unavailable_error():
             await adapter.get_response(context=SimpleNamespace(), model_kwargs={})
 
     exc = exc_info.value
-    assert str(exc) == PROVIDER_UNAVAILABLE_MESSAGE
-    assert exc.code == PROVIDER_UNAVAILABLE_CODE
-    assert exc.details == {"reason": PROVIDER_UNAVAILABLE_CODE, "retryable": True}
+    assert str(exc) == PROVIDER_UNREACHABLE.message
+    assert exc.code == "provider_unreachable"
+    assert exc.details == {"reason": "provider_unreachable", "retryable": True}
 
 
 @pytest.mark.asyncio
@@ -652,9 +787,11 @@ async def test_prepare_streaming_returns_explicit_context_wrapper():
 
 
 @pytest.mark.asyncio
-async def test_non_streaming_supports_multiple_tool_rounds():
+@pytest.mark.parametrize("upload_free", [False, True])
+async def test_non_streaming_supports_multiple_tool_rounds(upload_free):
     adapter = _make_completion_adapter()
     mcp_proxy = _ResourceMCPProxy()
+    mcp_proxy.tool_context_without_uploads = upload_free
     responses = [
         _response(
             tool_calls=[_response_tool_call("call_1", '{"q":"first"}')],
@@ -690,9 +827,41 @@ async def test_non_streaming_supports_multiple_tool_rounds():
         "call_1",
         "call_2",
     }
+    for step, source in zip(
+        completion.tool_calls_metadata, completion.mcp_tool_references, strict=True
+    ):
+        assert step.upload_free_reference_ids == ((source.id,) if upload_free else None)
     assert {ref.uri for ref in completion.mcp_tool_references} == {
         "https://example.test/shared"
     }
+
+
+async def test_non_streaming_never_logs_the_answer_or_its_reasoning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Retention can remove a conversation; a log line would keep a copy of it."""
+    adapter = _make_completion_adapter()
+    monkeypatch.setattr(
+        tenant_model_adapter, "logger", logging.getLogger("eneo.test.model_adapter")
+    )
+    caplog.set_level(logging.DEBUG, logger="eneo.test.model_adapter")
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(
+            return_value=_response(
+                content="private answer", reasoning_content="private reasoning"
+            )
+        ),
+    ):
+        completion = await adapter.get_response(
+            context=SimpleNamespace(), model_kwargs={}
+        )
+
+    assert completion.text == "private answer"
+    assert caplog.records
+    assert "private answer" not in caplog.text
+    assert "private reasoning" not in caplog.text
 
 
 class _ErrorSecondRoundMCPProxy(_FakeMCPProxy):
@@ -865,7 +1034,7 @@ def test_models_without_tool_capability_receive_no_tools():
 
 
 @pytest.mark.asyncio
-async def test_mid_stream_provider_failure_yields_unavailable_event():
+async def test_mid_stream_provider_failure_yields_unreachable_event():
     adapter = _make_adapter()
     mcp_proxy = _FakeMCPProxy()
     span = Mock()
@@ -902,10 +1071,52 @@ async def test_mid_stream_provider_failure_yields_unavailable_event():
 
     errors = [c for c in completions if c.response_type == ResponseType.ERROR]
     assert len(errors) == 1
-    assert errors[0].error == PROVIDER_UNAVAILABLE_MESSAGE
+    assert errors[0].error == PROVIDER_UNREACHABLE.message
     assert errors[0].error_code == 503
+    assert errors[0].error_reason == "provider_unreachable"
     span.set_attribute.assert_any_call("gen_ai.request.stream", True)
-    span.set_attribute.assert_any_call("error.type", PROVIDER_UNAVAILABLE_CODE)
+    span.set_attribute.assert_any_call("error.type", "provider_unreachable")
+
+
+@pytest.mark.asyncio
+async def test_mid_stream_failure_in_eneo_code_is_not_blamed_on_the_provider():
+    adapter = _make_adapter()
+    span = Mock()
+    span.is_recording.return_value = True
+    stream = _AsyncChunkStream(
+        [_tool_call_chunk()],
+        eneo_context={
+            "mcp_proxy": _FakeMCPProxy(),
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+
+    with (
+        patch(
+            "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+            AsyncMock(side_effect=ValueError("message list was malformed")),
+        ),
+        patch(
+            "eneo.completion_models.infrastructure.adapters.tenant_model_adapter.trace.get_current_span",
+            return_value=span,
+        ),
+    ):
+        completions = await _collect(
+            adapter,
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+
+    errors = [c for c in completions if c.response_type == ResponseType.ERROR]
+    assert len(errors) == 1
+    assert errors[0].error_code == 500
+    assert errors[0].error_reason == "stream_error"
+    span.record_exception.assert_not_called()
 
 
 def _tool_call_events(completions):
@@ -1028,7 +1239,8 @@ async def test_iterate_stream_forwards_the_arguments_of_a_pending_call_in_pieces
 
 
 @pytest.mark.asyncio
-async def test_iterate_stream_emits_pending_per_parallel_tool_call():
+@pytest.mark.parametrize("second_id", ["call_2", "call_1"], ids=["distinct", "reused"])
+async def test_iterate_stream_tracks_each_parallel_tool_call(second_id):
     adapter = _make_adapter()
     mcp_proxy = _FakeMCPProxy()
     follow_up_stream = _AsyncChunkStream([_text_chunk("done", finish_reason="stop")])
@@ -1041,10 +1253,10 @@ async def test_iterate_stream_emits_pending_per_parallel_tool_call():
             ),
             _tool_call_delta_chunk(index=0, arguments='{"q":"a"}'),
             _tool_call_delta_chunk(
-                index=1, tool_call_id="call_2", tool_name="server__tool"
+                index=1, tool_call_id=second_id, tool_name="server__tool"
             ),
             _tool_call_delta_chunk(
-                index=1, arguments='{"q":"b"}', finish_reason="tool_calls"
+                index=1, arguments='{"other":"b"}', finish_reason="tool_calls"
             ),
         ],
         eneo_context={
@@ -1073,10 +1285,108 @@ async def test_iterate_stream_emits_pending_per_parallel_tool_call():
         for e in _tool_call_events(completions)
         if e.tool_calls_metadata[0].result_status == "pending"
     ]
-    assert pending_ids == ["call_1", "call_2"]
+    assert len(pending_ids) == len(set(pending_ids)) == 2
+    assert pending_ids[0] == "call_1"
+    if second_id != "call_1":
+        assert pending_ids[1] == second_id
     assert mcp_proxy.calls == [
-        [("server__tool", {"q": "a"}), ("server__tool", {"q": "b"})]
+        [("server__tool", {"q": "a"}), ("server__tool", {"other": "b"})]
     ]
+    results = [
+        call
+        for event in _tool_call_events(completions)
+        for call in event.tool_calls_metadata
+        if call.result_status == "succeeded"
+    ]
+    assert [(call.tool_call_id, call.arguments) for call in results] == [
+        ("call_1", {"q": "a"}),
+        (pending_ids[1], {"other": "b"}),
+    ]
+
+
+async def test_open_circuit_records_one_failed_widget_attempt_without_sending(
+    monkeypatch,
+):
+    widget = Widget.create(
+        tenant_id=uuid4(), space_id=uuid4(), target_id=uuid4(), name="Test"
+    )
+    widget.id = uuid4()
+    widget.privacy = WidgetPrivacy(retention_days=0)
+    server_id = uuid4()
+    server = MCPServer(
+        id=server_id,
+        tenant_id=widget.tenant_id,
+        name="server",
+        http_url="https://server.invalid/mcp",
+        tools=[
+            MCPServerTool(
+                mcp_server_id=server_id,
+                name="tool",
+                description="Test tool",
+                input_schema={
+                    "type": "object",
+                    "properties": {"lookup_topic": {"type": "string"}},
+                },
+            )
+        ],
+    )
+    proxy = mcp_proxy_session.MCPProxySession([server])
+    monkeypatch.setitem(
+        mcp_proxy_session._CIRCUIT_BREAKER_STATE,
+        server_id,
+        {"failures": 1, "open_until": time.time() + 60},
+    )
+    client = AsyncMock()
+    monkeypatch.setattr(proxy, "_get_or_create_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(
+        tenant_model_adapter,
+        "_acompletion_call",
+        AsyncMock(
+            return_value=_AsyncChunkStream([_text_chunk("done", finish_reason="stop")])
+        ),
+    )
+    sink = AsyncMock()
+    # A failed enqueue exercises the audit payload and its fallback in the same turn.
+    sink.log_async.return_value = None
+    audit = widget_ask_service.ExternalToolCallAudit(
+        sink,
+        widget,
+        visitor_id=uuid4(),
+        session_id=uuid4(),
+        question_id=None,
+        preview=False,
+    )
+    arguments = {"lookup_topic": "synthetic-visitor-value", SENTINEL: "extra"}
+    stream = PreparedModelStream(
+        stream=_AsyncChunkStream([_tool_call_chunk(arguments=json.dumps(arguments))]),
+        messages=[],
+        kwargs={},
+        mcp_proxy=proxy,
+        has_tools=True,
+    )
+    with emitted(widget_ask_service.logger) as records:
+        async for event in _make_adapter().iterate_stream(stream):
+            await audit.observe(event)
+        await audit.settle()
+
+    client.call_tool.assert_not_awaited()
+    sink.log_async.assert_awaited_once()
+    entry = sink.log_async.await_args.kwargs
+    assert entry["action"] == ActionType.WIDGET_EXTERNAL_TOOL_CALLED
+    assert "attempted" in entry["description"]
+    assert (entry["metadata"]["tool_call_id"], entry["metadata"]["result_status"]) == (
+        "call_1",
+        "failed",
+    )
+    [fallback] = [record for record in records if "not enqueued" in record.getMessage()]
+    assert vars(fallback)["result_status"] == "failed"
+    for logged in (repr(entry), fallback.getMessage(), repr(vars(fallback))):
+        assert "lookup_topic" not in logged
+        assert SENTINEL not in logged
+        assert "synthetic-visitor-value" not in logged
+    assert "temporarily unavailable" in next(
+        msg["content"] for msg in stream.messages if msg["role"] == "tool"
+    )
 
 
 @pytest.mark.asyncio
@@ -1151,9 +1461,10 @@ async def test_iterate_stream_stops_at_max_rounds():
     # One follow-up per executed round, then one forced toolless final. The
     # mock keeps emitting tool calls even then; those are dropped and the
     # turn still ends cleanly.
-    assert mocked_acompletion.await_count == 11
+    max_rounds = get_settings().max_tool_rounds
+    assert mocked_acompletion.await_count == max_rounds + 1
     assert mocked_acompletion.await_args_list[-1].kwargs["tool_choice"] == "none"
-    assert len(mcp_proxy.calls) == 10
+    assert len(mcp_proxy.calls) == max_rounds
     assert any(chunk.stop for chunk in completions)
 
 
@@ -1507,9 +1818,13 @@ async def test_iterate_stream_timeout_yields_timeout_event_and_auto_denies():
 
 
 @pytest.mark.asyncio
-async def test_iterate_stream_denied_tools_produce_structured_denial_payload():
+@pytest.mark.parametrize("upload_free", [False, True])
+async def test_iterate_stream_denied_tools_produce_structured_denial_payload(
+    upload_free,
+):
     adapter = _make_adapter()
     mcp_proxy = _FakeMCPProxy()
+    mcp_proxy.tool_context_without_uploads = upload_free
     approval_manager = AsyncMock()
     messages = []
 
@@ -1540,7 +1855,7 @@ async def test_iterate_stream_denied_tools_produce_structured_denial_payload():
         "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
         mocked_acompletion,
     ):
-        await _collect(
+        chunks = await _collect(
             adapter,
             stream,
             require_tool_approval=True,
@@ -1554,6 +1869,14 @@ async def test_iterate_stream_denied_tools_produce_structured_denial_payload():
             pending_approval_ids=set(),
         )
 
+    completed = [
+        step
+        for chunk in chunks
+        for step in chunk.tool_calls_metadata or ()
+        if step.result is not None
+    ]
+    assert len(completed) == 1
+    assert completed[0].upload_free_reference_ids == (() if upload_free else None)
     denied_tool_messages = [m for m in messages if m.get("role") == "tool"]
     assert denied_tool_messages
     denied_payload = json.loads(denied_tool_messages[0]["content"])
@@ -1616,10 +1939,18 @@ async def test_iterate_stream_approved_tools_execute_and_continue():
     assert execution_events
 
 
-async def test_non_streaming_round_cap_refuses_calls_and_forces_final_answer():
+def _cap_tool_rounds(monkeypatch: pytest.MonkeyPatch, rounds: int) -> int:
+    settings = get_settings().model_copy(update={"max_tool_rounds": rounds})
+    monkeypatch.setattr(tenant_model_adapter, "get_settings", lambda: settings)
+    return rounds
+
+
+async def test_non_streaming_round_cap_refuses_calls_and_forces_final_answer(
+    monkeypatch: pytest.MonkeyPatch,
+):
     adapter = _make_completion_adapter()
     mcp_proxy = _FakeMCPProxy()
-    max_rounds = TenantModelAdapter.MAX_TOOL_ROUNDS
+    max_rounds = _cap_tool_rounds(monkeypatch, 3)
     responses = [
         _response(
             tool_calls=[_response_tool_call(f"call_{i}", '{"q":"x"}')],
@@ -1658,15 +1989,24 @@ async def test_non_streaming_round_cap_refuses_calls_and_forces_final_answer():
     assert refusals[0]["tool_call_id"] == f"call_{max_rounds}"
 
 
-async def test_iterate_stream_round_cap_refuses_calls_and_forces_final_answer():
+@pytest.mark.parametrize("last_tool", ["server__tool", "unregistered"])
+async def test_iterate_stream_round_cap_refuses_calls_and_forces_final_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    last_tool: str,
+):
     adapter = _make_adapter()
     mcp_proxy = _FakeMCPProxy()
     messages: list[dict] = []
-    max_rounds = TenantModelAdapter.MAX_TOOL_ROUNDS
+    max_rounds = _cap_tool_rounds(monkeypatch, 3)
     follow_ups = [
         _AsyncChunkStream([_tool_call_chunk(tool_call_id=f"call_{i}")])
-        for i in range(1, max_rounds + 1)
+        for i in range(1, max_rounds)
     ]
+    follow_ups.append(
+        _AsyncChunkStream(
+            [_tool_call_chunk(tool_call_id=f"call_{max_rounds}", tool_name=last_tool)]
+        )
+    )
     follow_ups.append(
         _AsyncChunkStream([_text_chunk("partial answer", finish_reason="stop")])
     )
@@ -1707,6 +2047,13 @@ async def test_iterate_stream_round_cap_refuses_calls_and_forces_final_answer():
     ]
     assert len(refusals) == 1
     assert refusals[0]["tool_call_id"] == f"call_{max_rounds}"
+    last_executed = next(
+        message
+        for message in messages
+        if message["role"] == "tool"
+        and message["tool_call_id"] == f"call_{max_rounds - 1}"
+    )
+    assert "No tool rounds remain" in last_executed["content"]
     streamed_text = "".join(c.text for c in completions if c.text)
     assert "partial answer" in streamed_text
     refused_events = [
@@ -1715,14 +2062,19 @@ async def test_iterate_stream_round_cap_refuses_calls_and_forces_final_answer():
         for tm in (c.tool_calls_metadata or [])
         if tm.result_status == "failed" and tm.tool_call_id == f"call_{max_rounds}"
     ]
-    assert refused_events
+    assert len(refused_events) == 1
+    assert refused_events[0].mcp_tool_name == (
+        last_tool if last_tool == "server__tool" else "unknown_tool"
+    )
 
 
-async def test_forced_final_drops_ignored_tool_calls_without_pending_events():
+async def test_forced_final_drops_ignored_tool_calls_without_pending_events(
+    monkeypatch: pytest.MonkeyPatch,
+):
     adapter = _make_adapter()
     mcp_proxy = _FakeMCPProxy()
     messages: list[dict] = []
-    max_rounds = TenantModelAdapter.MAX_TOOL_ROUNDS
+    max_rounds = _cap_tool_rounds(monkeypatch, 3)
     follow_ups = [
         _AsyncChunkStream([_tool_call_chunk(tool_call_id=f"call_{i}")])
         for i in range(1, max_rounds + 1)
@@ -1775,6 +2127,399 @@ async def test_forced_final_drops_ignored_tool_calls_without_pending_events():
     # Text streamed by the final response is preserved and the turn stops.
     assert "partial answer" in "".join(c.text for c in completions if c.text)
     assert any(c.stop for c in completions)
+
+
+async def test_model_is_told_how_many_tool_rounds_remain_near_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    adapter = _make_completion_adapter()
+    mcp_proxy = _FakeMCPProxy()
+    max_rounds = _cap_tool_rounds(monkeypatch, 4)
+    responses = [
+        _response(
+            tool_calls=[_response_tool_call(f"call_{i}", '{"q":"x"}')],
+            finish_reason="tool_calls",
+        )
+        for i in range(max_rounds)
+    ]
+    responses.append(_response(content="answer"))
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=responses),
+    ) as completion_call:
+        completion = await adapter.get_response(
+            context=SimpleNamespace(),
+            model_kwargs={},
+            mcp_proxy=mcp_proxy,
+        )
+
+    assert completion.text == "answer"
+    results = {
+        message["tool_call_id"]: message["content"]
+        for message in completion_call.await_args_list[-1].kwargs["messages"]
+        if message.get("role") == "tool"
+    }
+    assert "tool round" not in results["call_0"]
+    assert "2 tool round(s) remain" in results["call_1"]
+    assert "1 tool round(s) remain" in results["call_2"]
+    assert "No tool rounds remain" in results["call_3"]
+    # The model finished inside the budget, so nothing was refused.
+    assert "tool_choice" not in completion_call.await_args_list[-1].kwargs
+
+
+async def test_completion_requests_carry_the_configured_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    settings = get_settings().model_copy(
+        update={"completion_request_timeout_seconds": 12.5}
+    )
+    monkeypatch.setattr(tenant_model_adapter, "get_settings", lambda: settings)
+    transport = AsyncMock(return_value="response")
+    monkeypatch.setattr(
+        tenant_model_adapter.litellm_transport, "acompletion", transport
+    )
+
+    assert (
+        await tenant_model_adapter._acompletion_call(model="m", messages=[])
+        == "response"
+    )
+    assert transport.await_args.kwargs["timeout"] == 12.5
+
+
+async def _stream_rounds(rounds: list[list[SimpleNamespace]]):
+    """Stream scripted provider rounds; every round but the last calls a tool."""
+    first_round, *follow_up_rounds = rounds
+    stream = _AsyncChunkStream(
+        first_round,
+        eneo_context={
+            "mcp_proxy": _FakeMCPProxy(),
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=[_AsyncChunkStream(r) for r in follow_up_rounds]),
+    ):
+        return await _collect(
+            _make_adapter(),
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+
+
+async def test_iterate_stream_refreshes_tools_after_each_tool_round():
+    mcp_proxy = _FakeMCPProxy()
+    stream = _AsyncChunkStream(
+        [_tool_call_chunk(tool_call_id="call_1")],
+        eneo_context={
+            "mcp_proxy": mcp_proxy,
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    follow_ups = [
+        _AsyncChunkStream([_tool_call_chunk(tool_call_id="call_2")]),
+        _AsyncChunkStream([_text_chunk("done", finish_reason="stop")]),
+    ]
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=follow_ups),
+    ):
+        await _collect(
+            _make_adapter(),
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+
+    assert mcp_proxy.refreshed == [["server__tool"], ["server__tool"]]
+
+
+def _advertised_tools(completion_call) -> list[set[str]]:
+    return [
+        {tool["function"]["name"] for tool in call.kwargs.get("tools", [])}
+        for call in completion_call.await_args_list
+    ]
+
+
+async def test_non_streaming_refreshes_tools_after_each_tool_round():
+    adapter = _make_completion_adapter()
+    del adapter._merge_mcp_tools  # the real merge builds the advertised tools
+    adapter.model.supports_tool_calling = True
+    mcp_proxy = _ProgressiveMCPProxy()
+    responses = [
+        _response(
+            tool_calls=[_response_tool_call("call_1", "{}", name="server__load_tools")],
+            finish_reason="tool_calls",
+        ),
+        _response(
+            tool_calls=[
+                _response_tool_call("call_2", '{"q":"x"}', name="server__search")
+            ],
+            finish_reason="tool_calls",
+        ),
+        _response(content="Found it."),
+    ]
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=responses),
+    ) as completion_call:
+        completion = await adapter.get_response(
+            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=mcp_proxy
+        )
+
+    loaded = {"server__load_tools", "server__search"}
+    assert _advertised_tools(completion_call) == [
+        {"server__load_tools"},
+        loaded,
+        loaded,
+    ]
+    assert mcp_proxy.calls == [
+        [("server__load_tools", {})],
+        [("server__search", {"q": "x"})],
+    ]
+    assert completion.text == "Found it."
+
+
+async def test_iterate_stream_announces_tools_activated_by_a_refresh():
+    adapter = _make_adapter()
+    adapter.model.supports_tool_calling = True
+    mcp_proxy = _ProgressiveMCPProxy()
+    stream = _AsyncChunkStream(
+        [
+            _tool_call_chunk(
+                tool_call_id="call_1", tool_name="server__load_tools", arguments="{}"
+            )
+        ],
+        eneo_context={
+            "mcp_proxy": mcp_proxy,
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    follow_ups = [
+        _AsyncChunkStream(
+            [_tool_call_chunk(tool_call_id="call_2", tool_name="server__search")]
+        ),
+        _AsyncChunkStream([_text_chunk("Found it.", finish_reason="stop")]),
+    ]
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=follow_ups),
+    ) as completion_call:
+        completions = await _collect(
+            adapter,
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+
+    loaded = {"server__load_tools", "server__search"}
+    assert _advertised_tools(completion_call) == [loaded, loaded]
+    assert [
+        metadata.tool_call_id
+        for event in _tool_call_events(completions)
+        for metadata in event.tool_calls_metadata
+        if metadata.result_status == "pending"
+    ] == ["call_1", "call_2"]
+    assert mcp_proxy.calls == [
+        [("server__load_tools", {})],
+        [("server__search", {"q": "x"})],
+    ]
+
+
+def _streamed_texts(completions) -> list[str]:
+    return [c.text for c in completions if c.text]
+
+
+async def test_iterate_stream_separates_text_of_rounds_around_a_tool_call():
+    completions = await _stream_rounds(
+        [
+            [_text_chunk("Jag hämtar aktuell tid åt dig."), _tool_call_chunk()],
+            [
+                _text_chunk("**Aktuell tid:**"),
+                _text_chunk("\n- **Sverige:** 10:00", finish_reason="stop"),
+            ],
+        ]
+    )
+
+    assert _streamed_texts(completions) == [
+        "Jag hämtar aktuell tid åt dig.",
+        "\n\n**Aktuell tid:**",
+        "\n- **Sverige:** 10:00",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("before_tool", "after_tool"),
+    [
+        ("Checking.\n", "Result"),
+        ("Checking.\n\n", "Result"),
+        ("Checking.", "\nResult"),
+        ("Checking.", "\n\nResult"),
+    ],
+)
+async def test_iterate_stream_keeps_a_newline_that_already_separates_rounds(
+    before_tool: str, after_tool: str
+):
+    completions = await _stream_rounds(
+        [
+            [_text_chunk(before_tool), _tool_call_chunk()],
+            [_text_chunk(after_tool, finish_reason="stop")],
+        ]
+    )
+
+    assert "".join(_streamed_texts(completions)) == before_tool + after_tool
+
+
+async def test_iterate_stream_leaves_text_within_a_round_unchanged():
+    # The round's text continues after its tool call starts streaming (the
+    # pending step is emitted in between); only the next round is separated.
+    completions = await _stream_rounds(
+        [
+            [
+                _text_chunk("Let me check"),
+                _tool_call_delta_chunk(tool_call_id="call_1", tool_name="server__tool"),
+                _text_chunk(" the time."),
+                _tool_call_delta_chunk(
+                    arguments='{"q":"x"}', finish_reason="tool_calls"
+                ),
+            ],
+            [_text_chunk("It is ten."), _text_chunk(" Done.", finish_reason="stop")],
+        ]
+    )
+
+    assert _streamed_texts(completions) == [
+        "Let me check",
+        " the time.",
+        "\n\nIt is ten.",
+        " Done.",
+    ]
+    pending_at = next(
+        i
+        for i, c in enumerate(completions)
+        if c.tool_calls_metadata and c.tool_calls_metadata[0].result_status == "pending"
+    )
+    assert completions[pending_at - 1].text == "Let me check"
+    assert completions[pending_at + 1].text == " the time."
+
+
+async def test_iterate_stream_single_round_text_is_unchanged():
+    completions = await _stream_rounds(
+        [[_text_chunk("Hel"), _text_chunk("lo", finish_reason="stop")]]
+    )
+
+    assert _streamed_texts(completions) == ["Hel", "lo"]
+
+
+async def test_iterate_stream_separates_only_rounds_that_stream_text():
+    completions = await _stream_rounds(
+        [
+            [_tool_call_chunk(tool_call_id="call_1")],
+            [_text_chunk("Found it."), _tool_call_chunk(tool_call_id="call_2")],
+            [_tool_call_chunk(tool_call_id="call_3")],
+            [_text_chunk("Answer", finish_reason="stop")],
+        ]
+    )
+
+    assert _streamed_texts(completions) == ["Found it.", "\n\nAnswer"]
+
+
+async def test_iterate_stream_separates_reasoning_of_rounds_around_a_tool_call():
+    completions = await _stream_rounds(
+        [
+            [_reasoning_chunk("I need the time."), _tool_call_chunk()],
+            [
+                _reasoning_chunk("Format"),
+                _reasoning_chunk(" it."),
+                _text_chunk("It is ten.", finish_reason="stop"),
+            ],
+        ]
+    )
+
+    assert [
+        c.reasoning_content
+        for c in completions
+        if c.response_type == ResponseType.REASONING
+    ] == ["I need the time.", "\n\nFormat", " it."]
+    # Reasoning and answer text are joined separately: the first answer text
+    # follows reasoning, not earlier answer text, so it gets no break.
+    assert _streamed_texts(completions) == ["It is ten."]
+
+
+# (reasoning, text, calls_a_tool) for each model round of one turn.
+_SCRIPTED_TURN = [
+    ("I need the time.", "Jag hämtar tiden.", True),
+    (None, None, True),
+    ("Format it.", "**Aktuell tid:** 10:00", False),
+]
+
+
+def _streamed_round(index: int, reasoning, text, calls_a_tool: bool):
+    chunks = []
+    if reasoning:
+        chunks.append(_reasoning_chunk(reasoning))
+    if text:
+        chunks.append(_text_chunk(text, finish_reason=None if calls_a_tool else "stop"))
+    if calls_a_tool:
+        chunks.append(_tool_call_chunk(tool_call_id=f"call_{index}"))
+    return chunks
+
+
+def _non_streamed_round(index: int, reasoning, text, calls_a_tool: bool):
+    if calls_a_tool:
+        return _response(
+            content=text,
+            reasoning_content=reasoning,
+            tool_calls=[_response_tool_call(f"call_{index}", '{"q":"x"}')],
+            finish_reason="tool_calls",
+        )
+    return _response(content=text, reasoning_content=reasoning)
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("text", "Jag hämtar tiden.\n\n**Aktuell tid:** 10:00"),
+        ("reasoning_content", "I need the time.\n\nFormat it."),
+    ],
+)
+async def test_non_streaming_answer_matches_the_streamed_answer(
+    field: str, expected: str
+):
+    streamed = await _stream_rounds(
+        [_streamed_round(i, *round_) for i, round_ in enumerate(_SCRIPTED_TURN)]
+    )
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(
+            side_effect=[
+                _non_streamed_round(i, *round_)
+                for i, round_ in enumerate(_SCRIPTED_TURN)
+            ]
+        ),
+    ):
+        completion = await _make_completion_adapter().get_response(
+            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=_FakeMCPProxy()
+        )
+
+    assert "".join(getattr(c, field) or "" for c in streamed) == expected
+    assert getattr(completion, field) == expected
 
 
 class _AppViewMCPProxy(_FakeMCPProxy):
@@ -2012,3 +2757,236 @@ async def test_provider_file_echo_is_converted_before_next_model_request(streami
     results = [message["content"] for message in messages if message["role"] == "tool"]
     assert results == [file_handle(file_id)]
     assert "synthetic-secret" not in str(messages)
+
+
+class _ClosableChunkStream(_AsyncChunkStream):
+    def __init__(self, chunks, eneo_context=None):
+        super().__init__(chunks, eneo_context)
+        self.closed = False
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_closing_the_adapter_stream_closes_the_provider_stream():
+    """An aborted answer must release the provider's HTTP response at once."""
+    provider = _ClosableChunkStream([_text_chunk("hello"), _text_chunk(" world")])
+    adapter = _make_adapter()
+
+    stream = adapter.iterate_stream(provider)
+    assert (await anext(stream)).text == "hello"
+    await stream.aclose()
+
+    assert provider.closed
+
+
+@pytest.mark.asyncio
+async def test_closing_the_adapter_bounds_a_shielded_provider_close(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(stream_lifecycle, "FINALIZATION_BUDGET_SECONDS", 0.02)
+    cancelled = False
+
+    class ShieldedStream(_AsyncChunkStream):
+        async def aclose(self) -> None:
+            nonlocal cancelled
+            with anyio.CancelScope(shield=True):
+                try:
+                    await asyncio.sleep(0.2)
+                except asyncio.CancelledError:
+                    cancelled = True
+
+    stream = _make_adapter().iterate_stream(ShieldedStream([_text_chunk("hello")]))
+    assert (await anext(stream)).text == "hello"
+    await stream.aclose()
+
+    assert cancelled
+
+
+@pytest.mark.asyncio
+async def test_closing_after_a_tool_round_closes_the_follow_up_stream():
+    """Each round replaces the provider stream; the one being read when the
+    answer is aborted is the one to release."""
+    adapter = _make_adapter()
+    first = _ClosableChunkStream([_tool_call_chunk()])
+    follow_up = _ClosableChunkStream(
+        [_text_chunk("after the tool"), _text_chunk(" call", finish_reason="stop")]
+    )
+    prepared = PreparedModelStream(
+        stream=first,
+        messages=[],
+        kwargs={},
+        mcp_proxy=_FakeMCPProxy(),
+        has_tools=True,
+    )
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(return_value=follow_up),
+    ):
+        stream = adapter.iterate_stream(
+            stream=prepared,
+            context=None,
+            model_kwargs={},
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+        async for chunk in stream:
+            if chunk.text == "after the tool":
+                break
+        await stream.aclose()
+
+    assert follow_up.closed
+    assert not first.closed, "the exhausted first-round stream needs no close"
+
+
+@pytest.mark.asyncio
+async def test_widget_provider_rounds_share_admission_and_preserve_the_final_reserve(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call as dispatch_completion,
+    )
+    from eneo.tokens.token_utils import measure_provider_input_tokens
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    measured = measure_provider_input_tokens(messages, [], "gpt-4").tokens
+    usage = SimpleNamespace(prompt_tokens=measured, completion_tokens=5)
+
+    async def fragments():
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=measured, completion_tokens=2),
+            choices=[],
+        )
+        yield SimpleNamespace(usage=usage, choices=[])
+
+    provider = AsyncMock(
+        side_effect=[
+            RuntimeError("provider interruption"),
+            fragments(),
+            SimpleNamespace(usage=usage, choices=[]),
+        ]
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    adapter = _make_completion_adapter()
+    adapter.litellm_model = "gpt-4"
+    adapter._create_messages_from_context.return_value = messages
+    tokens = WidgetQuestionTokens(1000)
+    budget = ExecutionBudget()
+    with tokens.bind(), budget.bind():
+        with pytest.raises(RuntimeError, match="provider interruption"):
+            await dispatch_completion(model="gpt-4", messages=messages, max_tokens=50)
+        with budget.child_scope():
+            stream = await dispatch_completion(
+                model="gpt-4", messages=messages, max_tokens=1000, stream=True
+            )
+            outputs = await _collect(
+                adapter, PreparedModelStream(stream, messages, {}, None, False)
+            )
+            assert outputs[-1].usage.prompt_tokens == measured
+            assert outputs[-1].usage.completion_tokens == 5
+        await adapter.get_response(
+            context=SimpleNamespace(), model_kwargs={"max_tokens": 1000}
+        )
+        assert (
+            provider.await_args_list[1].kwargs["max_tokens"] == 750 - 50 - 2 * measured
+        )
+        assert (
+            provider.await_args_list[2].kwargs["max_tokens"] == 1000 - 55 - 3 * measured
+        )
+        assert all(call.kwargs["num_retries"] == 0 for call in provider.await_args_list)
+    assert tokens.charge((2 * measured, 10), completed=True) == (3 * measured, 60)
+
+
+@pytest.mark.asyncio
+async def test_widget_finishes_a_round_without_provider_usage_from_the_actual_output(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = AsyncMock(
+        return_value=_AsyncChunkStream(
+            [_reasoning_chunk("checking"), _text_chunk("Open", "stop")]
+        )
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    adapter = _make_adapter()
+    adapter.litellm_model = "gpt-4"
+    tokens = WidgetQuestionTokens(1000)
+    budget = ExecutionBudget()
+    with tokens.bind(), budget.bind():
+        stream = await _acompletion_call(
+            model="gpt-4", messages=messages, max_tokens=900, stream=True
+        )
+        measured = await _collect(
+            adapter, PreparedModelStream(stream, messages, {}, None, False)
+        )
+        assert tokens.calls[0].finished
+        assert (
+            0
+            < tokens.calls[0].output_tokens
+            == measured[-1].output_token_estimate
+            < 900
+        )
+        with budget.child_scope():
+            await _acompletion_call(
+                model="gpt-4", messages=messages, max_tokens=600, stream=True
+            )
+    assert provider.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_disconnect_at_final_tool_arguments_charges_the_finished_round(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    provider = _ClosableChunkStream(
+        [
+            _tool_call_chunk(arguments='{"q":"x"}'),
+            SimpleNamespace(
+                choices=[], usage=SimpleNamespace(prompt_tokens=20, completion_tokens=8)
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(return_value=provider),
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind():
+        raw = await _acompletion_call(
+            model="gpt-4", messages=messages, stream=True, max_tokens=600
+        )
+        answer = _make_adapter().iterate_stream(
+            PreparedModelStream(raw, messages, {}, _FakeMCPProxy(), True)
+        )
+        async for event in answer:
+            if event.response_type == ResponseType.TOOL_CALL_DELTA:
+                assert event.arguments_delta == '{"q":"x"}'
+                break
+        else:
+            pytest.fail("The final tool arguments were never delivered")
+        await answer.aclose()
+    assert provider.closed
+    assert tokens.calls[0].finished
+    assert tokens.charge((0, 0), completed=False) == (20, 8)

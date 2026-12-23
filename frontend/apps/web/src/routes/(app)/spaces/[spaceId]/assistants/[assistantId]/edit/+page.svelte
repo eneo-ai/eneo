@@ -21,6 +21,8 @@
   import SelectModelSpecificSettings from "$lib/features/ai-models/components/SelectModelSpecificSettings.svelte";
   import SelectKnowledge from "$lib/features/knowledge/components/select/SelectKnowledge.svelte";
   import SelectMCPServers from "$lib/features/mcp/components/SelectMCPServers.svelte";
+  import SpecialistList from "$lib/features/assistants/components/specialists/SpecialistList.svelte";
+  import SpecialistInstructions from "$lib/features/assistants/components/specialists/SpecialistInstructions.svelte";
   import PolicyFunctions from "$lib/features/mcp/components/PolicyFunctions.svelte";
   import CapabilityToggle from "$lib/features/mcp/components/CapabilityToggle.svelte";
   import { CAPABILITIES, getCapability } from "$lib/features/mcp/capabilities";
@@ -38,6 +40,10 @@
   import { createIconEditor } from "$lib/features/icons/createIconEditor.svelte";
   import ApiKeysSettingsSection from "$lib/features/api-keys/ApiKeysSettingsSection.svelte";
   import SkillBindingsEditor from "$lib/features/skills/SkillBindingsEditor.svelte";
+  import WidgetPublishedNotice from "$lib/features/widget/admin/WidgetPublishedNotice.svelte";
+  import { hasPermission } from "$lib/core/hasPermission.js";
+  import { localizeHref } from "$lib/paraglide/runtime";
+  import { skillReferenceCatalog } from "$lib/features/skills/skillReferenceCatalog";
   import {
     loadSkillBindingCatalogPage,
     loadSkillBindingPreview
@@ -70,8 +76,11 @@
         activation_mode: binding.activation_mode
       })),
       eneo: data.eneo,
-      onUpdateDone(_assistant, changes) {
-        void refreshCurrentSpace("applications");
+      onUpdateDone(assistant, changes) {
+        // The default assistant is returned separately from the space application list.
+        void refreshCurrentSpace(
+          assistant.id === $currentSpace.default_assistant?.id ? undefined : "applications"
+        );
         if (changes.skill_bindings !== undefined || changes.completion_model !== undefined) {
           void invalidate("space:skills").catch((error) => {
             console.error("Failed to refresh Assistant Skill runtime", error);
@@ -211,6 +220,17 @@
 
   <Page.Main>
     <Settings.Page>
+      {#if data.servesActiveWidget}
+        <WidgetPublishedNotice
+          href={hasPermission(data.user)("admin") ? localizeHref("/admin/widgets") : undefined}
+        />
+      {:else if data.exposedOnPublication}
+        <p class="text-secondary text-sm">{m.widget_specialist_publish_notice()}</p>
+      {:else if data.widgetExposure === "unavailable"}
+        <p class="text-secondary text-sm">{m.widget_link_unavailable()}</p>
+      {:else if data.widgetExposure === "unknown"}
+        <p class="text-secondary text-sm">{m.widget_link_unknown()}</p>
+      {/if}
       <Settings.Group title={m.general()}>
         <Settings.Row
           title={m.name()}
@@ -347,7 +367,7 @@
           ></textarea>
         </Settings.Row>
 
-        {#if data.supportsDirectSkills && $currentSpace.hasPermission("read", "skill")}
+        {#if data.supportsDirectSkills && data.canUseSkills}
           <div id="skills" class="scroll-mt-20">
             <Settings.Row
               title={m.skills()}
@@ -355,6 +375,10 @@
               hasChanges={$currentChanges.diff.skill_bindings !== undefined}
             >
               <SkillBindingsEditor
+                referenceCatalog={skillReferenceCatalog(data.eneo, {
+                  type: "space",
+                  spaceId: $currentSpace.id
+                })}
                 bind:bindings={$update.skill_bindings}
                 initialCatalogPage={data.skills}
                 bindingSummaries={data.skillBindings}
@@ -398,36 +422,22 @@
             selectedModel={materialModel}
           />
           <div class="border-default mt-8 space-y-6 border-t pt-8">
-            <section aria-labelledby="material-space-knowledge">
-              <h4 id="material-space-knowledge" class="font-medium">{m.knowledge()}</h4>
-              <p class="text-secondary mt-1 text-sm">
-                {materialKnowledgeUsesTools
-                  ? m.material_knowledge_tool_summary()
-                  : m.material_knowledge_inject_summary()}
+            <p class="text-secondary text-sm">
+              {materialKnowledgeUsesTools
+                ? m.material_knowledge_tool_summary()
+                : m.material_knowledge_inject_summary()}
+            </p>
+            {#if $update.knowledge_mode === "tool" && materialModel && !materialModel.supports_tool_calling}
+              <p class="text-warning-stronger mt-2 text-sm">
+                {m.material_knowledge_model_fallback()}
               </p>
-              {#if $update.knowledge_mode === "tool" && materialModel && !materialModel.supports_tool_calling}
-                <p class="text-warning-stronger mt-2 text-sm">
-                  {m.material_knowledge_model_fallback()}
-                </p>
-              {/if}
-              <SelectKnowledge
-                originMode="personal"
-                aria={{ "aria-labelledby": "material-space-knowledge" }}
-                bind:selectedWebsites={$update.websites}
-                bind:selectedCollections={$update.groups}
-                bind:selectedIntegrationKnowledge={$update.integration_knowledge_list}
-              />
-            </section>
-            <section aria-labelledby="material-org-knowledge">
-              <h4 id="material-org-knowledge" class="font-medium">{m.organization_knowledge()}</h4>
-              <SelectKnowledge
-                originMode="organization"
-                aria={{ "aria-labelledby": "material-org-knowledge" }}
-                bind:selectedWebsites={$update.websites}
-                bind:selectedCollections={$update.groups}
-                bind:selectedIntegrationKnowledge={$update.integration_knowledge_list}
-              />
-            </section>
+            {/if}
+            <SelectKnowledge
+              showHeadings
+              bind:selectedWebsites={$update.websites}
+              bind:selectedCollections={$update.groups}
+              bind:selectedIntegrationKnowledge={$update.integration_knowledge_list}
+            />
           </div>
         </Settings.Row>
 
@@ -435,6 +445,7 @@
           <AssistantSettingsMaterialHandling
             fileReferencesEnabled={data.settings.file_references_enabled === true}
             modelSupportsTools={materialModel?.supports_tool_calling === true}
+            rerankModels={data.rerankModels}
           />
         </Settings.Row>
       </Settings.Group>
@@ -493,6 +504,12 @@
       </Settings.Group>
 
       <Settings.Group title={m.tools()}>
+        {#if !data.servesActiveWidget && !data.exposedOnPublication && (!data.widgetExposure || data.widgetExposure === "none")}
+          <p class="text-secondary text-sm">
+            {#if data.servesActiveWidget === null}{m.widget_admin_assistant_status_unknown()}{/if}
+            {m.widget_admin_assistant_notice_conditional()}
+          </p>
+        {/if}
         <Settings.Row
           title={m.tools()}
           description={m.select_mcp_servers_description()}
@@ -528,6 +545,40 @@
               />
             </div>
           {/if}
+        </Settings.Row>
+
+        <Settings.Row
+          title={m.specialists()}
+          description={m.specialists_description()}
+          hasChanges={$currentChanges.diff.specialists !== undefined}
+        >
+          {#if toolModel && !toolModel.supports_tool_calling}
+            <p class="text-warning-stronger mb-3 text-sm">{m.specialists_need_tool_model()}</p>
+          {/if}
+          <SpecialistList
+            bind:specialists={$update.specialists}
+            supportsTools={toolModel?.supports_tool_calling === true}
+            excludeIds={[$resource.id]}
+            publishing={data.eneo.assistants}
+            assistantName={$resource.name}
+            preview={$currentChanges.diff.specialists !== undefined ||
+              $currentChanges.diff.completion_model !== undefined}
+          />
+          {#if !$currentSpace.personal && toolModel?.supports_tool_calling && $resource.specialists?.length && !$currentChanges.hasUnsavedChanges}
+            <Button
+              class="mt-2"
+              variant="outline"
+              href={localizeHref(
+                `/spaces/${$currentSpace.routeId}/chat/?type=assistant&id=${$resource.id}&test_specialists=1`
+              )}
+            >
+              {m.specialists_test_with_drafts()}
+            </Button>
+          {/if}
+          <p class="text-muted mt-2 text-xs">{m.specialists_depth_note()}</p>
+          <SpecialistInstructions
+            loadInstructions={data.eneo.assistants.getSpecialistInstructions}
+          />
         </Settings.Row>
       </Settings.Group>
 
@@ -609,10 +660,32 @@
           {#if data.assistant.permissions?.includes("publish")}
             <Settings.Row title={m.status()} description={m.publishing_description()}>
               <PublishingSetting
+                resourceKind="assistant"
                 endpoints={data.eneo.assistants}
                 resource={data.assistant}
                 hasUnsavedChanges={$currentChanges.hasUnsavedChanges}
               />
+            </Settings.Row>
+          {/if}
+
+          {#if hasPermission(data.user)("widgets") && data.assistant.permissions?.includes("edit")}
+            <Settings.Row
+              title={m.widget_admin_title()}
+              description={data.currentSpace.organization
+                ? m.widget_admin_blocker_organization_space_unsupported()
+                : data.currentSpace.personal
+                  ? m.widget_admin_blocker_personal_space_unsupported()
+                  : m.widget_admin_link_description()}
+            >
+              <div class="flex h-14 items-center">
+                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- localized href built from typed route segments -->
+                <Button
+                  variant="outline"
+                  href={localizeHref(
+                    `/spaces/${$currentSpace.routeId}/assistants/${data.assistant.id}/widget`
+                  )}>{m.widget_admin_open()}</Button
+                >
+              </div>
             </Settings.Row>
           {/if}
 

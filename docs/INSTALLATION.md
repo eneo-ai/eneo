@@ -7,7 +7,7 @@ This guide covers setting up Eneo for development and testing using the DevConta
 ## Quick Overview
 
 - **Development Port**: `8123` (Backend API)
-- **Frontend Port**: `3000`
+- **Frontend Port**: `3101` for React, `3000` for Svelte maintenance
 - **Recommended Setup**: VS Code DevContainer
 - **Time to Setup**: ~10 minutes
 
@@ -38,6 +38,10 @@ When VS Code opens:
 > **Note:** If you don't see the notification, install the "Dev Containers" extension from the VS Code marketplace (`ms-vscode-remote.remote-containers`), then reload VS Code.
 
 ### Step 3: Configure Environment
+
+New Dev Containers prepare React automatically. If you have existing environment
+files, check the [React proxy and browser session settings](../frontend/apps/web-next/README.md#vite-dev-server).
+For Svelte maintenance use [the workspace commands](../frontend/README.md#local-dev-server).
 
 Generate an encryption key before saving provider credentials in the admin UI:
 
@@ -95,7 +99,7 @@ uv run worker
 ## Verify Installation
 
 1. **Access the Application**
-   - Frontend: http://localhost:3000
+   - Frontend: http://localhost:3101
    - Backend API Docs: http://localhost:8123/docs
 
 2. **Login with Default Credentials**
@@ -150,9 +154,9 @@ required.
 
 Administrators with the Storage permission set upload limits and choose storage
 for eligible new File and Icon writes in **Admin > File storage**. Changes take effect
-without restarting the backend or worker. Operators keep
-`OBJECT_CONTENT_INLINE_MAXIMUM_BYTES` as a PostgreSQL, WAL, backup, and process
-safety ceiling; it is not the upload policy.
+without restarting the backend or worker. Files stored in PostgreSQL also have
+a [storage limit](deployment/OBJECT_CONTENT.md#storage-limit-for-files-stored-in-postgresql); leave the deprecated
+`OBJECT_CONTENT_INLINE_MAXIMUM_BYTES` unset so that the policy governs.
 
 ## Common Issues & Solutions
 
@@ -174,8 +178,8 @@ Then restart the backend.
 
 Ask an administrator with the Storage permission to review the configured and
 effective limits in **Admin > File storage**. For PostgreSQL-inline session uploads,
-the effective limit is the smaller of the admin policy and the operator's
-`OBJECT_CONTENT_INLINE_MAXIMUM_BYTES` ceiling. For object-store session uploads,
+the effective limit is the smaller of the admin policy and the
+[storage limit for files stored in PostgreSQL](deployment/OBJECT_CONTENT.md#storage-limit-for-files-stored-in-postgresql). For object-store session uploads,
 the effective limit is the smaller of the admin policy and the configured
 portable multipart envelope. The page identifies which value constrains the
 upload. FastAPI/Starlette multipart parsing happens before route admission and
@@ -212,7 +216,7 @@ This safely applies any new database migrations without losing data.
 
 Check if ports are already in use:
 ```bash
-lsof -i :3000   # Frontend
+lsof -i :3101   # Frontend
 lsof -i :8123   # Backend (development)
 lsof -i :5432   # PostgreSQL
 lsof -i :6379   # Redis

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 from dependency_injector import providers
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -13,11 +14,15 @@ from eneo.integration.domain.entities.integration_preview import IntegrationPrev
 from eneo.integration.domain.entities.oauth_token import SharePointToken
 from eneo.integration.domain.repositories.oauth_token_repo import OauthTokenRepository
 from eneo.integration.domain.value_objects import IntegrationType
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.integration.infrastructure.preview_service.sharepoint_tree_service import (
     SharePointTreeService,
 )
 from eneo.main.container.container import Container
 from eneo.roles.permissions import Permission
+from eneo.settings.encryption_service import EncryptionService
 from eneo.spaces.api.space_models import SpaceMember, SpaceRoleValue
 from eneo.spaces.space_service import SpaceService
 
@@ -61,7 +66,7 @@ def browsing_api(integration_access, monkeypatch, authenticated_integration_app)
     tokens.one_or_none.return_value = token
     app_tokens = AsyncMock()
     app_tokens.get_access_token.return_value = "fixture-app-token"
-    service_tokens = AsyncMock()
+    service_tokens = AsyncMock(spec=ServiceAccountAuthService)
     service_tokens.refresh_access_token.return_value = {
         "access_token": "fixture-service-token",
         "refresh_token": "rotated-service-refresh",
@@ -85,7 +90,12 @@ def browsing_api(integration_access, monkeypatch, authenticated_integration_app)
 
     # Supply the already authenticated actor at the request dependency boundary.
     # Keep production DI for all services under test so missing wiring also fails.
+    # Credential encryption comes from the fixture, not from the process's
+    # ENCRYPTION_KEY: a rotated service-account token is only stored encrypted.
     container = Container(
+        encryption_service=providers.Object(
+            EncryptionService(Fernet.generate_key().decode())
+        ),
         user=providers.Object(case.user),
         user_integration_repo=providers.Object(case.integration_repo),
         tenant_integration_repo=providers.Object(AsyncMock()),
@@ -273,7 +283,56 @@ async def test_authorized_preview_and_tree_still_work(
         browsing_api.tokens.one_or_none.assert_not_awaited()
     if auth_method == "service_account":
         assert case.app.service_account_refresh_token == "rotated-service-refresh"
-        case.app_repo.update.assert_awaited_once_with(case.app)
+        case.app_repo.record_auth_outcome.assert_awaited_once_with(
+            case.app, rotated=True
+        )
         browsing_api.app_tokens.get_access_token.assert_not_awaited()
     else:
         browsing_api.service_tokens.refresh_access_token.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "params, expected",
+    [
+        pytest.param(
+            {"drive_id": "drive-1", "folder_path": "/a/../b"}, 400, id="dotdot"
+        ),
+        pytest.param({"drive_id": "drive-1", "folder_path": "a/b"}, 422, id="relative"),
+        pytest.param({"drive_id": "b!ok/../x"}, 422, id="drive-id-slash"),
+        pytest.param({"site_id": "x" * 513}, 422, id="site-id-too-long"),
+        pytest.param(
+            {"drive_id": "drive-1", "folder_id": "01A?x=1"}, 422, id="folder-id-query"
+        ),
+    ],
+)
+async def test_tree_rejects_malformed_graph_identifiers_before_browsing(
+    integration_access, browsing_api, params, expected
+):
+    case = integration_access
+    async with AsyncClient(
+        transport=ASGITransport(app=browsing_api.app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"/integrations/{case.integration.id}/sharepoint/tree/",
+            params={"space_id": str(case.space.id), **params},
+        )
+    assert response.status_code == expected, response.text
+    browsing_api.tree.assert_not_called()
+
+
+async def test_tree_accepts_graph_shaped_identifiers(integration_access, browsing_api):
+    case = integration_access
+    async with AsyncClient(
+        transport=ASGITransport(app=browsing_api.app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"/integrations/{case.integration.id}/sharepoint/tree/",
+            params={
+                "space_id": str(case.space.id),
+                "site_id": "contoso.sharepoint.com,8f2e1c3a-1111-2222-3333-444455556666,c5a1",
+                "folder_id": "01ABCDEF2GHIJKLMNOPQRSTUVWXYZ=",
+                "folder_path": "/Shared Documents/Policies (2024)",
+            },
+        )
+    assert response.status_code == 200, response.text
+    browsing_api.tree.assert_called_once()

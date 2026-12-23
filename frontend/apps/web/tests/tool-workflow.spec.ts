@@ -77,7 +77,11 @@ test("workbook tools produce a report, preserve revisions, and recheck export su
   // run only folds (and keeps its expanded state) once nothing is running.
   // The composer offers to send again when the turn is over.
   await expect(page.locator('button[name="ask"][type="submit"]')).toBeVisible();
-  await conversation.getByRole("button", { name: /Skills.*6/ }).click();
+  // Tool views can still resize and move the transcript after streaming.
+  // Keyboard activation keeps the interaction on the selected disclosure.
+  const steps = conversation.getByRole("button", { name: /Skills.*6/ });
+  await steps.press("Enter");
+  await expect(steps).toHaveAttribute("aria-expanded", "true");
   await expect(conversation.getByRole("button", { name: /Workflow analysis/ })).toBeVisible();
 
   // The formula notice is rendered by the table itself, independently of model prose.
@@ -101,8 +105,14 @@ test("workbook tools produce a report, preserve revisions, and recheck export su
       tableFrames.push(frame);
   }
   expect(tableFrames).toHaveLength(1);
-  await tableFrames[0].getByRole("button", { name: /Show more rows|Visa fler rader/ }).click();
-  await expect(tableFrames[0].getByText(/601 rows|601 rader/, { exact: true })).toBeVisible();
+  // The chart below can finish loading and scroll the button away during a click.
+  await tableFrames[0]
+    .getByRole("button", { name: /Show more rows|Visa fler rader/ })
+    .press("Enter");
+  // The next page is a tool call through the backend, not a redraw.
+  await expect(tableFrames[0].getByText(/601 rows|601 rader/, { exact: true })).toBeVisible({
+    timeout: 20_000
+  });
 
   const sessions = await api(`/assistants/${assistant.id}/sessions/`);
   const sessionId = sessions.items[0].id;
@@ -130,11 +140,16 @@ test("workbook tools produce a report, preserve revisions, and recheck export su
   await expect(
     conversation.getByText("E2E workflow revision complete.", { exact: true })
   ).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("Revised wording.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: /^(Previous version|Föregående version)$/ }).click();
-  await expect(page.getByText("Draft wording.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: /^(Next version|Nästa version)$/ }).click();
-  await expect(page.getByText("Revised wording.", { exact: true })).toBeVisible();
+  // The document's text, as the editor shows it. The newest version marks
+  // what it changed against the one before, so its paragraph also carries
+  // the replaced words; the question above repeats the phrase too.
+  const documentText = page.locator(".ProseMirror");
+  await expect(documentText.getByText(/Revised wording\./)).toBeVisible();
+  await page.getByRole("button", { name: /^Version 2 (of|av) 2$/ }).click();
+  await page.getByRole("menuitem", { name: /^Version 1\b/ }).click();
+  await expect(documentText.getByText("Draft wording.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^(Show latest|Visa senaste)$/ }).click();
+  await expect(documentText.getByText(/Revised wording\./)).toBeVisible();
   const revised: WorkflowConversation = await api(`/conversations/${sessionId}/`);
   const revisedMessages = revised.messages ?? revised.questions ?? [];
   const documents = revisedMessages

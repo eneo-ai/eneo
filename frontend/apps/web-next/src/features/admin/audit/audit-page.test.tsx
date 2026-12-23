@@ -1,0 +1,354 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { EneoApiError } from "@/lib/api/errors";
+import { renderInApp } from "@/test/render";
+import { replaceUrl } from "@/test/navigation";
+
+const state = vi.hoisted(() => ({
+  failLogs: false,
+  logsStatus: 500,
+  exportStarts: false,
+  exports: [] as unknown[],
+  exportStatus: null as object | null,
+  heldList: null as Promise<void> | null,
+  requested: [] as string[],
+  searches: [] as unknown[]
+}));
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
+vi.mock("@/lib/api/browser", () => ({
+  browserApi: {
+    POST: (path: string, options: { body: unknown }) => {
+      if (path.endsWith("/access-session")) {
+        state.failLogs = false;
+        return Promise.resolve({ data: {}, response: new Response() });
+      }
+      state.exports.push(options.body);
+      return state.exportStarts
+        ? Promise.resolve({ data: { job_id: "job-1" }, response: new Response() })
+        : Promise.reject(new EneoApiError("Session ended", { status: 401 }));
+    },
+    GET: async (path: string, options?: { params?: { query?: { search?: string } } }) => {
+      state.requested.push(path);
+      if (path.endsWith("/status")) {
+        if (state.exportStatus && !state.failLogs)
+          return { data: state.exportStatus, response: new Response("{}") };
+        return Promise.reject(new EneoApiError("Session ended", { status: 401 }));
+      }
+      if (path === "/api/v1/audit/logs") {
+        state.searches.push(options?.params?.query?.search);
+        await state.heldList;
+        if (state.failLogs) {
+          return Promise.reject(
+            new EneoApiError("boom", {
+              status: state.logsStatus,
+              code: state.logsStatus === 401 ? 9070 : 9024
+            })
+          );
+        }
+        return Promise.resolve({
+          data: {
+            logs: [
+              {
+                id: "log-1",
+                tenant_id: "tenant-1",
+                actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
+                actor_type: "user",
+                action: "user_created",
+                entity_type: "user",
+                entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
+                timestamp: "2026-09-25T08:30:00Z",
+                description: "Användaren anna.lind@kommun.se skapades",
+                metadata: {},
+                outcome: "success",
+                created_at: "2026-09-25T08:30:00Z",
+                updated_at: "2026-09-25T08:30:00Z"
+              }
+            ],
+            page: 1,
+            page_size: 100,
+            total_pages: 1,
+            total_count: 1
+          },
+          response: new Response("{}")
+        });
+      }
+      return Promise.resolve({
+        data: path.endsWith("retention-policy")
+          ? { retention_days: 365, purge_count: 0 }
+          : { categories: [], actions: [] },
+        response: new Response("{}")
+      });
+    }
+  }
+}));
+
+import { AuditPage } from "./audit-page";
+
+// Radix Select scrolls its selected option into view; jsdom has no layout.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {};
+});
+beforeEach(() => {
+  state.failLogs = false;
+  state.logsStatus = 500;
+  state.exportStarts = false;
+  state.exports = [];
+  state.exportStatus = null;
+  state.heldList = null;
+  state.requested = [];
+  state.searches = [];
+  window.history.replaceState(null, "", "/admin/audit");
+});
+afterEach(cleanup);
+
+describe("AuditPage", () => {
+  it("keeps the raw search draft when its trimmed value commits", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table", { name: "Granskningsloggar" });
+    const search = screen.getByRole("textbox", { name: "Sök" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(search, { target: { value: "Anna " } });
+      act(() => vi.advanceTimersByTime(300));
+      expect(window.location.search).toBe("?search=Anna");
+      expect(search).toHaveProperty("value", "Anna ");
+      fireEvent.change(search, { target: { value: `${(search as HTMLInputElement).value}Lind` } });
+      act(() => vi.advanceTimersByTime(300));
+      expect(search).toHaveProperty("value", "Anna Lind");
+      expect(new URLSearchParams(window.location.search).get("search")).toBe("Anna Lind");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("follows external filters and discards a pending search draft", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table", { name: "Granskningsloggar" });
+    const search = screen.getByRole("textbox", { name: "Sök" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(search, { target: { value: "utkast" } });
+      act(() => replaceUrl("/admin/audit?page=3&search=återställd&actions=user_created"));
+      expect(search).toHaveProperty("value", "återställd");
+      act(() => vi.advanceTimersByTime(300));
+      expect(window.location.search).toBe(
+        "?page=3&search=%C3%A5terst%C3%A4lld&actions=user_created"
+      );
+      expect(state.searches.at(-1)).toBe("återställd");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows skeleton rows while the logs load, then the table and retention policy", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    // Astryx controls carry their own (idle) live regions; the skeleton is the busy one.
+    expect(
+      screen.getAllByRole("status").some((region) => region.getAttribute("aria-busy") === "true")
+    ).toBe(true);
+
+    expect(await screen.findByRole("table", { name: "Granskningsloggar" })).toBeTruthy();
+    expect(await screen.findByText("Gallringspolicy")).toBeTruthy();
+    expect(state.requested).toContain("/api/v1/audit/retention-policy");
+  });
+
+  it("returns an expired audit access session to the justification form", async () => {
+    state.failLogs = true;
+    state.logsStatus = 401;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    expect(await screen.findByRole("button", { name: "Få åtkomst till loggar" })).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("hides previously loaded records when an audit session expires during refresh", async () => {
+    const { queryClient } = renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    state.failLogs = true;
+    state.logsStatus = 401;
+    await act(() => queryClient.invalidateQueries({ queryKey: ["audit-logs"] }));
+    await screen.findByRole("button", { name: "Få åtkomst till loggar" });
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it.each([
+    ["before an export", false],
+    ["while an export runs", true]
+  ])("asks for a new reason when the audit session has ended %s", async (_when, exportStarts) => {
+    state.exportStarts = exportStarts;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    state.failLogs = true;
+    state.logsStatus = 401;
+    fireEvent.click(await screen.findByRole("button", { name: "Exportera" }));
+    const heading = await screen.findByRole("heading", {
+      name: "Åtkomst till granskningsloggar krävs"
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it("returns to the export that was running once a new reason is given", async () => {
+    state.exportStarts = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    state.failLogs = true;
+    state.logsStatus = 401;
+    fireEvent.click(await screen.findByRole("button", { name: "Exportera" }));
+
+    const reason = await screen.findByRole("combobox", { name: "Åtkomstskäl" });
+    state.exportStatus = { job_id: "job-1", status: "completed", progress: 100 };
+    fireEvent.keyDown(reason, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Säkerhetsutredning" }));
+    fireEvent.change(screen.getByLabelText("Detaljerad motivering"), {
+      target: { value: "Undersöker en testhändelse" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Få åtkomst till loggar" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("button", { name: "Ladda ner" })).toBeTruthy();
+    expect(state.exports).toHaveLength(1);
+  });
+
+  it("starts an export only once the list shows the filters it is made with", async () => {
+    state.exportStarts = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    let answer = () => {};
+    state.heldList = new Promise((resolve) => (answer = resolve));
+    act(() => replaceUrl("/admin/audit?search=faktura"));
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    const start = await screen.findByRole("button", { name: "Exportera" });
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(start);
+    expect(state.exports).toEqual([]);
+
+    await act(async () => answer());
+    await waitFor(() => expect(start.getAttribute("aria-busy")).toBeNull());
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(state.exports).toEqual([expect.objectContaining({ search: "faktura" })])
+    );
+  });
+
+  it("waits for a typed search before exporting, even before the URL changes", async () => {
+    state.exportStarts = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table");
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(screen.getByRole("textbox", { name: "Sök" }), {
+        target: { value: "  Anna " }
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+      const start = screen.getByRole("button", { name: "Exportera" });
+      expect(start.getAttribute("aria-busy")).toBe("true");
+      fireEvent.click(start);
+      act(() => vi.advanceTimersByTime(300));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const start = screen.getByRole("button", { name: "Exportera" });
+    await waitFor(() => expect(start.getAttribute("aria-busy")).toBeNull());
+    expect(state.exports).toEqual([]);
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(state.exports).toEqual([expect.objectContaining({ search: "Anna" })])
+    );
+  });
+
+  it("does not export all logs when a short search is visible", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit?search=AI" });
+    await screen.findByRole("table");
+    const search = screen.getByRole("textbox", { name: "Sök", description: /minst 3 tecken/ });
+    expect(search.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/minst 3 tecken/)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: "Exportera" })).toBeNull();
+    expect(state.exports).toEqual([]);
+  });
+
+  it("does not export an unfiltered list if clearing a search fails", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit?search=anna" });
+    await screen.findByRole("table");
+    state.failLogs = true;
+    let answer = () => {};
+    state.heldList = new Promise((resolve) => (answer = resolve));
+    fireEvent.change(screen.getByRole("textbox", { name: "Sök" }), { target: { value: "" } });
+    expect(screen.getByRole("table").textContent).toContain("anna.lind");
+    fireEvent.click(screen.getByRole("button", { name: "Exportera till CSV" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const start = dialog.getByRole("button", { name: "Exportera" });
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(start);
+    await act(async () => answer());
+    await dialog.findByText(/Det gick inte att ladda granskningsloggar/);
+    expect(dialog.queryByRole("button", { name: "Exportera" })).toBeNull();
+    expect(state.exports).toEqual([]);
+  });
+
+  it("opens config from the URL, preserves filters when switching and follows history", async () => {
+    window.history.replaceState(null, "", "/admin/audit?tab=config&search=invoice");
+    renderInApp(<AuditPage />, { route: "/admin/audit?tab=config&search=invoice" });
+    expect(screen.getByRole("tab", { name: "Kategorier" }).getAttribute("aria-selected")).toBe(
+      "true"
+    );
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Granskningsloggar" }), {
+      button: 0,
+      ctrlKey: false
+    });
+    await screen.findByRole("table");
+    expect(new URLSearchParams(window.location.search).get("search")).toBe("invoice");
+    expect(new URLSearchParams(window.location.search).get("tab")).toBeNull();
+    act(() => window.history.back());
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Kategorier" }).getAttribute("aria-selected")).toBe(
+        "true"
+      )
+    );
+    act(() => window.history.forward());
+    await screen.findByRole("table");
+  });
+
+  it("shows the shared error state and loads the logs again on retry", async () => {
+    state.failLogs = true;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+
+    expect(await screen.findByText("Innehållet kunde inte hämtas")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+
+    state.failLogs = false;
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await waitFor(() =>
+      expect(screen.getByRole("table", { name: "Granskningsloggar" })).toBeTruthy()
+    );
+  });
+
+  it("searches again for a search restored right after clearing it", async () => {
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("table", { name: "Granskningsloggar" });
+    const search = screen.getByRole("textbox", { name: "Sök" });
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(search, { target: { value: "abc" } });
+      act(() => vi.advanceTimersByTime(300));
+      expect(window.location.search).toBe("?search=abc");
+
+      // Clearing applies at once; typing the same search back applies again.
+      fireEvent.change(search, { target: { value: "" } });
+      expect(window.location.search).toBe("");
+      fireEvent.change(search, { target: { value: "abc" } });
+      act(() => vi.advanceTimersByTime(300));
+      expect(window.location.search).toBe("?search=abc");
+      expect(state.searches.at(-1)).toBe("abc");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

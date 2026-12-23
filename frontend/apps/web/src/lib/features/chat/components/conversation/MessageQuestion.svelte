@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
-  import { parseTokens } from "../mentions/parseMentions";
-  import { parseQuotedQuestion, quotedFileMatches } from "../../questionQuote";
+  import { Markdown } from "$lib/components/markdown/index.js";
+  import { isTableQuote, parseQuotedQuestion, quotedFileMatches } from "../../questionQuote";
   import { getChatService } from "../../ChatService.svelte";
   import { getFilePreview } from "$lib/features/file-preview/FilePreview.svelte";
   import { getMessageContext } from "../../MessageContext.svelte";
@@ -12,7 +12,6 @@
   const contents = $derived(current().question);
   // A question may open with a passage quoted from a file preview.
   const parsed = $derived(parseQuotedQuestion(contents));
-  let tokens = $derived(parseTokens(parsed.text));
 
   // New quotes retain the exact file identity. Filename matching is only for
   // legacy quotes, and must never substitute a revision for an exact reference.
@@ -47,7 +46,11 @@
     {#snippet quoted(quote: NonNullable<typeof parsed.quote>)}
       {@const location = tableLocationLabel(quote.locator, (row) => m.table_reference_row({ row }))}
       <blockquote class="m-0">
-        <p class="text-secondary m-0 line-clamp-6 text-base whitespace-pre-wrap">{quote.text}</p>
+        {#if isTableQuote(quote.text)}
+          <div class="text-secondary text-sm"><Markdown source={quote.text} /></div>
+        {:else}
+          <p class="text-secondary m-0 line-clamp-6 text-base whitespace-pre-wrap">{quote.text}</p>
+        {/if}
         {#if quote.fileName}
           <footer class="text-tertiary mt-1 text-xs">
             {quote.fileName}
@@ -76,15 +79,11 @@
           </p>{/if}
       </div>
     {/if}
-    <p class="m-0 text-lg whitespace-pre-wrap">
-      {#each tokens as token (token)}
-        {#if token.type === "text"}
-          {token.content}
-        {:else if token.type === "mention"}
-          <span class="question-mention">@{token.handle}</span>
-        {/if}
-      {/each}
-    </p>
+    <!-- The question reads as it was written: pasted text arrives as Markdown,
+         and a mention is one of the renderer's own tokens. -->
+    {#if parsed.text}
+      <Markdown source={parsed.text} class="my-0!" />
+    {/if}
   </div>
 {/if}
 

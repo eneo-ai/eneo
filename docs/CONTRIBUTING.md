@@ -2,6 +2,11 @@
 
 Welcome to the Eneo community! This guide provides everything needed to contribute to the democratic AI platform for the public sector.
 
+Anyone with a GitHub account can contribute: you do not need to belong to a team or an organisation. This file is the developer guide. Two companion pages on the documentation site follow the same steps:
+
+- **[Contributing to Eneo](https://docs.eneo.ai/contributing)**: every way to contribute, how to create an issue, and the contribution steps with best practices.
+- **[Governance and Roles](https://docs.eneo.ai/dev/contributing/governance)**: Core Maintainers and Collaborators, protected branches, releases, and an FAQ.
+
 ---
 
 ## 🌟 Our Mission
@@ -14,9 +19,19 @@ Eneo embodies the principle that **"Generative AI must not be a technology for t
 
 ### 1. Start With an Issue
 
-Every contribution starts with a GitHub issue, before any code is written. Search the [existing issues](https://github.com/eneo-ai/eneo/issues) first; if nothing matches, open one using the issue templates and describe what you want to change, why, and how you plan to approach it. New issues are picked up automatically by the project intake workflow, which labels them and adds them to the Eneo GitHub Project so maintainers can triage them. Wait for maintainer feedback before implementing: it avoids work that cannot be accepted, and the resulting pull request must reference the approved issue.
+Every contribution starts with a GitHub issue, before any code is written. Search the [existing issues](https://github.com/eneo-ai/eneo/issues?q=is%3Aissue), open and closed, first. If nothing matches, choose a template under [**Issues → New issue**](https://github.com/eneo-ai/eneo/issues/new/choose):
 
-### 2. Development Environment Setup
+- **Bug Report** for something that does not work as expected
+- **Feature Request** for a new capability or an improvement
+- **Finding** for a risk, problem or idea that is not yet a clear bug or feature
+
+**Epic** and **Development task** are planning templates for scheduled roadmap work. Blank issues are turned off.
+
+Comment on the issue and wait for a maintainer to confirm your approach before you start work: it avoids work that cannot be accepted. Link the issue in your pull request. New issues are labelled from their template and Area and added to the Eneo GitHub Project, where maintainers triage them.
+
+> **Issues are public.** Do not include personal data, credentials, internal hostnames or user content. Report vulnerabilities privately, as described in [Vulnerability Reporting](#vulnerability-reporting).
+
+### 2. Fork and Set Up the Development Environment
 
 **Prerequisites:**
 - Docker and VS Code with Dev Containers extension
@@ -24,9 +39,12 @@ Every contribution starts with a GitHub issue, before any code is written. Searc
 
 **Setup Steps:**
 ```bash
-# Fork and clone the repository
+# Fork on GitHub (https://github.com/eneo-ai/eneo/fork), then clone your fork
 git clone https://github.com/YOUR_USERNAME/eneo.git
 cd eneo
+
+# Track the main repository so you can branch from its develop
+git remote add upstream https://github.com/eneo-ai/eneo.git
 
 # Open in VS Code
 code .
@@ -35,9 +53,10 @@ code .
 # Wait for devcontainer setup (2-3 minutes first time)
 
 # Configure environment
-cp backend/.env.template backend/.env
-cp frontend/apps/web/.env.example frontend/apps/web/.env
-# Edit .env files with your settings
+cp -n backend/.env.template backend/.env
+cp -n frontend/apps/web-next/.env.example frontend/apps/web-next/.env.local
+# In backend/.env set BROWSER_SESSION_ENABLED=true, PUBLIC_ORIGIN=http://localhost:3101
+# and WIDGET_LOADER_DIR=../frontend/packages/widget-loader for local development
 
 # Initialize database
 cd backend && uv run python init_db.py
@@ -47,6 +66,44 @@ cd backend && uv run start              # Terminal 1
 cd frontend && bun run dev                 # Terminal 2
 cd backend && uv run worker             # Terminal 3
 ```
+
+**Already have a clone of `eneo-ai/eneo`?**
+
+You do not need to clone again. Without write access, a push to
+`eneo-ai/eneo` is refused with 403, so point `origin` at your fork and keep
+the main repository as `upstream`:
+
+```bash
+# With the GitHub CLI: creates the fork if you have none, makes it origin
+# and renames the existing remote to upstream
+gh repo fork --remote
+
+# Or by hand, after forking on GitHub
+git remote rename origin upstream
+git remote add origin https://github.com/YOUR_USERNAME/eneo.git
+
+# Push your branch to the fork
+git push -u origin feature/your-feature-name
+```
+
+Fork to your personal account rather than an organisation's. GitHub offers
+**Allow edits by maintainers** only for forks owned by a user account, and it
+lets a maintainer push a small fix to your pull request.
+
+**Browser calls from the dev server**
+
+React runs at `http://localhost:3101`. Vite proxies browser calls to FastAPI.
+See [React setup](../frontend/apps/web-next/README.md#vite-dev-server).
+For Svelte maintenance, `bun run dev:svelte` starts the app on
+`http://localhost:3000`. It calls the backend on
+`http://localhost:8123`, another origin. The backend accepts a page on
+`localhost`, `127.0.0.1` or `[::1]` only with `ENVIRONMENT=development`, which
+`backend/.env.template` sets. A `backend/.env` copied from an older template
+lacks it: add the line and restart the backend, or the browser's calls fail with
+`400 disallowed_cors_origin`. To run the backend in another mode against a
+local frontend, add `http://localhost:*` (any port) to your tenant's allowed
+origins, as in
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#browser-calls-from-another-origin-are-refused-with-disallowed_cors_origin).
 
 **Optional: object storage locally**
 
@@ -98,34 +155,57 @@ to the operator-managed connection instead, and the admin dialog stops being the
 authority. See [docs/deployment/OBJECT_CONTENT.md](deployment/OBJECT_CONTENT.md)
 for the operator-managed path and for connecting an external endpoint.
 
-### 3. Make Your First Contribution
+### 3. Branch From the Latest `develop`
 
 ```bash
-# Create feature branch for the approved issue
-git checkout -b feature/your-feature-name
+# Start every branch from the main repository's develop
+git fetch upstream
+git switch -c feature/your-feature-name upstream/develop
 
 # Install local hooks once per clone
 pre-commit install --install-hooks --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
-
-# Make changes and test
-# ... your development work ...
-
-# Run tests
-cd backend && uv run pytest
-cd frontend && bun run test
-
-# Commit changes
-git add .
-git commit -m "feat: add your feature description"
-
-# Push and create a pull request that references the issue
-git push origin feature/your-feature-name
 ```
 
-For a WIP push or a CI rerun on a feature branch where local hooks are not
-useful, use `git push --no-verify`. Do not use it to bypass a real failure before
-opening or merging a PR, and do not use it for protected branches such as
-`develop` or `main`.
+Use a prefix that describes the work, as listed under [Branch Naming](#branch-strategy); CI rejects a branch without an allowed prefix. The hooks run formatting, commit message and pre-push checks locally, so problems show up before CI.
+
+### 4. Make and Test Your Change
+
+```bash
+# Run the tests for what you changed
+(cd backend && uv run pytest)
+(cd frontend && bun run test)
+
+# Commit in small steps using Conventional Commits
+git add <files>
+git commit -m "feat(assistants): add system prompt validation"
+
+# Push to your fork
+git push -u origin feature/your-feature-name
+```
+
+Update tests and documentation in the same pull request when behaviour changes; see [Documentation Standards](#-documentation-standards). For a WIP push or a CI rerun where local hooks are not useful, use `git push --no-verify`. Do not use it to bypass a real failure before opening or merging a PR.
+
+### 5. Open a Pull Request Against `develop`
+
+Open a pull request from your fork into `eneo-ai/eneo`'s `develop` branch and fill in the [pull request template](../.github/pull_request_template.md):
+
+- Write the title as a Conventional Commit, for example `fix(spaces): resolve permission check bug`. A pull request with several commits lands with its title as the commit title on `develop`; one with a single commit uses that commit's message, so write both the same way.
+- Link the issue under **Planning** with `Fixes #123`.
+- Fill in **Changes**, **Why**, **User-facing** and **Testing**, plus **Accessibility** for UI changes.
+- Leave **Allow edits by maintainers** ticked so a maintainer can push a small fix for you.
+- Open it as a **draft** if you want early feedback on the direction.
+
+### 6. Checks, Review and Merge
+
+- Four checks must pass: `CI / CI`, `Dependency Review / Dependency Review`, `PR label policy / PR labels` and `PR user-facing notes / User-facing section`. The last one runs again when you edit the description. For contributors outside the `eneo-ai` organisation, a maintainer approves the CI, Dependency Review and User-facing workflow runs before they start; PR labels runs straight away.
+- If you have Triage access or higher, add the labels yourself. Otherwise a maintainer adds them during review and the PR label check turns green. A ready pull request into `develop` that closes no issue gets `needs:task-link`; add a closing reference such as `Fixes #123` to the description.
+- A member of `@eneo-ai/core-maintainers` reviews the pull request. Answer comments with new commits on the same branch rather than force-pushing, and resolve every conversation.
+- When the change is ready, the Core Maintainer approves it and chooses **Merge when ready**. The pull request enters the merge queue as soon as the checks are green, and the queue tests it against the latest `develop` and squash-merges it. You only need to update your branch if GitHub reports a conflict.
+- If you push new commits after that, GitHub cancels **Merge when ready** and a Core Maintainer looks at the change again.
+
+Core Maintainers is the only team with write access, so contributors always work from a fork. See [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance).
+
+**For Core Maintainers:** agree on the change as a team, then choose **Merge when ready** on your own pull request. It enters the merge queue when the checks are green; no formal approval from a colleague is required on `develop`, but ask for a written review when a change is large or risky. `gh pr merge` cannot add a pull request to the queue while the repository setting **Allow auto-merge** is off, also when the checks are green, so use the button. There is no bypass, so every ordinary pull request into `develop` passes the required checks and the merge queue. Pull requests into `release/*` and `main` need one approval from someone with write access other than its author, normally another Core Maintainer, or a recorded bypass by a Core Maintainer when none is available.
 
 ---
 
@@ -230,21 +310,56 @@ Each domain follows a consistent 4-layer architecture:
 
 ### Frontend Architecture
 
+Implement new features and improvements in [React with Astryx](../frontend/apps/web-next/AGENTS.md).
+The [frontend policy](../AGENTS.md#frontend-development) limits Svelte work to maintenance.
+
 ```
 frontend/
-├── apps/web/            # Main SvelteKit application
-│   ├── src/routes/      # File-based routing
-│   ├── src/lib/         # Reusable components and utilities
-│   └── src/app.html     # Root HTML template
+├── apps/web-next/       # React and Vite
+├── apps/web/            # SvelteKit maintenance
 ├── packages/            # Shared packages
-│   ├── eneo-js/       # Type-safe API client
-│   └── ui/              # Reusable UI components
-└── package.json         # Workspace configuration
+│   ├── eneo-js/         # API client
+│   └── ui/              # Svelte UI package
+└── package.json         # Workspace commands
 ```
 
 ---
 
 ## 💻 Development Standards
+
+### Optional project skills for Codex and Claude Code
+
+The checkout includes four skills for contributors. Ask in English or Swedish,
+or select a skill explicitly with `$eneo-testing` in Codex or `/eneo-testing`
+in Claude Code. Use the full project name if a personal skill has a similar
+description.
+
+| Skill | English example | Swedish example |
+| --- | --- | --- |
+| [eneo-engineering-quality](../.agents/skills/eneo-engineering-quality/SKILL.md) | Does this retry fix the underlying failure or just hide it? | Löser våra extra försök grundproblemet eller döljer vi bara felet? |
+| [eneo-architecture](../.agents/skills/eneo-architecture/SKILL.md) | Which layer should own the rule both clients use? | Två klienter fattar samma beslut. Var hör den regeln hemma? |
+| [eneo-testing](../.agents/skills/eneo-testing/SKILL.md) | What would you test if an older save finishes last? | Vilka testfall behövs om en äldre sparning blir klar sist? |
+| [eneo-pr-workflow](../.agents/skills/eneo-pr-workflow/SKILL.md) | Which PRs in this stack need a backport? | Vilka PR:er i stacken behöver följa med till releasegrenen? |
+
+To check automatic selection, start a fresh session per question in each
+client. Send only the question, without the skill name. In the tool history,
+look for Codex reading the matching `SKILL.md` body or Claude Code invoking
+`Skill` and receiving its instructions. Also try an unrelated request such as
+translating a button label. None of these project skills should load for it.
+
+Codex may use a shell command to read the file. If you only want a test plan,
+“don't run the tests” or “kör inga tester” still allows that read. A blanket
+ban on commands can prevent the skill from loading.
+
+Edit the source in `.agents/skills/`. Claude Code reads the same files through
+relative directory symlinks in `.claude/skills/`. If Git checks out a link as
+a small text file, use a checkout with symlink support. On Windows, enable
+symlink creation first and clone with `git clone -c core.symlinks=true`.
+
+When adding a shared skill, link it from [the project index](../AGENTS.md#project-skills),
+allow its Claude link by name in `.gitignore` and stage both skill paths.
+Run `python3 -m unittest scripts.tests.test_agent_skills` from
+the repository root to check the links and local exclusions.
 
 ### Code Quality Requirements
 
@@ -257,7 +372,7 @@ frontend/
 **TypeScript (Frontend):**
 - **Style**: ESLint configuration with strict rules
 - **Type Safety**: Strict TypeScript configuration
-- **Components**: Svelte component best practices
+- **Components**: React with Astryx, following the web-next component rules
 - **Testing**: Vitest for unit tests, Playwright for E2E
 
 ### Domain-Driven Design Patterns
@@ -398,40 +513,15 @@ uv run pytest tests/unittests/assistants/test_assistant.py::test_assistant_updat
 
 ### Frontend Testing
 
-**Component Testing:**
-```typescript
-// tests/components/AssistantCard.test.ts
-import { render, screen } from '@testing-library/svelte';
-import AssistantCard from '$lib/components/AssistantCard.svelte';
+Follow [the frontend testing guide](../frontend/TESTING.md). Use Vitest for
+logic and component tests and Playwright for browser flows.
 
-test('displays assistant information', () => {
-    const assistant = {
-        id: '123',
-        name: 'Test Assistant',
-        description: 'Test description'
-    };
-    
-    render(AssistantCard, { props: { assistant } });
-    
-    expect(screen.getByText('Test Assistant')).toBeInTheDocument();
-    expect(screen.getByText('Test description')).toBeInTheDocument();
-});
-```
-
-**Run Frontend Tests:**
 ```bash
 cd frontend
-
-# Unit tests
-bun run test
-
-# E2E tests
-bun run test:integration
-
-# Type checking
+bun run test:web-next   # React unit and component tests
+bun run test:watch      # React watch mode
+bun run test            # Both apps and the development lifecycle
 bun run check
-
-# Linting
 bun run lint
 ```
 
@@ -451,11 +541,10 @@ gitgraph
     commit id: "feat: add API endpoints"
     commit id: "test: add comprehensive tests"
     checkout develop
-    merge feature/new-assistant-type
-    commit id: "merge: new assistant type"
+    commit id: "feat(assistants): add new assistant type (#123)"
 ```
 
-> Features always flow back to `develop`. Version tags live on `release/vX.Y` branches (for example `release/v2.0` and `release/v2.1`), not on `develop`. See [DEPLOYMENT_WORKFLOW.md](./DEPLOYMENT_WORKFLOW.md) for the full release flow.
+> Pull requests are squash-merged, so each one lands on `develop` as a single commit. Features always flow back to `develop`. Version tags live on `release/vX.Y` branches (for example `release/v2.0` and `release/v2.1`), not on `develop`. See [DEPLOYMENT_WORKFLOW.md](./DEPLOYMENT_WORKFLOW.md) for the full release flow.
 
 **Branch Naming:**
 - `feature/description` - New features
@@ -463,6 +552,8 @@ gitgraph
 - `docs/description` - Documentation updates
 - `refactor/description` - Code refactoring
 - `test/description` - Test improvements
+
+CI also accepts `feat/`, `hotfix/`, `security/`, `chore/`, `deps/`, `ci/`, `perf/` and `remove/`, and fails a pull request whose branch has none of the allowed prefixes.
 
 ### Commit Message Format
 
@@ -486,35 +577,19 @@ test(users): add integration tests for user creation
 
 ### Pull Request Process
 
-1. **Create Focused PRs**: One feature or fix per pull request
-2. **Write Clear Descriptions**: Explain what changes and why
-3. **Include Tests**: All new functionality requires tests
-4. **Update Documentation**: Keep docs synchronized with code changes
-5. **Describe the User-facing Change**: Fill in the `## User-facing` section of the PR template (one or two sentences from the user's point of view, or `No`) and give anything worth pointing at a `data-tour="…"` anchor. Release notes are drafted from these sections — see [`frontend/packages/whats-new/PLAYBOOK.md`](../frontend/packages/whats-new/PLAYBOOK.md).
-6. **Request Review**: At least one approval required from maintainers
+The step-by-step flow is in [Quick Start for Contributors](#-quick-start-for-contributors). These rules apply to every pull request:
 
-**PR Template:**
-```markdown
-## Description
-Brief description of changes and motivation.
+1. **Create Focused PRs**: One issue, one pull request. Split unrelated changes.
+2. **Use a Conventional Commit Title**: For a pull request with several commits, the title becomes the squash commit title on `develop`; a single-commit pull request uses its commit message.
+3. **Link the Issue**: Write `Fixes #123` under **Planning** in the template.
+4. **Write Clear Descriptions**: Explain what changes and why.
+5. **Include Tests**: All new functionality requires tests.
+6. **Update Documentation**: Keep docs synchronized with code changes.
+7. **Describe the User-facing Change**: Fill in the `## User-facing` section of the PR template (one or two sentences from the user's point of view, or `No`) and give anything worth pointing at a `data-tour="…"` anchor. Release notes are drafted from these sections — see [`frontend/packages/whats-new/PLAYBOOK.md`](../frontend/packages/whats-new/PLAYBOOK.md).
+8. **Labels**: Every PR needs one change type and at least one area, as described in the [required-label policy](../.github/PROJECT_WORKFLOW.md#required-labels). If you cannot add labels, a maintainer adds them.
+9. **Review**: A Core Maintainer reviews the pull request. A maintainer can add an advisory AI code and security review from the [Review Agent](https://github.com/CCimen/review-agent) by commenting `/review`; fix or answer each finding, and comment `/review` again after new commits. A Core Maintainer approves contributions from outside the team, and only people with write access can add a pull request to the merge queue; the Core Maintainers do the ordinary merges. See [Governance and Roles](https://docs.eneo.ai/dev/contributing/governance).
 
-## Type of Change
-- [ ] Bug fix (non-breaking change fixing an issue)
-- [ ] New feature (non-breaking change adding functionality)
-- [ ] Breaking change (fix or feature causing existing functionality to change)
-- [ ] Documentation update
-
-## Testing
-- [ ] Unit tests pass
-- [ ] Integration tests pass
-- [ ] Manual testing completed
-
-## Checklist
-- [ ] Code follows project style guidelines
-- [ ] Self-review completed
-- [ ] Documentation updated
-- [ ] No breaking changes without major version bump
-```
+**PR Template:** GitHub fills in the [pull request template](../.github/pull_request_template.md) when you open a PR. Its sections are **Changes**, **Why**, **Planning**, **User-facing**, **Testing**, **Accessibility** (for UI changes) and **Screenshots**.
 
 ---
 
@@ -616,30 +691,36 @@ import * as m from '$lib/paraglide/messages.js';
 - Implement proper access controls for all endpoints
 
 **Authentication & Authorization:**
+
+Every HTTP and WebSocket endpoint must declare who it accepts and who may call it with `@endpoint_access`, directly below the route decorator. The application refuses to start if a route is missing a declaration. Domain services still check space membership, tenant boundaries and ownership.
+
 ```python
-# Secure endpoint example
-@router.get("/assistants/{assistant_id}")
-async def get_assistant(
-    assistant_id: UUID,
-    current_user: User = Depends(get_current_user),
-    service: AssistantService = Depends()
-) -> AssistantResponse:
-    """Get assistant with proper authorization."""
-    # Verify user has access to the assistant's space
-    assistant = await service.get_assistant_with_auth_check(
-        assistant_id, 
-        current_user
-    )
-    return AssistantResponse.from_domain(assistant)
+@router.post(
+    "/{provider_id}/test/",
+    response_model=ProviderTestResult,
+    description="Test connectivity using the provider's stored credentials.",
+    responses=responses.get_responses([403, 404]),
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Permission.ADMIN,
+    reason="Uses organization-managed provider credentials.",
+)
+async def test_provider(provider_id: UUID, user: CurrentUser):
+    ...
 ```
+
+See *Declare access on every endpoint* in [Security for Contributors](https://docs.eneo.ai/dev/contributing/security) for the rules and the tests to add.
 
 ### Vulnerability Reporting
 
 **Security Issues:**
-- Report security vulnerabilities privately to: security@sundsvall.se
+- Report security vulnerabilities privately, preferably on GitHub through [**Security → Report a vulnerability**](https://github.com/eneo-ai/eneo/security/advisories/new), or by email to security@sundsvall.se. Never use a public issue, pull request or discussion.
 - Include detailed reproduction steps
 - Allow reasonable time for fix before public disclosure
 - Security fixes receive priority handling
+
+See [SECURITY.md](SECURITY.md) for what to include and the response targets.
 
 ---
 
@@ -793,7 +874,7 @@ All API endpoints automatically generate OpenAPI documentation. Ensure:
 
 ### Good First Issues
 
-New contributors should look for issues labeled `good-first-issue`:
+New contributors should look for issues labeled [`good first issue`](https://github.com/eneo-ai/eneo/labels/good%20first%20issue) or [`help wanted`](https://github.com/eneo-ai/eneo/labels/help%20wanted):
 - Documentation improvements
 - UI component enhancements
 - Test coverage improvements
@@ -821,8 +902,9 @@ Eneo follows the [Contributor Covenant Code of Conduct](https://www.contributor-
 - Pull Request comments for code review
 
 **Community Support:**
-- Email: digitalisering@sundsvall.se (public sector organizations)
-- GitHub Discussions for community questions
+- GitHub Discussions for community questions, open to everyone
+- [Forum](https://forum.eneo.ai) and [chat](https://chat.eneo.ai) for public-sector employees (both require a public-sector email address)
+- Email: digitalisering@sundsvall.se for organizations that want to join the collaboration; see [Samarbetsforum](https://eneo.ai/samarbetsforum.html) for how Eneo is governed
 
 ### Recognition
 
@@ -845,10 +927,10 @@ Eneo follows [Semantic Versioning](https://semver.org/):
 
 ### Contributing to Releases
 
-- Feature freeze 1 week before minor releases
-- Critical bug fixes accepted during freeze
-- All changes require approval from maintainers
-- Changelog updated with each release
+- A release is stabilised on its `release/vX.Y` branch through RC tags, while `develop` continues
+- Fixes reach the release branch through pull requests approved by someone with write access other than the author
+- Core Maintainers decide what enters the merge queue, cut release branches and publish releases
+- User-facing notes go in `frontend/packages/whats-new/releases.json`; operator notes go in the GitHub release
 
 ---
 
@@ -858,7 +940,7 @@ Eneo follows [Semantic Versioning](https://semver.org/):
 
 **Getting Started:**
 1. Join the [GitHub Discussions](https://github.com/eneo-ai/eneo/discussions)
-2. Look for `good-first-issue` labels
+2. Look for `good first issue` and `help wanted` labels
 3. Read through existing code to understand patterns
 4. Ask questions in discussions or issue comments
 

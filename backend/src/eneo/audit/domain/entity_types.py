@@ -31,6 +31,7 @@ class EntityType(str, Enum):
     EMBEDDING_MODEL = "embedding_model"
     TRANSCRIPTION_MODEL = "transcription_model"
     IMAGE_MODEL = "image_model"
+    RERANK_MODEL = "rerank_model"
     AUDIT_LOG = "audit_log"
     SESSION = "session"
     MCP_SERVER = "mcp_server"
@@ -38,3 +39,5 @@ class EntityType(str, Enum):
     MCP_SERVER_TOOL = "mcp_server_tool"
     DOCUMENT_TEMPLATE = "document_template"
     USER_GROUP = "user_group"
+    WIDGET = "widget"
+    WIDGET_TEMPLATE = "widget_template"

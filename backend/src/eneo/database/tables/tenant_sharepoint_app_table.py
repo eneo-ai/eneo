@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from eneo.database.tables.base_class import BasePublic
@@ -54,6 +54,23 @@ class TenantSharePointApp(BasePublic):
     )
     service_account_email: Mapped[str | None] = mapped_column(
         String(255), nullable=True
+    )
+
+    # A new grant invalidates cached tokens. Within a grant, a token
+    # rotation or refusal invalidates older in-flight outcomes.
+    credential_revision: Mapped[UUID] = mapped_column(
+        server_default=text("gen_random_uuid()")
+    )
+    auth_version: Mapped[int] = mapped_column(server_default="0")
+
+    # Credential health, written by the token/refresh paths so an expired
+    # secret or revoked refresh token is visible to administrators.
+    last_auth_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_auth_error_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_auth_success_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     created_by: Mapped[UUID] = mapped_column(

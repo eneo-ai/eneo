@@ -20,6 +20,7 @@ import { xhr } from "./xhr.js";
  * @param  {string} [args.apiKeyHeaderName] API-key header configured by the backend, defaults to X-API-Key
  * @param  {string} [args.token] Eneo auth token obtained through logging in
  * @param {(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>} [args.fetch] Alternative fetch function to use, defaults to native fetch
+ * @param {(error: EneoError) => void} [args.onError] Observe normalized request failures before they are thrown, across all transports.
  * @returns {Client}
  */
 
@@ -39,7 +40,7 @@ export function createClient(args) {
   }
 
   return {
-    fetch: async (endpoint, { method, params, requestBody }) => {
+    fetch: async (endpoint, { method, params, requestBody, signal }) => {
       const url = parseUrl(baseUrl, endpoint, params);
       const payload = parsePayload(requestBody);
       const httpMethod = String(method).toUpperCase();
@@ -52,13 +53,14 @@ export function createClient(args) {
             ...payload.header
           },
           body: payload.body,
+          ...(signal ? { signal } : {}),
           credentials: "include" // Required for cookies (audit sessions, etc.)
         });
         /** @type {any} We need to cast this through any – we just got to hope for the correctness of the schema... */
         const parsed = await parseResponse(response);
         return parsed;
       } catch (error) {
-        EneoError.throw(error, { endpoint: `${httpMethod}@${url}` });
+        EneoError.throw(error, { endpoint: `${httpMethod}@${url}` }, args.onError);
       }
     },
 
@@ -89,7 +91,7 @@ export function createClient(args) {
           onMessage
         });
       } catch (error) {
-        EneoError.throw(error, { endpoint: `STREAM@${url}` });
+        EneoError.throw(error, { endpoint: `STREAM@${url}` }, args.onError);
       }
     },
 
@@ -116,7 +118,7 @@ export function createClient(args) {
         const parsed = await parseResponse(response);
         return parsed;
       } catch (error) {
-        EneoError.throw(error, { endpoint: `${httpMethod}@${url}` });
+        EneoError.throw(error, { endpoint: `${httpMethod}@${url}` }, args.onError);
       }
     },
 
@@ -141,7 +143,7 @@ export function createClient(args) {
         const file = await response.blob();
         return file;
       } catch (error) {
-        EneoError.throw(error, { endpoint: `${httpMethod}@${url}` });
+        EneoError.throw(error, { endpoint: `${httpMethod}@${url}` }, args.onError);
       }
     },
 
@@ -167,7 +169,16 @@ function parseUrl(baseUrl, endpoint, params) {
           `Missing path parameter "${param}" for endpoint "${endpoint}" (got ${value === undefined ? "undefined" : JSON.stringify(value)}).`
         );
       }
-      endpoint = endpoint.replace(`{${param}}`, value);
+      // Encoded, so a value with "/" (a route parameter SvelteKit has
+      // already decoded) stays one path segment and cannot address another
+      // endpoint once the pathname setter normalises the path. A value that
+      // is itself a dot segment is resolved by that setter encoded or not.
+      if (String(value) === "." || String(value) === "..") {
+        throw new Error(
+          `Path parameter "${param}" for endpoint "${endpoint}" cannot be ${JSON.stringify(value)}.`
+        );
+      }
+      endpoint = endpoint.replace(`{${param}}`, encodeURIComponent(value));
     });
   }
 
@@ -400,10 +411,17 @@ export class EneoError extends Error {
    * Rethrow an error as an EneoError
    * @param {unknown} error
    * @param {{endpoint: string;}} requestInfo
+   * @param {(error: EneoError) => void} [onError]
    */
-  static throw(error, requestInfo) {
-    if (error instanceof PartialError) {
-      throw new EneoError(
+  static throw(error, requestInfo, onError) {
+    let normalized;
+    // A stream callback reports a failed answer as an EneoError already;
+    // wrapping it again would drop its reason code.
+    if (error instanceof EneoError) {
+      if (!error.request.endpoint) error.request = { endpoint: requestInfo.endpoint };
+      normalized = error;
+    } else if (error instanceof PartialError) {
+      normalized = new EneoError(
         error.message,
         error.stage,
         error.status,
@@ -412,10 +430,19 @@ export class EneoError extends Error {
         requestInfo,
         error.headers
       );
+    } else if (error instanceof Error) {
+      normalized = new EneoError(
+        error.message,
+        "CONNECTION",
+        0,
+        0,
+        "No response text",
+        requestInfo
+      );
+    } else {
+      normalized = new EneoError("UNKNOWN ERROR", "UNKNOWN", 0, 0, "No response text", requestInfo);
     }
-    if (error instanceof Error) {
-      throw new EneoError(error.message, "CONNECTION", 0, 0, "No response text", requestInfo);
-    }
-    throw new EneoError("UNKNOWN ERROR", "UNKNOWN", 0, 0, "No response text", requestInfo);
+    onError?.(normalized);
+    throw normalized;
   }
 }

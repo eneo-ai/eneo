@@ -40,6 +40,9 @@ class Tenants(BasePublic):
     crawler_settings: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default="{}"
     )
+    widget_policy: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
     api_key_policy: Mapped[dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,
@@ -54,6 +57,11 @@ class Tenants(BasePublic):
             "'max_rate_limit_override', NULL"
             ")"
         ),
+    )
+    password_policy: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=sa.text("jsonb_build_object('max_age_days', NULL)"),
     )
     favorite_providers: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default="[]"

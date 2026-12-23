@@ -92,6 +92,39 @@ class ErrorCodes(int, Enum):
     SKILL_REMOVAL_BUSY = 9062
     WEBSITE_CRAWL_ACTIVE = 9063
     WEBSITE_CRAWL_CLEANUP_PENDING = 9064
+    ASSISTANT_PUBLISHED_AS_WIDGET = 9071
+    # A prompt library entry the personal assistant governance policy uses
+    # cannot be deleted until the policy stops using it.
+    PROMPT_IN_USE_BY_GOVERNANCE = 9069
+    # A password session must replace its local password before other use.
+    PASSWORD_CHANGE_REQUIRED = 9070
+    # An icon cannot be deleted while an assistant, app, space or group chat
+    # shows it.
+    ICON_IN_USE = 9075
+    # A resource can only show an icon the caller uploaded in their tenant.
+    ICON_NOT_ATTACHABLE = 9076
+    # OIDC sign-in refusals; the string ``code`` names the case for clients.
+    OIDC_LOGIN_UNAVAILABLE = 9077
+    OIDC_TRANSACTION_INVALID = 9078
+    OIDC_RESPONSE_NOT_VERIFIED = 9079
+    # A personal chat save whose own Skills would not run as configured. The
+    # details carry the layer reason so clients can explain it in their language.
+    PERSONAL_SKILLS_REJECTED = 9080
+    SKILL_REFERENCED_BY_REVISION = 9081
+    # A federated sign-in whose identity cannot be bound to the account its
+    # email names (users.identity_binding_repo.IdentityConflictError).
+    IDENTITY_CONFLICT = 9082
+    # A conversation that holds content copied from a conversation that was
+    # removed: the copy is no longer readable and is removed in turn.
+    DERIVED_SOURCE_REMOVED = 9085
+    # A retention period longer than the cap where it is written
+    # (data_retention.domain.rules.RetentionExceedsSpaceError). The name stays
+    # when the organisation or a flow set the cap; the context carries the cap
+    # in days and the level that chose it.
+    RETENTION_EXCEEDS_SPACE = 9086
+    # Browser-session protocol for the Vite app. Keep distinct from Skill errors
+    # so a refused configuration save never triggers session recovery.
+    SESSION_GENERATION_MISMATCH = 9090
 
 
 class NotFoundException(Exception):
@@ -166,7 +199,14 @@ class FederatedLoginDenied(AuthenticationException):
 
 
 class BadRequestException(Exception):
-    pass
+    code: str | None = None
+
+    def __init__(self, message: str = "", *, code: str | None = None):
+        super().__init__(message)
+        # Subclasses declare their code as a class attribute; an unset code
+        # must not shadow it.
+        if code is not None:
+            self.code = code
 
 
 class ModelInUseException(Exception):
@@ -182,15 +222,22 @@ class ModelInUseException(Exception):
 
 
 class QuotaExceededException(Exception):
-    pass
+    """A storage quota refused the write.
+
+    Subclasses name which limit was hit so the 403 payload's ``code`` and the
+    job failure code let the client say whether the organisation or the user
+    has to act.
+    """
+
+    code: str | None = None
 
 
 class TenantQuotaExceededException(QuotaExceededException):
-    pass
+    code = "tenant_quota_exceeded"
 
 
 class UserQuotaExceededException(QuotaExceededException):
-    pass
+    code = "user_quota_exceeded"
 
 
 class UniqueException(Exception):
@@ -373,6 +420,18 @@ class NameCollisionException(Exception):
     pass
 
 
+class PromptInUseException(Exception):
+    """Raised when deleting a prompt library entry that the personal assistant
+    governance policy still uses.
+
+    Surfaced as 409 with its own error code, so a client can say what blocks
+    the delete and how to clear it; it used to borrow NAME_COLLISION, whose
+    text is about a taken name.
+    """
+
+    pass
+
+
 class SkillRevisionConflictException(Exception):
     pass
 
@@ -518,6 +577,7 @@ EXCEPTION_MAP = {
         ErrorCodes.CHUNK_EMBEDDING_MISMATCH,
     ),
     NameCollisionException: (409, None, ErrorCodes.NAME_COLLISION),
+    PromptInUseException: (409, None, ErrorCodes.PROMPT_IN_USE_BY_GOVERNANCE),
     SkillRevisionConflictException: (
         409,
         None,

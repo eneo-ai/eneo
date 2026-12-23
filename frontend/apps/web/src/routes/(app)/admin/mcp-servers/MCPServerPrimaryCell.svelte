@@ -1,22 +1,17 @@
 <!--
     Copyright (c) 2024 Sundsvalls Kommun
-
-    Licensed under the MIT License.
 -->
 
 <script lang="ts">
   import { m } from "$lib/paraglide/messages";
-  import {
-    Globe,
-    KeyRound,
-    Package,
-    Shield,
-    ShieldCheck,
-    Sparkles,
-    UsersRound
-  } from "@lucide/svelte";
+  import Globe from "@lucide/svelte/icons/globe";
+  import KeyRound from "@lucide/svelte/icons/key-round";
+  import Shield from "@lucide/svelte/icons/shield";
+  import ShieldCheck from "@lucide/svelte/icons/shield-check";
+  import UsersRound from "@lucide/svelte/icons/users-round";
   import { getCapability } from "$lib/features/mcp/capabilities";
   import { bundledIdentity } from "$lib/features/mcp/bundled";
+  import { SOURCE_KINDS } from "$lib/features/mcp/sourceKind";
 
   type Props = {
     mcpServer: {
@@ -63,15 +58,15 @@
       case "bundled":
         // Bundled tool runtime: shipped with Eneo, credential from the deployment.
         return {
-          label: m.mcp_auth_bundled(),
-          icon: Package,
+          label: SOURCE_KINDS.bundled.label(),
+          icon: SOURCE_KINDS.bundled.icon,
           classes: "bg-accent-dimmer text-accent-stronger"
         };
       case "internal":
         // Built-in provider: Eneo's own loopback server, no stored credentials.
         return {
-          label: m.mcp_auth_internal(),
-          icon: Sparkles,
+          label: SOURCE_KINDS.internal.label(),
+          icon: SOURCE_KINDS.internal.icon,
           classes: "bg-accent-dimmer text-accent-stronger"
         };
       default:

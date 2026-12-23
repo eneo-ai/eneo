@@ -3,7 +3,8 @@ import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Collection, Optional, Protocol, Sequence, cast
+from datetime import date
+from typing import Any, Collection, Mapping, Optional, Protocol, Sequence, cast
 from uuid import UUID
 
 from typing_extensions import override
@@ -15,6 +16,7 @@ from eneo.ai_models.completion_models.completion_model import (
     MessageToolCall,
     function_definition_to_tool,
 )
+from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
 )
@@ -29,13 +31,14 @@ from eneo.completion_models.infrastructure.static_prompts import (
     TOOL_DELIVERABLE_INSTRUCTION,
     TOOL_NAMING_INSTRUCTION,
     TRANSCRIPTION_PROMPT,
+    TURN_TIME_INSTRUCTION,
 )
 from eneo.completion_models.infrastructure.table_selection import parse_table_selection
 from eneo.files.file_models import File, FileType
 from eneo.files.model_file_references import file_handle, model_file_references
 from eneo.info_blobs.info_blob import SourceMetadataEntry
 from eneo.info_blobs.source_metadata import format_source_metadata_lines
-from eneo.questions.question import ToolCallInfo
+from eneo.questions.question import Question, ToolCallInfo
 from eneo.sessions.session import SessionInDB
 from eneo.tokens.token_utils import (
     count_image_tokens_from_blob,
@@ -47,9 +50,30 @@ from eneo.tokens.token_utils import (
 logger = logging.getLogger(__name__)
 
 
+def replayable_tool_call_id(step: ToolCallInfo) -> str | None:
+    # Skill activations are rebuilt from the turn's own runtime.
+    if step.result is None or step.mcp_tool_name == SKILL_ACTIVATION_TOOL_NAME:
+        return None
+    return step.tool_call_id or None
+
+
+def history_may_contain_uploads(history: Sequence[Question]) -> bool:
+    """A model can quote an upload or a replayable tool result without a file handle."""
+    return any(
+        turn.files
+        or any(
+            step.upload_free_reference_ids is None
+            and replayable_tool_call_id(step) is not None
+            for step in turn.tool_calls or ()
+        )
+        for turn in history
+    )
+
+
 def _replayable_tool_calls(
     tool_calls: Optional[list[ToolCallInfo]],
     file_reference_urls: Optional[dict[UUID, str]] = None,
+    generated_files: Sequence[File] = (),
 ) -> list[MessageToolCall]:
     """Filter persisted tool calls down to those that can be replayed to the LLM.
 
@@ -67,45 +91,91 @@ def _replayable_tool_calls(
     an authorized reference exists for one, its stable handle is appended
     here so the model can hand the image back
     to an image tool on a later turn.
+
+    `generated_files` are the turn's generated files, among which a reader may
+    have saved versions of a document the call made; the newest such version
+    is named as current so the model revises the reader's text, not its own.
     """
     if not tool_calls:
         return []
+    tool_made = {
+        file_id for tc in tool_calls for file_id in (tc.generated_file_ids or [])
+    }
+    revisions = current_user_revisions(tool_made, generated_files)
     replayable: list[MessageToolCall] = []
     for tc in tool_calls:
-        if tc.tool_call_id is None or tc.tool_call_id == "":
-            continue
-        if tc.result is None:
-            continue
-        # Skill activations are rebuilt from the turn's own Skill runtime; the
-        # activation tool may not even be registered on a later turn.
-        if tc.mcp_tool_name == SKILL_ACTIVATION_TOOL_NAME:
+        call_id = replayable_tool_call_id(tc)
+        if call_id is None:
             continue
         replayable.append(
             MessageToolCall(
-                tool_call_id=tc.tool_call_id,
+                tool_call_id=call_id,
                 tool_name=tc.mcp_tool_name or tc.tool_name,
                 # Legacy URLs become credential-free handles on replay, too.
                 arguments=cast(
                     "dict[str, object] | None",
                     model_file_references(tc.arguments, file_reference_urls or {}),
                 ),
-                result=_with_generated_image_references(tc, file_reference_urls),
+                result=_with_generated_image_references(
+                    tc, file_reference_urls, revisions
+                ),
             )
         )
     return replayable
+
+
+def current_user_revisions(
+    tool_generated_ids: Collection[UUID], generated_files: Sequence[File]
+) -> dict[UUID, UUID]:
+    """For each file a tool made this turn, the newest version a reader saved of it.
+
+    A reader's version is a generated file of the turn that revises another
+    and that no tool call produced. Versions chain (a version of a version);
+    the head, revised by no other version, is current. Only files that have a
+    current version other than themselves are returned. Cycles cannot be made
+    through the API but are guarded against anyway.
+    """
+    tool_made = set(tool_generated_ids)
+    next_version: dict[UUID, UUID] = {}
+    created: dict[UUID, Any] = {}
+    for file in generated_files:
+        if file.revises_file_id is None or file.id in tool_made:
+            continue
+        # Two versions of the same base: the later save is the one kept.
+        earlier = next_version.get(file.revises_file_id)
+        if earlier is not None and created[earlier] >= file.created_at:
+            continue
+        next_version[file.revises_file_id] = file.id
+        created[file.id] = file.created_at
+    current: dict[UUID, UUID] = {}
+    for root in tool_made:
+        head = root
+        seen = {root}
+        while (
+            following := next_version.get(head)
+        ) is not None and following not in seen:
+            seen.add(following)
+            head = following
+        if head != root:
+            current[root] = head
+    return current
 
 
 _GENERATED_PLACEHOLDER = re.compile(r"\[(Image|File) (\d+) \(")
 
 
 def _with_generated_image_references(
-    tc: ToolCallInfo, file_reference_urls: Optional[dict[UUID, str]]
+    tc: ToolCallInfo,
+    file_reference_urls: Optional[dict[UUID, str]],
+    revisions: Mapping[UUID, UUID] | None = None,
 ) -> str:
     """The persisted result plus one reference line per file it made available.
 
     Generated files: labels follow the "[Image N ...]" and "[File N ...]"
     placeholders the result already carries, in the order the files were
-    persisted for this call, so the n-th placeholder names the n-th file.
+    persisted for this call, so the n-th placeholder names the n-th file. A
+    file a reader has since edited gets a second line naming the current
+    version, so a later revision starts from the reader's text.
     Referenced documents (knowledge originals a tool result linked to) are
     named by document id, which the result text already states.
     """
@@ -127,11 +197,18 @@ def _with_generated_image_references(
                 labels[position] if position < len(labels) else f"Image {position + 1}"
             )
 
-        lines.extend(
-            f"File reference for {label(position)}: {file_handle(file_id)}"
-            for position, file_id in enumerate(tc.generated_file_ids)
-            if file_id in file_reference_urls
-        )
+        for position, file_id in enumerate(tc.generated_file_ids):
+            if file_id not in file_reference_urls:
+                continue
+            lines.append(
+                f"File reference for {label(position)}: {file_handle(file_id)}"
+            )
+            current = (revisions or {}).get(file_id)
+            if current is not None and current in file_reference_urls:
+                lines.append(
+                    f"User-edited revision of {label(position)} (current version): "
+                    f"{file_handle(current)}"
+                )
     lines.extend(
         f"File reference for document {file_id}: {file_handle(file_id)}"
         for file_id in tc.referenced_file_ids or []
@@ -158,6 +235,25 @@ def count_attachment_tokens(
     """
     text = build_files_string(text_files, model_name=model_name)
     return count_tokens(text, model_name) + _image_files_tokens(image_files, model_name)
+
+
+def _with_last_line(text: str, line: str) -> str:
+    return f"{text}\n\n{line}" if text else line
+
+
+def _turn_days(session: Optional[SessionInDB], ambient: AmbientContext) -> list[date]:
+    """The local day each stored turn was sent, oldest first.
+
+    A turn stored without a time takes the day of the turn before it, or today
+    when it is the first.
+    """
+    days: list[date] = []
+    day = ambient.today
+    for turn in session.questions if session is not None else []:
+        if turn.created_at is not None:
+            day = ambient.local_date(turn.created_at)
+        days.append(day)
+    return days
 
 
 def _turn_tokens(
@@ -344,9 +440,13 @@ class _Prompt:
         model_name: str = "",
         has_tools: bool = False,
         has_file_references: bool = False,
+        date_line: str | None = None,
+        turn_times: bool = False,
     ):
         super().__init__()
         self.prompt: str | None = None
+        self.date_line: str | None = date_line
+        self.turn_times: bool = turn_times
         self.knowledge: str | None = None
         self.knowledge_catalog: str | None = None
         self.attachments: str | None = None
@@ -375,6 +475,16 @@ class _Prompt:
         # without tools to pass a url to, hence the has_tools gate.
         if self.has_file_references and self.has_tools:
             components.append(ATTACHED_FILE_REFERENCES_INSTRUCTION)
+
+        # The times themselves ride on the user messages; this only explains
+        # the line that carries them.
+        if self.turn_times:
+            components.append(TURN_TIME_INSTRUCTION)
+
+        # Last of the instructions and ahead of the data blocks: it changes
+        # once a day, so the text before it stays byte-identical across days.
+        if self.date_line:
+            components.append(self.date_line)
 
         # Add references prompt if knowledge exists, but only for version 2
         if self.knowledge and self.version == 2:
@@ -451,6 +561,7 @@ class _Prompt:
         chunk_numbers: dict[UUID, set[int]] = {}
         header_tokens: dict[UUID, int] = {}
         estimated_tokens = 0
+        overflow_rendered = False
         for chunk in chunks:
             numbers = chunk_numbers.setdefault(chunk.info_blob_id, set())
             if chunk.info_blob_id not in header_tokens:
@@ -483,14 +594,25 @@ class _Prompt:
             if candidate_tokens > max_tokens:
                 # Summing chunk bodies is conservative when they overlap. Only
                 # render at the boundary, rather than tokenizing every prefix
-                # of a potentially very large retrieval candidate set.
+                # of a potentially very large retrieval candidate set. A chunk
+                # that does not fit is left out and the loop goes on, because
+                # a cheaper chunk further down the ranking may still fit. Once
+                # a rendering has shown an overflow, that verdict holds until
+                # the selection changes: later rejections come from the
+                # estimate alone, so the list is never rendered once per
+                # rejected chunk, and an accepted chunk reopens the boundary
+                # check, so overlap and shared headers keep being credited.
+                if overflow_rendered:
+                    continue
                 candidate = self._render_reconstructed_chunks([*selected, chunk])
                 candidate_tokens = count_tokens(candidate, self.model_name)
                 if candidate_tokens > max_tokens:
-                    break
+                    overflow_rendered = True
+                    continue
             selected.append(chunk)
             numbers.add(chunk.chunk_no)
             estimated_tokens = candidate_tokens
+            overflow_rendered = False
 
         # Tokenization at joined boundaries can differ from the running sum.
         # The stored cost and final admission always use the actual rendering.
@@ -702,14 +824,27 @@ class ContextBuilder:
         vision: bool = True,
         file_reference_urls: dict[UUID, str] | None = None,
         inline_file_text: bool = True,
+        ambient: AmbientContext | None = None,
+        turn_days: Sequence[date] | None = None,
     ) -> tuple[list[Message], int]:
+        """The earlier turns that fit, newest kept first when the budget runs out.
+
+        With ``ambient`` and ``turn_days`` (the day each stored turn was sent),
+        a turn sent on another day than the one before it ends with a line
+        naming its day, so a conversation resumed later shows its age. The
+        oldest turn replayed is measured against today instead: one held on a
+        single day carries no such line at all.
+        """
         if session is None:
             return [], 0
 
         messages: list[Message] = []
         total_tokens = 0
+        turns = session.questions
+        oldest_question = ""
+        oldest_tokens = 0
 
-        for turns_back, message in enumerate(reversed(session.questions)):
+        for turns_back, message in enumerate(reversed(turns)):
             # History replays each turn's files through the same inline-vs-URL
             # rules as the current turn: URL-only files must not have their
             # text re-inlined on follow-ups.
@@ -720,6 +855,14 @@ class ContextBuilder:
                 file_reference_urls=file_reference_urls,
                 inline_file_text=inline_file_text,
             )
+            unmarked_question = question
+            if ambient is not None and turn_days is not None:
+                index = len(turns) - 1 - turns_back
+                day_before = turn_days[index - 1] if index > 0 else ambient.today
+                if turn_days[index] != day_before:
+                    question = _with_last_line(
+                        question, ambient.sent_marker(turn_days[index])
+                    )
             answer = message.answer
             # History can contain images (e.g. after a model switch) — never
             # replay them to a model without vision. Generated images replay
@@ -736,7 +879,11 @@ class ContextBuilder:
             else:
                 images = []
                 generated_images = []
-            tool_calls = _replayable_tool_calls(message.tool_calls, file_reference_urls)
+            tool_calls = _replayable_tool_calls(
+                message.tool_calls,
+                file_reference_urls,
+                generated_files=message.generated_files,
+            )
 
             message_tokens = _turn_tokens(
                 question=question,
@@ -761,6 +908,32 @@ class ContextBuilder:
             )
 
             total_tokens += message_tokens
+            oldest_question = unmarked_question
+            oldest_tokens = message_tokens
+
+        # Turns were dropped for space, so the oldest one left was measured
+        # against a turn the model never sees. Measure it against today.
+        dropped = len(turns) - len(messages)
+        if ambient is not None and turn_days is not None and messages and dropped:
+            day = turn_days[dropped]
+            if (day != turn_days[dropped - 1]) != (day != ambient.today):
+                oldest = messages[0]
+                question = (
+                    _with_last_line(oldest_question, ambient.sent_marker(day))
+                    if day != ambient.today
+                    else oldest_question
+                )
+                messages[0] = oldest.model_copy(update={"question": question})
+                total_tokens += (
+                    _turn_tokens(
+                        question=question,
+                        answer=oldest.answer,
+                        images=oldest.images + oldest.generated_images,
+                        tool_calls=oldest.tool_calls,
+                        model_name=model_name,
+                    )
+                    - oldest_tokens
+                )
 
         return messages, total_tokens
 
@@ -784,6 +957,8 @@ class ContextBuilder:
         inline_file_text: bool = True,
         knowledge_catalog: str = "",
         url_only_prompt_file_ids: Collection[UUID] = (),
+        ambient: AmbientContext | None = None,
+        turn_times: bool = False,
     ) -> Context:
         if files is None:
             files = []
@@ -819,6 +994,17 @@ class ContextBuilder:
             )
             if attachment_references:
                 _input_string = f"{attachment_references}\n\n{_input_string}"
+        # A chat turn ends with the time it was sent, and with its date when
+        # the turn before it was sent on another day. Ahead of the token count
+        # so the line is budgeted like the rest of the input.
+        turn_days: list[date] | None = None
+        if ambient is not None and turn_times:
+            turn_days = _turn_days(session, ambient)
+            day_before = turn_days[-1] if turn_days else ambient.today
+            _input_string = _with_last_line(
+                _input_string,
+                ambient.time_tail(state_day=day_before != ambient.today),
+            )
         # Attachment images (prompt_files) travel with every request, the same
         # way attachment text does — they ride on the current user message.
         # Pages rendered from a URL-only attachment stay out, like its text.
@@ -856,6 +1042,8 @@ class ContextBuilder:
             model_name=model_name,
             has_tools=bool(tool_dicts),
             has_file_references=bool(file_reference_urls),
+            date_line=ambient.date_line() if ambient is not None else None,
+            turn_times=turn_days is not None,
         )
         _prompt.add_prompt(
             prompt=prompt,
@@ -890,6 +1078,8 @@ class ContextBuilder:
             vision=vision,
             file_reference_urls=file_reference_urls,
             inline_file_text=inline_file_text,
+            ambient=ambient,
+            turn_days=turn_days,
         )
         tokens_used += tokens_used_messages
 

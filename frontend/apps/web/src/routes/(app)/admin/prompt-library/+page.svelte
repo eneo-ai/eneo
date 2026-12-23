@@ -1,7 +1,5 @@
 <!--
     Copyright (c) 2026 Sundsvalls Kommun
-
-    Licensed under the MIT License.
 -->
 
 <script lang="ts">
@@ -13,10 +11,11 @@
   import * as Table from "$lib/components/ui/table/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
-  import { EneoError } from "@eneo/eneo-js";
   import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
-  import { Plus, Trash2, Search } from "@lucide/svelte";
+  import Plus from "@lucide/svelte/icons/plus";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import Search from "@lucide/svelte/icons/search";
 
   const { data } = $props();
 
@@ -48,12 +47,8 @@
       confirmDelete = null;
       await invalidate("admin:prompt-library");
     } catch (error) {
-      // A prompt in use has no reason code of its own yet, so the status is
-      // still the only discriminator here.
-      const conflict = error instanceof EneoError && error.status === 409;
-      deleteError = conflict
-        ? m.governance_prompts_delete_conflict()
-        : getErrorMessage(error, m.governance_prompts_delete_error());
+      // A prompt the governance uses answers with its own code (9069).
+      deleteError = getErrorMessage(error, m.governance_prompts_delete_error());
     } finally {
       isDeleting = false;
     }

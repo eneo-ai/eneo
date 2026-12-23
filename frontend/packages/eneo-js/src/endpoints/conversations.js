@@ -7,6 +7,7 @@
 /** @typedef {import('../types/resources').PromptSparse} PromptSparse */
 
 import { EneoError } from "../client/client.js";
+import { readConversationStream } from "./conversation-stream.js";
 
 /**
  * @param {import('../client/client').Client} client Provide a client with which to call the endpoints
@@ -23,7 +24,11 @@ export function initConversations(client) {
      * */
     list: async ({ chatPartner, pagination }) => {
       /**  @type {{assistant_id?: string, group_chat_id?: string}} */
-      const target = { assistant_id: undefined, group_chat_id: undefined };
+      const target = {
+        assistant_id: undefined,
+        /** @deprecated Group chats are replaced by assistants with specialists; pass an assistant. */
+        group_chat_id: undefined
+      };
 
       if (chatPartner.type === "assistant" || chatPartner.type === "default-assistant") {
         target.assistant_id = chatPartner.id;
@@ -151,6 +156,24 @@ export function initConversations(client) {
     },
 
     /**
+     * Save the reader's edited Markdown of a conversation document as its
+     * next version. The version joins the turn that made the document.
+     * @param {{ sessionId: string, fileId: string, content: string }} params the version edited from, and the whole document
+     * @returns {Promise<import("../types/schema").components["schemas"]["FilePublic"]>} the saved version (the one edited from when nothing changed)
+     * @throws {EneoError}
+     */
+    saveDocumentVersion: async ({ sessionId, fileId, content }) => {
+      return await client.fetch(
+        "/api/v1/conversations/{session_id}/documents/{file_id}/versions/",
+        {
+          method: "post",
+          params: { path: { session_id: sessionId, file_id: fileId } },
+          requestBody: { "application/json": { content } }
+        }
+      );
+    },
+
+    /**
      * Load body-free diagnostics for one persisted chat turn.
      * @param {{ sessionId: string, messageId: string }} params
      * @returns {Promise<import('../types/resources').ChatTurnDiagnostics>}
@@ -189,8 +212,9 @@ export function initConversations(client) {
      * @param {{id: string} | Conversation} [params.conversation]  Id of a conversation to continue
      * @param {string} params.question Question to ask
      * @param {{id: string}[] | undefined} params.files Files to pass on
+     * @param {boolean} [params.testDraftSpecialists] Start a separate editor test conversation with draft specialists.
      * @param {boolean} [params.requireToolApproval] Should tool calls require user approval before execution? Defaults to false
-     * @param {("web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts")[]} [params.disabledCapabilities] Capability purposes disabled for this request
+     * @param {("web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute")[]} [params.disabledCapabilities] Capability purposes disabled for this request
      * @param {string[]} [params.disabledMcpServerIds] MCP server ids the user switched off for this message
      * @param {{assistants: {id: string; handle: string}[]} | undefined} [params.tools] Tool use
      * @param {Object} [params.callbacks]
@@ -198,7 +222,7 @@ export function initConversations(client) {
      * @param {(data: import("../types/resources").SSE.Text) => void} [params.callbacks.onText] Callback to run when a new token/word of the answer is received
      * @param {(data: import("../types/resources").SSE.Reasoning) => void} [params.callbacks.onReasoning] Callback to run when a chunk of the model's reasoning/thinking text is received
      * @param {(data: import("../types/resources").SSE.Files) => void} [params.callbacks.onImage] Callback to run when generated files of the answer is received
-     * @param {(data: import("../types/resources").SSE.Eneo | import("../types/resources").SSE.TokenUsage) => void} [params.callbacks.onEneoEvent] Callback to run when an eneo or token-usage event is received
+     * @param {(data: import("../types/resources").SSE.TokenUsage | import("../types/resources").SSE.Consultation | import("../types/resources").SSE.WidgetSpecialistAnswer) => void} [params.callbacks.onEneoEvent] Callback to run when a token-usage event is received
      * @param {(data: import("../types/resources").SSE.ToolCall) => void} [params.callbacks.onToolCall] Callback to run when MCP tools are being executed
      * @param {(data: import("../types/resources").SSE.ToolCallDelta) => void} [params.callbacks.onToolCallDelta] Callback to run when the next piece of a pending tool call's arguments is received
      * @param {(data: import("../types/resources").SSE.ToolApprovalRequired) => void} [params.callbacks.onToolApprovalRequired] Callback to run when MCP tools require user approval
@@ -214,13 +238,19 @@ export function initConversations(client) {
       files,
       tools,
       requireToolApproval,
+      testDraftSpecialists,
       disabledMcpServerIds,
       disabledCapabilities,
       abortController,
       callbacks
     }) => {
       /**  @type { {session_id?: string, assistant_id?: string, group_chat_id?: string}} */
-      const target = { session_id: undefined, assistant_id: undefined, group_chat_id: undefined };
+      const target = {
+        session_id: undefined,
+        assistant_id: undefined,
+        /** @deprecated Group chats are replaced by assistants with specialists; pass an assistant. */
+        group_chat_id: undefined
+      };
 
       if (conversation?.id && conversation.id.trim() !== "") {
         target.session_id = conversation.id;
@@ -237,11 +267,8 @@ export function initConversations(client) {
         );
       }
 
-      /** @type {import("../types/resources").ConversationMessage} */
-      // @ts-expect-error We rely on the fact that the first_chunk event will initialise the response
-      let response = {};
-
-      await client.stream(
+      const response = await readConversationStream(
+        client,
         "/api/v1/conversations/",
         {
           params: { query: { version: 2 } },
@@ -253,6 +280,7 @@ export function initConversations(client) {
               tools,
               stream: true,
               require_tool_approval: requireToolApproval,
+              test_draft_specialists: testDraftSpecialists,
               disabled_capabilities: disabledCapabilities,
               // Spread (not a direct property) so it doesn't trip excess-property
               // checks until schema.d.ts is regenerated via `bun run update`.
@@ -262,66 +290,7 @@ export function initConversations(client) {
             }
           }
         },
-        {
-          onOpen: async (response) => {
-            callbacks?.onOpen?.(response);
-          },
-          onMessage: (ev) => {
-            if (ev.data == "") return;
-            try {
-              const data = JSON.parse(ev.data);
-
-              switch (ev.event) {
-                case "first_chunk":
-                  response = data;
-                  callbacks?.onFirstChunk?.(data);
-                  break;
-
-                case "text":
-                  response.answer += data.answer;
-                  response.references = data.references;
-                  callbacks?.onText?.(data);
-                  break;
-
-                case "reasoning":
-                  callbacks?.onReasoning?.(data);
-                  break;
-
-                case "image":
-                  // One event per saved file; an answer may create several.
-                  response.generated_files = [
-                    ...(response.generated_files ?? []),
-                    ...data.generated_files
-                  ];
-                  callbacks?.onImage?.(data);
-                  break;
-
-                case "eneo_event":
-                case "token_usage":
-                  callbacks?.onEneoEvent?.(data);
-                  break;
-
-                case "tool_call":
-                  callbacks?.onToolCall?.(data);
-                  break;
-
-                case "tool_call_delta":
-                  callbacks?.onToolCallDelta?.(data);
-                  break;
-
-                case "tool_approval_required":
-                  callbacks?.onToolApprovalRequired?.(data);
-                  break;
-
-                case "tool_approval_timeout":
-                  callbacks?.onToolApprovalTimeout?.(data);
-                  break;
-              }
-            } catch (e) {
-              return;
-            }
-          }
-        },
+        callbacks,
         abortController
       );
 
@@ -356,7 +325,12 @@ export function initConversations(client) {
       attachments
     }) => {
       /** @type {{session_id?: string, assistant_id?: string, group_chat_id?: string}} */
-      const target = { session_id: undefined, assistant_id: undefined, group_chat_id: undefined };
+      const target = {
+        session_id: undefined,
+        assistant_id: undefined,
+        /** @deprecated Group chats are replaced by assistants with specialists; pass an assistant. */
+        group_chat_id: undefined
+      };
 
       if (conversation?.id && conversation.id.trim() !== "") {
         target.session_id = conversation.id;

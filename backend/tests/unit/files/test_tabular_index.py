@@ -79,8 +79,8 @@ class TestIsTableIndexText:
         assert is_table_index_text(text)
         assert is_table_index_text("  \n" + text)
 
-    def test_header_only_placeholder_is_recognised(self):
-        text = build_tabular_placeholder_text("broken.csv", b"id,name\n1,Ada\n")
+    def test_the_stub_of_an_unread_table_is_recognised(self):
+        text = build_tabular_placeholder_text("broken.csv")
         assert text.startswith("Spreadsheet: broken.csv")
         assert is_table_index_text(text)
 

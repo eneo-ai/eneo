@@ -17,14 +17,23 @@ from eneo.authentication.endpoint_access import (
     Authorization,
     endpoint_access,
 )
+from eneo.completion_models.domain.model_kwargs_capabilities import (
+    reasoning_effort_options_from_model_info,
+)
 from eneo.database.database import AsyncSession, get_session_with_transaction
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import NotFoundException
+from eneo.model_providers.domain.connection_check import (
+    ConnectionCheckError,
+    ConnectionCheckStatus,
+)
 from eneo.model_providers.domain.model_defaults_lookup import resolve_model_defaults
 from eneo.model_providers.domain.model_provider import ModelProvider
 from eneo.model_providers.domain.model_provider_service import (
     LITELLM_MODE_TO_OUR_MODE,
+    UNCHANGED,
+    ConnectionCheckNotSupportedException,
     ModelProviderService,
     normalize_destination,
     per_image_cost,
@@ -43,6 +52,10 @@ from eneo.model_providers.domain.outbound_headers import (
 )
 from eneo.model_providers.infrastructure.model_provider_repository import (
     ModelProviderRepository,
+)
+from eneo.model_providers.infrastructure.provider_type_support import (
+    bucket_placements,
+    is_supported_provider_type,
 )
 from eneo.model_providers.presentation.model_provider_models import (
     DynamicValuePublic,
@@ -115,6 +128,9 @@ class ModelCapability(ModelCapabilityBase, total=False):
     supports_vision: bool
     supports_function_calling: bool
     supports_reasoning: bool
+    # The levels the registry gives the model, least effort first; empty when
+    # it lists none. Forms offer them to an administrator setting levels by hand.
+    reasoning_effort_options: list[str]
     # Indicative pricing — surfaced so that picking a suggestion in the wizard
     # populates the cost fields without a second `/model-defaults/` round-trip.
     # Token-priced for completion + embedding; per-minute for transcription
@@ -155,6 +171,14 @@ def get_model_provider_service(
 
 
 ServiceDep = Annotated[ModelProviderService, Depends(get_model_provider_service)]
+
+
+def _public(
+    provider: ModelProvider, service: ModelProviderService
+) -> ModelProviderPublic:
+    return ModelProviderPublic(
+        **provider.to_dict(), masked_api_key=service.masked_api_key(provider)
+    )
 
 
 def get_audit_service(
@@ -255,7 +279,7 @@ async def list_providers(
 ) -> list[ModelProviderPublic]:
     """List all model providers for the tenant."""
     providers = await service.get_all()
-    return [ModelProviderPublic(**provider.to_dict()) for provider in providers]
+    return [_public(provider, service) for provider in providers]
 
 
 @router.get(
@@ -290,6 +314,9 @@ async def get_provider_capabilities(
     # Supports: YYYY-MM-DD (OpenAI), YYYYMMDD (Anthropic), @YYYYMMDD (Vertex)
     _date_dashed = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
     _date_compact = re.compile(r"(?:@|-)(\d{8})(?:\D|$)|(\d{8})$")
+    # LiteLLM prices image generation per "[<quality>/]<W>-x-<H>/<model>" key
+    # (default_image_cost_calculator); the model id is the last segment.
+    _image_size_segment = re.compile(r"(?:^|/)\d+-x-\d+/")
 
     def _extract_model_date(name: str) -> str:
         """Extract date from model name, normalized to YYYYMMDD for sorting."""
@@ -305,6 +332,9 @@ async def get_provider_capabilities(
 
     # Collect all models per provider per mode with metadata
     model_cost = cast(dict[str, ModelCostInfo], getattr(litellm, "model_cost"))
+    placements = bucket_placements(
+        cast(dict[str, list[str]], getattr(litellm, "models_by_provider"))
+    )
     raw: dict[str, dict[str, dict[str, ModelCapability]]] = defaultdict(
         lambda: defaultdict(dict)
     )
@@ -329,6 +359,15 @@ async def get_provider_capabilities(
         if model_key.endswith("-latest"):
             continue
 
+        # Skip LiteLLM's pricing-only keys: a wildcard is never a model id,
+        # "month-commitment" marks Bedrock provisioned-throughput prices
+        # (litellm.is_bedrock_pricing_only_model), and a size-prefixed key
+        # prices one image format, not a model.
+        if "*" in model_key or "month-commitment" in model_key:
+            continue
+        if _image_size_segment.search(model_key):
+            continue
+
         # Skip non-standard model types that aren't useful for text chat/embedding
         model_lower = model_key.lower()
         if model_lower.endswith("/container"):
@@ -348,9 +387,25 @@ async def get_provider_capabilities(
 
         # Map to canonical provider type (e.g. "vllm" -> "hosted_vllm")
         provider = get_canonical_provider_type(raw_provider) if raw_provider else ""
+        if provider and not is_supported_provider_type(provider):
+            # A pricing bucket such as "bedrock_converse": offer the row under
+            # the provider that routes it, or not at all.
+            provider = placements.get(model_key, "")
 
-        if provider and mode and model_key not in raw[provider][mode]:
-            model_info: ModelCapability = {"name": model_key}
+        # The route is built as "<provider_type>/<name>" (resolve_model_route),
+        # so a name that keeps the provider's own prefix would be sent as
+        # "azure_ai/azure_ai/...". Offer the name without it. LiteLLM keys
+        # carry the raw provider ("vllm/..."), so that prefix goes too, but
+        # exactly one prefix is removed either way.
+        name = model_key.removeprefix(f"{provider}/")
+        if name == model_key and raw_provider != provider:
+            name = model_key.removeprefix(f"{raw_provider}/")
+        is_qualified = name != model_key
+
+        # LiteLLM can list a model both bare and as "<provider>/<name>". Keep
+        # the qualified row: /model-defaults/ resolves that one for the provider.
+        if provider and mode and (is_qualified or name not in raw[provider][mode]):
+            model_info: ModelCapability = {"name": name}
             if mode == "completion":
                 model_info["max_input_tokens"] = info.get("max_input_tokens")
                 model_info["max_output_tokens"] = info.get("max_output_tokens")
@@ -359,6 +414,9 @@ async def get_provider_capabilities(
                     "supports_function_calling", False
                 )
                 model_info["supports_reasoning"] = info.get("supports_reasoning", False)
+                model_info["reasoning_effort_options"] = (
+                    reasoning_effort_options_from_model_info(info)
+                )
                 model_info["input_cost_per_token"] = info.get("input_cost_per_token")
                 model_info["output_cost_per_token"] = info.get("output_cost_per_token")
             elif mode == "embedding":
@@ -377,7 +435,7 @@ async def get_provider_capabilities(
                 model_info["cost_per_image"] = per_image_cost(
                     cast(dict[str, Any], info)
                 )
-            raw[provider][mode][model_key] = model_info
+            raw[provider][mode][name] = model_info
 
     # Build response sorted by release date (newest first)
     providers: dict[str, ProviderCapabilities] = {}
@@ -398,7 +456,7 @@ async def get_provider_capabilities(
     # Ensure providers with custom field definitions are always present
     # (e.g. hosted_vllm, which is self-hosted and has no static models in LiteLLM)
     for provider_type in PROVIDER_FIELD_DEFINITIONS:
-        if provider_type not in providers:
+        if provider_type not in providers and is_supported_provider_type(provider_type):
             providers[provider_type] = {
                 # Self-hosted providers can host any model type
                 "modes": sorted(set(mode_map.values())),
@@ -512,6 +570,7 @@ async def get_model_defaults(
         "supports_vision": info.get("supports_vision", False),
         "supports_function_calling": info.get("supports_function_calling", False),
         "supports_reasoning": info.get("supports_reasoning", False),
+        "reasoning_effort_options": reasoning_effort_options_from_model_info(info),
         "input_cost_per_token": input_cost_per_token,
         "output_cost_per_token": output_cost_per_token,
         "cost_per_minute": cost_per_minute,
@@ -577,7 +636,7 @@ async def get_provider(
 ) -> ModelProviderPublic:
     """Get a specific model provider."""
     provider = await service.get_by_id(provider_id)
-    return ModelProviderPublic(**provider.to_dict())
+    return _public(provider, service)
 
 
 @router.post(
@@ -605,10 +664,11 @@ async def create_provider(
         credentials=data.credentials,
         config=data.config,
         is_active=data.is_active,
+        key_expires_on=data.key_expires_on,
         outbound_headers=_header_writes(data.outbound_headers),
     )
     await _audit_header_changes(audit, user, service, None, provider)
-    return ModelProviderPublic(**provider.to_dict())
+    return _public(provider, service)
 
 
 @router.put(
@@ -640,6 +700,11 @@ async def update_provider(
         credentials=data.credentials,
         config=data.config,
         is_active=data.is_active,
+        key_expires_on=(
+            data.key_expires_on
+            if "key_expires_on" in data.model_fields_set
+            else UNCHANGED
+        ),
         outbound_headers=(
             _header_writes(data.outbound_headers)
             if data.outbound_headers is not None
@@ -647,7 +712,7 @@ async def update_provider(
         ),
     )
     await _audit_header_changes(audit, user, service, before, provider)
-    return ModelProviderPublic(**provider.to_dict())
+    return _public(provider, service)
 
 
 @router.post(
@@ -737,9 +802,10 @@ async def preview_outbound_headers(
 )
 async def list_provider_models(
     provider_id: UUID,
+    user: CurrentUser,
     service: ServiceDep,
     mode: Annotated[
-        Literal["completion", "embedding", "transcription", "image"] | None,
+        Literal["completion", "embedding", "transcription", "image", "rerank"] | None,
         Query(description="Filter response to a single mode."),
     ] = None,
 ) -> list[dict[str, Any]]:
@@ -755,9 +821,49 @@ async def list_provider_models(
 
 
 @router.post(
+    "/{provider_id}/connection-check/",
+    response_model=ModelProviderPublic,
+    summary="Check a model provider's connection",
+    description=(
+        "Call the provider with its stored credentials the cheap way (its "
+        "model list, 10 second timeout) and store the result on the provider "
+        "as `connection_check`. The response never contains the key, the "
+        "provider's headers or its response body. Returns 400 when "
+        "`connection_check_supported` is false. Requires admin."
+    ),
+    responses=responses.get_responses([400, 403, 404, 503]),
+)
+@endpoint_access(
+    authentication=Authentication.USER,
+    authorization=Permission.ADMIN,
+    reason="Organization configuration and provider credential use require admin permission.",
+)
+async def check_provider_connection(
+    provider_id: UUID,
+    user: CurrentUser,
+    service: ServiceDep,
+) -> ModelProviderPublic:
+    provider, _check = await service.check_connection(provider_id)
+    return _public(provider, service)
+
+
+# What the deprecated /test/ endpoint said before it ran the connection check.
+_LEGACY_TEST_ERRORS: dict[ConnectionCheckError, str] = {
+    ConnectionCheckError.AUTHENTICATION_FAILED: "Invalid API key",
+    ConnectionCheckError.TIMEOUT: "Could not connect to the API",
+    ConnectionCheckError.UNREACHABLE: "Could not connect to the API",
+}
+
+
+@router.post(
     "/{provider_id}/test/",
     response_model=dict[str, Any],
-    description="Test connectivity to a model provider.",
+    deprecated=True,
+    description=(
+        "Deprecated: use POST /{provider_id}/connection-check/. Runs the same "
+        "check, stores its result, and answers in the older "
+        "`{success, message | error}` shape. Requires admin."
+    ),
     responses=responses.get_responses([403, 404, 503]),
 )
 @endpoint_access(
@@ -767,10 +873,23 @@ async def list_provider_models(
 )
 async def test_provider(
     provider_id: UUID,
+    user: CurrentUser,
     service: ServiceDep,
 ) -> dict[str, Any]:
     """Test connectivity to a model provider."""
-    return await service.test_connection(provider_id)
+    try:
+        _provider, check = await service.check_connection(provider_id)
+    except ConnectionCheckNotSupportedException as exc:
+        return {"success": False, "error": str(exc)}
+    if check.status is ConnectionCheckStatus.OK:
+        return {"success": True, "message": "Connection successful"}
+    error = check.error or ConnectionCheckError.PROVIDER_ERROR
+    return {
+        "success": False,
+        "error": _LEGACY_TEST_ERRORS.get(
+            error, f"Connection test failed: {error.value}"
+        ),
+    }
 
 
 @router.post(
@@ -789,6 +908,7 @@ async def test_provider(
 async def validate_model(
     provider_id: UUID,
     body: ValidateModelRequest,
+    user: CurrentUser,
     service: ServiceDep,
 ) -> dict[str, Any]:
     """Validate that a model works with this provider by making a minimal API call."""

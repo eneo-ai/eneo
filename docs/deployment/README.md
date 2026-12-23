@@ -1,12 +1,15 @@
 # Eneo Production Deployment
 
-Quick deployment reference for Eneo using Docker Compose.
+The reference Docker Compose stack serves React by default on new installations.
+New frontend features are available in React only. Svelte remains available for
+existing deployments and rollback while it is phased out.
 
 > **First time deploying?** See the [Full Deployment Guide](../DEPLOYMENT.md) for detailed explanations and troubleshooting.
 
 ## Files in This Directory
 
 - `docker-compose.yml` - Complete production stack (Traefik, frontend, backend, worker, tools runtime, PostgreSQL, Redis)
+- `docker-compose.web-next.yml` - Optional second React host for installations keeping Svelte on the main host. See [parallel frontend deployment](https://docs.eneo.ai/dev/guides/deployment#run-the-react-beta-alongside-the-existing-app)
 - `docker-compose.object-content.yml` - Optional bundled SeaweedFS profile
 - `docker-compose.without-tools.yml` - Optional overlay that omits the tools runtime (see [TOOL_RUNTIME.md](TOOL_RUNTIME.md))
 - `setup.py` - Generates the missing tools runtime token in `.env`, preserving existing settings
@@ -17,10 +20,12 @@ Quick deployment reference for Eneo using Docker Compose.
 - `env_db.template` - Database credentials
 - `env_modules.template` / `env_module_ttt.template` - Module configuration (only needed when enabling modules)
 - `OBJECT_CONTENT.md` - Offline object-content operations reference
-- `TOOL_RUNTIME.md` - Bundled tools runtime: isolation, release bundle, upgrade, diagnostics and omitting it
+- `TOOL_RUNTIME.md` - Bundled tools runtime operator guide: release bundle, configuration, isolation checklist, upgrade, diagnostics and omitting it (architecture and security model on [docs.eneo.ai](https://docs.eneo.ai/dev/docs/tool-architecture))
 - `MCP_APPS.md` - Optional interactive tool views (MCP Apps): the extra hostname, settings and what administrators approve
 
 ## Quick Start
+
+Upgrading from 2.3? [Choose Svelte, both apps or React](https://docs.eneo.ai/dev/guides/deployment#choose-web-app) before replacing the Compose file.
 
 ```bash
 # 1. Copy templates
@@ -32,7 +37,7 @@ chmod 600 .env env_backend.env env_frontend.env env_db.env
 
 # 2. Edit docker-compose.yml (every line to edit is marked "# CHANGE THIS"):
 #    - your-email@domain.com (Let's Encrypt email, 1 location)
-#    - your-domain.com (your actual domain, 4 locations)
+#    - your-domain.com (your main domain, every occurrence)
 
 # 3. Configure env_db.env:
 #    - POSTGRES_PASSWORD=your-secure-password
@@ -50,8 +55,7 @@ chmod 600 .env env_backend.env env_frontend.env env_db.env
 #    - The default deployment uses bounded PostgreSQL-inline content
 #    - Follow https://docs.eneo.ai/guides/object-content-storage before enabling it
 
-# 5. Configure env_frontend.env:
-#    - JWT_SECRET=<same as backend>
+# 5. Configure env_frontend.env for Svelte and UI rollback:
 #    - ENEO_BACKEND_URL=https://your-domain.com
 #    - ENEO_BACKEND_SERVER_URL=http://backend:8000
 #    - PUBLIC_ENEO_BACKEND_URL=https://your-domain.com
@@ -68,7 +72,7 @@ docker compose --env-file .env --env-file release.env up -d
 docker logs eneo_db_init
 # Should see: "Great! Your Tenant and User are all set up."
 
-# 8. Login with DEFAULT_USER_EMAIL / DEFAULT_USER_PASSWORD (change password immediately!)
+# 8. Login with DEFAULT_USER_EMAIL / DEFAULT_USER_PASSWORD; Eneo asks for a new password at this first login
 ```
 
 The default stack does not require a separate object store. Eneo can keep
@@ -87,10 +91,10 @@ The stack uses five Docker networks:
 
 | Network | Services | Purpose |
 |---|---|---|
-| `proxy_tier` (external, created in step 6) | Traefik, frontend, backend, worker | Ingress and outbound access (LLM APIs, OIDC, crawling) |
-| `data_net` (`internal: true`) | db, redis, backend, worker, db-init | Data layer — no internet egress, unreachable from Traefik/frontend |
+| `proxy_tier` (external, created in step 6) | Traefik, frontend, backend, worker, crawler-worker | Ingress and outbound access (LLM APIs, OIDC, crawling) |
+| `data_net` (`internal: true`) | db, redis, backend, worker, crawler-worker, db-init | Data layer — no internet egress, unreachable from Traefik/frontend |
 | `tool_runtime_net` (`internal: true`) | tool-runtime, backend, worker | Bundled tools runtime; no internet, database, or Redis route (see [TOOL_RUNTIME.md](TOOL_RUNTIME.md)) |
-| `object_content_net` (`internal: true`) | optional object-content, backend, worker | Private S3-compatible byte plane when enabled; no public route |
+| `object_content_net` (`internal: true`) | optional object-content, backend, worker, crawler-worker | Private S3-compatible byte plane when enabled; no public route |
 | `module_net` | Traefik, backend, optional modules | Module traffic — modules reach the backend only (see [MODULES.md](MODULES.md)) |
 
 The backend is the only service on all five networks. PostgreSQL, Redis, and

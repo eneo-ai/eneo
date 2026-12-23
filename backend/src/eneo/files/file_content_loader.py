@@ -1,6 +1,6 @@
 from collections import defaultdict
-from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Collection, Sequence
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from eneo.files.file_models import (
@@ -8,6 +8,7 @@ from eneo.files.file_models import (
     FileContentVariant,
     FileMetadata,
     FileType,
+    FileWithoutContent,
 )
 from eneo.files.file_repo import (
     FileContentReferenceRecord,
@@ -40,6 +41,10 @@ class FileAttachmentGroup:
         return self.owner_kind, self.owner_id
 
 
+class FileContentMissingError(NotFoundException):
+    """The file exists, but an attachment has no readable content reference."""
+
+
 class FileContentTenantMismatchError(RuntimeError):
     """A concrete File relationship crossed its owner's tenant boundary."""
 
@@ -57,6 +62,9 @@ class _FileContentSelection:
     blob_reference: FileContentReferenceRecord | LegacyFileContentRecord | None
     transcription_reference: FileContentReferenceRecord | LegacyFileContentRecord | None
     original_available: bool
+    # The stored original behind ``original_available``; carries the size a
+    # download delivers, which is also how a picked file is recognised.
+    original_reference: FileContentReferenceRecord | None = None
 
     @property
     def readable_references(self) -> tuple[FileContentReferenceRecord, ...]:
@@ -69,6 +77,9 @@ class _FileContentSelection:
             )
             if isinstance(reference, FileContentReferenceRecord)
         )
+
+    def without_content(self) -> "_FileContentSelection":
+        return replace(self, text_reference=None, blob_reference=None)
 
 
 class FileContentLoader:
@@ -87,6 +98,8 @@ class FileContentLoader:
         metadata: Sequence[FileMetadata],
         *,
         include_transcription: bool = True,
+        content_of: Collection[UUID] | None = None,
+        defer_if_missing: Collection[UUID] = (),
     ) -> dict[UUID, File]:
         """Load each referenced content object at most once.
 
@@ -94,6 +107,10 @@ class FileContentLoader:
         File relationship or FileService ownership check. This loader owns byte
         projection only; it deliberately does not invent a second authorization
         policy.
+
+        With ``content_of``, only those files get their text or blob; the rest
+        come back as ``FileWithoutContent``. Metadata-only files explicitly
+        listed in ``defer_if_missing`` may be absent from the returned map.
         """
         if not metadata:
             return {}
@@ -106,6 +123,12 @@ class FileContentLoader:
             references,
             legacy_infos,
             include_transcription=include_transcription,
+            content_of=content_of,
+            defer_if_missing=(
+                set(defer_if_missing).difference(content_of)
+                if defer_if_missing and content_of is not None
+                else ()
+            ),
         )
 
     async def _load_from_facts(
@@ -115,14 +138,17 @@ class FileContentLoader:
         legacy_infos: list[LegacyFileInfoRecord],
         *,
         include_transcription: bool,
+        content_of: Collection[UUID] | None = None,
+        defer_if_missing: Collection[UUID] = (),
     ) -> dict[UUID, File]:
         selections = await self._select_content_from_facts(
             metadata,
             references,
             legacy_infos,
             include_transcription=include_transcription,
+            defer_if_missing=defer_if_missing,
         )
-        return await self._hydrate_selected_files(metadata, selections)
+        return await self._hydrate_selected_files(metadata, selections, content_of)
 
     async def _select_content_from_facts(
         self,
@@ -131,6 +157,7 @@ class FileContentLoader:
         legacy_infos: list[LegacyFileInfoRecord],
         *,
         include_transcription: bool,
+        defer_if_missing: Collection[UUID],
     ) -> dict[UUID, _FileContentSelection]:
         by_file: defaultdict[UUID, list[FileContentReferenceRecord]] = defaultdict(list)
         for reference in references:
@@ -160,74 +187,98 @@ class FileContentLoader:
 
         selections: dict[UUID, _FileContentSelection] = {}
         for file in metadata.values():
-            file_references = by_file[file.id]
-            file_legacy_content = legacy_by_file[file.id]
-            primary = self._primary_content(
+            try:
+                selections[file.id] = self._select_file_content(
+                    file,
+                    by_file[file.id],
+                    legacy_by_file[file.id],
+                    legacy_info_by_file.get(file.id),
+                    include_transcription=include_transcription,
+                )
+            except FileContentMissingError:
+                if file.id not in defer_if_missing:
+                    raise
+        return selections
+
+    def _select_file_content(
+        self,
+        file: FileMetadata,
+        file_references: list[FileContentReferenceRecord],
+        file_legacy_content: list[LegacyFileContentRecord],
+        legacy_info: LegacyFileInfoRecord | None,
+        *,
+        include_transcription: bool,
+    ) -> _FileContentSelection:
+        primary = self._primary_content(
+            file,
+            file_references,
+            file_legacy_content,
+        )
+        if file.file_type is FileType.TEXT:
+            text_reference = self._first_content(
+                file_references,
+                file_legacy_content,
+                FileContentVariant.EXTRACTED_TEXT,
+            )
+            if text_reference is None and primary.media_type.startswith("text/"):
+                text_reference = primary
+            if text_reference is None:
+                raise FileContentMissingError(
+                    f"File {file.id} has no readable text content"
+                )
+            hydrated_reference = text_reference
+            blob_reference = None
+        else:
+            text_reference = None
+            blob_reference = self._preferred_binary_reference(
                 file,
                 file_references,
                 file_legacy_content,
             )
-            if file.file_type is FileType.TEXT:
-                text_reference = self._first_content(
-                    file_references,
-                    file_legacy_content,
-                    FileContentVariant.EXTRACTED_TEXT,
-                )
-                if text_reference is None and primary.media_type.startswith("text/"):
-                    text_reference = primary
-                if text_reference is None:
-                    raise NotFoundException(
-                        f"File {file.id} has no readable text content"
-                    )
-                hydrated_reference = text_reference
-                blob_reference = None
-            else:
-                text_reference = None
-                blob_reference = self._preferred_binary_reference(
-                    file,
-                    file_references,
-                    file_legacy_content,
-                )
-                hydrated_reference = blob_reference
+            hydrated_reference = blob_reference
 
-            transcription_reference = (
-                self._first_content(
-                    file_references,
-                    file_legacy_content,
-                    FileContentVariant.TRANSCRIPTION,
-                )
-                if include_transcription
-                else None
+        transcription_reference = (
+            self._first_content(
+                file_references,
+                file_legacy_content,
+                FileContentVariant.TRANSCRIPTION,
             )
-            selection = _FileContentSelection(
-                hydrated_reference=hydrated_reference,
-                text_reference=text_reference,
-                blob_reference=blob_reference,
-                transcription_reference=transcription_reference,
-                # A stored original is advertised only while its bytes can be
-                # served: inline content always, object-store content only
-                # with a connected store. Legacy originals live in PostgreSQL.
-                original_available=readable_original_reference(
-                    file.file_type,
-                    file_references,
-                    object_store_configured=(
-                        self._object_content.object_store_configured
-                    ),
-                )
-                is not None
-                or self._legacy_original_available(legacy_info_by_file.get(file.id)),
-            )
-            selections[file.id] = selection
-        return selections
+            if include_transcription
+            else None
+        )
+        # A stored original is advertised only while its bytes can be
+        # served: inline content always, object-store content only
+        # with a connected store. Legacy originals live in PostgreSQL.
+        original_reference = readable_original_reference(
+            file.file_type,
+            file_references,
+            object_store_configured=(self._object_content.object_store_configured),
+        )
+        return _FileContentSelection(
+            hydrated_reference=hydrated_reference,
+            text_reference=text_reference,
+            blob_reference=blob_reference,
+            transcription_reference=transcription_reference,
+            original_available=original_reference is not None
+            or self._legacy_original_available(legacy_info),
+            original_reference=original_reference,
+        )
 
     async def _hydrate_selected_files(
         self,
         metadata: dict[UUID, FileMetadata],
         selections: dict[UUID, _FileContentSelection],
+        content_of: Collection[UUID] | None = None,
     ) -> dict[UUID, File]:
+        selections = {
+            file_id: selection
+            if content_of is None or file_id in content_of
+            else selection.without_content()
+            for file_id, selection in selections.items()
+        }
         grants: list[ContentReadGrant] = []
-        for file in metadata.values():
-            selection = selections[file.id]
+        for file_id, selection in selections.items():
+            file = metadata[file_id]
             grants.extend(
                 ContentReadGrant(
                     content_id=reference.content_id,
@@ -239,8 +290,8 @@ class FileContentLoader:
 
         payloads = await self._object_content.read_content_bytes(grants)
         hydrated: dict[UUID, File] = {}
-        for file in metadata.values():
-            selection = selections[file.id]
+        for file_id, selection in selections.items():
+            file = metadata[file_id]
             text = (
                 None
                 if selection.text_reference is None
@@ -259,13 +310,23 @@ class FileContentLoader:
                     payloads,
                 ).decode("utf-8")
             )
-            hydrated[file.id] = File(
+            file_class = (
+                File
+                if content_of is None or file.id in content_of
+                else FileWithoutContent
+            )
+            hydrated[file.id] = file_class(
                 id=file.id,
                 created_at=file.created_at,
                 updated_at=file.updated_at,
                 name=file.name,
                 checksum=selection.hydrated_reference.sha256.hex(),
                 size=selection.hydrated_reference.size_bytes,
+                original_size=(
+                    selection.original_reference.size_bytes
+                    if selection.original_reference is not None
+                    else None
+                ),
                 mimetype=project_file_media_type(
                     file,
                     selection.hydrated_reference,
@@ -277,6 +338,7 @@ class FileContentLoader:
                 user_id=file.user_id,
                 tenant_id=file.tenant_id,
                 parent_file_id=file.parent_file_id,
+                revises_file_id=file.revises_file_id,
                 original_available=selection.original_available,
             )
         return hydrated
@@ -286,16 +348,45 @@ class FileContentLoader:
         groups: Sequence[FileAttachmentGroup],
         *,
         include_transcription: bool = True,
+        content_owners: Collection[tuple[str, UUID]] | None = None,
+        deferrable_owners: Collection[tuple[str, UUID]] = (),
     ) -> dict[tuple[str, UUID], list[File]]:
-        """Validate, deduplicate, hydrate, and regroup concrete attachments."""
+        """Validate, deduplicate, hydrate, and regroup concrete attachments.
+
+        With ``content_owners``, only their files get text or blob; see ``load``.
+        A deferrable metadata-only owner is omitted as a whole if a file lacks a
+        representation. A file required by any other owner stays strict.
+        """
         metadata_by_id, ids_by_group = self._index_attachment_groups(groups)
+        content_files = (
+            None
+            if content_owners is None
+            else {
+                file_id
+                for owner in content_owners
+                for file_id in ids_by_group.get(owner, ())
+            }
+        )
+        deferrable_files: set[UUID] = set()
+        if deferrable_owners and content_files is not None:
+            required = {
+                file_id
+                for key, file_ids in ids_by_group.items()
+                if key not in deferrable_owners
+                for file_id in file_ids
+            }
+            deferrable_files = metadata_by_id.keys() - required
         loaded = await self.load(
             list(metadata_by_id.values()),
             include_transcription=include_transcription,
+            defer_if_missing=deferrable_files,
+            content_of=content_files,
         )
         return {
             key: [loaded[file_id] for file_id in file_ids]
             for key, file_ids in ids_by_group.items()
+            if key not in deferrable_owners
+            or all(file_id in loaded for file_id in file_ids)
         }
 
     async def load_attachment_groups_in_payload_batches(
@@ -567,7 +658,7 @@ class FileContentLoader:
             )
             if content is not None:
                 return content
-        raise NotFoundException(f"File {file.id} has no durable content")
+        raise FileContentMissingError(f"File {file.id} has no durable content")
 
     @staticmethod
     def _preferred_binary_reference(
@@ -583,7 +674,7 @@ class FileContentLoader:
             )
             if content is not None:
                 return content
-        raise NotFoundException(f"File {file.id} has no readable binary content")
+        raise FileContentMissingError(f"File {file.id} has no readable binary content")
 
     @staticmethod
     def _payload(

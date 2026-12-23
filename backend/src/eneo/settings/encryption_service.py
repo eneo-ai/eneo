@@ -14,6 +14,11 @@ from eneo.main.logging import get_logger
 
 logger = get_logger(__name__)
 
+# How a masked secret is shown: a mask of one width, then the secret's last
+# characters when at least this much of it stays hidden behind the mask.
+MASK_WIDTH = 8
+MIN_LENGTH_TO_SHOW_ENDING = 12
+
 
 class EncryptionService:
     """Encrypts/decrypts tenant API credentials using Fernet.
@@ -178,6 +183,10 @@ class EncryptionService:
     def mask_secret(secret: str, visible_chars: int = 4) -> str:
         """Mask a secret for display purposes.
 
+        The mask has the same width for every secret, so it does not tell how
+        long the secret is. A secret too short to spare its ending shows none
+        of it.
+
         Args:
             secret: The secret to mask
             visible_chars: Number of characters to show at the end
@@ -188,7 +197,8 @@ class EncryptionService:
         if not secret:
             return ""
 
-        if len(secret) <= visible_chars:
-            return "*" * len(secret)
+        mask = "*" * MASK_WIDTH
+        if len(secret) < MIN_LENGTH_TO_SHOW_ENDING:
+            return mask
 
-        return "*" * (len(secret) - visible_chars) + secret[-visible_chars:]
+        return mask + secret[-visible_chars:]

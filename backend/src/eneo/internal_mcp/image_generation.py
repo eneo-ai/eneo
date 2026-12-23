@@ -28,12 +28,12 @@ from __future__ import annotations
 
 import base64
 import logging
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, cast
 
-import httpx
 from litellm.exceptions import BadRequestError
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ImageContent, TextContent
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.files.file_models import FileType
 from eneo.image_models.domain.image_model import (
@@ -48,6 +48,11 @@ from eneo.internal_mcp.foundation import (
     internal_tool_context,
     mcp_server_id_from_token,
 )
+from eneo.internal_mcp.image_download import (
+    ImageDownloadError,
+    download_image,
+    image_mime_type,
+)
 from eneo.main.config import get_settings
 from eneo.mcp_servers.domain.entities.mcp_server import is_builtin_provider
 from eneo.model_providers.domain.model_route import resolve_model_route
@@ -56,6 +61,10 @@ from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
     load_active_litellm_provider,
 )
+from eneo.model_providers.infrastructure.outbound_headers_runtime import (
+    apply_outbound_headers,
+)
+from eneo.observability.error_log import error_facts
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +82,9 @@ NOT_CONFIGURED_MESSAGE = (
     "administrator to check the built-in provider's image model."
 )
 NO_IMAGE_MESSAGE = "The image model returned no image."
+UNSUPPORTED_IMAGE_MESSAGE = (
+    "The image model returned something that is not a PNG, JPEG or WebP image."
+)
 NOT_AN_IMAGE_MESSAGE = (
     "'{name}' is not an image. reference_images accepts only the url of "
     'entries with "kind": "image".'
@@ -124,8 +136,10 @@ async def image_bytes_from_response(
     """The first generated image as bytes plus its revised prompt, if any.
 
     Providers return base64 (``b64_json``) or a short-lived URL; both are
-    accepted so the tool works across LiteLLM image backends. ``timeout``
-    bounds the URL fetch.
+    accepted so the tool works across LiteLLM image backends. A URL is fetched
+    under the rules of :mod:`eneo.internal_mcp.image_download`, within
+    ``timeout`` seconds and the size a tool result image may have. Either way
+    the bytes must be a PNG, JPEG or WebP image.
     """
     data = list(getattr(response, "data", None) or [])
     if not data:
@@ -133,15 +147,20 @@ async def image_bytes_from_response(
     first = data[0]
     revised = getattr(first, "revised_prompt", None)
     encoded = getattr(first, "b64_json", None)
-    if encoded:
-        return base64.b64decode(encoded), revised
     url = getattr(first, "url", None)
-    if url:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            fetched = await client.get(url)
-            fetched.raise_for_status()
-            return fetched.content, revised
-    raise ValueError(NO_IMAGE_MESSAGE)
+    if encoded:
+        image = base64.b64decode(encoded)
+    elif url:
+        image = await download_image(
+            url,
+            timeout=timeout,
+            max_bytes=get_settings().mcp_tool_image_max_bytes,
+        )
+    else:
+        raise ValueError(NO_IMAGE_MESSAGE)
+    if image_mime_type(image) is None:
+        raise ValueError(UNSUPPORTED_IMAGE_MESSAGE)
+    return image, revised
 
 
 def usage_meta_from_response(
@@ -233,6 +252,7 @@ async def generate_with_litellm(
         **params,
         **provider_kwargs,
     }
+    sdk_client = None
     if reference_images:
         # Raw bytes, not (name, bytes) tuples: LiteLLM wraps each image into
         # the multipart field itself and sniffs the content type. gpt-image-1
@@ -243,16 +263,34 @@ async def generate_with_litellm(
     else:
         call_kwargs["response_format"] = "b64_json"
         call = litellm_transport.aimage_generation
+        if "extra_headers" in call_kwargs:
+            # Generation goes through the OpenAI SDK, which needs its own
+            # kind of client to follow no redirect.
+            sdk_client = litellm_transport.openai_client_without_redirects(
+                route, call_kwargs
+            )
+            call_kwargs["client"] = sdk_client
     try:
         response = await _call_dropping_unsupported_params(call, call_kwargs)
         image, revised = await image_bytes_from_response(response, timeout=timeout)
+    except ImageDownloadError as exc:
+        logger.warning("[ImageGeneration] %s: %s", route, exc)
+        raise
     except ValueError as exc:
         if reference_images and _edit_unsupported(exc):
             logger.info("[ImageGeneration] %s: image edit unsupported", route)
             raise ValueError(EDIT_UNSUPPORTED_MESSAGE) from exc
         raise
     except Exception as exc:
-        logger.exception("[ImageGeneration] %s: provider call failed", route)
+        # A provider's error can quote a header it rejected.
+        facts = error_facts(exc)
+        logger.error(
+            "[ImageGeneration] %s: provider call failed: %s (status %s)",
+            route,
+            facts["error_type"],
+            facts["error_status"],
+            extra=facts,
+        )
         if reference_images and isinstance(exc, BadRequestError):
             # The request itself is what the model refused (edits not offered
             # for this model, image format or size): tell the model so it can
@@ -264,6 +302,9 @@ async def generate_with_litellm(
             is_unavailable=litellm_transport.is_provider_unavailable_error,
             raise_unavailable=litellm_transport.raise_provider_unavailable,
         )
+    finally:
+        if sdk_client is not None:
+            await sdk_client.close()
     if reference_images:
         count = len(reference_images)
         plural = "s" if count != 1 else ""
@@ -283,7 +324,7 @@ async def generate_with_litellm(
             ImageContent(
                 type="image",
                 data=base64.b64encode(image).decode("ascii"),
-                mimeType=DEFAULT_MIME_TYPE,
+                mimeType=image_mime_type(image) or DEFAULT_MIME_TYPE,
             ),
         ],
         _meta=usage_meta_from_response(
@@ -370,20 +411,18 @@ async def generate_image(
         if model is None or not model.is_org_enabled or model.provider_id is None:
             raise ValueError(NOT_CONFIGURED_MESSAGE)
         provider = await load_active_litellm_provider(
-            session=container.session(),
+            session=cast(AsyncSession, container.session()),
             provider_id=model.provider_id,
             tenant_id=tool_ctx.user.tenant_id,
         )
-        # LiteLLM's image routes are not verified to forward `extra_headers`,
-        # so a provider with configured headers is refused rather than sent a
-        # request without them.
         outbound_headers = provider.create_outbound_headers(
             container.encryption_service(), tool_ctx.user
         )
-        if outbound_headers is not None and outbound_headers.headers:
-            outbound_headers.reject(None, "image_generation_unsupported")
         resolver = provider.create_credential_resolver(container.encryption_service())
         provider_kwargs = build_litellm_provider_kwargs(resolver)
+        # LiteLLM forwards `extra_headers` on the image generation and image
+        # edit routes; the transport-capture tests pin this.
+        apply_outbound_headers(provider_kwargs, outbound_headers)
         route = resolve_model_route(
             model_name=model.name, provider_type=provider.provider_type
         )

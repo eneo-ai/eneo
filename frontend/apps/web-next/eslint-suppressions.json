@@ -1,0 +1,45 @@
+{
+  "src/components/ui/input-group.tsx": {
+    "jsx-a11y/click-events-have-key-events": {
+      "count": 1
+    },
+    "jsx-a11y/no-noninteractive-element-interactions": {
+      "count": 1
+    }
+  },
+  "src/features/admin/api-keys/notification-policy-dialog.tsx": {
+    "eneo/no-literal-accessible-name": {
+      "count": 1
+    }
+  },
+  "src/features/admin/api-keys/policy-panel.tsx": {
+    "eneo/no-literal-accessible-name": {
+      "count": 1
+    }
+  },
+  "src/features/admin/mcp/detail/overview-tab.tsx": {
+    "eneo/no-literal-accessible-name": {
+      "count": 2
+    }
+  },
+  "src/features/admin/mcp/mcp-dialog.tsx": {
+    "eneo/no-literal-accessible-name": {
+      "count": 3
+    }
+  },
+  "src/features/admin/storage/storage-connection-section.tsx": {
+    "eneo/no-literal-accessible-name": {
+      "count": 1
+    }
+  },
+  "src/features/apps/results/result-detail.tsx": {
+    "jsx-a11y/media-has-caption": {
+      "count": 1
+    }
+  },
+  "src/features/apps/run/audio-recorder-input.tsx": {
+    "jsx-a11y/media-has-caption": {
+      "count": 1
+    }
+  }
+}

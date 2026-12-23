@@ -44,6 +44,8 @@ import { initSkills } from "./endpoints/skills.js";
 import { initObjectContentPolicy } from "./endpoints/object-content-policy.js";
 import { initObjectStoreConnection } from "./endpoints/object-store-connection.js";
 import { initModules } from "./endpoints/modules.js";
+import { initWidgets } from "./endpoints/widgets.js";
+import { initFederation } from "./endpoints/federation.js";
 
 /**
  * Create an Eneo.js object to interact with the eneo backend.
@@ -54,6 +56,7 @@ import { initModules } from "./endpoints/modules.js";
  * @param  {string} [args.token] Eneo auth token obtained through logging in
  * @param  {string} args.baseUrl Base URL of the Eneo backend
  * @param {(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>} [args.fetch] Alternative fetch function to use, defaults to native fetch
+ * @param {(error: import("./client/client.js").EneoError) => void} [args.onError] Observe normalized request failures before they are thrown.
  */
 export function createEneo(args) {
   const client = createClient(args);
@@ -103,6 +106,8 @@ export function createEneo(args) {
     objectContentPolicy: initObjectContentPolicy(client),
     objectStoreConnection: initObjectStoreConnection(client),
     modules: initModules(client),
+    widgets: initWidgets(client),
+    federation: initFederation(client),
     client
   };
 }

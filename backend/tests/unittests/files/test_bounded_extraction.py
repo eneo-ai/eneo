@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import sys
 import textwrap
 import zipfile
@@ -9,7 +10,9 @@ import pytest
 
 from eneo.files import bounded_extraction
 from eneo.files.extraction_limits import FileExtractionLimits
+from eneo.files.extraction_worker import ExtractionExit
 from eneo.files.text import ExtractionLimitError, TextExtractor
+from tests.unittests.integration.sharepoint_fixtures import text_pdf
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +85,24 @@ async def test_bounded_extraction_preserves_supported_document_text(
     expected = extractor.extract(path)
     assert "Knowledge" in expected
     assert await extractor.extract_bounded(path) == expected
+
+
+def test_the_child_never_loads_the_log_output():
+    """Its standard output is the document's text; a log line would be read as
+    part of the document."""
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, eneo.files.extraction_worker, eneo.files.text; "
+            "print('eneo.main.logging' in sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert loaded.stdout.strip() == "False"
 
 
 @pytest.mark.parametrize(
@@ -192,6 +213,46 @@ async def test_parent_caps_output_even_when_child_does_not_cooperate(
             timeout=5,
         )
     assert processes[0].returncode is not None
+
+
+@pytest.mark.parametrize("mimetype", ["application/pdf", None])
+async def test_pdf_over_the_resource_limit_is_read_from_its_text_layer(
+    tmp_path, controlled_child, mimetype
+):
+    """A PDF whose table detection exceeds a resource limit yields its text
+    layer, whether its type is declared or read from its content."""
+    path = text_pdf(tmp_path / "drawing.pdf", ["Plan"])
+    processes, _, _ = controlled_child(
+        "import json, sys\n"
+        "if json.loads(sys.argv[4])['pdf_layout_max_pages']:\n"
+        f" sys.exit({ExtractionExit.LIMIT.value})\n"
+        "sys.stdout.write('text layer')"
+    )
+
+    assert await TextExtractor().extract_bounded(path, mimetype) == "text layer"
+    assert len(processes) == 2
+
+
+@pytest.mark.parametrize(
+    ("suffix", "readings"), [("pdf", 2), ("txt", 1)], ids=["pdf", "other"]
+)
+async def test_document_still_over_the_resource_limit_is_rejected(
+    tmp_path, controlled_child, suffix, readings
+):
+    """A PDF is read a second time and no other document is; a document over
+    the resource limit after its last reading is rejected for that limit."""
+    path = tmp_path / f"input.{suffix}"
+    if suffix == "pdf":
+        text_pdf(path, ["Plan"])
+    else:
+        path.write_text("Plan")
+    processes, _, _ = controlled_child(
+        f"import sys; sys.exit({ExtractionExit.LIMIT.value})"
+    )
+
+    with pytest.raises(ExtractionLimitError, match="document resource limit"):
+        await TextExtractor().extract_bounded(path)
+    assert len(processes) == readings
 
 
 @pytest.mark.skipif(

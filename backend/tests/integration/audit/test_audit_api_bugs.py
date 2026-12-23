@@ -143,6 +143,7 @@ class TestConfigApiValidation:
         )
 
 
+@pytest.mark.usefixtures("audit_access_session")
 class TestGdprExportWithMixedMetadata:
     """Tests for BUG #1: GDPR Export with logs missing metadata["target"]["id"].
 
@@ -251,6 +252,7 @@ class TestSessionValidationApi:
         )
 
 
+@pytest.mark.usefixtures("audit_access_session")
 class TestCsvExportMemoryLimit:
     """Tests for BUG #2: CSV Export Memory Accumulation.
 

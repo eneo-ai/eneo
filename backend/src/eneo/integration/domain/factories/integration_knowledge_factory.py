@@ -37,6 +37,7 @@ class IntegrationKnowledgeFactory:
                 last_renewal_failed_at=subscription.last_renewal_failed_at,
                 last_renewal_error=subscription.last_renewal_error,
                 last_webhook_received_at=subscription.last_webhook_received_at,
+                notification_url=getattr(subscription, "notification_url", None),
                 created_at=subscription.created_at,
                 updated_at=subscription.updated_at,
             )
@@ -61,6 +62,8 @@ class IntegrationKnowledgeFactory:
             ),
             sharepoint_subscription=sharepoint_subscription,
             delta_token=getattr(record, "delta_token", None),
+            full_sync_retry_at=record.full_sync_retry_at,
+            full_sync_retry_count=record.full_sync_retry_count,
             folder_id=getattr(record, "folder_id", None),
             folder_path=getattr(record, "folder_path", None),
             selected_item_type=getattr(record, "selected_item_type", None),
@@ -68,6 +71,10 @@ class IntegrationKnowledgeFactory:
             drive_id=getattr(record, "drive_id", None),
             wrapper_id=getattr(record, "wrapper_id", None),
             wrapper_name=getattr(record, "wrapper_name", None),
+            last_sync_status=getattr(record, "last_sync_status", None),
+            last_sync_error=getattr(record, "last_sync_error", None),
+            last_sync_attempted_at=getattr(record, "last_sync_attempted_at", None),
+            document_count=getattr(record, "document_count", None),
         )
 
     @classmethod

@@ -1,3 +1,26 @@
+# Project skills
+
+For Swedish and English requests, read the project skill that matches the
+requested outcome before answering, even for brief advice. Prefer it over a
+personal equivalent. Use a second project skill only for a separate
+requested outcome. Leave these skills unused for unrelated requests.
+
+- [Review a fix, assess quality or find a root cause](.agents/skills/eneo-engineering-quality/SKILL.md).
+- [Design boundaries or assign responsibility](.agents/skills/eneo-architecture/SKILL.md).
+- [Propose test cases or verify behaviour](.agents/skills/eneo-testing/SKILL.md).
+- [Plan or deliver a PR, stack or backport](.agents/skills/eneo-pr-workflow/SKILL.md).
+
+# Frontend development
+
+React/Vite with Astryx in `frontend/apps/web-next` is Eneo's primary frontend.
+Implement all new frontend features and improvements there. Follow
+[the web-next rules](frontend/apps/web-next/AGENTS.md) for UI and accessibility.
+
+SvelteKit in `frontend/apps/web` is in maintenance mode and is being phased
+out. Limit changes to critical bug fixes, security updates and compatibility
+requirements. Follow existing Svelte patterns for those changes. Preserve both
+apps when changing shared packages or backend contracts.
+
 # Documentation and release changes
 
 Before changing documented behaviour or documentation, read
@@ -10,6 +33,36 @@ Do not put unreleased behaviour on a release branch, edit generated version
 folders, or duplicate What's new entries in MDX. Keep the documentation change
 with its behaviour change. In the PR, state the intended release line and the
 page changed, or explain why documentation is unaffected.
+
+# What's new (in-app release notes)
+
+`frontend/packages/whats-new/releases.json` feeds the What's new page inside
+the app and the release-notes page on the docs site. Read
+[its playbook](frontend/packages/whats-new/PLAYBOOK.md) before touching it.
+
+An entry describes something a person sees or does differently **inside
+Eneo** after the change: a new or changed screen, control, behaviour or
+message. Ask that question before writing one; if the answer is no, write
+`No` in the PR's `## User-facing` section and add no entry.
+
+Not news, however important: configuration done outside the app (identity
+provider claims, environment variables, deployment files, database
+migrations), operator-only fixes, performance work, dependency bumps, CI and
+tests. Those belong in the GitHub release notes and in the guides on the docs
+site. An administrator audience does not change this: an `audience: admin`
+entry is for a change an administrator meets in Eneo's own administration
+pages.
+
+Put entries for unreleased work in the `next` block on `develop`; a fix that
+ships from a release branch gets its notes in that branch's block with the
+same id. A hotfix tag needs no block of its own. Order a block for readers:
+news for everyone first, administrator-only entries last. The announcement
+dialog shows the first entries of the newest release, and tests pin that
+order.
+
+# Frontend accessibility
+
+UI work in `frontend/apps/web-next` must meet WCAG 2.2 AA; follow [its accessibility standard](frontend/apps/web-next/ACCESSIBILITY.md).
 
 # GitHub labels
 

@@ -3,6 +3,8 @@ import time
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
+from eneo.assistants.delegation import authorize_current_execution
+from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.embedding_models.domain.chunking import (
     build_text_splitter,
     effective_chunk_config,
@@ -23,6 +25,7 @@ from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import error_facts
 from eneo.tokens.token_utils import count_tokens
 from eneo.users.user import UserInDB
 
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
     from eneo.embedding_models.infrastructure.create_embeddings_service import (
         CreateEmbeddingsService,
     )
+    from eneo.rerank_models.domain.rerank_spec import RerankSpec
     from eneo.websites.domain.website import Website
 
 logger = get_logger(__name__)
@@ -204,7 +208,12 @@ class Datastore:
         num_chunks: Optional[int] = 30,
         autocut_cutoff: Optional[int] = None,
         min_score: Optional[float] = None,
+        *,
+        rerank: Optional["RerankSpec"] = None,
     ) -> list[InfoBlobChunkInDBWithScore]:
+        """Nearest chunks in scope. With ``rerank`` the K best are returned in
+        reranker order with reranker scores, followed by any requested chunks
+        beyond K, and ``autocut`` does not apply."""
         group_ids = [group.id for group in (collections or [])]
         website_ids = [website.id for website in (websites or [])]
         integration_knowledge_ids = [i.id for i in (integration_knowledge_list or [])]
@@ -219,6 +228,11 @@ class Datastore:
                 "combined with collection, website or integration scopes."
             )
 
+        limit = num_chunks if num_chunks is not None else 30
+        # The search covers the reranker's candidates too, so a reranker failure
+        # falls back to the same result as without a spec.
+        candidates = rerank.candidate_count(limit) if rerank is not None else 0
+
         start = time.time()
         search_string_embedding = (
             await self.create_embeddings_service.get_embedding_for_query(
@@ -232,7 +246,7 @@ class Datastore:
             website_ids=website_ids,
             integration_knowledge_ids=integration_knowledge_ids,
             info_blob_ids=info_blob_ids,
-            limit=num_chunks if num_chunks is not None else 30,
+            limit=max(limit, candidates),
         )
         end = time.time()
 
@@ -250,6 +264,25 @@ class Datastore:
                 res for res in semantic_results if res.score >= min_score
             ]
 
+        if rerank is not None:
+            reranked = await self._rerank(rerank, semantic_results[:candidates])
+            if reranked is not None:
+                # Chunks beyond the cap follow in vector order at the lowest
+                # reranker score, so no unsorted chunk outranks a sorted one.
+                unsorted = [
+                    chunk.model_copy(update={"score": reranked[-1].score})
+                    for chunk in semantic_results[candidates:limit]
+                ]
+                logger.info(
+                    f"Reranked search: Embed step: {step_1 - start},"
+                    f" Search step: {end - step_1},"
+                    f" Rerank step: {time.time() - end},"
+                    f" candidates: {len(reranked)}, unsorted: {len(unsorted)},"
+                    f" model: {rerank.model_name}"
+                )
+                return reranked + unsorted
+            semantic_results = semantic_results[:limit]
+
         scores = [res.score for res in semantic_results]
 
         if autocut_cutoff is not None:
@@ -257,3 +290,43 @@ class Datastore:
             return semantic_results[:cut_point]
 
         return semantic_results
+
+    @staticmethod
+    async def _rerank(
+        spec: "RerankSpec", candidates: list[InfoBlobChunkInDBWithScore]
+    ) -> Optional[list[InfoBlobChunkInDBWithScore]]:
+        """The candidates in reranker order with reranker scores, never mixed
+        with vector scores; ``None`` when the reranker failed."""
+        if not candidates:
+            return []
+        budget = current_execution_budget()
+        if budget is not None:
+            await authorize_current_execution()
+            budget.reserve_model_request(
+                len(spec.query.encode("utf-8"))
+                + sum(len(chunk.text.encode("utf-8")) for chunk in candidates)
+            )
+        try:
+            scores = await spec.reranker.rerank(
+                spec.query, [chunk.text for chunk in candidates]
+            )
+            if len(scores) != len(candidates):
+                raise ValueError(
+                    f"reranker returned {len(scores)} scores for {len(candidates)} candidates"
+                )
+        except Exception as exc:
+            # A provider's error can quote a header it rejected.
+            facts = error_facts(exc)
+            logger.error(
+                "Rerank model %s failed; using vector order: %s (status %s)",
+                spec.model_name,
+                facts["error_type"],
+                facts["error_status"],
+                extra=facts,
+            )
+            return None
+        rescored = [
+            chunk.model_copy(update={"score": float(score)})
+            for chunk, score in zip(candidates, scores)
+        ]
+        return sorted(rescored, key=lambda chunk: chunk.score, reverse=True)

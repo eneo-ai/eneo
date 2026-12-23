@@ -11,7 +11,8 @@
 
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { LoaderCircle, ListPlus } from "@lucide/svelte";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import ListPlus from "@lucide/svelte/icons/list-plus";
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
   import { getEneo } from "$lib/core/Eneo";
@@ -26,6 +27,7 @@
   import SelectSecurityClassification from "$lib/features/security-classifications/components/SelectSecurityClassification.svelte";
 
   import HelpTooltip from "$lib/components/HelpTooltip.svelte";
+  import ReasoningLevelsChoice from "./ReasoningLevelsChoice.svelte";
   import {
     IMAGE_QUALITIES,
     IMAGE_SIZES,
@@ -33,10 +35,13 @@
     imageSizeLabel
   } from "$lib/features/ai-models/imageModelOptions";
   import {
+    lookedUpReasoningLevels,
     MAX_COST_INPUT,
-    perMillionFromTokenCost,
     type ModelDraftState,
-    type ModelType
+    type ModelType,
+    perMillionFromTokenCost,
+    RERANK_CANDIDATE_FACTOR,
+    RERANK_MAX_CANDIDATES
   } from "./draft";
 
   let {
@@ -100,6 +105,7 @@
         max_output_tokens?: number | null;
         supports_vision?: boolean;
         supports_reasoning?: boolean;
+        reasoning_effort_options?: string[];
         supports_function_calling?: boolean;
         input_cost_per_token?: number | null;
         output_cost_per_token?: number | null;
@@ -117,6 +123,7 @@
           draft.maxOutputTokensStr = String(result.max_output_tokens);
         draft.vision = result.supports_vision ?? false;
         draft.reasoning = result.supports_reasoning ?? false;
+        Object.assign(draft, lookedUpReasoningLevels(result.reasoning_effort_options));
         draft.supportsToolCalling = result.supports_function_calling ?? false;
       } else if (modelType === "embedding") {
         if (result.max_input_tokens != null) draft.maxInputStr = String(result.max_input_tokens);
@@ -168,7 +175,9 @@
           ? m.model_identifier_placeholder_embedding()
           : modelType === "image"
             ? m.model_identifier_placeholder_image()
-            : m.model_identifier_placeholder_transcription()}
+            : modelType === "rerank"
+              ? m.model_identifier_placeholder_rerank()
+              : m.model_identifier_placeholder_transcription()}
     />
     {#if draft.name.trim() && !isSelfHosted}
       <button
@@ -257,6 +266,11 @@
         </Field.Label>
       </Field.Field>
     </div>
+    {#if draft.reasoning}
+      <div class="mt-3">
+        <ReasoningLevelsChoice bind:draft />
+      </div>
+    {/if}
   </fieldset>
 {/if}
 
@@ -290,6 +304,39 @@
     <Field.Field>
       <Field.Label for="max-input">{m.max_input_tokens()}</Field.Label>
       <Input id="max-input" type="number" bind:value={draft.maxInputStr} placeholder="8191" />
+    </Field.Field>
+  </div>
+{/if}
+
+{#if modelType === "rerank"}
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <Field.Field>
+      <Field.Label for="candidate-factor" class="flex items-center gap-1.5">
+        {m.rerank_candidate_factor()}
+        <HelpTooltip text={m.rerank_candidate_factor_help()} />
+      </Field.Label>
+      <Input
+        id="candidate-factor"
+        type="number"
+        step="1"
+        min={RERANK_CANDIDATE_FACTOR.min}
+        max={RERANK_CANDIDATE_FACTOR.max}
+        bind:value={draft.candidateFactorStr}
+      />
+    </Field.Field>
+    <Field.Field>
+      <Field.Label for="max-candidates" class="flex items-center gap-1.5">
+        {m.rerank_max_candidates()}
+        <HelpTooltip text={m.rerank_max_candidates_help()} />
+      </Field.Label>
+      <Input
+        id="max-candidates"
+        type="number"
+        step="1"
+        min={RERANK_MAX_CANDIDATES.min}
+        max={RERANK_MAX_CANDIDATES.max}
+        bind:value={draft.maxCandidatesStr}
+      />
     </Field.Field>
   </div>
 {/if}
@@ -377,7 +424,7 @@
       </Select.Root>
     </Field.Field>
   </div>
-{:else}
+{:else if modelType !== "rerank"}
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
     <Field.Field>
       <Field.Label for="input-cost" class="flex items-center gap-1.5">

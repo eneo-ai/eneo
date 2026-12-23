@@ -1,0 +1,23 @@
+name: Security
+
+on:
+  workflow_call:
+    inputs:
+      base_sha:
+        type: string
+        default: ''
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    uses: ./.github/workflows/dependency-audit.yml
+
+  source:
+    uses: ./.github/workflows/source-scan.yml
+    with:
+      base_sha: ${{ inputs.base_sha }}

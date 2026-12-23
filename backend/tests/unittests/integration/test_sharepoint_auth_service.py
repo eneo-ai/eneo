@@ -10,9 +10,18 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+    TenantSharePointAppRepository,
+)
 from eneo.integration.infrastructure.auth_service.sharepoint_auth_service import (
     SharepointAuthService,
 )
+from eneo.main.config import get_settings, set_settings
+
+
+@pytest.fixture(autouse=True)
+def configure_settings(test_settings):
+    set_settings(test_settings.model_copy())
 
 
 @pytest.fixture
@@ -28,17 +37,15 @@ def mock_tenant_app():
 
 
 @pytest.fixture
-def mock_tenant_app_service(mock_tenant_app):
-    """Create a mock tenant SharePoint app service."""
-    service = AsyncMock()
-    service.get_active_app_for_tenant = AsyncMock(return_value=mock_tenant_app)
-    return service
+def tenant_app_repo(mock_tenant_app):
+    repo = AsyncMock(spec=TenantSharePointAppRepository)
+    repo.get_by_tenant.return_value = mock_tenant_app
+    return repo
 
 
 @pytest.fixture
-def service(mock_tenant_app_service):
-    """Create SharepointAuthService with mocked dependencies."""
-    return SharepointAuthService(tenant_sharepoint_app_service=mock_tenant_app_service)
+def service(tenant_app_repo):
+    return SharepointAuthService(tenant_app_repo=tenant_app_repo)
 
 
 @pytest.fixture
@@ -56,16 +63,14 @@ def mock_token_response():
 class TestGetCredentials:
     """Tests for get_credentials method."""
 
-    async def test_gets_credentials_from_tenant_app(
-        self, service, mock_tenant_app_service, mock_tenant_app
-    ):
+    async def test_gets_credentials_from_tenant_app(self, service, mock_tenant_app):
         """Successfully retrieves credentials from tenant app configuration."""
         tenant_id = uuid4()
 
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -80,27 +85,27 @@ class TestGetCredentials:
         assert mock_tenant_app.tenant_domain in creds["authority"]
 
     async def test_raises_error_if_no_tenant_app_configured(
-        self, mock_tenant_app_service
+        self, service, tenant_app_repo
     ):
-        """Raises ValueError if no SharePoint app is configured."""
-        mock_tenant_app_service.get_active_app_for_tenant = AsyncMock(return_value=None)
-        svc = SharepointAuthService(
-            tenant_sharepoint_app_service=mock_tenant_app_service
-        )
-
+        tenant_app_repo.get_by_tenant.return_value = None
         with pytest.raises(ValueError, match="SharePoint OAuth not configured"):
-            await svc.get_credentials(uuid4())
+            await service.get_credentials(uuid4())
 
-    async def test_uses_default_redirect_uri_if_not_configured(
-        self, service, mock_tenant_app_service
+    async def test_disabled_app_cannot_start_personal_sign_in(
+        self, service, mock_tenant_app
     ):
+        mock_tenant_app.is_active = False
+        with pytest.raises(ValueError, match="SharePoint OAuth not configured"):
+            await service.gen_auth_url(tenant_id=uuid4())
+
+    async def test_uses_default_redirect_uri_if_not_configured(self, service):
         """Uses public_origin + default path if oauth_callback_url not set."""
         tenant_id = uuid4()
 
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = None
             settings.public_origin = "https://myapp.example.com"
             mock_settings.return_value = settings
@@ -112,16 +117,14 @@ class TestGetCredentials:
             == "https://myapp.example.com/integrations/callback/token/"
         )
 
-    async def test_raises_error_if_no_redirect_uri_configured(
-        self, service, mock_tenant_app_service
-    ):
+    async def test_raises_error_if_no_redirect_uri_configured(self, service):
         """Raises ValueError if neither oauth_callback_url nor public_origin is set."""
         tenant_id = uuid4()
 
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = None
             settings.public_origin = None
             mock_settings.return_value = settings
@@ -141,7 +144,7 @@ class TestGenAuthUrl:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -159,7 +162,7 @@ class TestGenAuthUrl:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -181,7 +184,7 @@ class TestGenAuthUrl:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -197,7 +200,7 @@ class TestGenAuthUrl:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -221,7 +224,7 @@ class TestExchangeToken:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -254,7 +257,7 @@ class TestExchangeToken:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -293,7 +296,7 @@ class TestExchangeToken:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -326,7 +329,7 @@ class TestRefreshAccessToken:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -357,7 +360,7 @@ class TestRefreshAccessToken:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings
@@ -392,7 +395,7 @@ class TestRefreshAccessToken:
         with patch(
             "eneo.integration.infrastructure.auth_service.sharepoint_auth_service.get_settings"
         ) as mock_settings:
-            settings = MagicMock()
+            settings = get_settings().model_copy()
             settings.oauth_callback_url = "https://example.com/callback"
             settings.public_origin = "https://example.com"
             mock_settings.return_value = settings

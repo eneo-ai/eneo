@@ -10,17 +10,15 @@
   import { m } from "$lib/paraglide/messages";
   import type { ApiKeyPolicy } from "@eneo/eneo-js";
   import { getErrorMessage } from "$lib/core/errors/getErrorMessage";
-  import {
-    Calendar,
-    Clock,
-    Gauge,
-    Earth,
-    Layers,
-    Link,
-    CircleAlert,
-    Check,
-    RotateCcw
-  } from "@lucide/svelte";
+  import Calendar from "@lucide/svelte/icons/calendar";
+  import Clock from "@lucide/svelte/icons/clock";
+  import Gauge from "@lucide/svelte/icons/gauge";
+  import Earth from "@lucide/svelte/icons/earth";
+  import Layers from "@lucide/svelte/icons/layers";
+  import Link from "@lucide/svelte/icons/link";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import Check from "@lucide/svelte/icons/check";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { fly } from "svelte/transition";
 
   const eneo = getEneo();
@@ -276,7 +274,9 @@
               </div>
               <div>
                 <h4 class="text-default text-sm font-semibold">{item.title}</h4>
-                <p class="text-muted mt-0.5 max-w-md text-xs">{item.description}</p>
+                <p id={`policy-${item.id}-description`} class="text-muted mt-0.5 max-w-md text-xs">
+                  {item.description}
+                </p>
               </div>
             </div>
 
@@ -287,18 +287,21 @@
                     checked={requireExpiration}
                     onCheckedChange={(next) => (requireExpiration = next)}
                     aria-label={item.title}
+                    aria-describedby={`policy-${item.id}-description`}
                   />
                 {:else if item.id === "revocationCascadeEnabled"}
                   <Switch
                     checked={revocationCascadeEnabled}
                     onCheckedChange={(next) => (revocationCascadeEnabled = next)}
                     aria-label={item.title}
+                    aria-describedby={`policy-${item.id}-description`}
                   />
                 {:else if item.id === "requireTenantAllowedOrigin"}
                   <Switch
                     checked={requireTenantAllowedOrigin}
                     onCheckedChange={(next) => (requireTenantAllowedOrigin = next)}
                     aria-label={item.title}
+                    aria-describedby={`policy-${item.id}-description`}
                   />
                 {/if}
               {:else if item.type === "number"}
@@ -310,6 +313,7 @@
                       </Field.Label>
                       <Input
                         id={`policy-${item.id}`}
+                        aria-describedby={`policy-${item.id}-description`}
                         type="number"
                         min="1"
                         bind:value={maxExpirationDays}
@@ -324,6 +328,7 @@
                       </Field.Label>
                       <Input
                         id={`policy-${item.id}`}
+                        aria-describedby={`policy-${item.id}-description`}
                         type="number"
                         min="1"
                         bind:value={autoExpireUnusedDays}
@@ -338,6 +343,7 @@
                       </Field.Label>
                       <Input
                         id={`policy-${item.id}`}
+                        aria-describedby={`policy-${item.id}-description`}
                         type="number"
                         min="1"
                         bind:value={maxRateLimitOverride}
@@ -352,6 +358,7 @@
                       </Field.Label>
                       <Input
                         id={`policy-${item.id}`}
+                        aria-describedby={`policy-${item.id}-description`}
                         type="number"
                         min="0"
                         bind:value={rotationGraceHours}
@@ -366,6 +373,7 @@
                       </Field.Label>
                       <Input
                         id={`policy-${item.id}`}
+                        aria-describedby={`policy-${item.id}-description`}
                         type="number"
                         min="1"
                         bind:value={maxDelegationDepth}

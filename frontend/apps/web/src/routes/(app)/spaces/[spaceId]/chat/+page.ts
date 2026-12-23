@@ -1,7 +1,12 @@
-import { error } from "@sveltejs/kit";
+import { error, redirect } from "@sveltejs/kit";
 import type { PageLoad } from "./$types";
 import { PAGINATION } from "$lib/core/constants";
 import { isValidChatPartnerType } from "$lib/features/chat/isValidChatPartnerType";
+import { isConvertedGroupChat } from "$lib/features/group-chats/convertedGroupChat";
+import {
+  loadInitialConversation,
+  NO_INITIAL_CONVERSATION
+} from "$lib/features/chat/initialConversation";
 
 export const load: PageLoad = async (event) => {
   const { eneo, currentSpace } = await event.parent();
@@ -36,8 +41,13 @@ export const load: PageLoad = async (event) => {
           id: partnerId
         });
       case "group-chat":
-        return eneo.groupChats.get({
-          id: partnerId
+        return eneo.groupChats.get({ id: partnerId }).catch(async (failure: unknown) => {
+          if (await isConvertedGroupChat(eneo, partnerId, failure)) {
+            const target = new URL(event.url);
+            target.searchParams.set("type", "assistant");
+            redirect(307, `${target.pathname}${target.search}`);
+          }
+          throw failure;
         });
       // instead of case "default-assistant"
       default:
@@ -49,29 +59,32 @@ export const load: PageLoad = async (event) => {
   };
 
   const loadSession = async () => {
-    if (accessDenied || !selectedSessionId) return null;
-    return eneo.conversations.get({ id: selectedSessionId });
+    if (accessDenied || !selectedSessionId) return NO_INITIAL_CONVERSATION;
+    return loadInitialConversation(() => eneo.conversations.get({ id: selectedSessionId }));
   };
 
   const listSessions = async () => {
     if (accessDenied) {
       return { items: [], total_count: 0, count: 0, next_cursor: null };
     }
-    return (
-      eneo.conversations
-        .list({
-          chatPartner: { id: partnerId, type: partnerType },
-          pagination: { limit: PAGINATION.PAGE_SIZE }
-        })
-        // Need to catch the error here, otherwise the app will crash
-        .catch((error) => error)
-    );
+    return eneo.conversations.list({
+      chatPartner: { id: partnerId, type: partnerType },
+      pagination: { limit: PAGINATION.PAGE_SIZE }
+    });
   };
 
-  const partnerPromise = getPartner();
-  const historyPromise = listSessions();
-  const initialSessionPromise = loadSession();
-  const partner = await partnerPromise;
+  // Keep every request inside SvelteKit's load lifecycle. A rejected nested
+  // promise can otherwise terminate the SSR process, even before rendering.
+  const partnerRequest = getPartner();
+  // A group chat's history is listed once the group chat is found: a saved link
+  // to a group chat that became an assistant opens that assistant instead.
+  const historyRequest =
+    partnerType === "group-chat" ? partnerRequest.then(listSessions) : listSessions();
+  const [partner, initialHistory, session] = await Promise.all([
+    partnerRequest,
+    historyRequest,
+    loadSession()
+  ]);
 
   // Help assistants run behind the scenes to support users and must never be
   // opened as a chat (the backend ask-guard also blocks the actual ask). This
@@ -85,8 +98,13 @@ export const load: PageLoad = async (event) => {
 
   return {
     chatPartner: partner,
+    testDraftSpecialists:
+      !selectedSessionId &&
+      partnerType === "assistant" &&
+      partner.permissions?.includes("edit") &&
+      event.url.searchParams.get("test_specialists") === "1",
     accessDenied,
-    initialHistory: historyPromise,
-    initialConversation: initialSessionPromise
+    initialHistory,
+    ...session
   };
 };

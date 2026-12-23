@@ -34,7 +34,9 @@ function initAssistantEditor(data: {
       knowledge_mode: "inject" as Assistant["knowledge_mode"],
       enabled_capabilities: [],
       document_template: { mode: "default", template_id: null } as Assistant["document_template"],
-      mcp_tools: []
+      mcp_tools: [],
+      specialists: [] as NonNullable<Assistant["specialists"]>,
+      rerank_model_id: null as string | null
     },
     updateResource: async (resource, changes) => {
       const assistantUpdate = changes as AssistantUpdate;
@@ -61,9 +63,11 @@ function initAssistantEditor(data: {
       document_template: { mode: true, template_id: true },
       mcp_servers: ["id"],
       mcp_tools: ["tool_id", "is_enabled"] as unknown as true,
+      specialists: ["id", "user_description"],
       skill_bindings: ["skill_id", "skill_revision_id", "activation_mode"],
       attachments: ["id", "inline_text"],
-      data_retention_days: true
+      data_retention_days: true,
+      rerank_model_id: true
     } as Record<string, unknown>,
     manageAttachements: "attachments"
   });

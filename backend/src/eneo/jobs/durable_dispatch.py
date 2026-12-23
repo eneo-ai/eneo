@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -10,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.database.tables.job_table import Jobs
 from eneo.jobs.job_models import JobFailureCode, Task
+from eneo.jobs.job_repo import JobRepository
 from eneo.jobs.task_models import TaskParams, validate_dispatch_envelope
 from eneo.main.logging import get_logger
 from eneo.main.models import Status
+from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
 
@@ -23,6 +26,7 @@ _QUEUED_SQL = sa.literal_column("'queued'", type_=sa.String())
 _DURABLE_TASKS_SQL = (
     sa.literal_column("'upload_info_blob'", type_=sa.String()),
     sa.literal_column("'transcription'", type_=sa.String()),
+    sa.literal_column("'pull_sharepoint_content'", type_=sa.String()),
 )
 Enqueue = Callable[[Task, UUID, TaskParams], Awaitable[ArqJob | None]]
 
@@ -65,34 +69,48 @@ async def redispatch_stale_jobs(
     attempted_at = now or datetime.now(timezone.utc)
     statement = stale_dispatch_statement(attempted_at)
     jobs = list((await session.scalars(statement)).all())
-    for job in jobs:
-        job.dispatch_attempted_at = attempted_at
-    await session.flush()
+    if jobs:
+        # Redelivery does not mean a worker started. Preserve the SharePoint
+        # reaper's deadline even during a prolonged queue outage.
+        await session.execute(
+            sa.update(Jobs)
+            .where(Jobs.id.in_([job.id for job in jobs]))
+            .values(
+                dispatch_attempted_at=attempted_at,
+                updated_at=sa.case(
+                    (Jobs.task == Task.PULL_SHAREPOINT_CONTENT, Jobs.updated_at),
+                    else_=sa.func.now(),
+                ),
+            )
+            .execution_options(synchronize_session=False)
+        )
 
     enqueued = 0
-    failed = 0
+    failed: list[UUID] = []
     for job in jobs:
         try:
-            envelope = validate_dispatch_envelope(job.dispatch_envelope)
             task = Task(job.task)
-            if envelope.task != task:
-                raise ValueError("task does not match the persisted job")
-            if envelope.params.user_id != job.user_id:
-                raise ValueError("user does not match the persisted job")
+            envelope = validate_dispatch_envelope(
+                job.dispatch_envelope, task=task, user_id=job.user_id
+            )
         except (ValidationError, ValueError) as exc:
-            reason = f"Invalid dispatch envelope: {exc}"
+            if job.task == Task.PULL_SHAREPOINT_CONTENT:
+                job.dispatch_envelope = None
             job.status = Status.FAILED.value
             job.finished_at = attempted_at
             job.result_location = None
             job.failure_code = JobFailureCode.INVALID_JOB_PAYLOAD.value
-            failed += 1
-            logger.warning(
+            failed.append(job.id)
+            # The refusal quotes the invalid input, which can name a file.
+            log_error(
+                logger,
+                logging.WARNING,
                 "Durable job dispatch envelope is invalid",
+                error=exc,
                 extra={
                     "job_id": str(job.id),
                     "task": job.task,
                     "failure_code": JobFailureCode.INVALID_JOB_PAYLOAD.value,
-                    "reason": reason,
                 },
             )
             continue
@@ -102,4 +120,5 @@ async def redispatch_stale_jobs(
             enqueued += 1
 
     await session.flush()
-    return RedispatchResult(claimed=len(jobs), enqueued=enqueued, failed=failed)
+    await JobRepository(session).announce(*failed)
+    return RedispatchResult(claimed=len(jobs), enqueued=enqueued, failed=len(failed))

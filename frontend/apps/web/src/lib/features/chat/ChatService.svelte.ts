@@ -1,10 +1,10 @@
 import { browser } from "$app/environment";
 import { splitPendingInref } from "./inrefBuffer";
 import { PAGINATION } from "$lib/core/constants";
-import { toastError } from "$lib/core/errors";
+import { getAnswerFailureMessage, toastError } from "$lib/core/errors";
 import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
 import { createClassContext } from "$lib/core/helpers/createClassContext";
-import { waitFor } from "$lib/core/waitFor";
+import { m } from "$lib/paraglide/messages";
 import { selectEffectiveChatModel } from "$lib/features/chat/selectEffectiveChatModel";
 import {
   type ConversationSparse,
@@ -21,15 +21,56 @@ import {
   type SSE
 } from "@eneo/eneo-js";
 import { SvelteMap } from "svelte/reactivity";
+import { untrack } from "svelte";
+import type { Readable } from "svelte/store";
+import type { Attachment } from "$lib/features/attachments/AttachmentManager";
 import type { CapabilityPurpose } from "$lib/features/mcp/capabilities";
 import { documentDraft, type DocumentDraft } from "./documentDraft";
 import { conversationDocuments } from "./documentVersions";
 import { readPartialArguments, readPartialStringArguments } from "./partialToolArguments";
+import { awaitingToolCalls } from "./consultationApproval";
 
 export type PendingToolApproval = {
   approvalId: string;
   tools: SSE.ToolApprovalRequired["tools"];
 };
+
+/** An attachment of a sent message that is still on its way to the server. */
+export type PendingUpload = {
+  id: string;
+  name: string;
+  size: number;
+  mimetype: string;
+  status: Attachment["status"];
+  progress: number;
+};
+
+/**
+ * Attachments a message was sent with before all of them had finished
+ * uploading. The message waits in the conversation, mirroring their progress,
+ * and the request is issued once `ready` resolves.
+ */
+export type PendingAttachments = {
+  ids: string[];
+  subscribe: Readable<Attachment[]>["subscribe"];
+  ready: () => Promise<UploadedFile[]>;
+};
+
+/** A conversation message, plus the uploads it may still be waiting for. */
+export type PendingMessage = ConversationMessage & { pending_uploads?: PendingUpload[] };
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.message.includes("aborted"))
+  );
+}
+
+/** A send that ended because its attachments never became ready; the
+ * attachment manager has already told the user why. */
+function isUploadsNotReady(error: unknown): boolean {
+  return error instanceof Error && error.name === "UploadsNotReadyError";
+}
 
 /** A tool call as the document features read it, streamed or from history. */
 type DocumentToolCall = {
@@ -68,8 +109,12 @@ export class ChatService {
   currentConversation = $state<Conversation>(emptyConversation());
   totalConversations = $state<number>(0);
   loadedConversations = $state<ConversationSparse[]>([]);
+  /** The page URL named a conversation that no longer exists; the chat stays usable for a new one. */
+  missingConversation = $state(false);
   hasMoreConversations = $derived(this.loadedConversations.length < this.totalConversations);
   #nextCursor = $state<string | null>(null);
+  #historyVersion = 0; // a new list makes the answers to earlier requests out of date
+  #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
   #pendingDiagnosticsMessageIds = $state<string[]>([]);
@@ -171,6 +216,21 @@ export class ChatService {
       this.generatedFileIdsOf(call)
     )
   );
+
+  /**
+   * A version a reader saved of a document joins the answer that holds the
+   * version it was edited from, as the backend has stored it, so the
+   * documents and their versions update without reloading the conversation.
+   */
+  addGeneratedFile(file: ConversationMessage["generated_files"][number]) {
+    const messages = this.currentConversation.messages ?? [];
+    const holder =
+      messages.find((message) =>
+        message.generated_files?.some((other) => other.id === file.revises_file_id)
+      ) ?? messages.at(-1);
+    if (!holder || holder.generated_files?.some((other) => other.id === file.id)) return;
+    holder.generated_files = [...(holder.generated_files ?? []), file];
+  }
 
   /** Actual text/sheets as they arrive, with a visible preparation state from call start. */
   get writingDocument(): DocumentDraft | null {
@@ -302,49 +362,90 @@ export class ChatService {
   #streamRef: ConversationMessage | null = null;
   #streamFlushInterval = 33; // ~30fps target, imperceptible delay but smoother rendering
   #streamGen = 0;
+  // The request of the answer being written. Leaving its conversation ends it:
+  // an answer that only streams a tool call (a document being written) sends
+  // no text for a long while, and would otherwise run on unseen.
+  #streamAbort: AbortController | null = null;
   #producerFlushThreshold = 2048; // Safety flush for background tabs or fast streams
 
-  constructor(data: Parameters<typeof this.init>[0]) {
+  // Off for the widget, which reports a broken-off answer itself; the
+  // signed-in chat writes the failure into the answer.
+  #inlineStreamErrors = true;
+
+  constructor(data: Parameters<typeof this.init>[0] & { inlineStreamErrors?: boolean }) {
     this.#eneo = data.eneo;
+    this.#inlineStreamErrors = data.inlineStreamErrors ?? true;
     this.init(data);
   }
 
   init(data: {
     eneo: Eneo;
     chatPartner: ChatPartner;
-    initialConversation?: Promise<Conversation | null> | Conversation | null;
-    initialHistory?: Promise<Paginated<ConversationSparse>> | Paginated<ConversationSparse>;
+    initialConversation?: Conversation | null;
+    testDraftSpecialists?: boolean;
+    initialHistory?: Paginated<ConversationSparse>;
+    missingConversation?: boolean;
   }) {
-    this.#resetConversationDiagnostics();
-    this.#chatPartner = data.chatPartner;
+    // Page effects track their data argument, not the chat state read while
+    // applying it. Sending a message must not reapply the initial conversation.
+    untrack(() => {
+      this.#resetConversationDiagnostics();
+      this.#chatPartner = data.chatPartner;
 
-    waitFor(data.initialHistory, {
-      onLoaded: (initialHistory) => {
-        this.loadedConversations = initialHistory.items;
-        this.totalConversations = initialHistory.total_count;
-        this.#nextCursor = initialHistory.next_cursor ?? null;
-      }
-    });
+      this.#historyVersion++;
+      this.#historyReload = null;
+      this.loadedConversations = data.initialHistory?.items ?? [];
+      this.totalConversations = data.initialHistory?.total_count ?? 0;
+      this.#nextCursor = data.initialHistory?.next_cursor ?? null;
 
-    waitFor(data.initialConversation, {
-      onLoaded: (initialConversation) => {
-        this.#resetConversationDiagnostics();
-        this.currentConversation = initialConversation;
+      this.currentConversation = data.initialConversation ?? {
+        ...emptyConversation(),
+        test_draft_specialists: data.testDraftSpecialists ?? false
+      };
+      this.missingConversation = data.missingConversation ?? false;
+      if (data.initialConversation) {
         this.#seedLockedFromHistory();
-        this.#clearPreflight();
-      },
-      onNull: () => {
-        this.#resetConversationDiagnostics();
-        this.currentConversation = emptyConversation();
+      } else {
         this.#resetLocked();
-        this.#clearPreflight();
       }
+      this.#clearPreflight();
     });
+  }
+
+  /**
+   * Set by the conversation's view: holds a change of conversation back while
+   * something in the open one would be lost by it (unsaved edits to a
+   * document), until the reader has decided.
+   */
+  leaveGuard: ((leave: () => void) => void) | null = null;
+
+  /**
+   * Runs `leave`, which opens another conversation in place of this one, once
+   * this one may be left. For a change the reader asks for; one that has
+   * already happened elsewhere (a deleted conversation, another page) does
+   * not wait.
+   */
+  whenLeavable(leave: () => void) {
+    if (this.leaveGuard) this.leaveGuard(leave);
+    else leave();
+  }
+
+  get hasDelegatedTools() {
+    const partner = this.partner;
+    return (
+      partner?.type !== "group-chat" &&
+      !!partner?.specialists?.some(
+        (link) =>
+          !link.is_help_assistant &&
+          (link.available_in_chat || this.currentConversation.test_draft_specialists)
+      )
+    );
   }
 
   newConversation() {
     this.#resetConversationDiagnostics();
     this.currentConversation = emptyConversation();
+    this.missingConversation = false;
     this.#resetLocked();
     this.#clearPreflight();
   }
@@ -598,17 +699,17 @@ export class ChatService {
   }
 
   async loadConversations(args?: { limit?: number; reset?: boolean }) {
+    if (args?.reset) this.#historyVersion++;
+    const version = this.#historyVersion;
     try {
-      if (args?.reset) {
-        this.#nextCursor = null;
-      }
       const response = await this.#eneo.conversations.list({
         chatPartner: this.#chatPartner,
         pagination: {
           limit: args?.limit ?? PAGINATION.PAGE_SIZE,
-          cursor: this.#nextCursor ?? undefined
+          cursor: args?.reset ? undefined : (this.#nextCursor ?? undefined)
         }
       });
+      if (version !== this.#historyVersion) return;
 
       if (args?.reset) {
         this.loadedConversations = response.items;
@@ -625,11 +726,15 @@ export class ChatService {
   }
 
   async loadMoreConversations(args?: { limit?: number }) {
+    // The next page follows from the list that a reload under way puts in place.
+    const version = this.#historyVersion;
+    await this.#historyReload;
+    if (version !== this.#historyVersion || !this.#nextCursor) return;
     return this.loadConversations(args);
   }
 
   async reloadHistory() {
-    return this.loadConversations({ reset: true });
+    return (this.#historyReload = this.loadConversations({ reset: true }));
   }
 
   async deleteConversation(conversation: { id: string }) {
@@ -662,15 +767,22 @@ export class ChatService {
     }
   }
 
-  async loadConversation(conversation: { id: string }) {
+  /**
+   * Load a conversation into the view. Failures are toasted and swallowed for
+   * the signed-in app; callers that must react to a gone session (the widget
+   * restoring one from storage) pass `rethrow`.
+   */
+  async loadConversation(conversation: { id: string }, options?: { rethrow?: boolean }) {
     try {
       const loaded = await this.#eneo.conversations.get(conversation);
       this.#resetConversationDiagnostics();
       this.currentConversation = loaded;
+      this.missingConversation = false;
       this.#seedLockedFromHistory();
       this.#clearPreflight();
       return loaded;
     } catch (e) {
+      if (options?.rethrow) throw e;
       toastError(e);
       console.error(e);
     }
@@ -704,12 +816,16 @@ export class ChatService {
   askQuestion = createAsyncState(
     async (
       question: string,
-      attachments?: UploadedFile[],
+      attachments?: UploadedFile[] | PendingAttachments,
       tools?: ConversationTools,
       requireToolApproval?: boolean,
       abortController?: AbortController,
       disabledMcpServerIds?: string[]
     ) => {
+      // Stop pressed while the send was still waiting its turn.
+      if (abortController?.signal.aborted) {
+        throw new DOMException("Send cancelled", "AbortError");
+      }
       // Clear preflight estimate — the message is leaving the input
       this.#clearPreflight(false);
       // End any previous stream loop/buffer
@@ -719,10 +835,34 @@ export class ChatService {
       this.#viewCallIds.clear();
       this.#partialInputs.clear();
       const streamGen = ++this.#streamGen;
+      this.#streamAbort = abortController ?? null;
       this.#activeDiagnosticsStreamGeneration = streamGen;
       let inrefBuffer = "";
-      let ref: ReturnType<typeof emptyMessage> | undefined;
       const isStale = () => this.#streamGen !== streamGen;
+      const partnerId = this.#chatPartner.id;
+
+      // The question joins the conversation at once, before any upload or
+      // backend work, so sending never feels stalled. Until the backend has
+      // accepted the request (`requestOpened`) the message is only a pending
+      // echo and is taken back out should the send fail.
+      const pending = attachments && !Array.isArray(attachments) ? attachments : undefined;
+      this.currentConversation.messages?.push(
+        emptyMessage({ question, files: Array.isArray(attachments) ? attachments : [] })
+      );
+      const ref: PendingMessage =
+        this.currentConversation.messages[this.currentConversation.messages?.length - 1];
+      let requestOpened = false;
+      let stopMirroringUploads: (() => void) | undefined;
+
+      const flushReceivedContent = () => {
+        // Drain both buffers before deciding whether an answer is empty or
+        // replacing it with an error. Repeated calls have nothing left to append.
+        this.#finalizeStream();
+        if (inrefBuffer) {
+          ref.answer += inrefBuffer;
+          inrefBuffer = "";
+        }
+      };
 
       const ensureCurrentSession = (event: { session_id: string }) => {
         if (event.session_id !== this.currentConversation.id) {
@@ -733,29 +873,80 @@ export class ChatService {
         return true;
       };
 
+      const mergeToolReferences = (newRefs: Array<{ id: string }> | undefined) => {
+        if (!ref || !newRefs?.length) return;
+        if (!ref.mcp_tool_references) {
+          ref.mcp_tool_references = [];
+        }
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity
+        const seen = new Set(ref.mcp_tool_references.map((r) => r.id));
+        for (const newRef of newRefs) {
+          if (!seen.has(newRef.id)) {
+            seen.add(newRef.id);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            ref.mcp_tool_references.push(newRef as any);
+          }
+        }
+      };
+
       try {
+        let files: UploadedFile[] = Array.isArray(attachments) ? attachments : [];
+        if (pending) {
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity
+          const sent = new Set(pending.ids);
+          stopMirroringUploads = pending.subscribe((list) => {
+            if (!ref) return;
+            ref.pending_uploads = list
+              .filter((attachment) => sent.has(attachment.id))
+              .map((attachment) => ({
+                id: attachment.id,
+                name: attachment.file.name,
+                size: attachment.file.size,
+                mimetype: attachment.file.type,
+                status: attachment.status,
+                progress: attachment.progress
+              }));
+          });
+          files = await pending.ready();
+          stopMirroringUploads();
+          stopMirroringUploads = undefined;
+          if (isStale()) throw new DOMException("Send cancelled", "AbortError");
+          delete ref.pending_uploads;
+          ref.files = files;
+        }
+
         await this.#eneo.conversations.ask({
           question,
           chatPartner: this.#chatPartner,
           conversation: { id: this.currentConversation.id },
-          files: (attachments ?? []).map((fileRef) => ({ id: fileRef.id })),
+          files: files.map((fileRef) => ({ id: fileRef.id })),
           tools,
           abortController,
-          requireToolApproval,
+          requireToolApproval: this.#chatPartner.type !== "group-chat" && requireToolApproval,
+          testDraftSpecialists: this.currentConversation.id
+            ? undefined
+            : this.currentConversation.test_draft_specialists,
           disabledMcpServerIds: disabledMcpServerIds?.filter((id) => !id.startsWith("capability:")),
           disabledCapabilities: disabledMcpServerIds
             ?.filter((id) => id.startsWith("capability:"))
             .map((id) => id.slice("capability:".length)) as CapabilityPurpose[] | undefined,
           callbacks: {
+            onOpen: async () => {
+              // The backend has taken the question (and persists it before
+              // streaming), so from here on the message stays in the list.
+              requestOpened = true;
+            },
             onFirstChunk: (chunk) => {
-              if (isStale()) return;
-              // Add the message to the conversation only after backend confirms
-              this.currentConversation.messages?.push(emptyMessage({ question }));
-              ref =
-                this.currentConversation.messages[this.currentConversation.messages?.length - 1];
-              Object.assign(ref, chunk);
+              if (!ref || isStale()) return;
+              // The first chunk carries the stored message. Tool references
+              // may already have arrived through an earlier tool event, so
+              // they are merged rather than replaced by the chunk's default.
+              const { mcp_tool_references, ...stored } = chunk;
+              Object.assign(ref, stored);
+              mergeToolReferences(mcp_tool_references);
               this.#markDiagnosticsPending(ref.id);
               this.currentConversation.id = chunk.session_id;
+              this.missingConversation = false;
               this.currentConversation.name = question;
             },
             onText: (text) => {
@@ -838,14 +1029,36 @@ export class ChatService {
               if (isStale()) return;
               if (!ensureCurrentSession(event)) return;
 
-              if (event.eneo_event_type === "generating_image") {
-                if (!ref) return;
-                ref.generated_files.push({ id: "", name: "", mimetype: "", size: 0 });
-              } else if (event.eneo_event_type === "token_usage" && "usage" in event) {
-                // The backend routes token_usage events through the same SSE
-                // channel as eneo events. Reflect them on the live message
-                // so reload-from-history matches the in-memory state, then
-                // expose the running context fill for the UI bar.
+              if (event.eneo_event_type === "widget_specialist_answer" && ref) {
+                ref.widget_specialist_answers = event.widget_specialist_answers;
+                return;
+              }
+
+              if (event.eneo_event_type === "consultation" && "consultations" in event && ref) {
+                const stored = new SvelteMap(
+                  (ref.consultations ?? []).map((item) => [item.id, item])
+                );
+                for (const consultation of event.consultations) {
+                  const previous = stored.get(consultation.id);
+                  stored.set(consultation.id, consultation);
+                  const awaiting = awaitingToolCalls(consultation);
+                  if (awaiting.length > 0 && consultation.approval_id) {
+                    this.pendingToolApproval = {
+                      approvalId: consultation.approval_id,
+                      tools: awaiting
+                    };
+                  } else if (previous?.approval_id === this.pendingToolApproval?.approvalId) {
+                    this.pendingToolApproval = null;
+                  }
+                }
+                ref.consultations = [...stored.values()].sort((a, b) => a.ordinal - b.ordinal);
+                return;
+              }
+
+              if (event.eneo_event_type === "token_usage" && "usage" in event) {
+                // Reflect token usage on the live message so reload-from-history
+                // matches the in-memory state, then expose the running context
+                // fill for the UI bar.
                 const usage = event.usage;
                 if (ref) {
                   ref.num_tokens_question = usage.prompt_tokens;
@@ -911,37 +1124,19 @@ export class ChatService {
                   ref.mcp_tool_calls.push(tool);
                 }
               }
-              const newRefs = (event as unknown as { mcp_tool_references?: Array<{ id: string }> })
-                .mcp_tool_references;
-              if (newRefs && newRefs.length) {
-                if (!ref.mcp_tool_references) {
-                  ref.mcp_tool_references = [];
-                }
-                // eslint-disable-next-line svelte/prefer-svelte-reactivity
-                const seen = new Set(ref.mcp_tool_references.map((r) => r.id));
-                for (const newRef of newRefs) {
-                  if (!seen.has(newRef.id)) {
-                    seen.add(newRef.id);
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    ref.mcp_tool_references.push(newRef as any);
-                  }
-                }
-              }
+              mergeToolReferences(
+                (event as unknown as { mcp_tool_references?: Array<{ id: string }> })
+                  .mcp_tool_references
+              );
             },
             onToolApprovalRequired: (event) => {
-              if (isStale()) return;
+              if (!ref || isStale()) return;
               if (!ensureCurrentSession(event)) return;
               // tool_approval_required can race ahead of onFirstChunk when the
-              // model returns a tool call before any text. Dropping the event
-              // would leave pendingToolApproval unset, hiding the approve/deny
-              // buttons forever while the backend keeps waiting. Materialise
-              // the message here so the approval UI has something to attach to.
-              if (!ref) {
-                this.currentConversation.messages?.push(emptyMessage({ question }));
-                ref =
-                  this.currentConversation.messages[this.currentConversation.messages.length - 1];
-                this.currentConversation.id = event.session_id;
-              }
+              // model returns a tool call before any text; the message is
+              // already in the list, so the approval UI has something to
+              // attach to either way.
+              this.currentConversation.id = event.session_id;
               this.#noteViewCalls(event.tools);
               // Add tools to the message so they display in the UI
               // @ts-expect-error - mcp_tool_calls is a runtime property for streaming
@@ -1020,49 +1215,84 @@ export class ChatService {
           }
         });
       } catch (error) {
-        if (isStale()) return;
+        if (!requestOpened && ref) {
+          // The backend never took the question, so the pending echo comes
+          // back out. Found by identity: a newer request may have pushed its
+          // own message after this one, and a replaced conversation no longer
+          // holds it at all.
+          const index = this.currentConversation.messages.indexOf(ref);
+          if (index !== -1) this.currentConversation.messages.splice(index, 1);
+        }
+        if (isStale()) {
+          // Left while its answer was written, which ends the request. The
+          // conversation is saved, and belongs in the list from then on. A
+          // partner opened instead has already loaded a list of its own.
+          if (requestOpened && this.#chatPartner.id === partnerId) this.reloadHistory();
+          return;
+        }
+        flushReceivedContent();
 
-        const streamAborted = error instanceof Error && error.message.includes("aborted");
+        if (!requestOpened) {
+          // Nothing was sent: propagate so ConversationInput can restore the
+          // user's input (silently for a cancel).
+          if (!isAbortError(error) && !isUploadsNotReady(error)) console.error(error);
+          throw error;
+        }
+
+        const streamAborted = abortController?.signal.aborted === true || isAbortError(error);
         if (streamAborted) {
           // Backend persists the user's message before stream start and best-effort
           // saves a partial assistant reply on abort, so the conversation survives a
           // refresh. Falling through to reloadHistory() (below) syncs the sidebar with
           // the now-persisted state instead of leaving the new session invisible until
           // a manual reload.
-        } else if (!ref) {
-          // If the error happened before streaming started (ref is undefined),
-          // no message was added to the conversation — just propagate the error
-          // so ConversationInput can restore the user's input.
-          console.error(error);
-          throw error;
-        } else if (error instanceof EneoError && !ref.answer) {
-          // If streaming started but no content arrived yet, remove the empty message
+        } else if (
+          ref &&
+          error instanceof EneoError &&
+          !ref.answer &&
+          (ref.consultations?.length ?? 0) === 0
+        ) {
+          // If streaming started but no content arrived yet, remove the empty
+          // message. Specialist steps count as content: an orchestrated turn
+          // that fails before its synthesis keeps them, with the notice below.
           this.currentConversation.messages.pop();
           this.#clearDiagnosticsPending(ref.id);
           console.error(error);
           throw error;
+        } else if (!this.#inlineStreamErrors) {
+          // The partial answer stays as it arrived; the caller says it broke off.
+          console.error(error);
+          throw error;
         } else {
-          // Error during streaming — show inline in the conversation
-          let message = "We encountered an error processing your request.";
-          if (error instanceof EneoError) {
-            message += `\n\`\`\`\n${error.code}: "${error.getReadableMessage()}"\n\`\`\``;
-          } else if (error instanceof Object && "message" in error && "name" in error) {
-            message += `\n\`\`\`\n${error.name}: "${error.message}"\n\`\`\``;
+          // Error during streaming — show inline in the conversation. A known
+          // reason says whose side failed; anything else keeps its details
+          // for a support report.
+          let message = getAnswerFailureMessage(error);
+          if (message === undefined) {
+            message = m.chat_answer_failed();
+            if (error instanceof EneoError) {
+              message += `\n\`\`\`\n${error.code}: "${error.getReadableMessage()}"\n\`\`\``;
+            } else if (error instanceof Object && "message" in error && "name" in error) {
+              message += `\n\`\`\`\n${error.name}: "${error.message}"\n\`\`\``;
+            }
           }
 
-          this.currentConversation.messages[this.currentConversation.messages?.length - 1].answer =
-            message;
+          // An orchestrated turn that stopped on a limit or an access change
+          // has already shown its synthesis and specialist steps; the notice
+          // joins that answer instead of replacing it.
+          const failed =
+            this.currentConversation.messages[this.currentConversation.messages?.length - 1];
+          failed.answer =
+            (failed.consultations?.length ?? 0) > 0 && failed.answer
+              ? `${failed.answer}\n\n${message}`
+              : message;
           console.error(error);
         }
       } finally {
+        stopMirroringUploads?.();
         if (this.#streamGen === streamGen) {
-          // Flush the frame-buffered text first, then anything still held back
-          // as a possible <inref>, so the answer keeps its arrival order.
-          this.#finalizeStream();
-          if (ref && inrefBuffer) {
-            ref.answer += inrefBuffer;
-            inrefBuffer = "";
-          }
+          this.#streamAbort = null;
+          flushReceivedContent();
           this.#activeDiagnosticsStreamGeneration = null;
           if (this.debugPanelOpen) {
             void this.#confirmPendingDiagnosticsMessages();
@@ -1070,9 +1300,7 @@ export class ChatService {
         }
       }
 
-      if (this.#streamGen === streamGen) {
-        this.reloadHistory();
-      }
+      this.reloadHistory();
 
       // The $effect in constructor now handles automatic token calculation
     }
@@ -1093,6 +1321,8 @@ export class ChatService {
   #resetConversationDiagnostics() {
     this.#finalizeStream();
     this.#streamGen += 1;
+    this.#streamAbort?.abort();
+    this.#streamAbort = null;
     this.#activeDiagnosticsStreamGeneration = null;
     this.setDebugPanelOpen(false);
     this.#pendingDiagnosticsMessageIds = [];
@@ -1242,6 +1472,11 @@ function partnerRuntimeSignature(partner: ChatPartner | undefined) {
       type: partner.type,
       name: partner.name,
       completion_model_id: partner.completion_model?.id ?? null,
+      specialists: partner.specialists?.map(({ id, available_in_chat, is_help_assistant }) => [
+        id,
+        available_in_chat,
+        is_help_assistant
+      ]),
       models_enforced: effectiveConfig?.models_enforced ?? false,
       default_model_id: effectiveConfig?.default_model?.id ?? null,
       locked_model_id: effectiveConfig?.locked_model?.id ?? null,

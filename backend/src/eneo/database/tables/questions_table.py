@@ -1,13 +1,21 @@
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.associationproxy import AssociationProxy, association_proxy
 from sqlalchemy.inspection import inspect as sa_inspect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from eneo.database.tables.ai_models_table import CompletionModels
+from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.base_class import BaseCrossReference, BasePublic
 from eneo.database.tables.files_table import Files, file_usage
@@ -16,6 +24,7 @@ from eneo.database.tables.logging_table import logging_table
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.tenant_table import Tenants
+from eneo.database.tables.users_table import Users
 from eneo.files.file_models import FileUsageKind
 
 if TYPE_CHECKING:
@@ -23,6 +32,15 @@ if TYPE_CHECKING:
 
 
 class Questions(BasePublic):
+    __table_args__ = (
+        Index(
+            "ix_questions_retention_owner_created_id",
+            "assistant_id",
+            "created_at",
+            "id",
+        ),
+    )
+
     question: Mapped[str] = mapped_column()
     answer: Mapped[str] = mapped_column()
     num_tokens_question: Mapped[int] = mapped_column()
@@ -31,7 +49,16 @@ class Questions(BasePublic):
     context_completion_tokens: Mapped[Optional[int]] = mapped_column(nullable=True)
     skill_context_tokens: Mapped[Optional[int]] = mapped_column(nullable=True)
     tool_calls: Mapped[Optional[list[object]]] = mapped_column(JSONB, nullable=True)
+    consultations: Mapped[list[dict[str, object]] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     reasoning: Mapped[Optional[str]] = mapped_column(nullable=True)
+    # What the turn told the model about the present (date, time, zone), kept
+    # so the reader can still see it later. NULL for a turn that stated
+    # nothing, which includes every turn older than the column.
+    stated_context: Mapped[Optional[dict[str, object]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     skill_provenance: Mapped[Optional[list[dict[str, object]]]] = mapped_column(
         JSONB, nullable=True
     )
@@ -47,8 +74,8 @@ class Questions(BasePublic):
     completion_model_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey(CompletionModels.id, ondelete="RESTRICT"),
     )
-    logging_details_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey(logging_table.id, ondelete="SET NULL")  # type: ignore[attr-defined]
+    logging_details_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("logging.id", ondelete="SET NULL"), index=True
     )
     session_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey(Sessions.id, ondelete="CASCADE"), index=True
@@ -82,6 +109,11 @@ class Questions(BasePublic):
     mcp_tool_references: Mapped[list["McpToolReference"]] = relationship(
         order_by="[McpToolReference.tool_call_id, McpToolReference.order]"
     )
+    # Loaded with every question (one small IN query), so each path that turns
+    # rows into Question models carries the rating without its own option.
+    feedback: Mapped[Optional["QuestionFeedback"]] = relationship(
+        lazy="selectin", viewonly=True
+    )
 
     @property
     def skill_activation(self) -> Optional[dict[str, object]]:
@@ -91,6 +123,33 @@ class Questions(BasePublic):
         if "skill_activation_data" in state.unloaded:
             return None
         return self.skill_activation_data
+
+
+class QuestionFeedback(BasePublic):
+    """The conversation owner's rating of one answer, with an optional comment.
+
+    One row per answer: rating again replaces it, clearing deletes it. The
+    principal columns record who rated: the owning user, or the service API
+    key that owns the conversation. Independent of the conversation-level
+    rating on ``sessions.feedback_value``.
+    """
+
+    question_id: Mapped[UUID] = mapped_column(
+        ForeignKey(Questions.id, ondelete="CASCADE")
+    )
+    value: Mapped[int] = mapped_column(SmallInteger)
+    text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    user_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey(Users.id, ondelete="CASCADE"), nullable=True
+    )
+    api_key_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey(ApiKeysV2.id, ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("question_id", name="uq_question_feedback_question_id"),
+        CheckConstraint("value IN (-1, 1)", name="ck_question_feedback_value"),
+    )
 
 
 class InfoBlobReferences(BaseCrossReference):
@@ -104,6 +163,10 @@ class InfoBlobReferences(BaseCrossReference):
     similarity_score: Mapped[Optional[float]] = mapped_column()
     order: Mapped[Optional[int]] = mapped_column()
     info_blob: Mapped[InfoBlobs] = relationship()
+
+    # The migrated schema has no primary key or other index on question_id, so
+    # without this every proof and cascaded question delete scans all citations.
+    __table_args__ = (Index("ix_info_blob_references_question_id", "question_id"),)
 
 
 class QuestionsFiles(BaseCrossReference):

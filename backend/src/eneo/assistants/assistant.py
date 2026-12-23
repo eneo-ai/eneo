@@ -1,4 +1,6 @@
+import copy
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional, Union, cast
 from uuid import UUID
@@ -9,7 +11,12 @@ from eneo.base.base_entity import Entity
 from eneo.completion_models.domain.completion_model import CompletionModel
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.document_templates.domain import DocumentTemplateChoice
-from eneo.files.file_models import File, FileType
+from eneo.files.file_models import (
+    File,
+    FileContentNotLoadedError,
+    FileMetadata,
+    FileType,
+)
 from eneo.files.file_reference import url_only_attachment_ids
 from eneo.files.text import TextMimeTypes
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
@@ -38,20 +45,53 @@ if TYPE_CHECKING:
     )
     from eneo.assistants.references import ReferencesService
     from eneo.collections.domain.collection import Collection
+    from eneo.completion_models.domain.ambient_context import AmbientContext
     from eneo.completion_models.domain.skill_activation import SkillActivationRuntime
     from eneo.document_templates.domain import DocumentTemplateReference
     from eneo.integration.domain.entities.integration_knowledge import (
         IntegrationKnowledge,
     )
     from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
+    from eneo.rerank_models.domain.rerank_spec import RerankSpec
     from eneo.templates.assistant_template.assistant_template import AssistantTemplate
     from eneo.websites.domain.website import Website
+    from eneo.widgets.domain.widget_access import WidgetAccessScope
 
 
 UNAUTHORIZED_EXCEPTION_MESSAGE = "Unauthorized. User has no permissions to access."
 
 
 _KnowledgeItemList = Sequence[Union["Collection", "Website", "IntegrationKnowledge"]]
+
+
+@dataclass(frozen=True)
+class AssistantSpecialist:
+    """An assistant this one may consult, with what to consult it for."""
+
+    id: UUID
+    name: str
+    default_description: str | None
+    user_description: str | None
+    available_in_chat: bool = False
+
+    @property
+    def description(self) -> str:
+        return self.user_description or self.default_description or ""
+
+
+def require_model_supports_files(model: CompletionModel, files: Sequence[File]) -> None:
+    if not model.vision and any(file.file_type == FileType.IMAGE for file in files):
+        raise BadRequestException(
+            f"Completion model {model.name} do not support vision."
+        )
+
+
+def _with_addendum(prompt: str, addendum: str | None) -> str:
+    """The turn's prompt with a surface-specific instruction appended, so a
+    caller such as the widget can shape tone without editing the assistant."""
+    if not addendum:
+        return prompt
+    return f"{prompt}\n\n{addendum}" if prompt else addendum
 
 
 class Assistant(Entity):
@@ -71,6 +111,7 @@ class Assistant(Entity):
         published: bool,
         integration_knowledge_list: list["IntegrationKnowledge"] | None = None,
         mcp_servers: list["MCPServer"] | None = None,
+        mcp_tools: list[tuple[UUID, bool]] | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         source_template: Optional["AssistantTemplate"] = None,
@@ -86,6 +127,8 @@ class Assistant(Entity):
         enabled_capabilities: list[CapabilityPurpose] | None = None,
         attachment_inline_text: Mapping[UUID, bool] | None = None,
         document_template: DocumentTemplateChoice | None = None,
+        rerank_model_id: Optional[UUID] = None,
+        specialists: list[AssistantSpecialist] | None = None,
     ):
         super().__init__(id=id, created_at=created_at, updated_at=updated_at)
 
@@ -100,21 +143,27 @@ class Assistant(Entity):
         self._collections = collections
         self._integration_knowledge_list = integration_knowledge_list or []
         self.mcp_servers = mcp_servers or []
+        self.mcp_tools = mcp_tools or []
         self.created_at = created_at
         self.updated_at = updated_at
         self._attachments = attachments
+        self.deferred_attachment_metadata: tuple[FileMetadata, ...] = ()
         # Per-attachment mode; ids missing here default to inlined text.
         self._attachment_inline_text: dict[UUID, bool] = dict(
             attachment_inline_text or {}
         )
+        # Per turn, never persisted: see withhold_file_reader.
+        self._file_reader_available = True
         self.source_template = source_template
         self.published = published
         self.is_default = is_default
         self.tool_assistants = tool_assistants or []
+        self.specialists = specialists or []
         self.description = description
         self.insight_enabled = insight_enabled
         self.inline_file_text = inline_file_text
         self.knowledge_mode = knowledge_mode
+        self.rerank_model_id = rerank_model_id
         self.data_retention_days = data_retention_days
         self.type = (
             AssistantType.DEFAULT_ASSISTANT if is_default else AssistantType.ASSISTANT
@@ -129,10 +178,6 @@ class Assistant(Entity):
             document_template or DocumentTemplateChoice()
         )
         self.icon_id = icon_id
-
-        # Temporary attributes for update flow - not persisted directly
-        self._mcp_server_ids: list[UUID] | None = None
-        self._mcp_tool_settings: list[tuple[UUID, bool]] | None = None
 
     def _validate_embedding_model(self, items: _KnowledgeItemList):
         embedding_model_id_set = set([item.embedding_model.id for item in items])
@@ -187,8 +232,60 @@ class Assistant(Entity):
             return self.collections[0].embedding_model.id
 
     @property
-    def attachments(self):
+    def attachments(self) -> list[File]:
+        if self.deferred_attachment_metadata:
+            raise FileContentNotLoadedError(
+                "Load this assistant's attachment metadata before use"
+            )
         return self._attachments
+
+    def for_widget_visitor(self, access: "WidgetAccessScope") -> "Assistant":
+        """Project the current bindings before retrieval, attachment reads and delegation."""
+        if access.approved is None:
+            return self
+        assert self.id is not None
+        assistant = copy.copy(self)
+        assistant._collections = [
+            item
+            for item in self.collections
+            if access.permits(self.id, "collection", item.id)
+        ]
+        assistant._websites = [
+            item
+            for item in self.websites
+            if access.permits(self.id, "website", item.id)
+        ]
+        assistant._integration_knowledge_list = [
+            item
+            for item in self.integration_knowledge_list
+            if access.permits(self.id, "integration", item.id)
+        ]
+        assistant._attachments = [
+            file
+            for file in self._attachments
+            if access.permits(self.id, "attachment", file.id)
+        ]
+        assistant.deferred_attachment_metadata = tuple(
+            file
+            for file in self.deferred_attachment_metadata
+            if access.permits(self.id, "attachment", file.id)
+        )
+        assistant.specialists = [
+            child
+            for child in self.specialists
+            if access.permits(child.id, "specialist", child.id)
+        ]
+        return assistant
+
+    def with_attachment_content(self, files: list[File]) -> "Assistant":
+        """Materialize the same persisted bindings without applying edit-time limits."""
+        bound = self.deferred_attachment_metadata or self.attachments
+        if [file.id for file in files] != [file.id for file in bound]:
+            raise ValueError("Hydrated attachments must match the assistant's bindings")
+        assistant = copy.copy(self)
+        assistant._attachments = files
+        assistant.deferred_attachment_metadata = ()
+        return assistant
 
     @staticmethod
     def validate_attachments(attachments: list[File]) -> None:
@@ -215,6 +312,7 @@ class Assistant(Entity):
     @attachments.setter
     def attachments(self, attachments: list[File]):
         self.validate_attachments(attachments)
+        self.deferred_attachment_metadata = ()
         self._attachments = attachments
         attachment_ids = {file.id for file in attachments}
         self._attachment_inline_text = {
@@ -233,7 +331,7 @@ class Assistant(Entity):
         return self._attachment_inline_text
 
     def set_attachment_inline_text(self, inline_text_by_id: Mapping[UUID, bool]):
-        attachment_ids = {file.id for file in self._attachments}
+        attachment_ids = {file.id for file in self.attachments}
         if set(inline_text_by_id) - attachment_ids:
             raise BadRequestException(
                 "Attachment mode refers to files that are not attached"
@@ -242,10 +340,21 @@ class Assistant(Entity):
             file_id: bool(inline) for file_id, inline in inline_text_by_id.items()
         }
 
+    def withhold_file_reader(self) -> None:
+        """This turn's principal gets no files tool (a widget visitor), so an
+        attachment marked "open with tool" would reach the model as a link
+        nothing can open: every attachment inlines like any other instead."""
+        self._file_reader_available = False
+
+    def restore_file_reader(self) -> None:
+        self._file_reader_available = True
+
     def url_only_attachment_ids(self, completion_model: CompletionModel) -> set[UUID]:
         """Attachments this model receives as signed URLs only (shared predicate)."""
+        if not self._file_reader_available:
+            return set()
         return url_only_attachment_ids(
-            self._attachments, self._attachment_inline_text, completion_model
+            self.attachments, self._attachment_inline_text, completion_model
         )
 
     @property
@@ -407,6 +516,18 @@ class Assistant(Entity):
             "Knowledge sources:\n" + "\n".join(lines)
         )
 
+    @property
+    def specialist_ids(self) -> set[UUID]:
+        return {specialist.id for specialist in self.specialists}
+
+    @property
+    def orchestrates(self) -> bool:
+        """Consults specialists when asked: it has some and its model can call tools."""
+        return bool(self.specialists) and (
+            self.completion_model is not None
+            and self.completion_model.supports_tool_calling
+        )
+
     def update(
         self,
         name: str | None = None,
@@ -428,9 +549,16 @@ class Assistant(Entity):
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         metadata_json: Union[dict[str, object], None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
+        rerank_model_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
+        specialists: list[AssistantSpecialist] | None = None,
     ):
         if name is not None:
             self.name = name
+
+        if specialists is not None:
+            if any(specialist.id == self.id for specialist in specialists):
+                raise BadRequestException("An assistant cannot be its own specialist.")
+            self.specialists = specialists
 
         if prompt is not None:
             self.prompt = prompt
@@ -472,6 +600,9 @@ class Assistant(Entity):
 
         if knowledge_mode is not None:
             self.knowledge_mode = knowledge_mode
+
+        if is_provided(rerank_model_id):
+            self.rerank_model_id = rerank_model_id
 
         if is_provided(data_retention_days):
             self.data_retention_days = data_retention_days
@@ -527,17 +658,22 @@ class Assistant(Entity):
         files: list["File"] | None = None,
         stream: bool = False,
         version: int = 1,
+        num_chunks_override: int | None = None,
         capability_mcp_servers: Sequence["MCPServer"] = (),
         require_tool_approval: bool = False,
         completion_model_override: Optional[CompletionModel] = None,
         model_kwargs_override: ModelKwargs | None = None,
         mcp_servers_override: Optional[list["MCPServer"]] = None,
         prompt_override: str | None = None,
+        prompt_addendum: str | None = None,
         completion_prompt_files: list["File"] | None = None,
         knowledge_mcp_server: Optional["MCPServer"] = None,
         internal_mcp_servers: Sequence["MCPServer"] = (),
         skill_runtime: "SkillActivationRuntime | None" = None,
         document_template: "DocumentTemplateReference | None" = None,
+        rerank: "RerankSpec | None" = None,
+        question_may_contain_uploads: bool = False,
+        ambient: "AmbientContext | None" = None,
     ) -> tuple["CompletionModelResponse", DatastoreResult]:
         # Overrides come from the orchestrating service (personal assistant
         # governance). When set, they take precedence over the values stored on
@@ -558,14 +694,9 @@ class Assistant(Entity):
             else self.attachments
         )
 
-        if any(
-            file.file_type == FileType.IMAGE
-            for file in completion_message_files + prompt_files_for_completion
-        ):
-            if not effective_model.vision:
-                raise BadRequestException(
-                    f"Completion model {effective_model.name} do not support vision."
-                )
+        require_model_supports_files(
+            effective_model, completion_message_files + prompt_files_for_completion
+        )
 
         # Tool mode: the loopback knowledge-MCP server (when provided by the
         # orchestrating service) replaces per-turn retrieval — the model calls
@@ -582,6 +713,8 @@ class Assistant(Entity):
                 integration_knowledge_list=self.integration_knowledge_list,
                 context_window_tokens=effective_model.max_input_tokens,
                 version=version,
+                num_chunks_override=num_chunks_override,
+                rerank=rerank,
             )
         else:
             datastore_result = DatastoreResult(
@@ -620,10 +753,14 @@ class Assistant(Entity):
         response = await completion_service.get_response(
             model=completion_model,
             text_input=question,
+            question_may_contain_uploads=question_may_contain_uploads,
             files=completion_message_files,
-            prompt=prompt_override
-            if prompt_override is not None
-            else self.get_prompt_text(),
+            prompt=_with_addendum(
+                prompt_override
+                if prompt_override is not None
+                else self.get_prompt_text(),
+                prompt_addendum,
+            ),
             prompt_files=prompt_files_for_completion,
             info_blob_chunks=datastore_result.chunks,
             session=session,
@@ -641,6 +778,11 @@ class Assistant(Entity):
             inline_file_text=self.inline_file_text,
             knowledge_catalog=knowledge_catalog,
             url_only_prompt_file_ids=url_only_prompt_file_ids,
+            # A turn a person sent comes with the moment it was sent. A
+            # specialist's focused question from another assistant does not,
+            # and is told the date alone.
+            ambient=ambient,
+            state_turn_times=ambient is not None,
             document_template=document_template,
         )
 

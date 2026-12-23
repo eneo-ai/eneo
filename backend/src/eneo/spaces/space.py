@@ -122,6 +122,17 @@ class Space:
     def _get_member_ids(self):
         return self.members.keys()
 
+    def changes_security_level(
+        self, classification: Optional[SecurityClassification]
+    ) -> bool:
+        """Whether moving to ``classification`` changes the level. Resending the
+        current classification, or naming another one at the same level, does not,
+        so it must not remove any link."""
+        current = self.security_classification
+        return (current.security_level if current else None) != (
+            classification.security_level if classification else None
+        )
+
     def is_personal(self):
         return self.user_id is not None
 
@@ -361,8 +372,9 @@ class Space:
                 raise BadRequestException(
                     "Can not change security classification of personal space"
                 )
+            level_changes = self.changes_security_level(security_classification)
             self.security_classification = security_classification
-            if self.security_classification is not None:
+            if level_changes and self.security_classification is not None:
                 self.completion_models = [
                     model
                     for model in self.completion_models
@@ -486,29 +498,6 @@ class Space:
         """Get a group member by ID."""
         return self.group_members[group_id]
 
-    def add_website(self, website: "Website"):
-        if not self.is_embedding_model_in_space(website.embedding_model.id):
-            raise BadRequestException("Embedding model is not in the space")
-
-        if any(w.id == website.id for w in self.websites):
-            return
-
-        self.websites.append(website)
-
-    def remove_website(self, website: "Website"):
-        for assistant in self.assistants:
-            assistant.websites = [w for w in assistant.websites if w.id != website.id]
-
-        self.websites.remove(website)
-
-    def add_group_chat(self, group_chat: "GroupChat"):
-        assert self.group_chats is not None
-        self.group_chats.append(group_chat)
-
-    def remove_group_chat(self, group_chat: "GroupChat"):
-        assert self.group_chats is not None
-        self.group_chats.remove(group_chat)
-
     def add_assistant(self, assistant: "Assistant"):
         if assistant.id in [a.id for a in self.assistants]:
             raise BadRequestException("Assistant is already in the space")
@@ -517,35 +506,10 @@ class Space:
         # Only add completion model to space if the assistant has one
         if cm is not None and getattr(cm, "id", None) is not None:
             if not self.is_completion_model_in_space(cm.id):
+                self.validate_model_security_compatibility(cm)
                 self.add_completion_model(cm)
 
         self.assistants.append(assistant)
-
-    def remove_assistant(self, assistant: "Assistant"):
-        for group_chat in self.group_chats or []:
-            group_chat.assistants = [
-                a for a in group_chat.assistants if a.assistant.id != assistant.id
-            ]
-
-        self.assistants.remove(assistant)
-
-    def add_collection_owner_move(self, collection: "Collection"):
-        """Byter ägare på en collection till detta space (uppdaterar FK i DB).
-        Använd INTE för import/delning."""
-
-        if collection.id in [_c.id for _c in self.collections]:
-            raise BadRequestException("Collection is already owned by the space")
-        if not self.is_embedding_model_in_space(collection.embedding_model.id):
-            raise BadRequestException("Embedding model is not in the space")
-        self.collections.append(collection)
-
-    def remove_collection(self, collection: "Collection"):
-        for assistant in self.assistants:
-            assistant.collections = [
-                c for c in assistant.collections if c.id != collection.id
-            ]
-
-        self.collections = [c for c in self.collections if c.id != collection.id]
 
     def can_use_knowledge(
         self, knowledge: list[Union["Website", "Collection", "IntegrationKnowledge"]]

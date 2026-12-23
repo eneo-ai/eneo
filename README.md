@@ -6,9 +6,9 @@
 
 **Democratic AI Platform for the Public Sector**
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Made for: Public Sector](https://img.shields.io/badge/Made%20for-Public%20Sector-green)](https://github.com/eneo-ai/eneo)
-[![Contributions Welcome](https://img.shields.io/badge/Contributions-Welcome-brightgreen.svg)](#contributing)
+[![Contributions Welcome](https://img.shields.io/badge/Contributions-Welcome-brightgreen.svg)](#-contributing)
 [![Contributors](https://img.shields.io/github/contributors/eneo-ai/eneo)](https://github.com/eneo-ai/eneo/graphs/contributors)
 
 [🌐 Website](https://eneo.ai/) • [Getting Started](#-getting-started) • [Features](#-key-features) • [Documentation](#-documentation) • [Contributing](#-contributing)
@@ -28,7 +28,7 @@ Originally developed by Sundsvall Municipality and Ånge Municipality, Eneo embo
 - **🔒 Data Sovereignty** - Your data never leaves your environment
 - **🤝 Model Agnostic** - Use OpenAI, Anthropic, Azure, or local models
 - **🏛️ Public Sector Focus** - Built for municipal and government needs
-- **📋 Compliance Ready** - GDPR and EU AI Act support built-in
+- **📋 Compliance Support** - Audit logging, data retention, security classifications and self-hosting to support GDPR and EU AI Act work
 - **🔓 True Open Source** - AGPL v3 licensed with no vendor lock-in
 
 ---
@@ -70,6 +70,13 @@ docker compose up -d
 
 ### For Developers
 
+**React/Vite with Astryx in `frontend/apps/web-next` is the default for new
+installations and development.** All new frontend features go there.
+SvelteKit in `frontend/apps/web` is being phased out and remains available
+for existing installations and rollback.
+See [the frontend development policy](AGENTS.md#frontend-development) and
+[frontend setup](frontend/README.md).
+
 Set up your development environment with VS Code DevContainer:
 
 ```bash
@@ -78,7 +85,7 @@ cd eneo && code .
 # Click "Reopen in Container" when prompted
 ```
 
-- **Platform**: http://localhost:3000
+- **Platform**: http://localhost:3101
 - **API Docs**: http://localhost:8123/docs
 - **Default Login**: `user@example.com` / `ChangeMePassword1!`
 
@@ -104,8 +111,8 @@ cd eneo && code .
 
 Modern microservices architecture with clean separation of concerns:
 
-- **Frontend**: SvelteKit, TypeScript, Tailwind CSS
-- **Backend**: FastAPI (Python 3.11+), SQLAlchemy
+- **Frontend**: React, Vite, Astryx, TypeScript, Tailwind CSS
+- **Backend**: FastAPI (Python 3.11), SQLAlchemy
 - **Database**: PostgreSQL with pgvector
 - **Cache/Queue**: Redis with ARQ workers
 - **Deployment**: Docker Compose with Traefik
@@ -134,16 +141,17 @@ Modern microservices architecture with clean separation of concerns:
 
 ## 🤝 Contributing
 
-We welcome contributions from municipalities, organizations, and developers who share our vision of democratic AI.
+We welcome contributions from municipalities, organizations, and developers who share our vision of democratic AI. You do not need to belong to a team or an organization to contribute.
 
 ### Quick Start
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Submit a pull request
+1. Open or find an [issue](https://github.com/eneo-ai/eneo/issues/new/choose) and agree on the change with the maintainers
+2. Fork the repository and branch from `develop`
+3. Make and test your change
+4. Open a pull request into `develop` that links the issue
+5. A Core Maintainer reviews it and merges it through the merge queue
 
-See our **[Contributing Guide](docs/CONTRIBUTING.md)** for detailed guidelines.
+See **[Contributing to Eneo](https://docs.eneo.ai/contributing)** for every way to contribute, and the **[Contributing Guide](docs/CONTRIBUTING.md)** for development setup and standards. Report security vulnerabilities privately as described in [SECURITY.md](docs/SECURITY.md).
 
 ---
 
@@ -183,7 +191,11 @@ Copyright (C) 2023-2025 Sundsvall Municipality & Ånge Municipality
 Licensed under GNU Affero General Public License v3.0
 ```
 
-See [LICENSE](LICENSE) for full license text.
+The repository-root [LICENSE](LICENSE) is the source of truth for Eneo's own code,
+including files without a license header.
+
+Incorporated third-party code and dependencies retain their own licenses and
+attribution notices, documented with the corresponding code or dependency.
 
 ---
 

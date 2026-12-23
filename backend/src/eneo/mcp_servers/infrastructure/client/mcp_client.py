@@ -5,17 +5,17 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import TracebackType
-from typing import Any, AsyncContextManager, Callable, Optional, cast
+from typing import Any, Callable, Optional, cast
 from urllib.parse import urlsplit
 
 import httpx
 from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from mcp import ClientSession
+from mcp.client.session import MessageHandlerFnT
 from mcp.client.streamable_http import (
     GetSessionIdCallback,
     streamable_http_client,
 )
-from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.shared.message import SessionMessage
 from mcp.types import (
     LATEST_PROTOCOL_VERSION,
@@ -26,9 +26,13 @@ from mcp.types import (
 from pydantic import AnyUrl
 
 from eneo.files.file_reference import file_reference_base_url
-from eneo.main.config import get_settings
+from eneo.main.config import LOOPBACK_HOSTS, get_settings
 from eneo.main.exceptions import MCPAuthenticationError, MCPClientError
 from eneo.main.logging import get_logger
+from eneo.mcp_servers.domain.credential_transport import (
+    CREDENTIAL_TRANSPORT_REQUIREMENT,
+    credential_transport_violation,
+)
 from eneo.mcp_servers.domain.entities.mcp_server import (
     MCPServer,
     bundled_tool_name,
@@ -63,6 +67,27 @@ RESOURCE_META_MAX_BYTES = 16 * 1024
 # A tool result's `structuredContent`, which an MCP App view renders from.
 STRUCTURED_CONTENT_MAX_BYTES = 256 * 1024
 MCP_SSE_READ_TIMEOUT_SECONDS = 300.0
+
+# Requests to a loopback host go direct, never through a proxy from the
+# environment (HTTP_PROXY, ALL_PROXY): plain http may carry a credential only
+# to these hosts because the request stays on the machine. A mount without a
+# transport is how httpx itself applies NO_PROXY hosts.
+_LOOPBACK_DIRECT: dict[str, httpx.AsyncBaseTransport | None] = {
+    f"all://[{host}]" if ":" in host else f"all://{host}": None
+    for host in LOOPBACK_HOSTS
+}
+
+
+class MCPInsecureCredentialTransportError(MCPClientError):
+    """The server's address would expose its admin-supplied credential.
+
+    Raised for a server saved before registration enforced https; the message
+    tells the admin what to change and names neither the address nor the
+    credential.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(CREDENTIAL_TRANSPORT_REQUIREMENT)
 
 
 def _origin(url: str) -> str:
@@ -499,8 +524,10 @@ async def _open_streamable_http_client(
 ) -> AsyncGenerator[MCPStreams]:
     timeout = httpx.Timeout(timeout_seconds, read=read_timeout_seconds)
     http_headers = {"Accept-Encoding": "identity", **headers}
-    async with create_mcp_http_client(
-        headers=http_headers, timeout=timeout
+    # The SDK's create_mcp_http_client sets only headers and timeout and takes
+    # no mounts; this client is the same plus the loopback bypass.
+    async with httpx.AsyncClient(
+        headers=http_headers, timeout=timeout, mounts=_LOOPBACK_DIRECT
     ) as http_client:
         wire_max_bytes = tool_catalog_max_bytes + MCP_TOOL_LIST_PROTOCOL_OVERHEAD_BYTES
         # This coarse pre-decode bound measures server-encoded HTTP/SSE bytes;
@@ -589,7 +616,9 @@ async def _diagnose_http(url: str, headers: dict[str, str]) -> str:
     rejects the probe body itself.
     """
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(5.0), mounts=_LOOPBACK_DIRECT
+        ) as client:
             async with client.stream(
                 "POST",
                 url,
@@ -673,8 +702,224 @@ def endpoint_url(mcp_server: MCPServer) -> str:
     return mcp_server.http_url
 
 
+# A disconnect waits this long for the host to unwind the SDK contexts (the
+# session's receive loop, the transport's session termination) before it is
+# cancelled.
+MCP_DISCONNECT_TIMEOUT_SECONDS = 10.0
+
+# Strong references to running connection hosts: asyncio keeps only weak
+# ones, and a host whose client has been dropped must still finish its
+# teardown. Drained at shutdown.
+_connection_hosts: dict[asyncio.Task[None], "_ConnectionHost"] = {}
+
+
+def _retrieve_exception(future: asyncio.Future[None]) -> None:
+    if not future.cancelled():
+        future.exception()
+
+
+class _ConnectionHost:
+    """The task that owns one server connection.
+
+    anyio binds the cancel scopes of ``streamable_http_client`` and
+    ``ClientSession`` to the task that enters them: only that task may exit
+    them, in reverse order, with no other scope pushed on top meanwhile.
+    Entering them on whichever task happened to connect (a request task, a
+    gather child, a generator finalizer run by the garbage collector) is what
+    leaked their HTTP read/write loops before (#361, #1225). The host enters
+    both contexts in one coroutine on a task of its own, so they always nest
+    correctly, and leaves them when asked. Requests still go straight to the
+    ``ClientSession`` from the calling task: the SDK multiplexes them by
+    request id.
+    """
+
+    def __init__(
+        self,
+        client: "MCPClient",
+        headers: dict[str, str],
+        message_handler: MessageHandlerFnT,
+    ) -> None:
+        self._client = client
+        self._headers = headers
+        self._message_handler = message_handler
+        self._ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._stop = asyncio.Event()
+        self._cancel_timer: asyncio.TimerHandle | None = None
+        self.task = asyncio.create_task(
+            self._run(), name=f"mcp-connection:{client.mcp_server.name}"
+        )
+        _connection_hosts[self.task] = self
+        self.task.add_done_callback(self._settle)
+
+    def _settle(self, task: asyncio.Task[None]) -> None:
+        _connection_hosts.pop(task, None)
+        if self._cancel_timer is not None:
+            self._cancel_timer.cancel()
+        if not self._ready.done():
+            # The host ended before its handshake: cancelled before it ran
+            # at all (a shutdown drain), or on a path that reported nothing.
+            self._ready.set_exception(
+                MCPClientError(
+                    "The MCP connection was closed before its handshake finished"
+                )
+            )
+
+    async def wait_ready(self) -> None:
+        """Return once the session is initialized; raise what connecting raised.
+
+        Shielded: a cancelled connector must not cancel the handshake's
+        future, which the host still completes and reports into.
+        """
+        await asyncio.shield(self._ready)
+
+    def request_stop(self) -> None:
+        """Ask the host to leave its contexts; it does so without being awaited.
+
+        Arms the disconnect deadline too: a host that has not left them by
+        then is cancelled, whether or not anyone is still waiting for it.
+        """
+        self._stop.set()
+        if self._cancel_timer is None:
+            self._cancel_timer = asyncio.get_running_loop().call_later(
+                MCP_DISCONNECT_TIMEOUT_SECONDS, self.task.cancel
+            )
+        # Nobody may await the handshake any more; a failure it still reports
+        # must not surface as an unretrieved future exception.
+        self._ready.add_done_callback(_retrieve_exception)
+
+    async def stop(self, timeout: float) -> None:
+        """Leave the contexts and wait for the host, bounded by ``timeout``.
+
+        Past the deadline, or once the caller stops waiting (its finalization
+        budget ran out, it was cancelled), the host is cancelled instead:
+        cancellation unwinds the same contexts, only without the transport's
+        graceful session termination.
+        """
+        self.request_stop()
+        try:
+            async with asyncio.timeout(timeout):
+                await asyncio.wait({self.task})
+        except TimeoutError:
+            logger.warning(
+                "MCP connection to %s did not close within %.0fs; cancelling it",
+                self._client.mcp_server.name,
+                timeout,
+            )
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        except asyncio.CancelledError:
+            # Not awaited: the scope cancelling this task would cancel that
+            # wait too. The host finishes unwinding on its own.
+            self.task.cancel()
+            raise
+
+    async def _run(self) -> None:
+        client = self._client
+        session: ClientSession | None = None
+        try:
+            async with _open_streamable_http_client(
+                url=client.endpoint_url,
+                headers=self._headers,
+                timeout_seconds=float(client.timeout),
+                read_timeout_seconds=transport_read_timeout(client.tool_call_timeout),
+                tool_catalog_max_count=client.mcp_server.tool_catalog_max_count,
+                tool_catalog_max_bytes=client.mcp_server.tool_catalog_max_bytes,
+            ) as (read, write, get_session_id):
+                logger.debug(
+                    f"Streamable HTTP transport connected to {client.endpoint_url}"
+                )
+                async with _session_class()(
+                    read, write, message_handler=self._message_handler
+                ) as session:
+                    init_result = await session.initialize()
+                    if self._stop.is_set():
+                        # Asked to stop during the handshake: the connector gave
+                        # up (a later connect may already have published its
+                        # own session) or a shutdown drain is running, and a
+                        # connector still waiting must not get a dead host.
+                        self._ready.set_exception(
+                            MCPClientError(
+                                "The MCP connection was closed before its "
+                                "handshake finished"
+                            )
+                        )
+                        return
+                    client.record_handshake(init_result, get_session_id)
+                    client.session = session
+                    self._ready.set_result(None)
+                    await self._stop.wait()
+        except BaseException as exc:
+            interrupted = isinstance(
+                exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)
+            )
+            if not self._ready.done():
+                # Connecting failed; the connector reports it. The contexts
+                # entered so far have already been left on this task.
+                if interrupted:
+                    # Only the host itself was cancelled (a shutdown drain, a
+                    # stop deadline), never the connector, which must not see
+                    # a cancellation it did not receive.
+                    self._ready.set_exception(
+                        MCPClientError(
+                            "The MCP connection was closed before its handshake "
+                            "finished"
+                        )
+                    )
+                    raise
+                self._ready.set_exception(exc)
+                return
+            client.log_teardown_error(exc)
+            if interrupted:
+                raise
+        finally:
+            if not self._ready.done():
+                self._ready.set_result(None)
+            if client.session is session:
+                client.session = None
+            client.detach_host(self)
+
+
+async def drain_connection_hosts(timeout: float) -> int:
+    """Close the connections still open at shutdown; return how many there were.
+
+    Every turn closes its own connections, so this finds none unless a
+    request was cut off before its cleanup ran. Each host is asked to leave
+    its contexts, as ``disconnect()`` would, so a healthy connection ends the
+    way a disconnect ends it, session terminated, rather than by cancellation
+    unwinding the SDK's scopes; a host that has not left them within
+    ``timeout`` is cancelled and joined. Runs while the loopback internal-MCP
+    servers are still up and before the pools the connections use close.
+    """
+    hosts = {task: host for task, host in _connection_hosts.items() if not task.done()}
+    if not hosts:
+        return 0
+    logger.warning(
+        "%d MCP connection(s) still open at shutdown; closing them", len(hosts)
+    )
+    for host in hosts.values():
+        host.request_stop()
+    await asyncio.wait(set(hosts), timeout=timeout)
+    unfinished = {task for task in hosts if not task.done()}
+    if unfinished:
+        logger.error(
+            "%d of %d MCP connection(s) did not close within %.0fs at shutdown; "
+            "cancelling them",
+            len(unfinished),
+            len(hosts),
+            timeout,
+        )
+        for task in unfinished:
+            task.cancel()
+        await asyncio.wait(unfinished, timeout=timeout)
+    return len(hosts)
+
+
 class MCPClient:
-    """Client for interacting with HTTP-based MCP servers."""
+    """Client for interacting with HTTP-based MCP servers.
+
+    The connection lives on its own task (``_ConnectionHost``); ``connect``
+    and ``disconnect`` may be called from any task.
+    """
 
     def __init__(
         self,
@@ -718,8 +963,11 @@ class MCPClient:
         # Captured from the initialize() handshake.
         self.supports_tools_list_changed: bool = False
         self.session: Optional[ClientSession] = None
-        self._streams_context: AsyncContextManager[MCPStreams] | None = None
-        self._session_context = None
+        # The task that owns the SDK's transport and session contexts (see
+        # _ConnectionHost). Requests use ``session`` from any task.
+        self._host: _ConnectionHost | None = None
+        # Serialises connect(): two connects racing would each start a host.
+        self._connect_lock = asyncio.Lock()
         # Populated after a successful connect() / initialize() round-trip.
         self.server_info_name: Optional[str] = None
         self.server_info_version: Optional[str] = None
@@ -748,7 +996,23 @@ class MCPClient:
             await asyncio.sleep(0)
 
     async def _build_auth_headers(self) -> dict[str, str]:
-        """Build authentication headers for this connection."""
+        """Build authentication headers for this connection.
+
+        Every request the client sends carries the headers built here (the
+        transport and the diagnostic probe alike), so this is where a
+        credential bound for a plain-http address is refused. Eneo's own
+        loopback servers (knowledge, files) are exempt: their token is minted
+        per request for Eneo itself and goes to the deployment's
+        ``INTERNAL_MCP_BASE_URL``, not to an address an admin entered.
+        """
+        if (
+            not self.mcp_server.is_internal
+            and credential_transport_violation(
+                self.mcp_server.http_auth_type, self.endpoint_url
+            )
+            is not None
+        ):
+            raise MCPInsecureCredentialTransportError()
         headers: dict[str, str] = {}
 
         if self.mcp_server.http_auth_type in ("bearer", "internal"):
@@ -776,6 +1040,11 @@ class MCPClient:
             base_url = file_reference_base_url(settings)
             if base_url:
                 headers["X-Eneo-File-Origin"] = _origin(base_url)
+            # The deployment's time zone. The runtime knows nothing about the
+            # deployment, so a date it writes on its own (the date in a
+            # document template) would otherwise be the UTC date, a day early
+            # in the first hour or two after local midnight.
+            headers["X-Eneo-Time-Zone"] = settings.default_timezone
             # Whether the reader is shown tool views (MCP Apps), so a tool can
             # tell the model what the reader already sees beside the answer.
             if settings.mcp_apps_enabled and settings.mcp_app_content_base_url:
@@ -817,7 +1086,7 @@ class MCPClient:
             await self._connect_internal()
         except MCPClientError:
             raise
-        except (KeyboardInterrupt, SystemExit):
+        except (KeyboardInterrupt, SystemExit, asyncio.CancelledError):
             raise
         except BaseException as e:
             error_msg = _extract_error_message(e)
@@ -834,30 +1103,10 @@ class MCPClient:
             logger.error(
                 f"Failed to connect to MCP server {self.mcp_server.name}: {error_msg}"
             )
-            await self._cleanup_contexts()
             raise MCPClientError(error_msg) from e
 
-    async def _cleanup_contexts(self) -> None:
-        """Clean up any partially initialized contexts."""
-        try:
-            if self._session_context:
-                await self._session_context.__aexit__(None, None, None)
-        except BaseException:
-            pass
-        finally:
-            self._session_context = None
-            self.session = None
-
-        try:
-            if self._streams_context:
-                await self._streams_context.__aexit__(None, None, None)
-        except BaseException:
-            pass
-        finally:
-            self._streams_context = None
-
     async def _connect_internal(self) -> None:
-        """Internal connection logic.
+        """Start the connection host and wait for its handshake.
 
         Errors are NOT wrapped here — they propagate to connect() which
         has the diagnostic fallback for unhelpful cancel scope errors.
@@ -866,46 +1115,39 @@ class MCPClient:
         and let the SDK terminate any server-assigned protocol session on
         teardown. Servers that hold cross-turn state key it to explicit
         handles returned in tool results, not to the transport session.
+
+        Idempotent: while a host is attached and running, connecting again
+        keeps it rather than opening a second connection beside it. A host
+        that ended on its own (the server closed the stream, a read timed
+        out) has detached itself; connecting again then opens a new one.
+        ``disconnect()`` detaches it too.
         """
-        headers = await self._build_auth_headers()
-
-        streams_context = _open_streamable_http_client(
-            url=self.endpoint_url,
-            headers=headers,
-            timeout_seconds=float(self.timeout),
-            read_timeout_seconds=transport_read_timeout(self.tool_call_timeout),
-            tool_catalog_max_count=self.mcp_server.tool_catalog_max_count,
-            tool_catalog_max_bytes=self.mcp_server.tool_catalog_max_bytes,
-        )
-
-        streams = await streams_context.__aenter__()
-
-        self._streams_context = streams_context
-        read, write, get_session_id = streams
-        logger.debug(f"Streamable HTTP transport connected to {self.endpoint_url}")
-
-        session_context = _session_class()(
-            read, write, message_handler=self._handle_session_message
-        )
-        try:
-            session = await session_context.__aenter__()
-        except BaseException:
+        async with self._connect_lock:
+            if self._host is not None and not self._host.task.done():
+                return
+            headers = await self._build_auth_headers()
+            host = _ConnectionHost(self, headers, self._handle_session_message)
             try:
-                await streams_context.__aexit__(None, None, None)
+                await host.wait_ready()
             except BaseException:
-                pass
-            self._streams_context = None
-            raise
+                # A failed handshake has already left its contexts; a cancelled
+                # connector leaves the host to finish on its own and unwind.
+                host.request_stop()
+                raise
+            self._host = host
 
-        self._session_context = session_context
-        self.session = session
+    def detach_host(self, host: "_ConnectionHost") -> None:
+        """Forget ``host`` once it has ended, so ``connect()`` reports reality.
 
-        try:
-            init_result = await self.session.initialize()
-        except BaseException:
-            await self._cleanup_contexts()
-            raise
+        Called by the host itself as it leaves its contexts, on whichever
+        path ended it; a host already replaced or detached is left alone.
+        """
+        if self._host is host:
+            self._host = None
 
+    def record_handshake(
+        self, init_result: Any, get_session_id: Callable[[], str | None]
+    ) -> None:
         try:
             server_info = init_result.serverInfo
             self.server_info_name = getattr(server_info, "name", None)
@@ -939,6 +1181,25 @@ class MCPClient:
             session_id,
         )
 
+    def log_teardown_error(self, exc: BaseException) -> None:
+        if isinstance(exc, asyncio.CancelledError):
+            return
+        message = str(exc).lower()
+        if "cancel scope" in message or "different task" in message:
+            # The host is the only task that enters or leaves these contexts;
+            # this would mean a regression of that ownership, not a flaky server.
+            logger.error(
+                "MCP connection to %s hit a task-boundary error on teardown: %s",
+                self.mcp_server.name,
+                exc,
+            )
+        else:
+            logger.warning(
+                "MCP connection to %s ended with an error: %s",
+                self.mcp_server.name,
+                _extract_error_message(exc) or exc,
+            )
+
     async def list_tools(self) -> list[dict[str, Any]]:
         """
         List all available tools from the MCP server.
@@ -950,10 +1211,8 @@ class MCPClient:
             raise MCPClientError("Not connected to MCP server")
 
         try:
-            response = await asyncio.wait_for(
-                self.session.list_tools(),
-                timeout=self.list_tools_timeout,
-            )
+            async with asyncio.timeout(self.list_tools_timeout):
+                response = await self.session.list_tools()
             if len(response.tools) > self.mcp_server.tool_catalog_max_count:
                 raise MCPClientError(
                     "MCP tool catalog exceeds the configured maximum of "
@@ -993,6 +1252,10 @@ class MCPClient:
             logger.debug(f"Listed {len(tools)} tools from {self.mcp_server.name}")
             return tools
 
+        except asyncio.CancelledError:
+            # The caller was cancelled (e.g. the chat stream ended); that is
+            # not a server failure. The catch-all below would report it as one.
+            raise
         except asyncio.TimeoutError as e:
             raise MCPClientError(
                 f"Failed to list tools: request timed out after {self.list_tools_timeout}s"
@@ -1031,10 +1294,8 @@ class MCPClient:
             raise MCPClientError("Not connected to MCP server")
 
         try:
-            response = await asyncio.wait_for(
-                self.session.call_tool(tool_name, arguments=arguments),
-                timeout=self.tool_call_timeout,
-            )
+            async with asyncio.timeout(self.tool_call_timeout):
+                response = await self.session.call_tool(tool_name, arguments=arguments)
 
             # Extract content from response
             content_list: list[dict[str, Any]] = []
@@ -1147,6 +1408,10 @@ class MCPClient:
             logger.info(f"Called tool {tool_name} on {self.mcp_server.name}")
             return result
 
+        except asyncio.CancelledError:
+            # As in list_tools: a cancelled caller is not a failed tool call,
+            # and counting it would trip the server's circuit breaker.
+            raise
         except asyncio.TimeoutError as e:
             raise MCPClientError(
                 f"Tool call failed: request timed out after {self.tool_call_timeout}s"
@@ -1178,10 +1443,8 @@ class MCPClient:
             raise MCPClientError("Not connected to MCP server")
 
         try:
-            result = await asyncio.wait_for(
-                self.session.read_resource(AnyUrl(uri)),
-                timeout=self.tool_call_timeout,
-            )
+            async with asyncio.timeout(self.tool_call_timeout):
+                result = await self.session.read_resource(AnyUrl(uri))
             if not result.contents:
                 raise MCPClientError(f"Resource {uri} returned no contents")
             first = result.contents[0]
@@ -1214,53 +1477,28 @@ class MCPClient:
             )
             raise MCPClientError(f"Resource read failed: {error_msg}") from e
 
-    async def disconnect(self) -> None:
-        """Disconnect from the MCP server.
+    def request_disconnect(self) -> None:
+        """Start closing without waiting; the host unwinds on its own.
 
-        Must run on the same asyncio.Task that called connect(). The MCP SDK's
-        streamablehttp_client uses anyio cancel scopes bound to the entering
-        task; calling __aexit__ from a different task fails the task-boundary
-        check and leaks the internal anyio TaskGroup's child tasks (the
-        persistent HTTP read/write loops). We log this case explicitly so
-        leaks are visible rather than disguised as a slow CPU climb.
+        Synchronous on purpose: a caller whose cleanup budget is already
+        spent is cut off at its first await, and the connection must still
+        end. ``disconnect()`` afterwards only waits.
         """
-        # Clear session first
-        session_ctx = self._session_context
-        self._session_context = None
+        if self._host is not None:
+            self._host.request_stop()
+
+    async def disconnect(self) -> None:
+        """Close the connection: the host leaves the SDK contexts; this waits.
+
+        Safe from any task and under cancellation: the host unwinds on its
+        own once asked, so a caller that stops waiting does not leak it.
+        """
+        host = self._host
+        self._host = None
         self.session = None
-
-        streams_ctx = self._streams_context
-        self._streams_context = None
-
-        cleanup_errors: list[BaseException] = []
-
-        try:
-            if session_ctx:
-                await session_ctx.__aexit__(None, None, None)
-        except BaseException as e:
-            cleanup_errors.append(e)
-
-        try:
-            if streams_ctx:
-                await streams_ctx.__aexit__(None, None, None)
-        except BaseException as e:
-            cleanup_errors.append(e)
-
-        for err in cleanup_errors:
-            msg = str(err).lower()
-            if "cancel scope" in msg or "different task" in msg:
-                logger.error(
-                    "MCP cleanup task-boundary error for %s: %s. This leaks the "
-                    "streamablehttp_client TaskGroup; ensure connect() and "
-                    "disconnect() run on the same asyncio.Task.",
-                    self.mcp_server.name,
-                    err,
-                )
-            else:
-                logger.warning(
-                    "MCP cleanup error for %s: %s", self.mcp_server.name, err
-                )
-
+        if host is None:
+            return
+        await host.stop(MCP_DISCONNECT_TIMEOUT_SECONDS)
         logger.debug(f"Disconnected from MCP server: {self.mcp_server.name}")
 
     async def __aenter__(self):

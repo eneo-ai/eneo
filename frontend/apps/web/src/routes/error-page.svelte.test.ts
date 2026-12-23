@@ -2,6 +2,7 @@ import { page } from "@vitest/browser/context";
 import { render } from "vitest-browser-svelte";
 import { writable } from "svelte/store";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { expectNoAxeViolations } from "$lib/test/axe";
 import "../app.css";
 
 type PageStoreValue = { error: App.Error | null; url: URL };
@@ -52,6 +53,22 @@ describe("error page", () => {
     });
   });
 
+  test("session expiry submits recovery as a POST with a no-JavaScript fallback", async () => {
+    const submit = vi.fn((event: SubmitEvent) => event.preventDefault());
+    document.addEventListener("submit", submit);
+    try {
+      showError({ status: 401, message: "Unauthorized", code: 0 });
+      await expect.element(page.getByRole("button", { name: "login_again" })).toBeVisible();
+      expect(submit).toHaveBeenCalledOnce();
+      const form = document.querySelector("form");
+      expect(form?.method).toBe("post");
+      expect(form?.getAttribute("action")).toBe("/logout?/logout");
+      expect(form && new FormData(form).get("message")).toBe("expired");
+    } finally {
+      document.removeEventListener("submit", submit);
+    }
+  });
+
   test("announces the failure through a heading inside an alert", async () => {
     showError({ status: 500, message: "Upstream server error", code: 0 });
 
@@ -70,6 +87,41 @@ describe("error page", () => {
     expect(retry.element().getAttribute("href")).toBe("/spaces/space-1/chat?tab=history");
     expect(retry.element().hasAttribute("data-sveltekit-reload")).toBe(true);
     expect(retry.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  });
+
+  test.each([403, 404])(
+    "offers the way home, not advice about an outage, for a refused or missing page (%s)",
+    async (status) => {
+      showError({ status, message: "Space not available", code: 0 });
+
+      await expect.element(page.getByRole("link", { name: "home" })).toHaveAttribute("href", "/");
+      expect(page.getByText("were_experiencing_difficulties").elements()).toHaveLength(0);
+      expect(page.getByRole("button", { name: "delete_cookies" }).elements()).toHaveLength(0);
+    }
+  );
+
+  test("lets a person whose account is inactive sign out, since no page will open", async () => {
+    showError({ status: 403, message: "User is inactive", code: 9019 });
+
+    const signOut = page.getByRole("button", { name: "logout" });
+    await expect.element(signOut).toBeVisible();
+    expect(signOut.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    const form = (signOut.element() as HTMLButtonElement).form;
+    expect(form?.method).toBe("post");
+    expect(form?.getAttribute("action")).toBe("/logout?/logout");
+    expect(page.getByRole("link", { name: "home" }).elements()).toHaveLength(0);
+    await expectNoAxeViolations();
+  });
+
+  test.each(["light", "dark"])("has readable contrast in the %s theme", async (theme) => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      showError({ status: 500, message: "Upstream server error", code: 0, traceId: TRACE_ID });
+      await expect.element(page.getByRole("button", { name: "delete_cookies" })).toBeVisible();
+      await expectNoAxeViolations();
+    } finally {
+      delete document.documentElement.dataset.theme;
+    }
   });
 
   test("prefers the localized message for a known backend error code", async () => {

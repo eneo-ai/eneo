@@ -1,15 +1,25 @@
 """FastAPI routes for audit logging."""
 
 import logging
+import time
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Optional, Sequence, cast
 from uuid import UUID
 
 import redis.exceptions
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from eneo.api.audit.access_session import (
+    AuditAccess,
+    audit_container,
+    require_audit_access,
+    session_expired,
+    set_session_cookie,
+)
 
 # Import config routes
 from eneo.api.audit.config_routes import router as config_router
@@ -28,19 +38,36 @@ from eneo.api.audit.schemas import (
 )
 from eneo.audit.application.audit_service import AuditService
 from eneo.audit.domain.action_types import ActionType
+from eneo.audit.domain.actor_types import ActorType
 from eneo.audit.domain.audit_log import AuditLog
 from eneo.audit.domain.entity_types import EntityType
+from eneo.audit.domain.export_job import ExportJob
+from eneo.audit.domain.outcome import Outcome
 from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
-from eneo.audit.infrastructure.rate_limiting import (
+from eneo.authentication.auth_models import audit_actor_for
+from eneo.authentication.endpoint_access import (
+    Authentication,
+    Authorization,
+    authenticates,
+    endpoint_access,
+)
+from eneo.authentication.signed_urls import (
+    AUDIT_EXPORT_DOWNLOAD_MAXIMUM_EXPIRY_SECONDS,
+    generate_audit_export_download_token,
+    verify_audit_export_download_token,
+)
+from eneo.database.tables.users_table import Users
+from eneo.main.config import get_settings
+from eneo.main.container.container import Container
+from eneo.main.exceptions import AuthenticationException, UnauthorizedException
+from eneo.redis.rate_limit import (
+    RateLimitConfig,
     RateLimitExceededError,
     RateLimitServiceUnavailableError,
     build_rate_limit_key,
     enforce_rate_limit,
+    raise_rate_limited,
 )
-from eneo.authentication.endpoint_access import Authentication, endpoint_access
-from eneo.database.tables.users_table import Users
-from eneo.main.config import get_settings
-from eneo.main.container.container import Container
 from eneo.roles.permissions import Permission
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
@@ -50,6 +77,35 @@ _AUDIT_ADMIN_ACCESS_REASON = (
 )
 
 logger = logging.getLogger(__name__)
+
+_AUDIT_SESSION_RATE_LIMIT = RateLimitConfig(
+    max_requests=5, window_seconds=3600, key_prefix="rate_limit:audit_session"
+)
+
+_AUDIT_LOG_VIEW_ON_GET = (
+    "Audited read: records AUDIT_LOG_VIEWED with the session's justification and "
+    "slides the audit session's idle expiry (Redis TTL and cookie). Recording the "
+    "access is the purpose of the audit trail; the logs go only to the caller."
+)
+_AUDIT_USER_LOGS_ON_GET = (
+    "Audited read: records AUDIT_LOG_VIEWED with the session's justification and "
+    "slides the audit session's idle expiry. Recording the access is the purpose of "
+    "the audit trail; the logs go only to the caller."
+)
+_AUDIT_EXPORT_ON_GET = (
+    "Audited read: records AUDIT_LOG_EXPORTED (or the failed attempt) with the "
+    "session's justification and slides the audit session's idle expiry. Recording "
+    "the access is the purpose of the audit trail; the logs go only to the caller."
+)
+_AUDIT_EXPORT_STATUS_ON_GET = (
+    "Slides the audit session's idle expiry, as every read under an access session "
+    "does. Nothing else changes; the status goes only to the caller."
+)
+_DEFAULT_RETENTION_ON_GET = (
+    "Creates the tenant's default 365-day retention policy on first read (INSERT "
+    "... ON CONFLICT DO NOTHING); the result is the default the read reports either "
+    "way."
+)
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -91,6 +147,36 @@ def parse_action_list(
                 )
 
     return parsed_actions if parsed_actions else None
+
+
+def _applied_filters(
+    *,
+    actor_id: Optional[UUID],
+    action: Optional[ActionType],
+    actions: Optional[list[ActionType]] = None,
+    from_date: Optional[datetime],
+    to_date: Optional[datetime],
+    search: Optional[str] = None,
+    user_id: Optional[UUID] = None,
+) -> dict[str, object]:
+    """The filters in use, as the entry about reading or exporting the log states them."""
+    filters: dict[str, object] = {}
+    if from_date:
+        filters["from_date"] = from_date.isoformat()
+    if to_date:
+        filters["to_date"] = to_date.isoformat()
+    if user_id:
+        # An export of one person's data follows no filter but the dates.
+        return {"user_id": str(user_id), **filters}
+    if actor_id:
+        filters["actor_id"] = str(actor_id)
+    if actions:
+        filters["action_types"] = [a.value for a in actions]
+    elif action:
+        filters["action_type"] = action.value
+    if search:
+        filters["search"] = search
+    return filters
 
 
 # Include config routes
@@ -192,7 +278,9 @@ async def reset_rate_limit(
         raise HTTPException(status_code=404, detail="Not found")
 
     redis_client = get_redis()
-    rate_limit_key = build_rate_limit_key(current_user.id, current_user.tenant_id)
+    rate_limit_key = build_rate_limit_key(
+        current_user.id, current_user.tenant_id, _AUDIT_SESSION_RATE_LIMIT.key_prefix
+    )
 
     try:
         deleted = await redis_client.delete(rate_limit_key)
@@ -269,13 +357,15 @@ async def create_access_session(
             redis_client=redis_client,
             user_id=current_user.id,
             tenant_id=current_user.tenant_id,
+            config=_AUDIT_SESSION_RATE_LIMIT,
         )
         count = rate_limit_result.current_count
-    except RateLimitExceededError:
-        raise HTTPException(
-            status_code=429,
-            detail="Rate limit exceeded. Maximum 5 audit session creations per hour allowed.",
+    except RateLimitExceededError as exc:
+        message = (
+            "Rate limit exceeded. Maximum 5 audit session creations per hour allowed."
         )
+        # This route answered the bare string before the envelope.
+        raise_rate_limited(exc.result, message, legacy_detail=message)
     except RateLimitServiceUnavailableError:
         raise HTTPException(
             status_code=503,
@@ -335,20 +425,7 @@ async def create_access_session(
         }
     )
 
-    # Environment-aware cookie configuration
-    settings = get_settings()
-    is_dev = settings.testing
-
-    # Set HTTP-only cookie with session ID
-    response.set_cookie(
-        key="audit_session_id",
-        value=session_id,
-        httponly=True,  # Always prevents JavaScript access (XSS protection)
-        secure=not is_dev,  # False for localhost HTTP, True for production HTTPS
-        samesite="lax" if is_dev else "none",  # Lax works for same-domain cross-port
-        max_age=3600,  # 1 hour (matches Redis TTL)
-        path="/api/v1",
-    )
+    set_session_cookie(response, session_id)
 
     return response
 
@@ -363,11 +440,12 @@ async def create_access_session(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
+    effect_on_get=_AUDIT_LOG_VIEW_ON_GET,
 )
 async def list_audit_logs(
-    request: Request,
     actions: Annotated[Optional[list[ActionType]], Depends(parse_action_list)],
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    access: Annotated[AuditAccess, Depends(require_audit_access)],
     actor_id: Annotated[Optional[UUID], Query(description="Filter by actor")] = None,
     action: Annotated[
         Optional[ActionType],
@@ -407,54 +485,6 @@ async def list_audit_logs(
     current_user = container.user()
     session = cast(AsyncSession, container.session())
 
-    # DEBUG: Log user info before permission check
-    logger.info(
-        f"Audit access attempt - User: {current_user.id}, "
-        f"Email: {current_user.email}, Permissions: {list(current_user.permissions)}"
-    )
-
-    logger.info("✓ Permission check passed")
-
-    # Get and validate audit access session (using injected service)
-    session_id = request.cookies.get("audit_session_id")
-
-    # DEBUG: Log cookie status
-    logger.info(
-        f"Cookie check - session_id present: {session_id is not None}, "
-        f"all cookies: {list(request.cookies.keys())}"
-    )
-
-    if not session_id:
-        logger.warning("✗ 401 at line 323: No audit_session_id cookie in request")
-        raise HTTPException(
-            status_code=401,  # Changed from 403 for better frontend handling
-            detail="Audit access requires justification. Please provide an access reason.",
-            headers={"X-Error-Code": "AUDIT_SESSION_REQUIRED"},
-        )
-
-    # DEBUG: Log before session validation
-    logger.info(f"Validating session {session_id[:8]}... for user {current_user.id}")
-
-    session_service = container.audit_session_service()
-    audit_session = await session_service.validate_session(
-        session_id, current_user.id, current_user.tenant_id
-    )
-
-    if not audit_session:
-        logger.warning(
-            f"✗ 401 at line 335: Session validation failed for {session_id[:8]}..."
-        )
-        raise HTTPException(
-            status_code=401,  # Changed from 403 for better frontend handling
-            detail="Invalid or expired session. Please re-authenticate with justification.",
-            headers={"X-Error-Code": "AUDIT_SESSION_EXPIRED"},
-        )
-
-    logger.info(f"✓ Session validation passed for {session_id[:8]}...")
-
-    # Extend session TTL to keep active users logged in
-    await session_service.extend_session(session_id)
-
     audit_service = container.audit_service()
 
     # Get the logs first to know how many records were actually returned
@@ -484,19 +514,14 @@ async def list_audit_logs(
     }
 
     # Add applied filters (only non-default values to show intent)
-    filters_applied: dict[str, object] = {}
-    if actor_id:
-        filters_applied["actor_id"] = str(actor_id)
-    if actions:
-        filters_applied["action_types"] = [a.value for a in actions]
-    elif action:
-        filters_applied["action_type"] = action.value
-    if from_date:
-        filters_applied["from_date"] = from_date.isoformat()
-    if to_date:
-        filters_applied["to_date"] = to_date.isoformat()
-    if search:
-        filters_applied["search"] = search
+    filters_applied = _applied_filters(
+        actor_id=actor_id,
+        action=action,
+        actions=actions,
+        from_date=from_date,
+        to_date=to_date,
+        search=search,
+    )
 
     if filters_applied:
         metadata["filters_applied"] = filters_applied
@@ -514,13 +539,7 @@ async def list_audit_logs(
             "newest": newest_log_date.isoformat(),
         }
 
-    # Add access justification from session (always present due to validation above)
-    metadata["access_justification"] = {
-        "category": audit_session["category"],
-        "description": audit_session["description"],
-        "timestamp": audit_session["created_at"],
-        "session_id": session_id,  # For audit trail
-    }
+    metadata["access_justification"] = access.justification()
 
     # Build concise, human-readable description
     description_parts = ["Viewed audit logs"]
@@ -563,21 +582,9 @@ async def list_audit_logs(
         content=response_data.model_dump(mode="json"), status_code=200
     )
 
-    # Environment-aware cookie configuration
-    settings = get_settings()
-    is_dev = settings.testing
-
-    # Re-set cookie to extend browser expiry (matches server-side TTL extension)
-    # This prevents unexpected logout despite active use
-    response.set_cookie(
-        key="audit_session_id",
-        value=session_id,
-        httponly=True,  # Always prevents JavaScript access (XSS protection)
-        secure=not is_dev,  # False for localhost HTTP, True for production HTTPS
-        samesite="lax" if is_dev else "none",  # Lax works for same-domain cross-port
-        max_age=3600,  # Fresh 1 hour window
-        path="/api/v1",
-    )
+    # The server-side session was just extended; give the browser's cookie the
+    # same fresh hour so an active reader is not asked for a reason again.
+    set_session_cookie(response, access.session_id)
 
     return response
 
@@ -586,16 +593,18 @@ async def list_audit_logs(
     "/logs/user/{user_id}",
     response_model=AuditLogListResponse,
     description="Get all audit logs where the user is actor or target (GDPR Article 15 export).",
-    responses=responses.get_responses([403, 404]),
+    responses=responses.get_responses([401, 403, 404]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
+    effect_on_get=_AUDIT_USER_LOGS_ON_GET,
 )
 async def get_user_logs(
     user_id: Annotated[UUID, Path(..., description="User ID for GDPR export")],
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    access: Annotated[AuditAccess, Depends(require_audit_access)],
     from_date: Annotated[
         Optional[datetime], Query(description="Filter from date")
     ] = None,
@@ -610,6 +619,7 @@ async def get_user_logs(
 
     Requires: Authentication (JWT token or API key via X-API-Key header)
     Requires: Admin permissions
+    Requires: Active audit access session with justification
     Security: Only returns logs for the authenticated user's tenant
     """
 
@@ -635,6 +645,7 @@ async def get_user_logs(
     metadata: dict[str, object] = {
         "target_user_id": str(user_id),
         "purpose": "GDPR Article 15 data subject access request",
+        "access_justification": access.justification(),
         "records_returned": records_returned,
         "total_matching_records": total_count,
         "viewing_page": page,
@@ -694,15 +705,17 @@ async def get_user_logs(
         "records (configurable via max_records, max 100,000); the response includes "
         "an X-Records-Truncated header when the limit is hit."
     ),
-    responses=responses.get_responses([403, 413]),
+    responses=responses.get_responses([401, 403, 413]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
+    effect_on_get=_AUDIT_EXPORT_ON_GET,
 )
 async def export_audit_logs(
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    access: Annotated[AuditAccess, Depends(require_audit_access)],
     user_id: Annotated[
         Optional[UUID], Query(description="User ID for GDPR export")
     ] = None,
@@ -740,11 +753,11 @@ async def export_audit_logs(
 
     Requires: Authentication (JWT token or API key via X-API-Key header)
     Requires: Admin permissions
+    Requires: Active audit access session with justification
     Security: Only exports logs for the authenticated user's tenant
     """
     from eneo.audit.application.audit_export_service import ExportTooLargeError
     from eneo.audit.domain.constants import MAX_EXPORT_RECORDS_DEFAULT
-    from eneo.audit.domain.outcome import Outcome
 
     current_user = container.user()
 
@@ -765,21 +778,19 @@ async def export_audit_logs(
     metadata: dict[str, object] = {
         "export_format": export_format.upper(),
         "export_type": "GDPR_EXPORT" if user_id else "AUDIT_EXPORT",
+        "access_justification": access.justification(),
     }
 
     # Add applied filters to show what was exported
-    filters_applied: dict[str, object] = {}
+    filters_applied = _applied_filters(
+        user_id=user_id,
+        actor_id=actor_id,
+        action=action,
+        from_date=from_date,
+        to_date=to_date,
+    )
     if user_id:
-        filters_applied["user_id"] = str(user_id)
         metadata["purpose"] = "GDPR Article 15 data portability"
-    if actor_id:
-        filters_applied["actor_id"] = str(actor_id)
-    if action:
-        filters_applied["action_type"] = action.value
-    if from_date:
-        filters_applied["from_date"] = from_date.isoformat()
-    if to_date:
-        filters_applied["to_date"] = to_date.isoformat()
 
     if filters_applied:
         metadata["filters_applied"] = filters_applied
@@ -931,7 +942,7 @@ async def export_audit_logs(
         "Limited to 2 concurrent exports per tenant; generated files are "
         "auto-deleted after 24 hours."
     ),
-    responses=responses.get_responses([403, 429]),
+    responses=responses.get_responses([401, 403, 429]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -940,7 +951,8 @@ async def export_audit_logs(
 )
 async def request_async_export(
     request: ExportJobRequest,
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    access: Annotated[AuditAccess, Depends(require_audit_access)],
 ):
     """
     Request async export of audit logs.
@@ -960,6 +972,7 @@ async def request_async_export(
 
     Requires: Authentication (JWT token or API key via X-API-Key header)
     Requires: Admin permissions
+    Requires: Active audit access session with justification
     """
     from uuid import uuid4
 
@@ -1007,8 +1020,10 @@ async def request_async_export(
         user_id=request.user_id,
         actor_id=request.actor_id,
         action=request.action,
+        actions=request.actions,
         from_date=request.from_date,
         to_date=request.to_date,
+        search=request.search,
         format=ExportFormat(export_format),
         max_records=request.max_records,
     )
@@ -1022,6 +1037,15 @@ async def request_async_export(
 
     # Log the export request
     audit_service = container.audit_service()
+    filters_applied = _applied_filters(
+        user_id=request.user_id,
+        actor_id=request.actor_id,
+        action=request.action,
+        actions=request.actions,
+        from_date=request.from_date,
+        to_date=request.to_date,
+        search=request.search,
+    )
 
     await audit_service.log_async(
         tenant_id=current_user.tenant_id,
@@ -1035,6 +1059,9 @@ async def request_async_export(
             "export_type": "GDPR_EXPORT" if request.user_id else "AUDIT_EXPORT",
             "job_id": str(job_id),
             "async": True,
+            "filtered_export": bool(filters_applied),
+            "filters_applied": filters_applied,
+            "access_justification": access.justification(),
         },
     )
 
@@ -1049,25 +1076,29 @@ async def request_async_export(
     "/logs/export/{job_id}/status",
     response_model=ExportJobStatusResponse,
     description="Get the status and progress of an async export job.",
-    responses=responses.get_responses([403, 404]),
+    responses=responses.get_responses([401, 403, 404]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
+    effect_on_get=_AUDIT_EXPORT_STATUS_ON_GET,
 )
 async def get_export_status(
     job_id: Annotated[UUID, Path(..., description="Export job ID")],
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    access: Annotated[AuditAccess, Depends(require_audit_access)],
 ):
     """
     Get export job status with progress.
 
     Poll this endpoint to track export progress.
-    When status is 'completed', use the download_url to get the file.
+    When status is 'completed', use the download_url to get the file, or in a
+    browser the short-lived signed_download_url.
 
     Requires: Authentication (JWT token or API key via X-API-Key header)
     Requires: Admin permissions
+    Requires: Active audit access session with justification
     """
     from eneo.audit.infrastructure.export_job_manager import ExportJobManager
 
@@ -1085,10 +1116,24 @@ async def get_export_status(
             detail="Export job not found or expired",
         )
 
-    # Build download URL if completed
+    # Build download URLs if completed
     download_url = None
+    signed_download_url = None
     if job.status.value == "completed" and job.file_path:
         download_url = f"/api/v1/audit/logs/export/{job_id}/download"
+        issued_at = int(time.time())
+        actor_id, _actor_type = audit_actor_for(current_user)
+        token = generate_audit_export_download_token(
+            job_id,
+            issued_at + AUDIT_EXPORT_DOWNLOAD_MAXIMUM_EXPIRY_SECONDS,
+            current_user.tenant_id,
+            access_session_id=access.session_id,
+            actor_id=actor_id,
+            issued_at=issued_at,
+        )
+        signed_download_url = (
+            f"/api/v1/audit/logs/export/{job_id}/signed-download?token={token}"
+        )
 
     return ExportJobStatusResponse(
         job_id=job.job_id,
@@ -1100,6 +1145,7 @@ async def get_export_status(
         file_size_bytes=job.file_size_bytes,
         error_message=job.error_message,
         download_url=download_url,
+        signed_download_url=signed_download_url,
         created_at=job.created_at,
         started_at=job.started_at,
         completed_at=job.completed_at,
@@ -1114,16 +1160,18 @@ async def get_export_status(
         "Download the completed export file for an async export job. "
         "Files are auto-deleted after 24 hours."
     ),
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 401, 403, 404]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
+    effect_on_get=_AUDIT_EXPORT_ON_GET,
 )
 async def download_export(
     job_id: Annotated[UUID, Path(..., description="Export job ID")],
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    access: Annotated[AuditAccess, Depends(require_audit_access)],
 ):
     """
     Download completed export file.
@@ -1133,11 +1181,8 @@ async def download_export(
 
     Requires: Authentication (JWT token or API key via X-API-Key header)
     Requires: Admin permissions
+    Requires: Active audit access session with justification
     """
-    import os
-
-    from fastapi.responses import FileResponse
-
     from eneo.audit.infrastructure.export_job_manager import ExportJobManager
 
     current_user = container.user()
@@ -1147,6 +1192,137 @@ async def download_export(
     export_job_manager = ExportJobManager(redis)
 
     job = await export_job_manager.get_job(current_user.tenant_id, job_id)
+
+    response = _export_file_response(job)
+    actor_id, actor_type = audit_actor_for(current_user)
+    await _record_export_download(
+        container.audit_service(),
+        job=cast(ExportJob, job),
+        access=access,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        signed_link=False,
+    )
+    return response
+
+
+@dataclass(frozen=True)
+class ExportDownloadGrant:
+    """What a valid export download token says."""
+
+    tenant_id: UUID
+    access_session_id: str
+    actor_id: UUID | None
+
+
+@authenticates(Authentication.SIGNED_URL)
+def authorize_export_token(
+    job_id: UUID,
+    token: Annotated[str, Query(description="Short-lived audit export token")],
+) -> ExportDownloadGrant:
+    payload = verify_audit_export_download_token(token)
+    if payload is None:
+        raise AuthenticationException("Invalid or expired token")
+    if payload["job_id"] != str(job_id):
+        raise UnauthorizedException("Token not valid for this export")
+    actor_id = payload.get("actor_id")
+    return ExportDownloadGrant(
+        tenant_id=UUID(payload["tenant_id"]),
+        access_session_id=payload["access_session_id"],
+        actor_id=UUID(actor_id) if actor_id else None,
+    )
+
+
+@router.get(
+    "/logs/export/{job_id}/signed-download",
+    response_class=Response,
+    response_model=None,
+    description="Stream a completed export using the short-lived URL returned by its status.",
+    responses={
+        200: {
+            "description": "The completed export file",
+            "content": {
+                "text/csv": {"schema": {"type": "string", "format": "binary"}},
+                "application/x-ndjson": {
+                    "schema": {"type": "string", "format": "binary"}
+                },
+            },
+        },
+        **responses.get_responses([400, 401, 403, 404]),
+    },
+)
+@endpoint_access(
+    authentication=Authentication.SIGNED_URL,
+    authorization=Authorization.SIGNED_URL,
+    reason=(
+        "An admin-issued token grants access only to one export and tenant for 60 "
+        "seconds, and only while the audit access session it was issued under lasts."
+    ),
+)
+async def download_export_signed(
+    job_id: UUID,
+    grant: Annotated[ExportDownloadGrant, Depends(authorize_export_token)],
+    container: Annotated[Container, Depends(get_container())],
+):
+    from eneo.audit.infrastructure.export_job_manager import ExportJobManager
+
+    # The link carries no cookie, so the session it was issued under is looked
+    # up by the id in the token: ended or of another tenant, the link is dead.
+    session = await container.audit_session_service().get_session(
+        grant.access_session_id
+    )
+    if session is None or session["tenant_id"] != str(grant.tenant_id):
+        raise session_expired()
+
+    job = await ExportJobManager(container.redis_client()).get_job(
+        grant.tenant_id, job_id
+    )
+    response = _export_file_response(job)
+    await _record_export_download(
+        container.audit_service(),
+        job=cast(ExportJob, job),
+        access=AuditAccess.of(grant.access_session_id, session),
+        actor_id=grant.actor_id,
+        actor_type=ActorType.USER if grant.actor_id else ActorType.SYSTEM,
+        signed_link=True,
+    )
+    return response
+
+
+async def _record_export_download(
+    audit_service: AuditService,
+    *,
+    job: ExportJob,
+    access: AuditAccess,
+    actor_id: UUID | None,
+    actor_type: ActorType,
+    signed_link: bool,
+) -> None:
+    """Record that a finished export file left the server, and why."""
+    await audit_service.log(
+        tenant_id=job.tenant_id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action=ActionType.AUDIT_LOG_EXPORTED,
+        entity_type=EntityType.AUDIT_LOG,
+        entity_id=job.job_id,
+        description=f"Downloaded audit log export ({job.format.upper()})",
+        metadata={
+            "export_format": job.format.upper(),
+            "job_id": str(job.job_id),
+            "async": True,
+            "download": "signed_link" if signed_link else "session",
+            "total_records_exported": job.total_records,
+            "access_justification": access.justification(),
+        },
+        outcome=Outcome.SUCCESS,
+    )
+
+
+def _export_file_response(job: ExportJob | None):
+    import os
+
+    from fastapi.responses import FileResponse
 
     if not job:
         raise HTTPException(
@@ -1181,6 +1357,7 @@ async def download_export(
         headers={
             "Content-Disposition": f"attachment; filename={filename}",
             "X-Total-Records": str(job.total_records),
+            "Referrer-Policy": "no-referrer",
         },
     )
 
@@ -1189,7 +1366,7 @@ async def download_export(
     "/logs/export/{job_id}/cancel",
     response_model=None,
     description="Cancel an in-progress async export job.",
-    responses=responses.get_responses([400, 403, 404]),
+    responses=responses.get_responses([400, 401, 403, 404]),
 )
 @endpoint_access(
     authentication=Authentication.USER,
@@ -1198,7 +1375,8 @@ async def download_export(
 )
 async def cancel_export(
     job_id: Annotated[UUID, Path(..., description="Export job ID")],
-    container: Annotated[Container, Depends(get_container(with_user=True))],
+    container: Annotated[Container, Depends(audit_container)],
+    _access: Annotated[AuditAccess, Depends(require_audit_access)],
 ):
     """
     Cancel an in-progress export.
@@ -1208,6 +1386,7 @@ async def cancel_export(
 
     Requires: Authentication (JWT token or API key via X-API-Key header)
     Requires: Admin permissions
+    Requires: Active audit access session with justification
     """
     from eneo.audit.infrastructure.export_job_manager import ExportJobManager
 
@@ -1251,6 +1430,7 @@ async def cancel_export(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
+    effect_on_get=_DEFAULT_RETENTION_ON_GET,
 )
 async def get_retention_policy(
     container: Annotated[Container, Depends(get_container(with_user=True))],

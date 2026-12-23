@@ -60,23 +60,30 @@ export function initAssistants(client) {
     /**
      * Transfer an assistant into a different space. Needs matching models to be available
      * Will throw error if not possible
-     * @param {{assistant: {id: string}, targetSpace: {id: string}, moveResources?: boolean}} params
+     * @param {{assistant: {id: string}, targetSpace: {id: string}}} params
      * @throws {EneoError}
      * */
-    transfer: async ({ assistant, targetSpace, moveResources }) => {
+    transfer: async ({ assistant, targetSpace }) => {
       const { id } = assistant;
       await client.fetch("/api/v1/assistants/{id}/transfer/", {
         method: "post",
         params: { path: { id } },
         requestBody: {
           "application/json": {
-            target_space_id: targetSpace.id,
-            move_resources: moveResources
+            target_space_id: targetSpace.id
           }
         }
       });
       return true;
     },
+
+    /**
+     * Read the fixed instructions Eneo adds when consulting specialists.
+     * @returns {Promise<import("../types/schema").components["schemas"]["SpecialistInstructions"]>}
+     * @throws {EneoError}
+     */
+    getSpecialistInstructions: () =>
+      client.fetch("/api/v1/assistants/specialist-instructions/", { method: "get" }),
 
     /**
      * Get info of an assistant via its id.
@@ -87,6 +94,21 @@ export function initAssistants(client) {
     get: async (assistant) => {
       const { id } = assistant;
       const res = await client.fetch("/api/v1/assistants/{id}/", {
+        method: "get",
+        params: { path: { id } }
+      });
+      return res;
+    },
+
+    /**
+     * Whether an active web widget publishes the assistant. Anyone who can read
+     * the assistant may ask; nothing else about the widget is revealed.
+     * @param {{id: string}} params
+     * @returns {Promise<import("../types/schema").components["schemas"]["AssistantWidgetStatus"]>}
+     * @throws {EneoError}
+     * */
+    getWidgetStatus: async ({ id }) => {
+      const res = await client.fetch("/api/v1/assistants/{id}/widget-status/", {
         method: "get",
         params: { path: { id } }
       });
@@ -138,7 +160,7 @@ export function initAssistants(client) {
      * @param {(partialResponse: AssistantResponse, controller: AbortController) => void} [params.onAnswer] Callback to run when a new token/word of the answer is received
      * @param {(response: Response) => Promise<void>} [params.onOpen] Callback to run once the initial response of the backend is received
      * @param {AbortController} [params.abortController] Optionally pass in an AbortController that can abort the stream
-     * @param {("web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts")[]} [params.disabledCapabilities] Purpose-based opt-outs
+     * @param {("web_search" | "image_generation" | "file_analysis" | "file_creation" | "charts" | "compute")[]} [params.disabledCapabilities] Purpose-based opt-outs
      * @param {string[]} [params.disabledMcpServerIds] Ordinary server opt-outs
      * @returns {Promise<AssistantResponse>} Once the full answer is received it will be returned
      * @throws {EneoError}

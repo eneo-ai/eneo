@@ -44,6 +44,7 @@ from eneo.ai_models.completion_models.completion_model import (
 )
 from eneo.assistants.assistant import Assistant
 from eneo.assistants.references import ReferencesService
+from eneo.data_retention.derivations import DerivedSourceRemovedError
 from eneo.help_assistants.domain.factory import HelperAssistantsFactory
 from eneo.help_assistants.domain.helper_kind import HelperKind
 from eneo.help_assistants.domain.helper_run import HelperRun
@@ -60,6 +61,12 @@ from eneo.main.exceptions import (
 )
 from eneo.main.logging import get_logger
 from eneo.main.models import ResourcePermission
+from eneo.main.stream_lifecycle import (
+    OwnedAsyncGenerator,
+    aclose_if_possible,
+    closing,
+    finalizing,
+)
 from eneo.questions.question import QuestionAdd
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions.session import SessionAdd, SessionInDB
@@ -70,6 +77,7 @@ if TYPE_CHECKING:
     from eneo.ai_models.completion_models.completion_model import (
         CompletionModel as AICompletionModel,
     )
+    from eneo.assistants.assistant import Assistant
     from eneo.assistants.assistant_service import AssistantService
     from eneo.audit.application.audit_service import AuditService
     from eneo.completion_models.infrastructure.completion_service import (
@@ -78,6 +86,8 @@ if TYPE_CHECKING:
     from eneo.help_assistants.application.org_space_assistant_role_service import (
         OrgSpaceAssistantRoleService,
     )
+    from eneo.rerank_models.application.rerank_service import RerankService
+    from eneo.spaces.space_repo import SpaceRepository
 
 
 logger = get_logger(__name__)
@@ -116,6 +126,8 @@ class HelperRunService:
         references_service: ReferencesService,
         factory: HelperAssistantsFactory,
         audit_service: "AuditService",
+        space_repo: "SpaceRepository | None" = None,
+        rerank_service: "RerankService | None" = None,
     ) -> None:
         self.user = user
         self.helper_run_repo = helper_run_repo
@@ -127,6 +139,26 @@ class HelperRunService:
         self.references_service = references_service
         self.factory = factory
         self.audit_service = audit_service
+        self.space_repo = space_repo
+        self.rerank_service = rerank_service
+
+    async def _rerank_for(self, helper_assistant: "Assistant", question: str):
+        """The helper assistant's reranker as a spec, or ``None``."""
+        if (
+            self.rerank_service is None
+            or self.space_repo is None
+            or helper_assistant.rerank_model_id is None
+        ):
+            return None
+        # Tenant-scoped read without the membership check: the helper lives in
+        # the org space, which non-admin callers are not members of (see
+        # _load_helper_assistant).
+        space = await self.space_repo.one(helper_assistant.space_id)
+        return await self.rerank_service.spec_for_model(
+            helper_assistant.rerank_model_id,
+            query=question,
+            security_classification=space.security_classification,
+        )
 
     async def run(
         self,
@@ -190,6 +222,7 @@ class HelperRunService:
             integration_knowledge_list=list(
                 helper_assistant.integration_knowledge_list
             ),
+            rerank=await self._rerank_for(helper_assistant, question),
         )
 
         assert helper_assistant.completion_model is not None
@@ -276,6 +309,8 @@ class HelperRunService:
             run.session_id, self.user.tenant_id
         )
         if session is None:
+            if await self.session_repo.is_removed_copy(run.session_id):
+                raise DerivedSourceRemovedError()
             raise NotFoundException("Helper run session not found.")
 
         # PRD §6.5: helper runs use ONLY the helper assistant's tools/knowledge.
@@ -289,6 +324,7 @@ class HelperRunService:
             integration_knowledge_list=list(
                 helper_assistant.integration_knowledge_list
             ),
+            rerank=await self._rerank_for(helper_assistant, question),
         )
 
         assert helper_assistant.completion_model is not None
@@ -500,7 +536,37 @@ class HelperRunService:
         )
         return final_answer
 
-    async def _stream_and_persist(
+    def _stream_and_persist(
+        self,
+        *,
+        response: CompletionModelResponse,
+        session: SessionInDB,
+        question: str,
+        datastore_chunks: list[InfoBlobChunkInDBWithScore],
+        helper_assistant: Assistant,
+    ) -> AsyncGenerator[Completion, None]:
+        """The streamed answer, owning the completion behind it.
+
+        The completion is prepared before the response starts; if the body is
+        never iterated, closing the answer still releases it.
+        """
+
+        async def release_unstarted() -> None:
+            with finalizing("completion stream"):
+                await aclose_if_possible(response.completion)
+
+        return OwnedAsyncGenerator(
+            self._stream_and_persist_chunks(
+                response=response,
+                session=session,
+                question=question,
+                datastore_chunks=datastore_chunks,
+                helper_assistant=helper_assistant,
+            ),
+            release=release_unstarted,
+        )
+
+    async def _stream_and_persist_chunks(
         self,
         *,
         response: CompletionModelResponse,
@@ -535,14 +601,15 @@ class HelperRunService:
         stream_usage: TokenUsage | None = None
         stream_input_token_estimate: int | None = None
 
-        async for chunk in completion:
-            if chunk.usage is not None:
-                stream_usage = chunk.usage
-            if chunk.input_token_estimate is not None:
-                stream_input_token_estimate = chunk.input_token_estimate
-            if chunk.response_type == ResponseType.TEXT and chunk.text is not None:
-                response_string = f"{response_string}{chunk.text}"
-            yield chunk
+        async with closing(completion, "completion stream") as chunks:
+            async for chunk in chunks:
+                if chunk.usage is not None:
+                    stream_usage = chunk.usage
+                if chunk.input_token_estimate is not None:
+                    stream_input_token_estimate = chunk.input_token_estimate
+                if chunk.response_type == ResponseType.TEXT and chunk.text is not None:
+                    response_string = f"{response_string}{chunk.text}"
+                yield chunk
 
         if stream_usage is not None and stream_usage.prompt_tokens is not None:
             num_tokens_question = stream_usage.prompt_tokens

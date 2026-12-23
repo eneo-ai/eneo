@@ -1,6 +1,4 @@
 # Copyright (c) 2025 Sundsvalls Kommun
-#
-# Licensed under the MIT License.
 import asyncio
 import re
 from dataclasses import dataclass
@@ -13,9 +11,12 @@ from eneo.group_chat.domain.entities.group_chat import (
     GroupChat,
     GroupChatAssistant,
     GroupChatAssistantData,
+    group_chat_completion_model,
 )
+from eneo.group_chat.infrastructure.group_chat_repo import GroupChatRepository
 from eneo.main.exceptions import BadRequestException, UnauthorizedException
-from eneo.main.models import NOT_PROVIDED, NotProvided
+from eneo.main.models import NOT_PROVIDED, NotProvided, is_provided
+from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.questions.question import ToolAssistant, UseTools
 
 if TYPE_CHECKING:
@@ -42,6 +43,42 @@ if TYPE_CHECKING:
 # routing or crashes.
 _ASSISTANT_SENTINEL = re.compile(r"\s*ASSISTANT\s*=\s*(\d+)\s*", re.IGNORECASE)
 
+# Same refusal as an assistant conversation without a model, and as preflight.
+_NO_COMPLETION_MODEL = "No completion model configured for this conversation."
+
+
+def _has_text(value: Optional[str]) -> bool:
+    return bool(value and value.strip())
+
+
+def _require_member_descriptions(
+    stored: list[GroupChatAssistant], members: list[GroupChatAssistant]
+) -> None:
+    """Refuse a member that has no description to route questions by.
+
+    Only a member that is added, or whose own description changes, is checked.
+    A stored member sent back unchanged passes even when its assistant has
+    since lost its description, so such a group chat can still be saved.
+    """
+    stored_descriptions = {
+        member.assistant.id: member.user_description for member in stored
+    }
+    for member in members:
+        assistant_id = member.assistant.id
+        if (
+            assistant_id in stored_descriptions
+            and stored_descriptions[assistant_id] == member.user_description
+        ):
+            continue
+        if _has_text(member.user_description) or _has_text(
+            member.assistant.description
+        ):
+            continue
+        raise BadRequestException(
+            f'The assistant "{member.assistant.name}" has no description of its '
+            "own, so it needs a description in this group chat."
+        )
+
 
 @dataclass
 class GroupChatAssistantSelectionResult:
@@ -56,6 +93,7 @@ class GroupChatService:
         user: "UserInDB",
         space_service: "SpaceService",
         space_repo: "SpaceRepository",
+        group_chat_repo: GroupChatRepository,
         actor_manager: "ActorManager",
         assistant_service: "AssistantService",
         session_service: "SessionService",
@@ -66,6 +104,7 @@ class GroupChatService:
         self.user = user
         self.space_service = space_service
         self.space_repo = space_repo
+        self.group_chat_repo = group_chat_repo
         self.actor_manager = actor_manager
         self.assistant_service = assistant_service
         self.session_service = session_service
@@ -91,8 +130,8 @@ class GroupChatService:
             name=name, space_id=space_id, user_id=self.user.id
         )
 
-        space.add_group_chat(group_chat)
-        updated_space = await self.space_repo.update(space=space)
+        await self.group_chat_repo.add(group_chat)
+        updated_space = await self.space_service.get_space(space_id)
 
         return updated_space.get_group_chat(group_chat_id=group_chat.id)
 
@@ -114,13 +153,10 @@ class GroupChatService:
             )
 
         group_chat = space.get_group_chat(group_chat_id=group_chat_id)
-        icon_id = group_chat.icon_id
-
-        space.remove_group_chat(group_chat)
-        await self.space_repo.update(space=space)
+        icon_id = await self.group_chat_repo.delete(group_chat_id, group_chat.space_id)
 
         if icon_id:
-            await self.icon_repo.delete(icon_id)
+            await self.icon_repo.delete_if_unreferenced(icon_id)
 
     async def update_group_chat(
         self,
@@ -155,6 +191,20 @@ class GroupChatService:
                 raise UnauthorizedException("Only admins can toggle insights")
 
         group_chat = space.get_group_chat(group_chat_id=id)
+        if is_provided(icon_id):
+            # Read the icon to release under the lock, or a concurrent change leaks one.
+            await self.group_chat_repo.lock(
+                id, group_chat.space_id, members=current_assistants is not None
+            )
+            space = await self.space_service.get_space_by_group_chat(group_chat_id=id)
+            group_chat = space.get_group_chat(group_chat_id=id)
+        previous_icon_id = group_chat.icon_id
+        await self.icon_repo.ensure_attachable(
+            previous_icon_id,
+            icon_id,
+            tenant_id=self.user.tenant_id,
+            user_id=self.user.id,
+        )
         # If current_assistants is explicitly None, don't update assistants
         # If current_assistants is an empty list, set assistants to empty list (clear all)
         # If current_assistants has items, convert them to GroupChatAssistant objects
@@ -168,6 +218,9 @@ class GroupChatService:
                 )
                 for assistant in current_assistants
             ]
+            _require_member_descriptions(
+                stored=group_chat.assistants, members=assistants
+            )
 
         group_chat.update(
             name=name,
@@ -180,7 +233,24 @@ class GroupChatService:
             icon_id=icon_id,
         )
 
-        updated_space = await self.space_repo.update(space=space)
+        await self.group_chat_repo.update(
+            id,
+            group_chat.space_id,
+            name=name,
+            allow_mentions=allow_mentions,
+            show_response_label=show_response_label,
+            published=published,
+            insight_enabled=insight_enabled,
+            metadata_json=metadata_json,
+            icon_id=icon_id,
+            members=(
+                {member.id: member.user_description for member in current_assistants}
+                if current_assistants is not None
+                else None
+            ),
+        )
+        await self.icon_repo.release_replaced(previous_icon_id, icon_id)
+        updated_space = await self.space_service.get_space(group_chat.space_id)
 
         updated_group_chat = updated_space.get_group_chat(group_chat_id=id)
         updated_group_chat.permissions = actor.get_group_chat_permissions(
@@ -216,19 +286,26 @@ class GroupChatService:
 
     async def find_suitable_completion_model(
         self, assistants: list[GroupChatAssistant]
-    ):
-        """Return the completion model of the first assistant in the list"""
-        if not assistants:
-            raise BadRequestException("No assistants in the group chat")
+    ) -> "CompletionModel | None":
+        """The group chat's own model: the first member's model that is set.
 
-        # Use the completion model of the first assistant
-        first_assistant = assistants[0].assistant
-        return first_assistant.completion_model
+        None when no member has a model. Sending refuses such a group chat,
+        and preflight and title generation follow the same rule.
+        """
+        return group_chat_completion_model(assistants)
 
     async def _find_suitable_completion_model(
         self, assistants: list[GroupChatAssistant]
-    ):
+    ) -> "CompletionModel | None":
         return await self.find_suitable_completion_model(assistants)
+
+    async def _require_completion_model(
+        self, assistants: list[GroupChatAssistant]
+    ) -> "CompletionModel":
+        completion_model = await self.find_suitable_completion_model(assistants)
+        if completion_model is None:
+            raise BadRequestException(_NO_COMPLETION_MODEL)
+        return completion_model
 
     def create_assistant_selection_prompt(
         self, question: str, assistants: list[GroupChatAssistant]
@@ -240,7 +317,8 @@ class GroupChatService:
             description = (
                 assistant.user_description
                 or assistant.assistant.description
-                or "No description"  # should not be able to happen
+                # A stored member's assistant can lose its description.
+                or "No description"
             )
             assistant_info.append(f"{i + 1}. {assistant.assistant.name}: {description}")
 
@@ -307,15 +385,13 @@ class GroupChatService:
                 assistant_selector_tokens=0,
             )
 
-        completion_model = await self.find_suitable_completion_model(assistants)
-        assert (
-            completion_model is not None
-        )  # _find_suitable_completion_model raises if no assistants
+        completion_model = await self._require_completion_model(assistants)
 
         # create the prompt for assistant selection
         selection_prompt = self.create_assistant_selection_prompt(question, assistants)
-        model_name = completion_model.name if completion_model else ""
-        assistant_selector_tokens = count_tokens(selection_prompt, model_name)
+        assistant_selector_tokens = count_tokens(
+            selection_prompt, completion_model.name
+        )
         # get model's response
         response = await self.completion_service.get_response(
             model=completion_model,  # pyright: ignore[reportArgumentType]  # domain.CompletionModel vs ai_models.CompletionModel; structurally compatible at runtime
@@ -359,18 +435,13 @@ class GroupChatService:
         if stream:
 
             async def response_stream():
-                response_string = ""
                 completed = False
 
                 try:
-                    chunk_response = response.split()
-                    for i, chunk in enumerate(chunk_response):
-                        if i < len(chunk_response):
-                            chunk_text = chunk + " "
-                        else:
-                            chunk_text = chunk
-
-                        response_string += chunk_text
+                    # Echo the reply a word at a time, each word with the
+                    # whitespace that follows it, so the streamed text adds up
+                    # to the reply exactly, line breaks included.
+                    for chunk_text in re.findall(r"\S+\s*|\s+", response):
                         # yield empty references and chunk text, matching assistant_service format
                         yield Completion(
                             text=chunk_text,
@@ -395,24 +466,24 @@ class GroupChatService:
                     completed = True
                 finally:
                     # Selector-echo stream did not reach normal completion. The
-                    # placeholder already captures the question; only schedule a
-                    # background UPDATE when there's actual content to persist.
-                    if not completed and response_string:
+                    # reply was complete before the echo began, so persist all
+                    # of it, as a finished echo does; the placeholder already
+                    # captures the question when there is no reply.
+                    if not completed and response:
                         from eneo.sessions.session_service import (
                             persist_partial_question_answer,
                             safe_count_tokens,
                             schedule_background_save,
                         )
 
-                        partial_tokens_answer = safe_count_tokens(
-                            response_string, completion_model.name
-                        )
                         schedule_background_save(
                             persist_partial_question_answer(
                                 tenant_id=tenant_id,
                                 question_id=question_id,
-                                answer=response_string,
-                                num_tokens_answer=partial_tokens_answer,
+                                answer=response,
+                                num_tokens_answer=safe_count_tokens(
+                                    response, completion_model.name
+                                ),
                             )
                         )
 
@@ -441,6 +512,9 @@ class GroupChatService:
         stream: bool = False,
         version: int = 1,
         tool_assistant_id: Optional["UUID"] = None,
+        require_tool_approval: bool = False,
+        disabled_mcp_server_ids: list["UUID"] | None = None,
+        disabled_capabilities: list[CapabilityPurpose] | None = None,
     ) -> AssistantResponse:
         """Ask a question to the most appropriate assistant in a group chat
 
@@ -452,6 +526,14 @@ class GroupChatService:
         response_from_selector = None
         if not group_chat.assistants:
             raise BadRequestException("No assistants in the group chat")
+
+        if require_tool_approval:
+            # A routed group answers through one member without the
+            # consultation loop that approvals belong to.
+            raise BadRequestException(
+                "Tool approval is not supported for group chats.",
+                code="not_supported",
+            )
 
         # Existing conversations contribute history to assistant selection. A
         # new conversation is not persisted until its first question can be
@@ -496,10 +578,10 @@ class GroupChatService:
             assert (
                 response_from_selector is not None
             )  # set above whenever selection_result is set
-            first_completion_model = group_chat.assistants[0].assistant.completion_model
-            assert (
-                first_completion_model is not None
-            )  # assistant must have a model to be usable
+            # The clarification reply came from the group chat's own model.
+            first_completion_model = await self._require_completion_model(
+                group_chat.assistants
+            )
             if session is None:
                 (
                     session,
@@ -551,6 +633,9 @@ class GroupChatService:
                 file_ids=file_ids or [],
                 stream=stream,
                 version=version,
+                require_tool_approval=require_tool_approval,
+                disabled_mcp_server_ids=disabled_mcp_server_ids,
+                disabled_capabilities=disabled_capabilities,
                 assistant_selector_tokens=selection_result.assistant_selector_tokens
                 if selection_result is not None
                 else 0,
@@ -592,7 +677,12 @@ class GroupChatService:
         group_chat.update(published=publish)
 
         # Pass the updated group chat to the repository
-        updated_space = await self.space_repo.update(space=space)
+        await self.group_chat_repo.update(
+            group_chat_id,
+            group_chat.space_id,
+            published=publish,
+        )
+        updated_space = await self.space_service.get_space(group_chat.space_id)
         updated_group_chat = updated_space.get_group_chat(group_chat_id=group_chat_id)
         updated_group_chat.permissions = actor.get_group_chat_permissions(
             group_chat=updated_group_chat

@@ -27,6 +27,7 @@ MCPServerPurpose = Literal[
     "file_analysis",
     "file_creation",
     "charts",
+    "compute",
 ]
 MCPServerAudience = Literal["everyone", "groups"]
 
@@ -71,6 +72,7 @@ class MCPServerPublic(BaseModel):
     id: UUID
     name: str
     description: Optional[str]
+    # Empty unless the caller is an administrator; so is credential_preview.
     http_url: str
     http_auth_type: str  # "none", "bearer", "api_key_header", "internal", "bundled"
     purpose: MCPServerPurpose = "general"
@@ -86,7 +88,7 @@ class MCPServerPublic(BaseModel):
     audience_priority: int = DEFAULT_AUDIENCE_PRIORITY
     user_groups: list[MCPServerAudienceGroupPublic] = []
     has_credentials: bool
-    credential_preview: Optional[str] = None  # masked token, e.g. "••••••••sk12"
+    credential_preview: Optional[str] = None  # masked token, e.g. "********sk12"
     forward_identity: bool = False
     tool_catalog_max_count: int = MCP_TOOL_CATALOG_DEFAULT_MAX_COUNT
     tool_catalog_max_bytes: int = MCP_TOOL_CATALOG_DEFAULT_MAX_BYTES

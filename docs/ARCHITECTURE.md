@@ -82,6 +82,7 @@ graph TD
         FE[Frontend Container<br/>SvelteKit on Node.js<br/>Port 3000]
         BE[Backend Container<br/>FastAPI on Uvicorn<br/>Port 8000]
         WK[Worker Container<br/>ARQ Background Tasks]
+        TR[Tool Runtime Container<br/>Isolated MCP tools<br/>Private network only]
     end
 
     subgraph "Data Layer"
@@ -114,10 +115,14 @@ graph TD
     WK --> DB
     WK --> FS
 
+    BE -->|MCP over private network| TR
+    WK -->|MCP over private network| TR
+    TR -.->|Signed file links only| BE
+
     class WEB,API userFacing
     class FE userFacing
     class BE appLogic
-    class WK workers
+    class WK,TR workers
     class DB,FS dataStore
     class REDIS caching
     class OPENAI,ANTHROPIC,AZURE,LOCAL external
@@ -127,6 +132,7 @@ graph TD
 - **Frontend**: Serves the web UI and proxies API requests
 - **Backend**: FastAPI application with domain services (authentication, spaces, assistants, files, AI integration)
 - **Worker**: ARQ processes background tasks (file processing, web crawling, transcription, document embedding)
+- **Tool Runtime**: Eneo-maintained MCP tools that run model-written code and parse user files (compute, tabular analysis, charts, document creation) in confined child processes, with no database, credentials or internet route
 - **PostgreSQL**: Primary database with pgvector for semantic search
 - **Redis**: Caching, job queue, and pub/sub messaging
 
@@ -437,7 +443,7 @@ erDiagram
 
 **Multi-tenancy:**
 - All entities include `tenant_id` for data isolation
-- Row-level security ensures tenant separation
+- Tenant isolation is enforced in application repositories and services through scoped queries and authorization checks; PostgreSQL row-level security is not used
 - UUID primary keys prevent enumeration attacks
 
 **Soft Deletes:**
@@ -463,8 +469,8 @@ Eneo supports enterprise multi-tenancy with complete data isolation, per-tenant 
 ### Tenant Isolation
 
 **Database Level:**
-- All entities include `tenant_id` for row-level security
-- PostgreSQL policies enforce tenant separation
+- All entities include `tenant_id`
+- Tenant isolation is enforced in application repositories and services through scoped queries and authorization checks; there are no PostgreSQL row-level security policies
 - UUID primary keys prevent enumeration
 
 **Authentication Modes:**
@@ -645,6 +651,27 @@ Eneo routes all AI requests through **LiteLLM**, supporting 60+ providers (OpenA
 - **Connection Testing**: Validate credentials and connectivity before going live
 - **Encrypted Credentials**: All API keys encrypted at rest with Fernet
 
+### Tools and MCP
+
+Everything a model can call is a Model Context Protocol (MCP) tool, served
+from one of three places and run through one proxy in the backend:
+
+- **Loopback servers** inside the backend process (`internal_mcp/`): knowledge
+  search, attachment reading and image generation. Thin tools whose scope is a
+  per-completion token and whose definitions ship with the release.
+- **The bundled tool runtime** (`tool-runtime/`, its own container): compute,
+  tabular file analysis, charts and document creation. Work that runs
+  model-written code or parses untrusted files, kept out of the chat API in
+  confined per-job processes with no credentials and no egress.
+- **Independently operated MCP servers**: domain integrations and alternative
+  providers, registered by administrators with catalog approval.
+
+The reasoning behind that split and the comparison of the tiers are on the
+docs site in [Tools and MCP Architecture](https://docs.eneo.ai/dev/docs/tool-architecture);
+the runtime's layered defences are in
+[Tool Runtime Security](https://docs.eneo.ai/dev/docs/tool-runtime-security).
+Operators configure the runtime with [deployment/TOOL_RUNTIME.md](deployment/TOOL_RUNTIME.md).
+
 ---
 
 ## Background Processing
@@ -687,15 +714,15 @@ Eneo implements security at every layer to protect sensitive public sector data 
 - **Data Retention**: Automatic deletion per policy
 
 **Multi-Tenant Security:**
-- Database isolation with row-level security
+- Tenant isolation in the application layer, covered by adversarial isolation tests
 - Encrypted credentials (Fernet) for LLM keys and IdP secrets
 - Per-tenant federation support
 - Masked credential responses
 
-**Compliance Ready:**
-- **GDPR**: Built-in data subject rights and privacy controls
-- **EU AI Act**: Transparency and accountability features
-- **Public Sector**: Designed for government security requirements
+**Compliance Support:**
+- **GDPR**: Audit logging, configurable data retention and an export of a user's audit records for access requests (Article 15) support an organisation's own GDPR work; the deploying organisation remains responsible for its processing
+- **EU AI Act**: Self-hosting, model choice per space and security classifications support transparency and control
+- **Public Sector**: Designed for government security requirements; see [Security at Eneo](https://docs.eneo.ai/dev/docs/security)
 
 **See Also:** [Multi-Tenancy Architecture](#multi-tenancy-architecture) for detailed security implementation
 
@@ -705,25 +732,12 @@ Eneo implements security at every layer to protect sensitive public sector data 
 
 ### Built-in Monitoring
 
-Eneo includes comprehensive monitoring capabilities for production deployments.
+Eneo emits structured logs (NDJSON on STDOUT) and OpenTelemetry traces, and leaves collection, storage and dashboards to the deployment. It does not export metrics or traces itself. See [OBSERVABILITY.md](./OBSERVABILITY.md) for the log format, trace flow and redaction policy.
 
-**System Health:**
-- Container resource usage and performance
-- Database query performance and connection health
-- Background task queue status and processing times
-- API response times and error rates
-
-**Business Intelligence:**
-- User engagement and feature adoption
-- AI model usage patterns and costs
-- Document processing statistics
-- Space collaboration metrics
-
-**Security Monitoring:**
-- Authentication failures and suspicious login attempts
-- API rate limiting and abuse detection
-- Data access patterns and compliance audits
-- System resource anomalies
+Inside the application:
+- Administrators see usage and model statistics in the admin Insights views
+- The audit log records actions per tenant and can be searched and exported
+- Login attempts are rate limited and failed sign-ins are logged
 
 ---
 
@@ -758,6 +772,7 @@ graph TD
         FE[Frontend<br/>SvelteKit Server<br/>Port 3000]
         BE[Backend<br/>FastAPI Server<br/>Port 8000]
         WK[Worker<br/>ARQ Tasks]
+        TR[Tool Runtime<br/>Port 3010, tool_runtime_net only]
         INIT[DB Init<br/>Migrations]
     end
 
@@ -784,6 +799,9 @@ graph TD
     WK --> REDIS
     WK --> DB
 
+    BE --> TR
+    WK --> TR
+
     INIT --> DB
 
     DB --> DB_VOL
@@ -795,7 +813,7 @@ graph TD
     class TRAEFIK infra
     class FE userFacing
     class BE appLogic
-    class WK workers
+    class WK,TR workers
     class INIT infra
     class DB dataStore
     class REDIS caching
@@ -810,6 +828,7 @@ graph TD
 **Container Images:**
 - Frontend: `ghcr.io/eneo-ai/eneo-frontend:latest`
 - Backend/Worker: `ghcr.io/eneo-ai/eneo-backend:latest`
+- Tool Runtime: `ghcr.io/eneo-ai/eneo-tool-runtime` (same version as the backend, from the release bundle)
 - PostgreSQL: `pgvector/pgvector:pg16`
 - Redis: `redis:7-alpine`
 

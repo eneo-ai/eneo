@@ -10,9 +10,15 @@ import type {
   CompletionModel,
   EmbeddingModel,
   ImageModel,
+  RerankModel,
   SecurityClassification,
+  SupportedModelKwargs,
   TranscriptionModel
 } from "@eneo/eneo-js";
+import {
+  REASONING_EFFORT_LEVELS,
+  type ReasoningEffortLevel
+} from "$lib/features/ai-models/ModelKwargCapabilities";
 import type { WizardModelDraft } from "../wizardState";
 import { PROVIDER_DEFAULT_HOSTING } from "../../modelProviderCapabilities";
 import {
@@ -22,8 +28,9 @@ import {
   type ImageSize
 } from "$lib/features/ai-models/imageModelOptions";
 
-export type ModelType = "completion" | "embedding" | "transcription" | "image";
-export type AnyCatalogModel = CompletionModel | EmbeddingModel | TranscriptionModel | ImageModel;
+export type ModelType = "completion" | "embedding" | "transcription" | "image" | "rerank";
+export type AnyCatalogModel =
+  CompletionModel | EmbeddingModel | TranscriptionModel | ImageModel | RerankModel;
 
 export interface ModelDraftState {
   name: string;
@@ -32,6 +39,22 @@ export interface ModelDraftState {
   maxOutputTokensStr: string;
   vision: boolean;
   reasoning: boolean;
+  /** The administrator sets the model's reasoning levels; off leaves them to Eneo. */
+  ownReasoningLevels: boolean;
+  /**
+   * The levels ticked, from least to most effort. Sent only with
+   * `ownReasoningLevels`. They start as the levels the model has, so that
+   * taking them over changes nothing until a box is touched, and empty for a
+   * model Eneo knows no levels of.
+   */
+  reasoningLevels: ReasoningEffortLevel[];
+  /**
+   * What Eneo finds for the model by itself: the discovered levels saved on
+   * it, or those a lookup gave for a model being added. Empty when it knows none.
+   */
+  knownReasoningLevels: ReasoningEffortLevel[];
+  /** What the model had when the draft was made: nothing for a new model. */
+  storedReasoningLevels: StoredReasoningLevels;
   supportsToolCalling: boolean;
   family: string;
   dimensionsStr: string;
@@ -49,7 +72,82 @@ export interface ModelDraftState {
   /** Request defaults the image tool uses when the assistant does not ask. */
   defaultSize: ImageSize;
   defaultQuality: ImageQuality;
+  /** Rerank models only: candidates scored per requested chunk, and at most per search. */
+  candidateFactorStr: string;
+  maxCandidatesStr: string;
   securityClassification: SecurityClassification | null;
+}
+
+/** Defaults and allowed ranges; the backend and the database enforce the same. */
+export const RERANK_CANDIDATE_FACTOR = { default: 5, min: 1, max: 20 } as const;
+export const RERANK_MAX_CANDIDATES = { default: 100, min: 1, max: 1000 } as const;
+
+// `bind:value` on a number input stores a number despite the string type.
+function wholeNumberIn(value: string | number, range: { min: number; max: number }): boolean {
+  const n = Number(value);
+  return String(value).trim() !== "" && Number.isInteger(n) && n >= range.min && n <= range.max;
+}
+
+export function hasValidRerankCandidateSettings(draft: ModelDraftState): boolean {
+  return (
+    wholeNumberIn(draft.candidateFactorStr, RERANK_CANDIDATE_FACTOR) &&
+    wholeNumberIn(draft.maxCandidatesStr, RERANK_MAX_CANDIDATES)
+  );
+}
+
+export interface StoredReasoningLevels {
+  levels: ReasoningEffortLevel[];
+  /** Set by an administrator, not discovered. */
+  isOwn: boolean;
+}
+
+const NO_STORED_REASONING_LEVELS: StoredReasoningLevels = { levels: [], isOwn: false };
+
+/** The levels a model offers today, and whether an administrator set them by hand. */
+export function storedReasoningLevels(model: {
+  supported_model_kwargs?: SupportedModelKwargs | null;
+}): StoredReasoningLevels {
+  const capability = model.supported_model_kwargs?.reasoning_effort;
+  const options =
+    capability?.supported && capability.control === "select" ? (capability.options ?? []) : [];
+  return { levels: namedReasoningLevels(options), isOwn: capability?.manual === true };
+}
+
+function namedReasoningLevels(options: readonly string[]): ReasoningEffortLevel[] {
+  return REASONING_EFFORT_LEVELS.filter((level) => options.includes(level));
+}
+
+/**
+ * Takes what a lookup says of a model's levels: they fill the boxes, and are
+ * no longer the administrator's own. A model the lookup knows no levels of
+ * leaves the boxes empty.
+ */
+export function lookedUpReasoningLevels(
+  options: readonly string[] | undefined
+): Pick<ModelDraftState, "ownReasoningLevels" | "reasoningLevels" | "knownReasoningLevels"> {
+  const levels = namedReasoningLevels(options ?? []);
+  return { ownReasoningLevels: false, reasoningLevels: levels, knownReasoningLevels: levels };
+}
+
+/**
+ * What a save says about a model's levels. Nothing for a model that does not
+ * reason (the backend drops levels set by hand with the flag) and nothing when
+ * they are as the draft found them: a save of something else must not write
+ * back levels that were changed elsewhere meanwhile. `null` gives levels set
+ * by hand back to Eneo.
+ */
+export function reasoningLevelsPatch(
+  draft: Pick<
+    ModelDraftState,
+    "reasoning" | "ownReasoningLevels" | "reasoningLevels" | "storedReasoningLevels"
+  >
+): { reasoning_effort_options?: ReasoningEffortLevel[] | null } {
+  const stored = draft.storedReasoningLevels;
+  if (!draft.reasoning) return {};
+  if (!draft.ownReasoningLevels) return stored.isOwn ? { reasoning_effort_options: null } : {};
+  // Both lists are in effort order.
+  const untouched = stored.isOwn && draft.reasoningLevels.join() === stored.levels.join();
+  return untouched ? {} : { reasoning_effort_options: draft.reasoningLevels };
 }
 
 export function createEmptyDraft(modelType: ModelType, providerType: string): ModelDraftState {
@@ -60,6 +158,10 @@ export function createEmptyDraft(modelType: ModelType, providerType: string): Mo
     maxOutputTokensStr: "",
     vision: false,
     reasoning: false,
+    ownReasoningLevels: false,
+    reasoningLevels: [],
+    knownReasoningLevels: [],
+    storedReasoningLevels: NO_STORED_REASONING_LEVELS,
     supportsToolCalling: false,
     family: modelType === "embedding" ? "openai" : providerType || "openai",
     dimensionsStr: "",
@@ -72,6 +174,8 @@ export function createEmptyDraft(modelType: ModelType, providerType: string): Mo
     costPerImageStr: "",
     defaultSize: "auto",
     defaultQuality: "auto",
+    candidateFactorStr: String(RERANK_CANDIDATE_FACTOR.default),
+    maxCandidatesStr: String(RERANK_MAX_CANDIDATES.default),
     securityClassification: null
   };
 }
@@ -152,6 +256,7 @@ export function hasValidCompletionTokenBudgets(draft: ModelDraftState): boolean 
  */
 export function isDraftComplete(draft: ModelDraftState, modelType: ModelType): boolean {
   if (draft.name.trim() === "" || draft.displayName.trim() === "") return false;
+  if (modelType === "rerank") return hasValidRerankCandidateSettings(draft);
   if (modelType !== "completion") return true;
   return hasValidCompletionTokenBudgets(draft);
 }
@@ -186,6 +291,8 @@ export function draftToWizardModel(draft: ModelDraftState): WizardModelDraft {
     maxOutputTokens: draft.maxOutputTokensStr ? parseInt(draft.maxOutputTokensStr, 10) : undefined,
     vision: draft.vision,
     reasoning: draft.reasoning,
+    reasoningEffortOptions:
+      draft.reasoning && draft.ownReasoningLevels ? draft.reasoningLevels : undefined,
     supportsToolCalling: draft.supportsToolCalling,
     family: draft.family,
     dimensions: draft.dimensionsStr ? parseInt(draft.dimensionsStr, 10) : undefined,
@@ -198,6 +305,8 @@ export function draftToWizardModel(draft: ModelDraftState): WizardModelDraft {
     costPerImage: rawCostToNumber(draft.costPerImageStr),
     defaultSize: draft.defaultSize,
     defaultQuality: draft.defaultQuality,
+    candidateFactor: Number(draft.candidateFactorStr),
+    maxCandidates: Number(draft.maxCandidatesStr),
     securityClassification: draft.securityClassification
   };
 }
@@ -216,6 +325,8 @@ export interface ModelInfo {
   supports_vision?: boolean;
   supports_function_calling?: boolean;
   supports_reasoning?: boolean;
+  /** The levels the registry lists for the model; empty or absent when it lists none. */
+  reasoning_effort_options?: string[];
   output_vector_size?: number;
   input_cost_per_token?: number | null;
   output_cost_per_token?: number | null;
@@ -241,6 +352,10 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     maxOutputTokensStr: "",
     vision: false,
     reasoning: false,
+    ownReasoningLevels: false,
+    reasoningLevels: [],
+    knownReasoningLevels: [],
+    storedReasoningLevels: NO_STORED_REASONING_LEVELS,
     supportsToolCalling: false,
     family: ("family" in model && model.family) || "openai",
     dimensionsStr: "",
@@ -253,6 +368,8 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     costPerImageStr: "",
     defaultSize: "auto",
     defaultQuality: "auto",
+    candidateFactorStr: String(RERANK_CANDIDATE_FACTOR.default),
+    maxCandidatesStr: String(RERANK_MAX_CANDIDATES.default),
     securityClassification: model.security_classification ?? null
   };
 
@@ -261,6 +378,11 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     base.maxOutputTokensStr = String(model.max_output_tokens ?? "");
     base.vision = model.vision ?? false;
     base.reasoning = model.reasoning ?? false;
+    const stored = storedReasoningLevels(model);
+    base.storedReasoningLevels = stored;
+    base.ownReasoningLevels = stored.isOwn;
+    base.reasoningLevels = stored.levels;
+    base.knownReasoningLevels = stored.isOwn ? [] : stored.levels;
     base.supportsToolCalling = model.supports_tool_calling ?? false;
     base.inputCostPerTokenStr = perMillionFromTokenCost(model.input_cost_per_token);
     base.outputCostPerTokenStr = perMillionFromTokenCost(model.output_cost_per_token);
@@ -275,6 +397,9 @@ export function modelToDraft(model: AnyCatalogModel, modelType: ModelType): Mode
     base.costPerImageStr = costToString(model.cost_per_image);
     base.defaultSize = isImageSize(model.default_size) ? model.default_size : "auto";
     base.defaultQuality = isImageQuality(model.default_quality) ? model.default_quality : "auto";
+  } else if (modelType === "rerank" && "max_candidates" in model) {
+    base.candidateFactorStr = String(model.candidate_factor);
+    base.maxCandidatesStr = String(model.max_candidates);
   }
 
   return base;
@@ -295,6 +420,7 @@ export function applyCatalogModelToDraft(
     next.maxOutputTokensStr = info.max_output_tokens != null ? String(info.max_output_tokens) : "";
     next.vision = info.supports_vision ?? false;
     next.reasoning = info.supports_reasoning ?? false;
+    Object.assign(next, lookedUpReasoningLevels(info.reasoning_effort_options));
     next.supportsToolCalling = info.supports_function_calling ?? false;
   } else if (modelType === "embedding") {
     next.dimensionsStr = info.output_vector_size != null ? String(info.output_vector_size) : "";
@@ -304,7 +430,7 @@ export function applyCatalogModelToDraft(
     if (info.cost_per_minute != null) next.costPerMinuteStr = String(info.cost_per_minute);
   } else if (modelType === "image") {
     if (info.cost_per_image != null) next.costPerImageStr = String(info.cost_per_image);
-  } else {
+  } else if (modelType !== "rerank") {
     if (info.input_cost_per_token != null) {
       next.inputCostPerTokenStr = perMillionFromTokenCost(info.input_cost_per_token);
     }

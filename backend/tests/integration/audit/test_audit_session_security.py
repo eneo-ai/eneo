@@ -1,6 +1,8 @@
 """Integration tests for audit session security improvements."""
 
+import json
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 import redis.exceptions
@@ -143,8 +145,14 @@ async def test_rate_limiting_enforces_5_sessions_per_hour(client, auth_headers):
     )
 
     assert response.status_code == 429
-    assert "rate limit" in response.json()["detail"].lower()
-    assert "5" in response.json()["detail"]
+    body = response.json()
+    assert body["code"] == "rate_limit_exceeded"
+    assert "5" in body["message"]
+    # The deprecated copy keeps the string this route answered before.
+    assert body["detail"] == body["message"]
+    retry_after = int(response.headers["Retry-After"])
+    assert 0 < retry_after <= 3600
+    assert body["retry_after_seconds"] == retry_after
 
 
 @pytest.mark.asyncio
@@ -299,6 +307,102 @@ async def test_missing_session_cookie_returns_401(client, auth_headers):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/audit/logs"),
+        ("GET", "/api/v1/audit/logs/user/{id}"),
+        ("GET", "/api/v1/audit/logs/export"),
+        ("POST", "/api/v1/audit/logs/export/async"),
+        ("GET", "/api/v1/audit/logs/export/{id}/status"),
+        ("GET", "/api/v1/audit/logs/export/{id}/download"),
+        ("POST", "/api/v1/audit/logs/export/{id}/cancel"),
+    ],
+)
+async def test_every_audit_log_route_asks_for_a_reason_first(
+    client, auth_headers, method, path
+):
+    """An administrator without an access session is asked for a reason on
+    every route that reads or exports the audit log, not only on the list."""
+    response = await client.request(
+        method,
+        path.format(id=uuid4()),
+        headers=auth_headers,
+        json={"format": "csv"} if method == "POST" else None,
+    )
+
+    assert response.status_code == 401
+    assert response.headers["X-Error-Code"] == "AUDIT_SESSION_REQUIRED"
+
+
+async def test_a_session_of_another_user_opens_no_audit_log_route(
+    client, auth_headers, redis_client
+):
+    """The session must be the caller's own: an id that belongs to someone
+    else is refused as an ended session."""
+    session_id = str(uuid4())
+    await redis_client.setex(
+        f"audit_session:{session_id}",
+        3600,
+        json.dumps(
+            {
+                "user_id": str(uuid4()),
+                "tenant_id": str(uuid4()),
+                "category": "incident",
+                "description": "Reviewing a reported incident.",
+                "created_at": "2026-12-14T08:00:00+00:00",
+            }
+        ),
+    )
+    try:
+        response = await client.get(
+            "/api/v1/audit/logs/export",
+            headers=auth_headers,
+            cookies={"audit_session_id": session_id},
+        )
+    finally:
+        await redis_client.delete(f"audit_session:{session_id}")
+
+    assert response.status_code == 401
+    assert response.headers["X-Error-Code"] == "AUDIT_SESSION_EXPIRED"
+
+
+async def test_user_logs_and_exports_record_the_reason(
+    client, auth_headers, audit_access_session, test_user
+):
+    """Reading one user's logs and exporting leave entries that carry the
+    session's reason, as listing the log does."""
+    cookies = {"audit_session_id": audit_access_session}
+    assert (
+        await client.get(f"/api/v1/audit/logs/user/{test_user}", headers=auth_headers)
+    ).status_code == 200
+    assert (
+        await client.get("/api/v1/audit/logs/export", headers=auth_headers)
+    ).status_code == 200
+
+    async def reasons(action: str) -> list[dict]:
+        listing = await client.get(
+            "/api/v1/audit/logs",
+            params={"actions": action, "page_size": 1000},
+            headers=auth_headers,
+            cookies=cookies,
+        )
+        return [
+            entry["metadata"]["access_justification"]
+            for entry in listing.json()["logs"]
+            if "access_justification" in entry["metadata"]
+        ]
+
+    viewed = await reasons("audit_log_viewed")
+    exported = await reasons("audit_log_exported")
+    assert any(
+        reason["session_id"] == audit_access_session
+        and reason["category"] == "integration_test"
+        for reason in viewed
+    )
+    assert [reason["session_id"] for reason in exported] == [audit_access_session]
+
+
 async def test_dependency_injection_for_audit_session_service(container):
     """Test that AuditSessionService is properly injected via container."""
     # Verify service can be retrieved from container

@@ -1,8 +1,10 @@
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from eneo.observability.error_text import user_visible_error
 
 
 def _empty_uuid_list() -> list[UUID]:
@@ -16,6 +18,10 @@ def _empty_failed_list() -> list[dict[str, Any]]:
 class TenantSharePointAppCreate(BaseModel):
     """Request model for creating/updating tenant SharePoint app credentials."""
 
+    expected_revision: UUID | None = Field(
+        default=None,
+        description="Configuration revision from GET. Omit only when creating an app.",
+    )
     client_id: str = Field(
         ...,
         description="Microsoft Entra ID Application (Client) ID",
@@ -41,6 +47,9 @@ class TenantSharePointAppPublic(BaseModel):
     """Response model for tenant SharePoint app (secret masked)."""
 
     id: UUID
+    configuration_revision: UUID = Field(
+        description="Version to confirm on update, service account sign-in or deletion."
+    )
     tenant_id: UUID
     client_id: str
     client_secret_masked: str = Field(
@@ -60,9 +69,27 @@ class TenantSharePointAppPublic(BaseModel):
         description="Email of the service account (only for service_account auth method)",
     )
     certificate_path: Optional[str]
+    auth_status: Literal["ok", "error", "unknown"] = Field(
+        "unknown",
+        description=(
+            "Credential health: 'error' when the latest token acquisition or "
+            "refresh failed, 'ok' after a success, 'unknown' before either."
+        ),
+    )
+    last_auth_error: Optional[str] = Field(
+        None, description="Message from the most recent credential failure"
+    )
+    last_auth_error_at: Optional[datetime] = None
+    last_auth_success_at: Optional[datetime] = None
     created_by: Optional[UUID]
     created_at: datetime
     updated_at: datetime
+
+    # Failures stored before credential errors were cleaned may hold URLs or host names.
+    @field_validator("last_auth_error")
+    @classmethod
+    def _clean_auth_error(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else user_visible_error(value)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -135,6 +162,13 @@ class SharePointSubscriptionPublic(BaseModel):
     last_webhook_received_at: Optional[datetime] = Field(
         None, description="Most recent valid webhook received for this subscription"
     )
+
+    # Failures stored before renewal errors were cleaned may hold URLs or host names.
+    @field_validator("last_renewal_error")
+    @classmethod
+    def _clean_renewal_error(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else user_visible_error(value)
+
     owner_email: Optional[str] = Field(
         None,
         description="Email of subscription owner (None for organization integrations)",
@@ -168,6 +202,12 @@ class SubscriptionRenewalResult(BaseModel):
 class ServiceAccountAuthStart(BaseModel):
     """Request model to start service account OAuth flow."""
 
+    expected_revision: UUID | None = None
+
+    redirect_uri: str | None = Field(
+        default=None, description="An exact operator-registered OAuth callback URL."
+    )
+
     client_id: str = Field(
         ...,
         description="Microsoft Entra ID Application (Client) ID",
@@ -182,6 +222,16 @@ class ServiceAccountAuthStart(BaseModel):
         ...,
         description="Microsoft Entra ID Tenant Domain (e.g., contoso.onmicrosoft.com)",
         json_schema_extra={"example": "contoso.onmicrosoft.com"},
+    )
+
+
+class ServiceAccountReauthStart(BaseModel):
+    """Request model to restart the service account sign-in with stored credentials."""
+
+    expected_revision: UUID
+
+    redirect_uri: str | None = Field(
+        default=None, description="An exact operator-registered OAuth callback URL."
     )
 
 
@@ -201,4 +251,7 @@ class ServiceAccountAuthCallback(BaseModel):
     auth_code: str = Field(
         ..., description="OAuth authorization code from Microsoft callback"
     )
-    state: str = Field(..., description="OAuth state parameter for verification")
+    # The issued state is token_urlsafe(32), 43 characters.
+    state: str = Field(
+        ..., max_length=256, description="OAuth state parameter for verification"
+    )

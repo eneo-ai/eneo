@@ -18,6 +18,7 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.collections.presentation.collection_models import (
+    CollectionDetailsPublic,
     CollectionPublic,
     CollectionUpdate,
 )
@@ -40,7 +41,7 @@ from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
 from eneo.server.models.api import InfoBlobUpsertRequest
 from eneo.server.protocol import responses
-from eneo.spaces.api.space_models import TransferRequest
+from eneo.widgets.domain.widget_repo import WidgetExposureAssessment
 
 _COLLECTION_SERVICE_ACCESS_REASON = (
     "Collection services enforce collection permissions and space membership."
@@ -78,7 +79,7 @@ async def get_groups(
 
 @router.get(
     "/{id}/",
-    response_model=CollectionPublic,
+    response_model=CollectionDetailsPublic,
     responses=responses.get_responses([404]),
 )
 @endpoint_access(
@@ -93,7 +94,10 @@ async def get_group_by_id(
     service = container.collection_crud_service()
     collection = await service.get_collection(id)
 
-    return CollectionPublic.from_domain(collection=collection)
+    exposure = WidgetExposureAssessment()
+    if container.user().active_api_key is None:
+        exposure = await container.widget_service().collection_exposure(id)
+    return CollectionDetailsPublic.from_domain(collection, exposure=exposure)
 
 
 @router.post(
@@ -404,6 +408,7 @@ async def upload_file(
     """Starts a job, use the job operations to keep track of this job"""
     from eneo.audit.domain.action_types import ActionType
     from eneo.audit.domain.entity_types import EntityType
+    from eneo.audit.domain.removable_names import COLLECTION_UPLOAD_DESCRIPTION
 
     group_service = container.group_service()
     current_user = container.user()
@@ -437,7 +442,7 @@ async def upload_file(
         action=ActionType.FILE_UPLOADED,
         entity_type=EntityType.FILE,
         entity_id=id,  # Use group ID as entity
-        description=f"Uploaded file '{file.filename}' to collection/group",
+        description=COLLECTION_UPLOAD_DESCRIPTION,
         metadata={
             "actor": {
                 "id": str(current_user.id),
@@ -449,7 +454,6 @@ async def upload_file(
                 "group_name": group.name,
                 "space_id": str(group.space_id) if group.space_id else None,
                 "space_name": space.name if space else None,
-                "filename": file.filename,
                 "content_type": file.content_type,
             },
         },
@@ -479,34 +483,23 @@ async def run_semantic_search(
 
     collection = await service.get_collection(id)
 
+    rerank = None
+    if search_parameters.rerank:
+        # The installation's default reranker, if the collection's space may
+        # use it; otherwise the search runs as without the flag.
+        space = await container.space_service().get_space(collection.space_id)
+        rerank = await container.rerank_service().spec_for_default(
+            query=search_parameters.search_string,
+            security_classification=space.security_classification,
+        )
+
     results = await datastore.semantic_search(
         search_string=search_parameters.search_string,
         embedding_model=collection.embedding_model,
         collections=[collection],
         num_chunks=search_parameters.num_chunks,
         autocut_cutoff=search_parameters.autocut_cutoff,
+        rerank=rerank,
     )
 
     return protocol.to_paginated_response(results)
-
-
-@router.post(
-    "/{id}/transfer/",
-    status_code=204,
-    description="Transfer a collection (legacy group) to another space.",
-    responses=responses.get_responses([400, 403, 404]),
-)
-@endpoint_access(
-    authentication=Authentication.USER,
-    authorization=Authorization.AUTHENTICATED,
-    reason=_COLLECTION_SERVICE_ACCESS_REASON,
-)
-async def transfer_group_to_space(
-    id: UUID,
-    transfer_req: TransferRequest,
-    container: Annotated[Container, Depends(get_container(with_user=True))],
-):
-    service = container.resource_mover_service()
-    await service.move_collection_to_space(
-        collection_id=id, space_id=transfer_req.target_space_id
-    )

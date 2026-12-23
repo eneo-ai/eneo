@@ -37,6 +37,30 @@ const ACTION_MESSAGES = {
     name: m.audit_action_sessions_invalidated,
     description: m.audit_action_sessions_invalidated_description
   },
+  session_extended: {
+    name: m.audit_action_session_extended,
+    description: m.audit_action_session_extended_description
+  },
+  identity_bound: {
+    name: m.audit_action_identity_bound,
+    description: m.audit_action_identity_bound_description
+  },
+  identity_conflict: {
+    name: m.audit_action_identity_conflict,
+    description: m.audit_action_identity_conflict_description
+  },
+  identity_rebinding_updated: {
+    name: m.audit_action_identity_rebinding_updated,
+    description: m.audit_action_identity_rebinding_updated_description
+  },
+  identity_migration_window_updated: {
+    name: m.audit_action_identity_migration_window_updated,
+    description: m.audit_action_identity_migration_window_updated_description
+  },
+  user_access_token_issued: {
+    name: m.audit_action_user_access_token_issued,
+    description: m.audit_action_user_access_token_issued_description
+  },
   role_created: {
     name: m.audit_action_role_created,
     description: m.audit_action_role_created_description
@@ -349,6 +373,10 @@ const ACTION_MESSAGES = {
     name: m.audit_action_document_exported,
     description: m.audit_action_document_exported_description
   },
+  document_version_saved: {
+    name: m.audit_action_document_version_saved,
+    description: m.audit_action_document_version_saved_description
+  },
   website_created: {
     name: m.audit_action_website_created,
     description: m.audit_action_website_created_description
@@ -485,6 +513,18 @@ const ACTION_MESSAGES = {
     name: m.audit_action_image_model_deleted,
     description: m.audit_action_image_model_deleted_description
   },
+  rerank_model_created: {
+    name: m.audit_action_rerank_model_created,
+    description: m.audit_action_rerank_model_created_description
+  },
+  rerank_model_updated: {
+    name: m.audit_action_rerank_model_updated,
+    description: m.audit_action_rerank_model_updated_description
+  },
+  rerank_model_deleted: {
+    name: m.audit_action_rerank_model_deleted,
+    description: m.audit_action_rerank_model_deleted_description
+  },
   template_created: {
     name: m.audit_action_template_created,
     description: m.audit_action_template_created_description
@@ -589,6 +629,18 @@ const ACTION_MESSAGES = {
     name: m.audit_action_retention_policy_applied,
     description: m.audit_action_retention_policy_applied_description
   },
+  data_retention_batch: {
+    name: m.audit_action_data_retention_batch,
+    description: m.audit_action_data_retention_batch_description
+  },
+  data_retention_run: {
+    name: m.audit_action_data_retention_run,
+    description: m.audit_action_data_retention_run_description
+  },
+  data_retention_skipped: {
+    name: m.audit_action_data_retention_skipped,
+    description: m.audit_action_data_retention_skipped_description
+  },
   encryption_key_rotated: {
     name: m.audit_action_encryption_key_rotated,
     description: m.audit_action_encryption_key_rotated_description
@@ -632,6 +684,58 @@ const ACTION_MESSAGES = {
   help_assistant_uninstalled: {
     name: m.audit_action_help_assistant_uninstalled,
     description: m.audit_action_help_assistant_uninstalled_description
+  },
+  widget_created: {
+    name: m.audit_action_widget_created,
+    description: m.audit_action_widget_created_description
+  },
+  widget_updated: {
+    name: m.audit_action_widget_updated,
+    description: m.audit_action_widget_updated_description
+  },
+  widget_activated: {
+    name: m.audit_action_widget_activated,
+    description: m.audit_action_widget_activated_description
+  },
+  widget_paused: {
+    name: m.audit_action_widget_paused,
+    description: m.audit_action_widget_paused_description
+  },
+  widget_archived: {
+    name: m.audit_action_widget_archived,
+    description: m.audit_action_widget_archived_description
+  },
+  widget_policy_updated: {
+    name: m.audit_action_widget_policy_updated,
+    description: m.audit_action_widget_policy_updated_description
+  },
+  widget_budget_exhausted: {
+    name: m.audit_action_widget_budget_exhausted,
+    description: m.audit_action_widget_budget_exhausted_description
+  },
+  widget_preview_token_minted: {
+    name: m.audit_action_widget_preview_token_minted,
+    description: m.audit_action_widget_preview_token_minted_description
+  },
+  widget_external_tool_called: {
+    name: m.audit_action_widget_external_tool_called,
+    description: m.audit_action_widget_external_tool_called_description
+  },
+  widget_template_created: {
+    name: m.audit_action_widget_template_created,
+    description: m.audit_action_widget_template_created_description
+  },
+  widget_template_updated: {
+    name: m.audit_action_widget_template_updated,
+    description: m.audit_action_widget_template_updated_description
+  },
+  widget_template_published: {
+    name: m.audit_action_widget_template_published,
+    description: m.audit_action_widget_template_published_description
+  },
+  widget_template_deleted: {
+    name: m.audit_action_widget_template_deleted,
+    description: m.audit_action_widget_template_deleted_description
   }
 } satisfies Record<ActionType, { name: MessageFn; description: MessageFn }>;
 

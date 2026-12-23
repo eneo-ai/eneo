@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { EneoError } from "@eneo/eneo-js";
   import { onMount } from "svelte";
   import type { Writable } from "svelte/store";
-  import { TriangleAlert, LoaderCircle } from "@lucide/svelte";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
@@ -14,10 +16,14 @@
 
   let {
     openController,
+    revision,
+    onConflict,
     onDeleted,
     simulate = false
   }: {
     openController: Writable<boolean>;
+    revision?: string;
+    onConflict?: () => void;
     onDeleted?: () => void;
     simulate?: boolean;
   } = $props();
@@ -38,6 +44,12 @@
     confirmationText.trim().toUpperCase() === confirmationWord.toUpperCase()
   );
 
+  function handleConflict() {
+    dialogOpen = false;
+    toast.error(m.sharepoint_configuration_changed());
+    onConflict?.();
+  }
+
   async function handleDelete() {
     if (!isConfirmed || isDeleting) return;
     isDeleting = true;
@@ -47,13 +59,24 @@
         await sharePointFixtureDelay();
         toast.success(m.sharepoint_fixture_simulated_deleted());
       } else {
-        await eneo.client.fetch("/api/v1/admin/sharepoint/app", { method: "delete" });
+        if (!revision) {
+          handleConflict();
+          return;
+        }
+        await eneo.client.fetch("/api/v1/admin/sharepoint/app", {
+          method: "delete",
+          params: { query: { expected_revision: revision } }
+        });
         toast.success(m.sharepoint_app_deleted());
       }
       dialogOpen = false;
       onDeleted?.();
     } catch (error) {
-      toastError(error, m.failed_to_delete_sharepoint_app());
+      if (error instanceof EneoError && (error.status === 409 || error.status === 428)) {
+        handleConflict();
+      } else {
+        toastError(error, m.failed_to_delete_sharepoint_app());
+      }
     } finally {
       isDeleting = false;
     }
@@ -107,7 +130,7 @@
       <AlertDialog.Cancel disabled={isDeleting}>{m.cancel()}</AlertDialog.Cancel>
       <Button variant="destructive" onclick={handleDelete} disabled={!isConfirmed || isDeleting}>
         {#if isDeleting}
-          <LoaderCircle class="animate-spin" aria-hidden="true" />
+          <LoaderCircle class="motion-safe:animate-spin" aria-hidden="true" />
         {/if}
         {isDeleting ? m.deleting() : m.permanent_delete()}
       </Button>

@@ -5,16 +5,25 @@ permissions (like user OAuth) but with a dedicated service account.
 This provides granular access control without person-dependency.
 """
 
+import hashlib
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from logging import getLogger
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 from urllib.parse import urlencode
+from uuid import UUID
 
 import httpx
 
 from eneo.integration.infrastructure.auth_service.base_auth_service import (
     DEFAULT_AUTH_TIMEOUT,
     TokenResponse,
+)
+from eneo.integration.infrastructure.auth_service.org_token_provider import (
+    loggable_token_reason,
+)
+from eneo.integration.infrastructure.auth_service.tenant_app_auth_service import (
+    TenantAppToken,
 )
 from eneo.main.config import get_settings
 
@@ -24,6 +33,34 @@ if TYPE_CHECKING:
     )
 
 logger = getLogger(__name__)
+
+_DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS = 3600
+_MAX_CACHED_ACCOUNTS = 512
+
+
+def _credentials_fingerprint(app: "TenantSharePointApp") -> str:
+    """Identifies the app credentials and the signed-in account, never the secret."""
+    material = "\x00".join(
+        (
+            app.tenant_domain,
+            app.client_id,
+            app.client_secret,
+            app.service_account_email or "",
+            app.service_account_refresh_token or "",
+            str(app.credential_revision),
+            str(app.auth_version),
+        )
+    )
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class CachedServiceAccountToken:
+    """One accepted response. Microsoft need not rotate the grant each time."""
+
+    credential_revision: UUID
+    auth_version: int
+    token: TenantAppToken
 
 
 @dataclass
@@ -60,22 +97,17 @@ class ServiceAccountAuthService:
     # for membership-based site categorization.
     DEFAULT_SCOPES = ["Files.Read.All", "Sites.Read.All", "User.Read"]
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, token_cache: dict[UUID, CachedServiceAccountToken] | None = None
+    ) -> None:
         super().__init__()
         self.default_scopes = self.DEFAULT_SCOPES
+        self._token_cache: dict[UUID, CachedServiceAccountToken] = (
+            {} if token_cache is None else token_cache
+        )
 
-    def _get_redirect_uri(self) -> str:
-        """Get the OAuth redirect URI for service account flow."""
-        settings = get_settings()
-        redirect_uri = settings.oauth_callback_url
-        if not redirect_uri:
-            if settings.public_origin:
-                redirect_uri = f"{settings.public_origin}/integrations/callback/token/"
-            else:
-                raise ValueError(
-                    "OAUTH_CALLBACK_URL or PUBLIC_ORIGIN must be set for service account authentication"
-                )
-        return redirect_uri
+    def cached(self, app_id: UUID) -> CachedServiceAccountToken | None:
+        return self._token_cache.get(app_id)
 
     def _build_credentials(
         self,
@@ -83,6 +115,7 @@ class ServiceAccountAuthService:
         client_secret: str,
         tenant_domain: str,
         include_redirect_uri: bool = True,
+        redirect_uri: str | None = None,
     ) -> ServiceAccountCredentials:
         """Build credentials object from provided values.
 
@@ -92,7 +125,11 @@ class ServiceAccountAuthService:
             tenant_domain: Microsoft Entra ID tenant domain
             include_redirect_uri: Whether to include redirect_uri (only needed for OAuth flow)
         """
-        redirect_uri = self._get_redirect_uri() if include_redirect_uri else None
+        redirect_uri = (
+            get_settings().integration_callback_uri(redirect_uri)
+            if include_redirect_uri
+            else None
+        )
         return ServiceAccountCredentials(
             client_id=client_id,
             client_secret=client_secret,
@@ -125,6 +162,7 @@ class ServiceAccountAuthService:
         client_id: str,
         client_secret: str,
         tenant_domain: str,
+        redirect_uri: str | None = None,
     ) -> dict[str, str]:
         """Generate OAuth authorization URL for service account login.
 
@@ -137,7 +175,9 @@ class ServiceAccountAuthService:
         Returns:
             Dictionary with 'auth_url' key containing the authorization URL
         """
-        creds = self._build_credentials(client_id, client_secret, tenant_domain)
+        creds = self._build_credentials(
+            client_id, client_secret, tenant_domain, redirect_uri=redirect_uri
+        )
         auth_endpoint = f"{creds.authority}/oauth2/v2.0/authorize"
         scope_param = " ".join(["offline_access", *self.default_scopes])
 
@@ -161,6 +201,7 @@ class ServiceAccountAuthService:
         client_id: str,
         client_secret: str,
         tenant_domain: str,
+        redirect_uri: str | None = None,
     ) -> ServiceAccountTokenResult:
         """Exchange authorization code for access and refresh tokens.
 
@@ -173,7 +214,9 @@ class ServiceAccountAuthService:
         Returns:
             ServiceAccountTokenResult with access_token, refresh_token, and email
         """
-        creds = self._build_credentials(client_id, client_secret, tenant_domain)
+        creds = self._build_credentials(
+            client_id, client_secret, tenant_domain, redirect_uri=redirect_uri
+        )
         token_endpoint = f"{creds.authority}/oauth2/v2.0/token"
 
         data = {
@@ -195,15 +238,21 @@ class ServiceAccountAuthService:
             )
 
             if response.status_code != 200:
-                logger.error(f"Token exchange failed: {response.text}")
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    logger.error(
+                        "Service account token exchange failed: %s",
+                        loggable_token_reason(exc),
+                    )
+                    raise
 
             token_data = response.json()
 
             # Get user email from Microsoft Graph
             email = await self._get_user_email(token_data["access_token"])
 
-            logger.info(f"Service account token exchange successful for {email}")
+            logger.info("Service account token exchange successful")
 
             return ServiceAccountTokenResult(
                 access_token=token_data["access_token"],
@@ -233,14 +282,13 @@ class ServiceAccountAuthService:
     async def refresh_access_token(
         self,
         tenant_app: "TenantSharePointApp",
+        *,
+        force_refresh: bool = False,
     ) -> TokenResponse:
-        """Refresh access token using stored refresh token.
+        """An access token for the service account, refreshed when needed.
 
-        Args:
-            tenant_app: TenantSharePointApp with service account configuration
-
-        Returns:
-            TokenResponse with new access_token and potentially new refresh_token
+        A cache hit carries no rotation. Only OrgTokenProvider can confirm a
+        token response against the stored sign-in and admit it to the cache.
 
         Raises:
             ValueError: If tenant_app is not configured for service account
@@ -249,12 +297,50 @@ class ServiceAccountAuthService:
             raise ValueError(
                 f"TenantSharePointApp {tenant_app.id} is not configured for service account"
             )
-
         if not tenant_app.service_account_refresh_token:
             raise ValueError(
                 f"TenantSharePointApp {tenant_app.id} has no service account refresh token"
             )
 
+        cached = self.cached(tenant_app.id)
+        if (
+            not force_refresh
+            and cached is not None
+            and cached.token.credentials_fingerprint
+            == _credentials_fingerprint(tenant_app)
+            and not cached.token.is_expiring_soon()
+        ):
+            return cast(TokenResponse, {"access_token": cached.token.access_token})
+
+        return await self._refresh(tenant_app)
+
+    def cache_accepted_token(
+        self, tenant_app: "TenantSharePointApp", token_data: TokenResponse
+    ) -> None:
+        """Publish the access token under the version accepted by the database."""
+        # A cache hit must not extend its own lifetime.
+        if "expires_in" not in token_data and "refresh_token" not in token_data:
+            return
+        try:
+            lifetime = int(token_data.get("expires_in") or 0)
+        except (TypeError, ValueError):
+            lifetime = 0
+        key = tenant_app.id
+        # Bound retained credentials even if accounts are later deleted.
+        self._token_cache.pop(key, None)
+        if len(self._token_cache) >= _MAX_CACHED_ACCOUNTS:
+            self._token_cache.pop(next(iter(self._token_cache)))
+        token = TenantAppToken(
+            access_token=token_data["access_token"],
+            expires_at=datetime.now(timezone.utc)
+            + timedelta(seconds=lifetime or _DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS),
+            credentials_fingerprint=_credentials_fingerprint(tenant_app),
+        )
+        self._token_cache[key] = CachedServiceAccountToken(
+            tenant_app.credential_revision, tenant_app.auth_version, token
+        )
+
+    async def _refresh(self, tenant_app: "TenantSharePointApp") -> TokenResponse:
         # Refresh token flow doesn't require redirect_uri
         creds = self._build_credentials_from_app(tenant_app, include_redirect_uri=False)
         token_endpoint = f"{creds.authority}/oauth2/v2.0/token"
@@ -277,11 +363,15 @@ class ServiceAccountAuthService:
             )
 
             if response.status_code != 200:
-                logger.error(
-                    f"Service account token refresh failed for tenant {tenant_app.tenant_id}: "
-                    f"{response.text}"
-                )
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    logger.error(
+                        "Service account token refresh failed for tenant %s: %s",
+                        tenant_app.tenant_id,
+                        loggable_token_reason(exc),
+                    )
+                    raise
 
             token_data = response.json()
             logger.debug(
@@ -289,25 +379,3 @@ class ServiceAccountAuthService:
             )
 
             return token_data
-
-    async def test_refresh_token(
-        self,
-        tenant_app: "TenantSharePointApp",
-    ) -> tuple[bool, Optional[str]]:
-        """Test if the service account refresh token is valid.
-
-        Args:
-            tenant_app: TenantSharePointApp with service account configuration
-
-        Returns:
-            Tuple of (success, error_message)
-        """
-        try:
-            await self.refresh_access_token(tenant_app)
-            return True, None
-        except httpx.HTTPStatusError as e:
-            return False, f"HTTP {e.response.status_code}: {e.response.text}"
-        except ValueError as e:
-            return False, str(e)
-        except Exception as e:
-            return False, f"Unexpected error: {str(e)}"

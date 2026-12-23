@@ -2,14 +2,18 @@
 
 import base64
 import binascii
+import copy
 import json
+import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import aclosing, nullcontext
+from dataclasses import dataclass, field, replace
 from typing import (
     TYPE_CHECKING,
     Any,
+    AsyncGenerator,
     Literal,
     NoReturn,
     Optional,
@@ -30,11 +34,26 @@ from eneo.ai_models.completion_models.completion_model import (
     McpToolReference,
     ModelKwargs,
     ResponseType,
+    StreamFinishReason,
     TokenUsage,
     ToolCallMetadata,
     function_definition_to_tool,
 )
+from eneo.assistants.delegation import (
+    DELEGATION_TOOLS,
+    AssistantDelegation,
+    current_assistant_delegation,
+)
+from eneo.assistants.reference_tags import mint_reference_id
+from eneo.assistants.specialist_evidence import ANSWER_PAGE, SPECIALIST_INSTRUCTION
 from eneo.authentication.signed_urls import redact_reference_tokens_in_json
+from eneo.completion_models.domain.execution_budget import (
+    ExecutionLimitReached,
+    current_execution_budget,
+)
+from eneo.completion_models.domain.model_kwargs_capabilities import (
+    resolve_supported_model_kwargs,
+)
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
     InvalidSkillToolCallError,
@@ -51,6 +70,7 @@ from eneo.completion_models.infrastructure.context_builder import (
     MIN_PERCENTAGE_KNOWLEDGE,
 )
 from eneo.completion_models.infrastructure.message_payload import (
+    TurnToolCallIds,
     build_content,
     build_turn_messages,
 )
@@ -59,8 +79,14 @@ from eneo.completion_models.infrastructure.static_prompts import (
 )
 from eneo.files.model_file_references import file_handle
 from eneo.logging.logging import LoggingDetails
-from eneo.main.exceptions import APIKeyNotConfiguredException, OpenAIException
+from eneo.main.config import get_settings
+from eneo.main.exceptions import (
+    APIKeyNotConfiguredException,
+    OpenAIException,
+    UnauthorizedException,
+)
 from eneo.main.logging import get_logger
+from eneo.main.stream_lifecycle import close_provider_stream
 from eneo.model_providers.infrastructure import litellm_transport
 from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
@@ -73,12 +99,14 @@ from eneo.model_providers.infrastructure.outbound_headers_runtime import (
 from eneo.model_providers.infrastructure.tenant_model_credential_resolver import (
     TenantModelCredentialResolver,
 )
+from eneo.observability.error_log import log_error
 from eneo.tokens.token_utils import count_tokens, measure_provider_input_tokens
+from eneo.widgets.application.widget_question_tokens import (
+    current_widget_question_tokens,
+    finish_widget_model_call,
+)
 
 logger = get_logger(__name__)
-
-PROVIDER_UNAVAILABLE_MESSAGE = litellm_transport.PROVIDER_UNAVAILABLE_MESSAGE
-PROVIDER_UNAVAILABLE_CODE = litellm_transport.PROVIDER_UNAVAILABLE_CODE
 
 
 # Regex to match Qwen3 thinking blocks: <think>...</think>
@@ -128,19 +156,12 @@ def _inline_image_keys(text: str) -> set[str]:
     }
 
 
-def _mint_ref_id(existing_prefixes: set[str]) -> uuid.UUID:
-    """Mint a UUID whose 8-char hex prefix is unique within this Message.
-
-    ``existing_prefixes`` is mutated in place so frontend prefix lookup stays
-    unambiguous across multi-tool-call turns.
-    """
-    ref_id = uuid.uuid4()
-    attempt = 0
-    while str(ref_id)[:8] in existing_prefixes and attempt < 8:
-        ref_id = uuid.uuid4()
-        attempt += 1
-    existing_prefixes.add(str(ref_id)[:8])
-    return ref_id
+def _upload_free_reference_ids(
+    proxy: "MCPProxySession | None", references: Sequence[McpToolReference] = ()
+) -> tuple[uuid.UUID, ...] | None:
+    if proxy is not None and proxy.tool_context_without_uploads:
+        return tuple(reference.id for reference in references)
+    return None
 
 
 ReferenceLinkVerifier = Callable[[str], "tuple[str, UUID] | None"]
@@ -222,7 +243,7 @@ def _build_tool_result_with_references(
             if not uri:
                 # Resource without a URI has nothing to cite. Skip.
                 continue
-            ref_id = _mint_ref_id(existing_prefixes)
+            ref_id = mint_reference_id(existing_prefixes)
             prefix = str(ref_id)[:8]
             resource_text = ci.get("text") or ""
             refs.append(
@@ -311,7 +332,7 @@ def _build_tool_result_with_references(
                 )
                 refs.append(
                     McpToolReference(
-                        id=_mint_ref_id(existing_prefixes),
+                        id=mint_reference_id(existing_prefixes),
                         tool_call_id=tool_call_id,
                         mcp_tool_name=mcp_tool_name,
                         uri=f"eneo://{'info-blob' if kind == 'info_blob' else 'file'}/{resource_id}",
@@ -342,7 +363,7 @@ def _build_tool_result_with_references(
             seen_link_keys.add(key)
             refs.append(
                 McpToolReference(
-                    id=_mint_ref_id(existing_prefixes),
+                    id=mint_reference_id(existing_prefixes),
                     tool_call_id=tool_call_id,
                     mcp_tool_name=mcp_tool_name,
                     uri=uri,
@@ -535,6 +556,7 @@ class PreparedModelStream:
     mcp_proxy: "MCPProxySession | None"
     has_tools: bool
     skill_runtime: SkillActivationRuntime | None = None
+    delegation: AssistantDelegation | None = None
     # Eneo built-in tools (web search, etc.) kept so iterate_stream can
     # re-merge with refreshed MCP tools after a tools/list_changed without
     # recomputing the built-ins.
@@ -548,15 +570,70 @@ def _get_supported_openai_params(model: str) -> list[str] | None:
 
 
 async def _acompletion_call(**kwargs: Any) -> Any:
-    return await litellm_transport.acompletion(**kwargs)
+    from eneo.assistants.delegation import authorize_current_execution
+    from eneo.completion_models.domain.execution_budget import (
+        current_execution_budget,
+    )
+
+    budget = current_execution_budget()
+    input_bytes = 0
+    if budget is not None:
+        budget.check_active()
+        await authorize_current_execution()
+        payload = json.dumps(
+            {"messages": kwargs.get("messages"), "tools": kwargs.get("tools")},
+            ensure_ascii=False,
+        )
+        input_bytes = len(payload.encode("utf-8"))
+    kwargs.setdefault("timeout", get_settings().completion_request_timeout_seconds)
+    question = current_widget_question_tokens()
+    # Only an orchestrated widget turn has both scopes.
+    if question is None or budget is None:
+        if budget is not None:
+            budget.reserve_model_request(input_bytes)
+        return await litellm_transport.acompletion(**kwargs)
+
+    prompt = measure_provider_input_tokens(
+        kwargs["messages"], kwargs.get("tools") or [], kwargs["model"]
+    ).tokens
+    output_param = (
+        "max_completion_tokens"
+        if kwargs.get("max_completion_tokens") is not None
+        else "max_tokens"
+    )
+    maximum = kwargs.get(output_param) or 4096
+    call = question.admit(prompt, maximum, budget=budget, input_bytes=input_bytes)
+    kwargs[output_param] = call.output_tokens
+    # Each retry must pass admission. The selected output limit must reach the provider.
+    kwargs["num_retries"] = 0
+    kwargs["allowed_openai_params"] = [
+        *(kwargs.get("allowed_openai_params") or []),
+        output_param,
+    ]
+    response = await litellm_transport.acompletion(**kwargs)
+    call.response = response
+    return response
+
+
+def _tool_request_message(
+    calls: tuple[ProviderToolCall, ...], content: str | None
+) -> dict[str, object]:
+    return {
+        "role": "assistant",
+        "content": content,
+        "tool_calls": [
+            {
+                "id": call.call_id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            for call in calls
+        ],
+    }
 
 
 def _is_provider_unavailable_error(exc: BaseException) -> bool:
     return litellm_transport.is_provider_unavailable_error(exc)
-
-
-def _tool_metadata_arguments(tool: ToolCallMetadata) -> dict[str, Any] | None:
-    return cast(dict[str, Any] | None, cast(Any, tool).arguments)
 
 
 TOOL_RESULT_BUDGET_NOTICE = (
@@ -581,6 +658,33 @@ class _ToolResultBudget:
         self._litellm_model = litellm_model
         self._exhausted_logged = False
 
+    def admit_specialist(self, delegation: AssistantDelegation, call_id: str) -> str:
+        """Fit a complete JSON page and leave room for later replies.
+
+        A small answer uses only its actual cost. Under pressure progressively
+        shorten the page, keeping its source IDs and continuation intact.
+        """
+        remaining = self._remaining
+        if remaining <= 0:
+            return TOOL_RESULT_BUDGET_NOTICE
+        pending = (
+            delegation.budget.limits.consultations - delegation.budget.consultations
+        )
+        # A compact result needs room for its envelope, a few IDs and a claim.
+        # This is soft headroom, never a fixed allocation to each specialist.
+        target = remaining - min(remaining // 2, 128 * pending)
+        characters = ANSWER_PAGE
+        minimum_page = 256
+        while True:
+            page = delegation.result_for(call_id, characters=characters)
+            tokens = count_tokens(page, self._litellm_model)
+            if tokens <= target or (characters == minimum_page and tokens <= remaining):
+                self._remaining -= tokens
+                return page
+            if characters == minimum_page:
+                return TOOL_RESULT_BUDGET_NOTICE
+            characters = max(minimum_page, characters // 2)
+
     def admit(self, llm_text: str) -> str:
         """Return ``llm_text`` while budget remains, the withhold notice after.
 
@@ -598,6 +702,65 @@ class _ToolResultBudget:
             return TOOL_RESULT_BUDGET_NOTICE
         self._remaining -= count_tokens(llm_text, self._litellm_model)
         return llm_text
+
+
+async def _run_delegation_tools(
+    delegation: AssistantDelegation,
+    calls: Sequence[ProviderToolCall],
+    messages: list[dict[str, object]],
+    result_budget: _ToolResultBudget,
+) -> AsyncGenerator[Completion, None]:
+    """Use one handoff, source publication and admission path for both tool loops."""
+    for call in calls:
+        if call.name not in DELEGATION_TOOLS:
+            continue
+        async with aclosing(
+            delegation.call(
+                call_id=call.call_id, arguments=call.arguments, name=call.name
+            )
+        ) as events:
+            async for event in events:
+                yield event
+        if refs := delegation.references_for(call.call_id):
+            yield Completion(
+                response_type=ResponseType.TOOL_CALL, mcp_tool_references=refs
+            )
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": call.call_id,
+                "content": result_budget.admit_specialist(delegation, call.call_id),
+            }
+        )
+
+
+class _RoundJoiner:
+    """Separates the text successive model rounds stream into one string.
+
+    Callers append every chunk of a turn's answer (or reasoning), so the text
+    a model writes before a tool call would run straight into the next
+    round's text. The first chunk of a later round therefore starts a new
+    paragraph unless a newline already divides the rounds; text within a
+    round passes through unchanged.
+    """
+
+    def __init__(self) -> None:
+        self._ends_mid_line = False
+        self._round_started = False
+
+    def start_round(self) -> None:
+        self._round_started = False
+
+    def join(self, text: str) -> str:
+        if (
+            not self._round_started
+            and self._ends_mid_line
+            and not text.startswith("\n")
+        ):
+            text = f"\n\n{text}"
+        self._round_started = True
+        self._ends_mid_line = not text.endswith("\n")
+        return text
 
 
 if TYPE_CHECKING:
@@ -622,7 +785,9 @@ class TenantModelAdapter(CompletionModelAdapter):
         - Anthropic: "anthropic/claude-3-5-sonnet-20241022"
     """
 
-    MAX_TOOL_ROUNDS = 10
+    # From this many rounds before the cap, the model is told how many remain
+    # so it can finish on its own instead of being cut off mid-task.
+    TOOL_ROUNDS_LEFT_WARNING = 2
 
     # Class-level default so adapters built without __init__ (tests) send none.
     outbound_headers: ProviderOutboundHeaders | None = None
@@ -669,7 +834,13 @@ class TenantModelAdapter(CompletionModelAdapter):
         self.provider_type = provider_type
         self.outbound_headers = outbound_headers
 
-    def _record_provider_unavailable(self, *, phase: str, exc: BaseException) -> None:
+    def _record_provider_unavailable(
+        self,
+        *,
+        phase: str,
+        exc: BaseException,
+        failure: litellm_transport.ProviderFailure,
+    ) -> None:
         span = trace.get_current_span()
         if span.is_recording():
             is_streaming = phase in {"stream_preparation", "stream_iteration"}
@@ -677,35 +848,36 @@ class TenantModelAdapter(CompletionModelAdapter):
             span.set_attribute("gen_ai.provider.name", self.provider_type)
             span.set_attribute("gen_ai.request.model", self.model.name)
             span.set_attribute("gen_ai.request.stream", is_streaming)
-            span.set_attribute("error.type", PROVIDER_UNAVAILABLE_CODE)
+            span.set_attribute("error.type", failure.code)
             span.set_attribute("eneo.ai.provider_unavailable", True)
             span.set_attribute("eneo.ai.provider_type", self.provider_type)
             span.set_attribute("eneo.ai.model", self.litellm_model)
             span.set_attribute("eneo.ai.operation", phase)
             span.set_attribute("eneo.ai.error_type", exc.__class__.__name__)
             span.record_exception(exc)
-            span.set_status(Status(StatusCode.ERROR, PROVIDER_UNAVAILABLE_MESSAGE))
+            span.set_status(Status(StatusCode.ERROR, failure.message))
 
-        logger.exception(
-            f"[TenantModelAdapter] Provider unavailable for {self.litellm_model} during {phase}",
+        log_error(
+            logger,
+            logging.ERROR,
+            "[TenantModelAdapter] Provider unavailable for %s during %s",
+            self.litellm_model,
+            phase,
+            error=exc,
             extra={
                 "provider_type": self.provider_type,
                 "model": self.litellm_model,
                 "operation": phase,
-                "error_type": exc.__class__.__name__,
-                "error_code": PROVIDER_UNAVAILABLE_CODE,
+                "error_code": failure.code,
             },
         )
 
     def _raise_provider_unavailable(
         self, *, phase: str, exc: BaseException
     ) -> NoReturn:
-        self._record_provider_unavailable(phase=phase, exc=exc)
-        raise OpenAIException(
-            PROVIDER_UNAVAILABLE_MESSAGE,
-            code=PROVIDER_UNAVAILABLE_CODE,
-            details={"reason": PROVIDER_UNAVAILABLE_CODE, "retryable": True},
-        ) from exc
+        failure = litellm_transport.classify_provider_failure(exc)
+        self._record_provider_unavailable(phase=phase, exc=exc, failure=failure)
+        raise failure.to_exception() from exc
 
     def _mask_sensitive_params(self, params: dict[str, Any]) -> dict[str, Any]:
         """Return copy of params with masked API key and header values for safe logging."""
@@ -726,6 +898,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             "organization",
             "deployment_name",
             "extra_headers",
+            "client",
         }
 
         try:
@@ -807,6 +980,11 @@ class TenantModelAdapter(CompletionModelAdapter):
     ) -> SkillToolCallApplication | None:
         if runtime is None:
             return None
+        budget = current_execution_budget()
+        if budget is not None:
+            for call in calls:
+                if call.name == SKILL_ACTIVATION_TOOL_NAME:
+                    budget.reserve_tool_call()
         try:
             return runtime.apply_provider_tool_calls(
                 calls=calls,
@@ -846,7 +1024,10 @@ class TenantModelAdapter(CompletionModelAdapter):
             metadata.append(
                 ToolCallMetadata(
                     server_name="skills",
-                    tool_name=outcome.activation_key or "unknown",
+                    tool_name=(outcome.activation_key or "unknown")
+                    if not rejected
+                    else SKILL_ACTIVATION_TOOL_NAME,
+                    upload_free_reference_ids=None if rejected else (),
                     title=outcome.display_name,
                     arguments=arguments,
                     tool_call_id=outcome.call_id,
@@ -878,6 +1059,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             ToolCallMetadata(
                 server_name="skills",
                 tool_name=key,
+                upload_free_reference_ids=(),
                 title=display_name,
                 arguments={"skill_key": key, "mode": "always"},
                 tool_call_id=f"skill-always-{key}",
@@ -912,10 +1094,9 @@ class TenantModelAdapter(CompletionModelAdapter):
         )
 
     def _accumulate_usage(
-        self, existing: TokenUsage | None, response: _LiteLLMHasUsage
+        self, existing: TokenUsage | None, new: TokenUsage | None
     ) -> TokenUsage:
         """Accumulate token usage from a follow-up LiteLLM response."""
-        new = self._extract_usage(response)
         if not existing:
             return new or TokenUsage()
         if not new:
@@ -938,6 +1119,32 @@ class TenantModelAdapter(CompletionModelAdapter):
             context_prompt_tokens=new.context_prompt_tokens,
             context_completion_tokens=new.context_completion_tokens,
         )
+
+    def _note_tool_rounds_left(
+        self, messages: list[dict[str, Any]], *, rounds_left: int
+    ) -> None:
+        """Tell the model how many tool rounds remain once few are left.
+
+        The note rides on the round's last tool result, the one message
+        every provider accepts at this point of the exchange.
+        """
+        if rounds_left > self.TOOL_ROUNDS_LEFT_WARNING or not messages:
+            return
+        last = messages[-1]
+        if last.get("role") != "tool" or not isinstance(last.get("content"), str):
+            return
+        if rounds_left == 0:
+            note = (
+                "No tool rounds remain in this turn. Answer now using the "
+                "information already gathered."
+            )
+        else:
+            note = (
+                f"{rounds_left} tool round(s) remain in this turn. Use them for "
+                "what the answer still needs; if the task cannot be finished, "
+                "say what is left."
+            )
+        last["content"] = f"{last['content']}\n\n[{note}]"
 
     def _append_tool_round_limit_refusal(
         self,
@@ -1109,6 +1316,15 @@ class TenantModelAdapter(CompletionModelAdapter):
                 )
             return []
         mcp_tools = mcp_proxy.get_tools_for_llm() if mcp_proxy else []
+        delegation = current_assistant_delegation()
+        if delegation is not None:
+            eneo_tools = [
+                *eneo_tools,
+                *(
+                    function_definition_to_tool(tool)
+                    for tool in delegation.tool_definitions
+                ),
+            ]
         built_in_names = {
             tool.get("function", {}).get("name")
             for tool in eneo_tools
@@ -1139,27 +1355,28 @@ class TenantModelAdapter(CompletionModelAdapter):
         eneo_tools: list[dict[str, Any]],
         tool_names: list[str],
         litellm_kwargs: dict[str, Any],
-        allowed_tools: set[str],
         skill_runtime: SkillActivationRuntime | None = None,
-    ) -> set[str]:
-        """Re-list MCP tools after a tool round; update the advertised set if changed.
+        *,
+        messages: list[dict[str, object]],
+    ) -> None:
+        """Re-list MCP tools after a tool round; re-advertise them if changed.
 
         Progressive-discovery MCP servers reveal tools lazily: a tool such as
         ``load_tools`` activates new tools and the server emits
         ``notifications/tools/list_changed``. Without re-listing, the model never
         sees the activated tools and loops calling the activator. When the tool
         set changed, rewrite ``litellm_kwargs["tools"]`` (consumed by the
-        follow-up request) and return a refreshed allow-list; otherwise return
-        the current allow-list unchanged.
+        follow-up request). The proxy's allow-list follows the refreshed set, so
+        both tool loops validate each round against ``get_allowed_tool_names()``.
         """
         try:
             tools_changed = await mcp_proxy.refresh_tools(touched_tool_names=tool_names)
         except Exception as exc:
             logger.warning(f"[MCP] Tool refresh failed: {exc}")
-            return allowed_tools
+            return
 
         if not tools_changed:
-            return allowed_tools
+            return
 
         refreshed_tools = self._merge_mcp_tools(
             eneo_tools,
@@ -1168,7 +1385,17 @@ class TenantModelAdapter(CompletionModelAdapter):
         )
         if refreshed_tools:
             litellm_kwargs["tools"] = refreshed_tools
-        return mcp_proxy.get_allowed_tool_names()
+        else:
+            litellm_kwargs.pop("tools", None)
+        if skill_runtime is not None and skill_runtime.has_tool_references:
+            try:
+                skill_runtime.refresh_reference_tools(
+                    mcp_proxy.get_model_tool_identities(), messages=messages
+                )
+            except SkillPromptOwnershipError as error:
+                raise OpenAIException(
+                    str(error), code="skill_prompt_ownership"
+                ) from error
 
     def _create_messages_from_context(self, context: "Context") -> list[dict[str, Any]]:
         """
@@ -1182,9 +1409,12 @@ class TenantModelAdapter(CompletionModelAdapter):
         """
         messages: list[dict[str, Any]] = []
 
-        # Add system message if prompt exists
-        if context.prompt:
-            messages.append({"role": "system", "content": context.prompt})
+        prompt = context.prompt
+        budget = current_execution_budget()
+        if budget is not None and budget.child_active:
+            prompt += SPECIALIST_INSTRUCTION
+        if prompt:
+            messages.append({"role": "system", "content": prompt})
 
         # Convert previous Q&A pairs to canonical replay messages (with images
         # and tool calls) — the same shape token counting uses.
@@ -1230,6 +1460,49 @@ class TenantModelAdapter(CompletionModelAdapter):
             built_in_tools=eneo_tools,
         )
 
+    def _prepare_reasoning_effort(self, effort: object) -> dict[str, Any]:
+        if effort in (None, ""):
+            return {}
+
+        # Snapshots are authoritative even when LiteLLM cannot recognize an
+        # opaque deployment name. Resolution also applies the model's flags.
+        if getattr(self.model, "model_kwargs_capabilities", None) is not None:
+            capability = resolve_supported_model_kwargs(
+                model_kwargs_capabilities=self.model.model_kwargs_capabilities,
+                reasoning=self.model.reasoning,
+            ).reasoning_effort
+            if not capability.accepts(effort):
+                return {}
+            kwargs: dict[str, Any] = {"reasoning_effort": effort}
+            if self.provider_type == "azure":
+                # LiteLLM's Azure mapping otherwise drops reasoning for opaque
+                # routes, including when drop_params=True is used.
+                kwargs["allowed_openai_params"] = ["reasoning_effort"]
+            return kwargs
+
+        supported_params = _get_supported_openai_params(self.litellm_model) or []
+        if "reasoning_effort" not in supported_params:
+            return {}
+        if effort == "none":
+            try:
+                if (
+                    litellm_transport.get_model_info(self.litellm_model).get(
+                        "supports_none_reasoning_effort"
+                    )
+                    is not True
+                ):
+                    return {}
+            except Exception:
+                # Legacy models without a snapshot need explicit confirmation
+                # before sending literal `none` instead of provider defaults.
+                logger.debug(
+                    "Could not confirm literal none reasoning support",
+                    extra={"model_route": self.litellm_model},
+                    exc_info=True,
+                )
+                return {}
+        return {"reasoning_effort": effort}
+
     def _prepare_kwargs(
         self,
         model_kwargs: ModelKwargs | dict[str, Any] | None = None,
@@ -1264,37 +1537,11 @@ class TenantModelAdapter(CompletionModelAdapter):
                         f"Scaled temperature for Anthropic: {temp} -> {temp / 2}"
                     )
 
-            # Only pass reasoning_effort if the model actually supports it
-            # (per LiteLLM's supported_openai_params) and the value is meaningful
             if "reasoning_effort" in model_kwargs_dict:
-                supported_params = (
-                    _get_supported_openai_params(self.litellm_model) or []
+                reasoning_effort = model_kwargs_dict.pop("reasoning_effort")
+                model_kwargs_dict.update(
+                    self._prepare_reasoning_effort(reasoning_effort)
                 )
-                reasoning_effort = model_kwargs_dict["reasoning_effort"]
-                remove_reasoning_effort = (
-                    "reasoning_effort" not in supported_params
-                    or reasoning_effort in (None, "")
-                )
-                if reasoning_effort == "none" and not remove_reasoning_effort:
-                    try:
-                        remove_reasoning_effort = (
-                            litellm_transport.get_model_info(self.litellm_model).get(
-                                "supports_none_reasoning_effort"
-                            )
-                            is not True
-                        )
-                    except Exception:
-                        # Old snapshots advertised `none` for every reasoning
-                        # route. Treat unavailable metadata conservatively so
-                        # those values retain their provider-default behavior.
-                        remove_reasoning_effort = True
-                        logger.debug(
-                            "Could not confirm literal none reasoning support",
-                            extra={"model_route": self.litellm_model},
-                            exc_info=True,
-                        )
-                if remove_reasoning_effort:
-                    del model_kwargs_dict["reasoning_effort"]
 
             # Ensure max_tokens is set - some APIs (e.g., vLLM, OpenAI-compatible)
             # require it explicitly or return empty responses
@@ -1354,6 +1601,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             skill_runtime=skill_runtime,
         )
         messages = provider_input.messages
+        delegation = current_assistant_delegation()
         if provider_input.tools:
             litellm_kwargs["tools"] = provider_input.tools
 
@@ -1401,6 +1649,9 @@ class TenantModelAdapter(CompletionModelAdapter):
             request_output_tokens, request_output_was_estimated = (
                 self._resolve_request_output_tokens(response=response)
             )
+            finish_widget_model_call(
+                response, request_input_tokens, request_output_tokens
+            )
             cumulative_output_tokens += request_output_tokens
             used_output_estimate = used_output_estimate or request_output_was_estimated
             context_output_token_estimate = (
@@ -1414,13 +1665,14 @@ class TenantModelAdapter(CompletionModelAdapter):
             if response.choices:
                 choice = response.choices[0]
                 msg = choice.message
-                logger.debug(f"[DEBUG] Message: {msg}")
-                reasoning = getattr(msg, "reasoning_content", None)
-                if reasoning:
-                    logger.debug(f"[DEBUG] reasoning_content: {reasoning}")
 
+                call_ids = TurnToolCallIds()
                 tool_round = 0
-                seen_prefixes: set[str] = set()
+                max_rounds = get_settings().max_tool_rounds
+                shared_budget = current_execution_budget()
+                seen_prefixes = (
+                    shared_budget.reference_prefixes if shared_budget else set[str]()
+                )
                 captured_refs: list[McpToolReference] = []
                 captured_images: list[GeneratedFile] = []
                 collected_tool_metadata: list[ToolCallMetadata] = (
@@ -1435,6 +1687,27 @@ class TenantModelAdapter(CompletionModelAdapter):
                     and skill_runtime.tool_definition is not None
                 )
                 forced_final = False
+                answer_rounds = _RoundJoiner()
+                reasoning_rounds = _RoundJoiner()
+                answer_text: str | None = None
+                reasoning_text: str | None = None
+
+                def _keep_round(round_msg: _LiteLLMMessage) -> None:
+                    # Every round's text and reasoning belong to the answer,
+                    # as they do when the same turn is streamed.
+                    nonlocal answer_text, reasoning_text
+                    answer_rounds.start_round()
+                    reasoning_rounds.start_round()
+                    if round_msg.content:
+                        text = self._strip_thinking_content(round_msg.content)
+                        joined = answer_rounds.join(text) if text else ""
+                        answer_text = (answer_text or "") + joined
+                    reasoning = getattr(round_msg, "reasoning_content", None)
+                    if reasoning:
+                        joined = reasoning_rounds.join(reasoning)
+                        reasoning_text = (reasoning_text or "") + joined
+
+                _keep_round(msg)
 
                 async def _follow_up_completion() -> bool:
                     """Run the next completion and refresh msg; False when empty."""
@@ -1471,6 +1744,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     request_output_tokens, request_output_was_estimated = (
                         self._resolve_request_output_tokens(response=response)
                     )
+                    finish_widget_model_call(
+                        response, request_input_tokens, request_output_tokens
+                    )
                     cumulative_output_tokens += request_output_tokens
                     used_output_estimate = (
                         used_output_estimate or request_output_was_estimated
@@ -1478,15 +1754,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                     context_output_token_estimate = (
                         request_output_tokens if request_output_was_estimated else None
                     )
-                    usage = self._accumulate_usage(usage, response)
+                    usage = self._accumulate_usage(usage, self._extract_usage(response))
                     if not response.choices:
                         return False
                     choice = response.choices[0]
                     msg = choice.message
+                    _keep_round(msg)
                     return True
 
-                while msg.tool_calls and (mcp_proxy or activation_available):
-                    if tool_round >= self.MAX_TOOL_ROUNDS:
+                while msg.tool_calls and (
+                    mcp_proxy or activation_available or delegation
+                ):
+                    if tool_round >= max_rounds:
                         if forced_final:
                             # The provider ignored tool_choice="none" and asked
                             # for tools again; end with what we have.
@@ -1498,7 +1777,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         forced_final = True
                         logger.warning(
                             f"[MCP] Reached max tool rounds "
-                            f"({self.MAX_TOOL_ROUNDS}); forcing a final answer "
+                            f"({max_rounds}); forcing a final answer "
                             "without tools"
                         )
                         self._append_tool_round_limit_refusal(
@@ -1506,7 +1785,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                             assistant_content=msg.content,
                             calls=[
                                 ProviderToolCall(
-                                    call_id=tc.id,
+                                    call_id=call_ids.claim(tc.id),
                                     name=tc.function.name,
                                     arguments=tc.function.arguments,
                                 )
@@ -1521,7 +1800,8 @@ class TenantModelAdapter(CompletionModelAdapter):
 
                     provider_calls = tuple(
                         ProviderToolCall(
-                            call_id=tc.id,
+                            call_id=call_ids.claim(tc.id),
+                            provider_id=tc.id,
                             name=tc.function.name,
                             arguments=tc.function.arguments,
                         )
@@ -1545,26 +1825,28 @@ class TenantModelAdapter(CompletionModelAdapter):
                         if activation is not None
                         else provider_calls
                     )
-                    if external_calls and mcp_proxy is None:
-                        break
                     if not activation or not activation.assistant_message_appended:
                         messages.append(
-                            {
-                                "role": "assistant",
-                                "content": msg.content,
-                                "tool_calls": [
-                                    {
-                                        "id": call.call_id,
-                                        "type": "function",
-                                        "function": {
-                                            "name": call.name,
-                                            "arguments": call.arguments,
-                                        },
-                                    }
-                                    for call in provider_calls
-                                ],
-                            }
+                            _tool_request_message(provider_calls, msg.content)
                         )
+                    if delegation is not None:
+                        async with aclosing(
+                            _run_delegation_tools(
+                                delegation, external_calls, messages, result_budget
+                            )
+                        ) as events:
+                            async for event in events:
+                                if event.response_type == ResponseType.TOOL_CALL:
+                                    captured_refs.extend(
+                                        event.mcp_tool_references or []
+                                    )
+                        external_calls = tuple(
+                            call
+                            for call in external_calls
+                            if call.name not in DELEGATION_TOOLS
+                        )
+                    if external_calls and mcp_proxy is None:
+                        break
 
                     results: list[dict[str, Any]] = []
                     proxy_calls: list[tuple[str, dict[str, Any]]] = []
@@ -1659,6 +1941,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 result_status=result_status,
                                 result=display_text,
                                 mcp_tool_name=call.name,
+                                upload_free_reference_ids=_upload_free_reference_ids(
+                                    mcp_proxy, refs_for_call
+                                ),
                                 purpose=mcp_proxy.get_tool_purpose(call.name),
                                 is_internal=mcp_proxy.is_internal_tool(call.name),
                                 is_bundled=mcp_proxy.is_bundled_tool(call.name),
@@ -1671,6 +1956,19 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 ),
                             )
                         )
+                    if external_calls:
+                        assert mcp_proxy is not None
+                        await self._refresh_mcp_tools_after_round(
+                            mcp_proxy=mcp_proxy,
+                            eneo_tools=provider_input.built_in_tools,
+                            tool_names=[call.name for call in external_calls],
+                            litellm_kwargs=litellm_kwargs,
+                            skill_runtime=skill_runtime,
+                            messages=cast("list[dict[str, object]]", messages),
+                        )
+                    self._note_tool_rounds_left(
+                        messages, rounds_left=max_rounds - tool_round
+                    )
                     if not await _follow_up_completion():
                         break
 
@@ -1680,9 +1978,11 @@ class TenantModelAdapter(CompletionModelAdapter):
                     completion.generated_images = captured_images
                 if collected_tool_metadata:
                     completion.tool_calls_metadata = collected_tool_metadata
-                if msg.content:
-                    completion.text = self._strip_thinking_content(msg.content)
+                completion.text = answer_text
+                completion.reasoning_content = reasoning_text
                 completion.stop = choice.finish_reason == "stop"
+                if delegation is not None:
+                    completion.consultations = copy.deepcopy(delegation.consultations)
 
             if used_input_estimate:
                 completion.input_token_estimate = cumulative_input_tokens
@@ -1701,8 +2001,18 @@ class TenantModelAdapter(CompletionModelAdapter):
             return completion
 
         except Exception as exc:
-            logger.exception(
-                f"[TenantModelAdapter] Unexpected error for {self.litellm_model}"
+            # A provider's error can echo the prompt: log its kinds, not its text.
+            log_error(
+                logger,
+                logging.ERROR,
+                "[TenantModelAdapter] Unexpected error for %s",
+                self.litellm_model,
+                error=exc,
+                extra={
+                    "provider_type": self.provider_type,
+                    "model": self.litellm_model,
+                    "operation": "completion",
+                },
             )
             if isinstance(
                 exc,
@@ -1789,13 +2099,23 @@ class TenantModelAdapter(CompletionModelAdapter):
                 kwargs=litellm_kwargs,
                 mcp_proxy=mcp_proxy,
                 skill_runtime=skill_runtime,
+                delegation=current_assistant_delegation(),
                 has_tools=bool(provider_input.tools),
                 eneo_tools=provider_input.built_in_tools,
             )
 
         except Exception as exc:
-            logger.exception(
-                f"[TenantModelAdapter] Unexpected error creating stream for {self.litellm_model}"
+            log_error(
+                logger,
+                logging.ERROR,
+                "[TenantModelAdapter] Unexpected error creating stream for %s",
+                self.litellm_model,
+                error=exc,
+                extra={
+                    "provider_type": self.provider_type,
+                    "model": self.litellm_model,
+                    "operation": "stream_preparation",
+                },
             )
             if isinstance(
                 exc,
@@ -1821,7 +2141,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         approval_manager: "ToolApprovalManager | None" = None,
         approval_context: dict[str, Any] | None = None,
         pending_approval_ids: set[str] | None = None,
-    ) -> AsyncIterator[Completion]:
+    ) -> AsyncGenerator[Completion, None]:
         """
         Iterate streaming response from tenant model.
         Phase 2: Iterate pre-created stream inside EventSourceResponse.
@@ -1841,6 +2161,9 @@ class TenantModelAdapter(CompletionModelAdapter):
         Yields:
             Completion: Chunks of completion (yields error events for mid-stream failures)
         """
+        # The provider stream currently being read. Each tool round replaces
+        # it; whichever one is active when the loop ends is closed below.
+        active_provider_stream: AsyncIterator[_LiteLLMStreamChunk] | None = None
         try:
             logger.info(
                 f"[TenantModelAdapter] {self.litellm_model}: Starting stream iteration"
@@ -1852,8 +2175,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                 if prepared
                 else cast(AsyncIterator[_LiteLLMStreamChunk], stream)
             )
+            active_provider_stream = source_stream
             mcp_proxy = prepared.mcp_proxy if prepared else None
             skill_runtime = prepared.skill_runtime if prepared else None
+            delegation = prepared.delegation if prepared else None
             activation_available = (
                 skill_runtime is not None and skill_runtime.tool_definition is not None
             )
@@ -1864,11 +2189,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                     tool_calls_metadata=always_active_metadata,
                 )
             mcp_tools_active = bool(mcp_proxy and prepared and prepared.has_tools)
-            pending_allowed_tools: set[str] = (
-                mcp_proxy.get_allowed_tool_names()
-                if mcp_proxy is not None and mcp_tools_active
-                else set()
-            )
+
+            def _allowed_tool_names() -> set[str]:
+                # Read live: a refresh after a tool round can activate tools.
+                return mcp_proxy.get_allowed_tool_names() if mcp_proxy else set()
 
             def _resolve_tool_names(name: str) -> tuple[str, str, str | None]:
                 info = mcp_proxy.get_tool_info(name) if mcp_proxy else None
@@ -1888,10 +2212,13 @@ class TenantModelAdapter(CompletionModelAdapter):
             def _tool_is_bundled(name: str) -> bool:
                 return mcp_proxy.is_bundled_tool(name) if mcp_proxy else False
 
+            call_ids = TurnToolCallIds()
+
             # Shared state for tool call accumulation and usage across stream draining
             class _StreamResult:
                 def __init__(self) -> None:
                     super().__init__()
+                    self.finish_reason: StreamFinishReason = "unknown"
                     self.has_tool_calls: bool = False
                     self.tool_calls_acc: dict[int, _AccumulatedToolCall] = {}
                     self.assistant_content: list[str] = []
@@ -1903,6 +2230,34 @@ class TenantModelAdapter(CompletionModelAdapter):
                     self.cumulative_output_tokens = 0
                     self.used_output_estimate = False
                     self.context_output_token_estimate: int | None = None
+                    self.answer_rounds = _RoundJoiner()
+                    self.reasoning_rounds = _RoundJoiner()
+
+                def usage_completion(self, *, stop: bool) -> Completion:
+                    usage = self.usage
+                    if self.used_input_estimate and usage is not None:
+                        usage = usage.model_copy(update={"prompt_tokens": None})
+                    if self.used_output_estimate and usage is not None:
+                        usage = usage.model_copy(update={"completion_tokens": None})
+                    return Completion(
+                        response_type=None if stop else ResponseType.TOKEN_USAGE,
+                        text="",
+                        stop=stop,
+                        finish_reason=self.finish_reason if stop else None,
+                        usage=usage,
+                        input_token_estimate=(
+                            self.cumulative_input_tokens
+                            if self.used_input_estimate
+                            else None
+                        ),
+                        context_input_token_estimate=self.context_input_token_estimate,
+                        output_token_estimate=(
+                            self.cumulative_output_tokens
+                            if self.used_output_estimate
+                            else None
+                        ),
+                        context_output_token_estimate=self.context_output_token_estimate,
+                    )
 
             result = _StreamResult()
 
@@ -1927,14 +2282,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                 thinking_stripped = False
                 pending_emitted: set[int] = set()
                 argument_deltas = _ArgumentDeltas()
+                request_usage: TokenUsage | None = None
                 request_prompt_tokens = 0
                 provider_reported_prompt_tokens = False
                 request_completion_tokens = 0
                 provider_reported_completion_tokens = False
+                res.finish_reason = "unknown"
                 res.has_tool_calls = False
                 res.tool_calls_acc = {}
                 res.assistant_content = []
                 res.reasoning_content = []
+                res.answer_rounds.start_round()
+                res.reasoning_rounds.start_round()
                 if res.usage is not None:
                     res.usage = res.usage.model_copy(
                         update={
@@ -1949,19 +2308,22 @@ class TenantModelAdapter(CompletionModelAdapter):
                     if chunk_usage_obj:
                         chunk_usage = self._extract_usage(chunk)
                         if chunk_usage:
+                            # Provider usage chunks are snapshots of this round. Some
+                            # omit unchanged fields, including reasoning on the last chunk.
+                            if request_usage is None:
+                                request_usage = chunk_usage
+                            else:
+                                request_usage = request_usage.model_copy(
+                                    update=chunk_usage.model_dump(exclude_none=True)
+                                )
                             if chunk_usage.prompt_tokens is not None:
-                                request_prompt_tokens += chunk_usage.prompt_tokens
+                                request_prompt_tokens = chunk_usage.prompt_tokens
                                 provider_reported_prompt_tokens = True
                             if chunk_usage.completion_tokens is not None:
-                                request_completion_tokens += (
+                                request_completion_tokens = (
                                     chunk_usage.completion_tokens
                                 )
                                 provider_reported_completion_tokens = True
-                            res.usage = (
-                                self._accumulate_usage(res.usage, chunk)
-                                if res.usage
-                                else chunk_usage
-                            )
 
                     if not chunk.choices:
                         continue
@@ -1977,7 +2339,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     if reasoning_delta:
                         res.reasoning_content.append(reasoning_delta)
                         yield Completion(
-                            reasoning_content=reasoning_delta,
+                            reasoning_content=res.reasoning_rounds.join(
+                                reasoning_delta
+                            ),
                             response_type=ResponseType.REASONING,
                         )
 
@@ -1988,12 +2352,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                             idx = tc_delta.index
                             if idx not in res.tool_calls_acc:
                                 res.tool_calls_acc[idx] = {
-                                    "id": tc_delta.id,
+                                    "id": None,
                                     "type": "function",
                                     "function": {"name": "", "arguments": ""},
                                 }
-                            if tc_delta.id:
-                                res.tool_calls_acc[idx]["id"] = tc_delta.id
+                            if tc_delta.id and not res.tool_calls_acc[idx]["id"]:
+                                res.tool_calls_acc[idx]["id"] = call_ids.claim(
+                                    tc_delta.id
+                                )
                             if tc_delta.function:
                                 fn = tc_delta.function
                                 if fn.name:
@@ -2018,7 +2384,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 if (
                                     not call_id
                                     or not name
-                                    or name not in pending_allowed_tools
+                                    or name not in _allowed_tool_names()
                                 ):
                                     continue
                                 server_name, tool_name, title = _resolve_tool_names(
@@ -2071,7 +2437,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                             inside_thinking = True
                             pre_think = buffer.split("<think>")[0]
                             if pre_think.strip():
-                                yield Completion(text=pre_think)
+                                yield Completion(text=res.answer_rounds.join(pre_think))
                             buffer = buffer[buffer.index("<think>") :]
 
                         if inside_thinking and "</think>" in buffer:
@@ -2080,36 +2446,28 @@ class TenantModelAdapter(CompletionModelAdapter):
                             post_think = buffer.split("</think>", 1)[1].lstrip()
                             buffer = post_think
                             if buffer:
-                                yield Completion(text=buffer)
+                                yield Completion(text=res.answer_rounds.join(buffer))
                                 buffer = ""
 
                         if not inside_thinking and buffer and not thinking_stripped:
-                            yield Completion(text=buffer)
+                            yield Completion(text=res.answer_rounds.join(buffer))
                             buffer = ""
                         elif not inside_thinking and buffer and thinking_stripped:
-                            yield Completion(text=buffer)
+                            yield Completion(text=res.answer_rounds.join(buffer))
                             buffer = ""
 
                     # Handle final chunk (flush buffer but don't yield stop yet)
                     if finish_reason:
+                        if finish_reason in ("stop", "length", "content_filter"):
+                            res.finish_reason = finish_reason
                         if buffer and not inside_thinking:
                             cleaned = self._strip_thinking_content(buffer)
                             if cleaned:
-                                yield Completion(text=cleaned)
+                                yield Completion(text=res.answer_rounds.join(cleaned))
                         buffer = ""
 
-                for idx in sorted(pending_emitted):
-                    acc = res.tool_calls_acc[idx]
-                    piece = argument_deltas.next(
-                        idx, acc["function"]["arguments"], flush=True
-                    )
-                    if piece:
-                        yield Completion(
-                            response_type=ResponseType.TOOL_CALL_DELTA,
-                            tool_call_id=acc["id"],
-                            arguments_delta=piece,
-                        )
-
+                if request_usage is not None or res.usage is not None:
+                    res.usage = self._accumulate_usage(res.usage, request_usage)
                 if provider_reported_prompt_tokens:
                     res.cumulative_input_tokens += request_prompt_tokens
                     res.context_input_token_estimate = None
@@ -2119,6 +2477,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         provider_tools or [],
                         self.litellm_model,
                     )
+                    request_prompt_tokens = measurement.tokens
                     res.cumulative_input_tokens += measurement.tokens
                     res.used_input_estimate = True
                     res.context_input_token_estimate = measurement.tokens
@@ -2141,9 +2500,29 @@ class TenantModelAdapter(CompletionModelAdapter):
                         reasoning_content="".join(res.reasoning_content) or None,
                         tool_call_payload=tool_call_payload,
                     )
+                    request_completion_tokens = request_output_tokens
                     res.cumulative_output_tokens += request_output_tokens
                     res.used_output_estimate = True
                     res.context_output_token_estimate = request_output_tokens
+                finish_widget_model_call(
+                    s, request_prompt_tokens, request_completion_tokens
+                )
+                for idx in sorted(pending_emitted):
+                    acc = res.tool_calls_acc[idx]
+                    piece = argument_deltas.next(
+                        idx, acc["function"]["arguments"], flush=True
+                    )
+                    if piece:
+                        yield Completion(
+                            response_type=ResponseType.TOOL_CALL_DELTA,
+                            tool_call_id=acc["id"],
+                            arguments_delta=piece,
+                        )
+
+                if current_execution_budget() is not None:
+                    # Keep completed model-round usage before a child blocks in
+                    # a tool or approval. Cancellation must not erase that work.
+                    yield res.usage_completion(stop=False)
 
             # --- Drain initial stream ---
             async for comp in _drain_stream(
@@ -2164,18 +2543,13 @@ class TenantModelAdapter(CompletionModelAdapter):
                 result.has_tool_calls
                 and prepared
                 and prepared.has_tools
-                and (mcp_proxy or activation_available)
+                and (mcp_proxy or activation_available or delegation)
             ):
                 messages = prepared.messages
                 litellm_kwargs = prepared.kwargs
                 eneo_tools: list[dict[str, Any]] = prepared.eneo_tools
-                allowed_tools: set[str] = (
-                    mcp_proxy.get_allowed_tool_names()
-                    if mcp_proxy is not None
-                    else set()
-                )
 
-                max_rounds = self.MAX_TOOL_ROUNDS
+                max_rounds = get_settings().max_tool_rounds
                 tool_round = 0
                 result_budget = _ToolResultBudget(
                     token_limit=self.model.token_limit,
@@ -2203,6 +2577,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                     provider_calls = tuple(
                         ProviderToolCall(
                             call_id=cast(str, tool_call["id"]),
+                            provider_id=call_ids.provider_id_for(
+                                cast(str, tool_call["id"])
+                            ),
                             name=tool_call["function"]["name"],
                             arguments=tool_call["function"]["arguments"],
                         )
@@ -2223,6 +2600,32 @@ class TenantModelAdapter(CompletionModelAdapter):
                         if activation is not None
                         else provider_calls
                     )
+                    request_appended = bool(
+                        activation and activation.assistant_message_appended
+                    )
+                    if delegation is not None and any(
+                        call.name in DELEGATION_TOOLS for call in external_calls
+                    ):
+                        if not request_appended:
+                            messages.append(
+                                _tool_request_message(
+                                    provider_calls,
+                                    "".join(result.assistant_content) or None,
+                                )
+                            )
+                            request_appended = True
+                        async with aclosing(
+                            _run_delegation_tools(
+                                delegation, external_calls, messages, result_budget
+                            )
+                        ) as events:
+                            async for event in events:
+                                yield event
+                        external_calls = tuple(
+                            call
+                            for call in external_calls
+                            if call.name not in DELEGATION_TOOLS
+                        )
                     external_call_ids = {call.call_id for call in external_calls}
                     tool_calls = [
                         tool_call
@@ -2252,6 +2655,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                                         title=title,
                                         tool_call_id=call.call_id,
                                         result_status="deferred",
+                                        upload_free_reference_ids=_upload_free_reference_ids(
+                                            mcp_proxy
+                                        ),
                                         purpose=_tool_purpose(call.name),
                                         is_internal=_tool_is_internal(call.name),
                                         is_bundled=_tool_is_bundled(call.name),
@@ -2280,6 +2686,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 **litellm_kwargs,
                             ),
                         )
+                        active_provider_stream = follow_up
                         async for comp in _drain_stream(
                             follow_up,
                             result,
@@ -2294,6 +2701,7 @@ class TenantModelAdapter(CompletionModelAdapter):
 
                     # Security validation
                     assert mcp_proxy is not None
+                    allowed_tools = _allowed_tool_names()
                     for tc in tool_calls:
                         name = tc["function"]["name"]
                         if name not in allowed_tools:
@@ -2312,14 +2720,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                             )
                         except OpenAIException:
                             args = None
-                        info = mcp_proxy.get_tool_info(name)
-                        if info:
-                            sname, tname, title = info
-                        elif "__" in name:
-                            sname, tname = name.split("__", 1)
-                            title = None
-                        else:
-                            sname, tname, title = "", name, None
+                        sname, tname, title = _resolve_tool_names(name)
                         tool_metadata.append(
                             ToolCallMetadata(
                                 server_name=sname,
@@ -2333,12 +2734,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 is_bundled=mcp_proxy.is_bundled_tool(name),
                             )
                         )
-                    tool_args_by_call_id: dict[str, dict[str, Any] | None] = {}
-                    for tm in tool_metadata:
-                        if tm.tool_call_id is not None:
-                            tool_args_by_call_id[tm.tool_call_id] = (
-                                _tool_metadata_arguments(tm)
-                            )
+                    # A provider can reuse a call ID within a round. Keep the
+                    # parsed metadata beside the call all the way to its result.
+                    round_calls = list(zip(tool_calls, tool_metadata, strict=True))
 
                     # Approval flow. Tools of Eneo's own loopback servers
                     # (knowledge, files, built-in providers) are core
@@ -2393,9 +2791,17 @@ class TenantModelAdapter(CompletionModelAdapter):
                             approval_id=approval_id,
                         )
 
-                        wait_result = await approval_manager.wait_for_approval(
-                            approval_id
-                        )
+                        # Waiting on the user is not execution time: an
+                        # orchestrated turn's deadlines pause meanwhile.
+                        approval_budget = current_execution_budget()
+                        async with (
+                            approval_budget.pause()
+                            if approval_budget is not None
+                            else nullcontext()
+                        ):
+                            wait_result = await approval_manager.wait_for_approval(
+                                approval_id
+                            )
                         if pending_approval_ids is not None:
                             pending_approval_ids.discard(approval_id)
                         timed_out = wait_result.timed_out
@@ -2411,88 +2817,54 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 response_type=ResponseType.TOOL_APPROVAL_TIMEOUT,
                                 approval_id=approval_id,
                                 tool_calls_metadata=[
-                                    ToolCallMetadata(
-                                        server_name=tm.server_name,
-                                        tool_name=tm.tool_name,
-                                        title=tm.title,
-                                        arguments=_tool_metadata_arguments(tm),
-                                        tool_call_id=tm.tool_call_id,
+                                    replace(
+                                        tm,
                                         approved=False,
                                         result_status="timeout_denied",
-                                        mcp_tool_name=tm.mcp_tool_name,
-                                        purpose=tm.purpose,
-                                        is_internal=tm.is_internal,
-                                        is_bundled=tm.is_bundled,
                                     )
                                     for tm in approval_metadata
                                 ],
                             )
 
+                        approved_calls: list[
+                            tuple[_AccumulatedToolCall, ToolCallMetadata]
+                        ] = []
+                        denied_calls: list[
+                            tuple[_AccumulatedToolCall, ToolCallMetadata]
+                        ] = []
+                        decisions: list[ToolCallMetadata] = []
+                        for tc, metadata in round_calls:
+                            approved, _ = decision_map.get(
+                                tc["id"] or "", (False, None)
+                            )
+                            if approved:
+                                approved_calls.append((tc, metadata))
+                                status = "approved"
+                            else:
+                                denied_calls.append((tc, metadata))
+                                status = "timeout_denied" if timed_out else "denied"
+                            decisions.append(
+                                replace(
+                                    metadata, approved=approved, result_status=status
+                                )
+                            )
                         yield Completion(
                             response_type=ResponseType.TOOL_CALL,
-                            tool_calls_metadata=[
-                                ToolCallMetadata(
-                                    server_name=tm.server_name,
-                                    tool_name=tm.tool_name,
-                                    title=tm.title,
-                                    arguments=_tool_metadata_arguments(tm),
-                                    tool_call_id=tm.tool_call_id,
-                                    approved=decision_map.get(
-                                        tm.tool_call_id or "", (False, None)
-                                    )[0],
-                                    result_status=(
-                                        "approved"
-                                        if decision_map.get(
-                                            tm.tool_call_id or "", (False, None)
-                                        )[0]
-                                        else (
-                                            "timeout_denied" if timed_out else "denied"
-                                        )
-                                    ),
-                                    mcp_tool_name=tm.mcp_tool_name,
-                                    purpose=tm.purpose,
-                                    is_internal=tm.is_internal,
-                                    is_bundled=tm.is_bundled,
-                                )
-                                for tm in tool_metadata
-                            ],
+                            tool_calls_metadata=decisions,
                         )
-
-                        approved_tcs: list[_AccumulatedToolCall] = [
-                            tc
-                            for tc in tool_calls
-                            if decision_map.get(tc["id"] or "", (False, None))[0]
-                        ]
-                        denied_tcs: list[_AccumulatedToolCall] = [
-                            tc
-                            for tc in tool_calls
-                            if not decision_map.get(tc["id"] or "", (False, None))[0]
-                        ]
                     else:
                         yield Completion(
                             response_type=ResponseType.TOOL_CALL,
                             tool_calls_metadata=[
-                                ToolCallMetadata(
-                                    server_name=tm.server_name,
-                                    tool_name=tm.tool_name,
-                                    title=tm.title,
-                                    arguments=_tool_metadata_arguments(tm),
-                                    tool_call_id=tm.tool_call_id,
-                                    approved=tm.approved,
-                                    result_status="approved",
-                                    mcp_tool_name=tm.mcp_tool_name,
-                                    purpose=tm.purpose,
-                                    is_internal=tm.is_internal,
-                                    is_bundled=tm.is_bundled,
-                                )
+                                replace(tm, result_status="approved")
                                 for tm in tool_metadata
                             ],
                         )
-                        approved_tcs = tool_calls
-                        denied_tcs: list[_AccumulatedToolCall] = []
+                        approved_calls = round_calls
+                        denied_calls = []
 
                     # Add assistant message with tool calls to conversation
-                    if not activation or not activation.assistant_message_appended:
+                    if not request_appended:
                         messages.append(
                             {
                                 "role": "assistant",
@@ -2512,19 +2884,26 @@ class TenantModelAdapter(CompletionModelAdapter):
                         )
 
                     # Execute approved tools
-                    if approved_tcs:
+                    if approved_calls:
                         proxy_calls: list[tuple[str, dict[str, Any]]] = [
                             (
                                 tc["function"]["name"],
                                 self._parse_tool_arguments(tc["function"]["arguments"]),
                             )
-                            for tc in approved_tcs
+                            for tc, _ in approved_calls
                         ]
                         results = await mcp_proxy.call_tools_parallel(proxy_calls)
                         execution_metadata: list[ToolCallMetadata] = []
                         captured_refs: list[McpToolReference] = []
-                        seen_prefixes: set[str] = set()
-                        for tc, res in zip(approved_tcs, results):
+                        shared_budget = current_execution_budget()
+                        seen_prefixes = (
+                            shared_budget.reference_prefixes
+                            if shared_budget
+                            else set[str]()
+                        )
+                        for (tc, metadata), res in zip(
+                            approved_calls, results, strict=True
+                        ):
                             result_data = res
                             content_list = cast(
                                 list[dict[str, Any]], result_data.get("content") or []
@@ -2577,43 +2956,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                                     "content": result_budget.admit(llm_text),
                                 }
                             )
-                            tool_info = mcp_proxy.get_tool_info(tc["function"]["name"])
-                            if tool_info:
-                                server_name, tool_name, title = tool_info
-                            elif "__" in tc["function"]["name"]:
-                                server_name, tool_name = tc["function"]["name"].split(
-                                    "__", 1
-                                )
-                                title = None
-                            else:
-                                server_name, tool_name, title = (
-                                    "",
-                                    tc["function"]["name"],
-                                    None,
-                                )
                             execution_metadata.append(
-                                ToolCallMetadata(
-                                    server_name=server_name,
-                                    tool_name=tool_name,
-                                    title=title,
-                                    arguments=tool_args_by_call_id.get(tc["id"] or ""),
-                                    tool_call_id=tc["id"],
+                                replace(
+                                    metadata,
                                     approved=True,
                                     result_status=result_status,
                                     result=display_text,
-                                    mcp_tool_name=tc["function"]["name"],
-                                    purpose=mcp_proxy.get_tool_purpose(
-                                        tc["function"]["name"]
-                                    ),
-                                    is_internal=mcp_proxy.is_internal_tool(
-                                        tc["function"]["name"]
-                                    ),
-                                    is_bundled=mcp_proxy.is_bundled_tool(
-                                        tc["function"]["name"]
-                                    ),
                                     meta=result_data.get("meta") or None,
                                     referenced_file_ids=(
                                         list(admitted_references) or None
+                                    ),
+                                    upload_free_reference_ids=_upload_free_reference_ids(
+                                        mcp_proxy, refs_for_call
                                     ),
                                     structured_content=(
                                         result_data.get("structured_content")
@@ -2634,7 +2988,7 @@ class TenantModelAdapter(CompletionModelAdapter):
 
                     # Add denied tool results
                     denied_metadata: list[ToolCallMetadata] = []
-                    for tc in denied_tcs:
+                    for tc, metadata in denied_calls:
                         denial_reason = decision_map.get(tc["id"] or "", (False, None))[
                             1
                         ]
@@ -2648,41 +3002,16 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 "content": json.dumps(denial_payload),
                             }
                         )
-                        tool_info = mcp_proxy.get_tool_info(tc["function"]["name"])
-                        if tool_info:
-                            server_name, tool_name, title = tool_info
-                        elif "__" in tc["function"]["name"]:
-                            server_name, tool_name = tc["function"]["name"].split(
-                                "__", 1
-                            )
-                            title = None
-                        else:
-                            server_name, tool_name, title = (
-                                "",
-                                tc["function"]["name"],
-                                None,
-                            )
                         denied_metadata.append(
-                            ToolCallMetadata(
-                                server_name=server_name,
-                                tool_name=tool_name,
-                                title=title,
-                                arguments=tool_args_by_call_id.get(tc["id"] or ""),
-                                tool_call_id=tc["id"],
+                            replace(
+                                metadata,
                                 approved=False,
                                 result_status=(
                                     "timeout_denied" if timed_out else "denied"
                                 ),
                                 result=json.dumps(denial_payload),
-                                mcp_tool_name=tc["function"]["name"],
-                                purpose=mcp_proxy.get_tool_purpose(
-                                    tc["function"]["name"]
-                                ),
-                                is_internal=mcp_proxy.is_internal_tool(
-                                    tc["function"]["name"]
-                                ),
-                                is_bundled=mcp_proxy.is_bundled_tool(
-                                    tc["function"]["name"]
+                                upload_free_reference_ids=_upload_free_reference_ids(
+                                    mcp_proxy
                                 ),
                             )
                         )
@@ -2695,18 +3024,20 @@ class TenantModelAdapter(CompletionModelAdapter):
 
                     # Re-fetch tools in case a tool we just ran (e.g. load_tools
                     # on a progressive-discovery server) activated new tools via
-                    # notifications/tools/list_changed. Updates the advertised
-                    # tools on litellm_kwargs (consumed by the follow-up below)
-                    # and returns a fresh allow-list for next round's validation.
-                    allowed_tools = await self._refresh_mcp_tools_after_round(
+                    # notifications/tools/list_changed; the follow-up below then
+                    # advertises them.
+                    await self._refresh_mcp_tools_after_round(
                         mcp_proxy=mcp_proxy,
                         eneo_tools=eneo_tools,
                         tool_names=[tc["function"]["name"] for tc in tool_calls],
                         litellm_kwargs=litellm_kwargs,
-                        allowed_tools=allowed_tools,
                         skill_runtime=skill_runtime,
+                        messages=cast("list[dict[str, object]]", messages),
                     )
 
+                    self._note_tool_rounds_left(
+                        messages, rounds_left=max_rounds - tool_round
+                    )
                     # Follow-up streaming request (keep tools for next round)
                     follow_up = cast(
                         AsyncIterator[_LiteLLMStreamChunk],
@@ -2721,6 +3052,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     )
 
                     # Drain follow-up stream
+                    active_provider_stream = follow_up
                     async for comp in _drain_stream(
                         follow_up,
                         result,
@@ -2769,7 +3101,16 @@ class TenantModelAdapter(CompletionModelAdapter):
                                 )
                             except OpenAIException:
                                 args = None
-                            server_name, tool_name, title = _resolve_tool_names(name)
+                            registered = name in _allowed_tool_names() or (
+                                name == SKILL_ACTIVATION_TOOL_NAME
+                                and activation_available
+                            )
+                            display_name = name if registered else "unknown_tool"
+                            server_name, tool_name, title = (
+                                _resolve_tool_names(name)
+                                if registered
+                                else ("", display_name, None)
+                            )
                             refused_metadata.append(
                                 ToolCallMetadata(
                                     server_name=server_name,
@@ -2779,7 +3120,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                                     tool_call_id=tool_call["id"],
                                     result_status="failed",
                                     result=refusal_payload,
-                                    mcp_tool_name=name,
+                                    upload_free_reference_ids=_upload_free_reference_ids(
+                                        mcp_proxy
+                                    ),
+                                    mcp_tool_name=display_name,
                                     purpose=_tool_purpose(name),
                                     is_internal=_tool_is_internal(name),
                                     is_bundled=_tool_is_bundled(name),
@@ -2801,6 +3145,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                             **litellm_kwargs,
                         ),
                     )
+                    active_provider_stream = follow_up
                     async for comp in _drain_stream(
                         follow_up,
                         result,
@@ -2823,55 +3168,59 @@ class TenantModelAdapter(CompletionModelAdapter):
             # Final stop — attach accumulated usage. If any request lacked
             # provider prompt usage, keep that field unset and expose the
             # cumulative request-payload estimate separately.
-            final_usage = result.usage
-            if result.used_input_estimate and final_usage is not None:
-                final_usage = final_usage.model_copy(update={"prompt_tokens": None})
-            if result.used_output_estimate and final_usage is not None:
-                final_usage = final_usage.model_copy(update={"completion_tokens": None})
-            yield Completion(
-                text="",
-                stop=True,
-                usage=final_usage,
-                input_token_estimate=(
-                    result.cumulative_input_tokens
-                    if result.used_input_estimate
-                    else None
-                ),
-                context_input_token_estimate=result.context_input_token_estimate,
-                output_token_estimate=(
-                    result.cumulative_output_tokens
-                    if result.used_output_estimate
-                    else None
-                ),
-                context_output_token_estimate=result.context_output_token_estimate,
-            )
+            yield result.usage_completion(stop=True)
 
             logger.info(
                 f"[TenantModelAdapter] {self.litellm_model}: Stream iteration completed"
             )
 
         except Exception as exc:
-            # Mid-stream errors: yield error event instead of raising
-            if _is_provider_unavailable_error(exc):
-                self._record_provider_unavailable(phase="stream_iteration", exc=exc)
-                # Streaming Completion events expose numeric error_code, not JSON details.
-                error = PROVIDER_UNAVAILABLE_MESSAGE
-                error_code = 503
-            else:
-                logger.error(
-                    f"[TenantModelAdapter] {self.litellm_model}: Error during stream iteration: {exc}",
-                    exc_info=True,
-                )
-                error = litellm_transport.STREAM_ERROR_MESSAGE
-                error_code = 500
+            yield self._stream_error(exc)
+        finally:
+            # A finished stream is already exhausted; an aborted one still holds
+            # the provider's HTTP response until it is closed.
+            await close_provider_stream(active_provider_stream)
 
-            yield Completion(
-                text="",
-                error=error,
-                error_code=error_code,
-                response_type=ResponseType.ERROR,
-                stop=True,
+    def _stream_error(self, exc: Exception) -> Completion:
+        if isinstance(exc, (ExecutionLimitReached, UnauthorizedException)):
+            raise exc
+        # Mid-stream errors: yield error event instead of raising
+        failure = litellm_transport.classify_stream_failure(exc)
+        if failure is not None and failure.unavailable:
+            self._record_provider_unavailable(
+                phase="stream_iteration", exc=exc, failure=failure
             )
+        else:
+            log_error(
+                logger,
+                logging.ERROR,
+                "[TenantModelAdapter] %s: Error during stream iteration",
+                self.litellm_model,
+                error=exc,
+                extra={
+                    "provider_type": self.provider_type,
+                    "model": self.litellm_model,
+                    "operation": "stream_iteration",
+                    "error_code": failure.code if failure is not None else None,
+                },
+            )
+
+        return Completion(
+            text="",
+            error=(
+                failure.message
+                if failure is not None
+                else litellm_transport.STREAM_ERROR_MESSAGE
+            ),
+            error_code=failure.status if failure is not None else 500,
+            error_reason=(
+                failure.code
+                if failure is not None
+                else litellm_transport.STREAM_ERROR_CODE
+            ),
+            response_type=ResponseType.ERROR,
+            stop=True,
+        )
 
     @override
     def get_model_route(self) -> str:

@@ -41,6 +41,9 @@ from eneo.server.main import app as production_app
 from eneo.tenants.presentation.tenant_self_credentials_router import (
     check_feature_enabled,
 )
+from eneo.tenants.presentation.tenant_self_federation_router import (
+    require_federation_enabled,
+)
 from eneo.users.user import UserInDB
 from eneo.users.user_service import UserService
 from tests.unit.api_key_test_utils import make_api_key
@@ -89,7 +92,9 @@ def request_operation(
     expect_admission: bool = False,
     body: dict[str, object] | None = None,
 ):
-    async def token_user(_self: UserService, token: str) -> UserInDB:
+    async def token_user(
+        _self: UserService, token: str, _connection: object = None
+    ) -> UserInDB:
         assert user is not None
         return user
 
@@ -121,6 +126,7 @@ def request_operation(
     # Test this optional feature in its enabled state; disabling a feature is
     # an independent 404 gate, not proof that authorization works.
     app.dependency_overrides[check_feature_enabled] = lambda: None
+    app.dependency_overrides[require_federation_enabled] = lambda: None
 
     source = operation.route.context
     endpoint = source.endpoint
@@ -250,3 +256,36 @@ def test_toggling_security_classifications_requires_admin_before_dispatch(
     assert response.status_code == expected, response.text
     if expected == 200:
         assert response.json() == "admitted"
+
+
+# The widget admin API: what the public internet sees, what governs it (the
+# tenant policy, templates published onto live widgets) and the overview of
+# it. Session-only throughout, so no API key, however scoped, reaches it.
+WIDGET_ADMIN_PREFIXES = (
+    "/api/v1/spaces/{space_id}/widgets/",
+    "/api/v1/widgets/",
+    "/api/v1/admin/widget-policy/",
+    "/api/v1/admin/widgets/",
+    "/api/v1/widget-templates/",
+    "/api/v1/admin/widget-templates/",
+)
+
+
+def test_the_whole_widget_admin_api_is_session_only():
+    operations = [
+        case for case in OPERATIONS if case.route.path.startswith(WIDGET_ADMIN_PREFIXES)
+    ]
+    # Every mounted router is in the sample: spaces, widgets, policy, overview,
+    # templates and admin templates.
+    assert len(operations) >= 20
+    assert {
+        prefix
+        for prefix in WIDGET_ADMIN_PREFIXES
+        if not any(case.route.path.startswith(prefix) for case in operations)
+    } == set()
+    not_session = {
+        case.identity: case.policy.authentication
+        for case in operations
+        if case.policy.authentication is not Authentication.SESSION
+    }
+    assert not_session == {}

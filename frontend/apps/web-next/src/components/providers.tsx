@@ -1,0 +1,29 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
+import { getQueryClient } from "@/lib/api/query";
+import { AstryxProvider } from "@/components/providers/astryx-provider";
+import { NonceProvider } from "@/components/providers/nonce";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+export function Providers({
+  nonce,
+  children
+}: {
+  /** The request's CSP nonce, for client code that injects <style> elements. */
+  nonce: string | undefined;
+  children: React.ReactNode;
+}) {
+  // The same cache serves the router and mounted query readers.
+  const queryClient = getQueryClient();
+
+  return (
+    <NonceProvider nonce={nonce}>
+      <AstryxProvider>
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>{children}</TooltipProvider>
+          <ReactQueryDevtools initialIsOpen={false} />
+        </QueryClientProvider>
+      </AstryxProvider>
+    </NonceProvider>
+  );
+}

@@ -11,7 +11,9 @@
     documentNumber,
     mergeAdjacentCitations
   } from "../../mcpReferenceDocs";
+  import { specialistsByReference } from "../../consultationReferences";
   import { m } from "$lib/paraglide/messages";
+  import { sanitizeWebHref } from "$lib/components/markdown/index.js";
   import SourceMetadataList from "$lib/features/knowledge/components/SourceMetadataList.svelte";
   import { hasSourceMetadata } from "$lib/features/knowledge/sourceMetadata";
 
@@ -85,6 +87,7 @@
         pageRange,
         section,
         source_metadata: meta.source_metadata,
+        viaSpecialist: specialistsByReference(current().consultations).get(ref.id) ?? null,
         // Number by DOCUMENT, matching the deduped chip list in
         // MessageTools: passages from the same document share one number.
         number: documentNumber(mcpToolReferences, ref)
@@ -106,18 +109,15 @@
 {/snippet}
 
 {#if reference}
-  {#if reference.metadata.url}
+  <!-- A stored url is whatever its editor wrote: only http(s) links out, anything
+       else opens the document's preview. -->
+  {@const href = sanitizeWebHref(reference.metadata.url)}
+  {#if href}
     <Tooltip.Root>
       <Tooltip.Trigger>
         {#snippet child({ props })}
           <!-- eslint-disable svelte/no-navigation-without-resolve -- external reference URL from message metadata -->
-          <a
-            {...props}
-            href={reference.metadata.url}
-            target="_blank"
-            rel="noreferrer"
-            class={["reference", token.level]}
-          >
+          <a {...props} {href} target="_blank" rel="noreferrer" class={["reference", token.level]}>
             {@render label(reference.number, reference.metadata.title)}
           </a>
           <!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -210,6 +210,11 @@
           </Tooltip.Trigger>
           <Tooltip.Content class="flex-col items-start">
             <span>{mcpReference?.title}</span>
+            {#if mcpReference?.viaSpecialist}
+              <span class="text-xs">
+                {m.reference_via_specialist({ name: mcpReference.viaSpecialist })}
+              </span>
+            {/if}
             {#if hasSourceMetadata(mcpReference)}
               <SourceMetadataList entries={mcpReference.source_metadata} variant="inline" />
             {/if}

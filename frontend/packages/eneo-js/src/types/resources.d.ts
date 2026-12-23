@@ -68,9 +68,30 @@ export type InfoBlob = Omit<components["schemas"]["InfoBlobPublic"], "text"> & {
   text?: string | undefined;
 };
 export type CompletionModel = components["schemas"]["CompletionModelPublic"];
+export type WidgetPublicConfig = components["schemas"]["WidgetPublicConfig"];
+export type WidgetVisitorSession = components["schemas"]["VisitorSession"];
+export type WidgetChallenge = components["schemas"]["WidgetChallenge"];
+export type Widget = components["schemas"]["WidgetPublic"];
+export type WidgetUpdate = components["schemas"]["WidgetUpdate"];
+export type WidgetTexts = components["schemas"]["WidgetTexts"];
+export type WidgetTheme = components["schemas"]["WidgetTheme"];
+export type WidgetPersona = components["schemas"]["WidgetPersona"];
+export type WidgetLimits = components["schemas"]["WidgetLimits"];
+export type WidgetPrivacy = components["schemas"]["WidgetPrivacy"];
+export type WidgetStatus = components["schemas"]["WidgetStatus"];
+export type WidgetPolicy = components["schemas"]["WidgetPolicyPublic"];
+export type WidgetPolicyUpdate = components["schemas"]["WidgetPolicyUpdate"];
+export type WidgetUsage = components["schemas"]["WidgetUsagePublic"];
+export type WidgetPreviewToken = components["schemas"]["WidgetPreviewToken"];
+export type WidgetTemplate = components["schemas"]["WidgetTemplatePublic"];
+export type WidgetOverview = components["schemas"]["WidgetOverviewPublic"];
+export type WidgetOverviewItem = components["schemas"]["WidgetOverviewItem"];
+export type WidgetTemplateUpdate = components["schemas"]["WidgetTemplateUpdate"];
+export type WidgetTemplateLockGroup = components["schemas"]["TemplateLockGroup"];
 export type EmbeddingModel = components["schemas"]["EmbeddingModelPublic"];
 export type TranscriptionModel = components["schemas"]["TranscriptionModelPublic"];
 export type ImageModel = components["schemas"]["ImageModelPublic"];
+export type RerankModel = components["schemas"]["RerankModelPublic"];
 export type MCPServerBackingModel = components["schemas"]["MCPServerBackingModelPublic"];
 export type SecurityClassification = components["schemas"]["SecurityClassificationPublic"];
 export type Job = components["schemas"]["JobPublic"];
@@ -99,6 +120,8 @@ export type UserGroup = components["schemas"]["UserGroupPublic"];
 export type User = components["schemas"]["UserAdminView"];
 export type UserSparse = components["schemas"]["UserSparse"];
 export type CurrentUser = components["schemas"]["UserPublic"];
+export type PasswordStatus = components["schemas"]["PasswordStatusPublic"];
+export type PasswordLifecyclePolicy = components["schemas"]["PasswordLifecyclePolicy"];
 export type StorageKind = components["schemas"]["StorageKind"];
 export type ObjectContentReadinessCode = components["schemas"]["ObjectContentReadinessCode"];
 export type UploadLimitUseCase = components["schemas"]["UploadLimitUseCase"];
@@ -145,6 +168,8 @@ export type UploadedFile = components["schemas"]["FilePublic"];
 export type Website = components["schemas"]["WebsitePublic"];
 export type WebsiteInfoBlobPage =
   components["schemas"]["CursorPaginatedResponse_InfoBlobPublicNoText_"];
+export type WebsiteContentFolder = components["schemas"]["WebsiteContentFolderPublic"];
+export type WebsiteContentFolders = components["schemas"]["WebsiteContentFoldersPublic"];
 export type WebsiteBulkActionError = components["schemas"]["WebsiteBulkActionError"];
 export type Settings = components["schemas"]["SettingsPublic"];
 export type WhatsNewState = components["schemas"]["WhatsNewStatePublic"];
@@ -177,6 +202,8 @@ export type ModuleInstallation = components["schemas"]["ModuleInstallation"];
 export type ModuleInstallationConfig = components["schemas"]["ModuleInstallationConfig"];
 export type ModuleInstallationChange = components["schemas"]["ModuleInstallationChange"];
 export type ModuleInstallationList = components["schemas"]["PaginatedResponse_ModuleInstallation_"];
+export type FederationAdminView = components["schemas"]["TenantFederationAdminView"];
+export type FederationAdminPatch = components["schemas"]["TenantAdminFederationPatch"];
 
 export type CursorPaginated<T> = {
   items: T[];
@@ -235,7 +262,6 @@ export namespace SSE {
   export type Reasoning = Omit<components["schemas"]["SSEReasoning"], "$defs">;
   export type FirstChunk = Omit<components["schemas"]["SSEFirstChunk"], "$defs">;
   export type Files = Omit<components["schemas"]["SSEFiles"], "$defs">;
-  export type Eneo = Omit<components["schemas"]["SSEEneoEvent"], "$defs">;
   export type ToolCall = Omit<components["schemas"]["SSEToolCall"], "$defs">;
   export type ToolCallDelta = Omit<components["schemas"]["SSEToolCallDelta"], "$defs">;
   export type ToolApprovalRequired = {
@@ -262,6 +288,8 @@ export namespace SSE {
       result_status?: string;
     }>;
   };
+  export type WidgetSpecialistAnswer = components["schemas"]["SSEWidgetSpecialistAnswer"];
+  export type Consultation = Omit<components["schemas"]["SSEConsultation"], "$defs">;
   export type TokenUsage = Omit<components["schemas"]["SSETokenUsage"], "$defs">;
   export type Error = Omit<components["schemas"]["SSEError"], "$defs">;
   export type Event =
@@ -269,11 +297,11 @@ export namespace SSE {
     | Reasoning
     | FirstChunk
     | Files
-    | Eneo
     | ToolCall
     | ToolApprovalRequired
     | ToolApprovalTimeout
     | TokenUsage
+    | Consultation
     | Error;
 }
 
@@ -292,6 +320,8 @@ export type TenantTranscriptionModelUpdate =
   components["schemas"]["TenantTranscriptionModelUpdate"];
 export type TenantImageModelCreate = components["schemas"]["TenantImageModelCreate"];
 export type TenantImageModelUpdate = components["schemas"]["TenantImageModelUpdate"];
+export type TenantRerankModelCreate = components["schemas"]["TenantRerankModelCreate"];
+export type TenantRerankModelUpdate = components["schemas"]["TenantRerankModelUpdate"];
 
 // Federation types
 export type TenantInfo = {

@@ -7,7 +7,7 @@
   import { prefersReducedMotion } from "svelte/motion";
   import { fade } from "svelte/transition";
   import { SvelteURLSearchParams } from "svelte/reactivity";
-  import { ArrowLeft } from "@lucide/svelte";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import { Button } from "$lib/components/ui/button";
   import * as Field from "$lib/components/ui/field";
   import { Input } from "$lib/components/ui/input";
@@ -112,13 +112,9 @@
       activeTenantSlug !== null
   );
 
-  const hasExternalLogin = $derived(
-    Boolean(data.mobilityguardLink || data.hasSingleTenantOidc || oidcErrorCode)
-  );
+  const hasExternalLogin = $derived(Boolean(data.hasSingleTenantOidc || oidcErrorCode));
   const showCredentialsForm = $derived(
-    Boolean(showUsernameAndPassword) ||
-      federationError !== null ||
-      (!data.mobilityguardLink && !data.hasSingleTenantOidc)
+    Boolean(showUsernameAndPassword) || federationError !== null || !data.hasSingleTenantOidc
   );
 
   // Determine which loading message to display
@@ -251,7 +247,7 @@
       }
     }
 
-    if (!data.zitadelLink && !data.mobilityguardLink) {
+    if (!data.zitadelLink) {
       await loadTenantsAndMaybeShow();
     }
 
@@ -310,6 +306,9 @@
         body: form
       });
       const result = deserialize(await response.text());
+      if (result.type === "failure" && result.data?.unavailable === true) {
+        federationError = m.oidc_error_login_unavailable();
+      }
       if (result.type !== "redirect") throw new Error("OIDC initiation failed");
 
       // Allow natural browser history navigation - back button returns to tenant selector
@@ -317,7 +316,7 @@
       return true;
     } catch (err) {
       console.error("Failed to initiate OIDC authentication:", err);
-      federationError = m.failed_to_start_authentication();
+      federationError ??= m.failed_to_start_authentication();
       isAwaitingLoginResponse = false;
       isInitializing = false;
       showTenantSelector = preloadedTenants.length > 0;
@@ -394,6 +393,12 @@
     }
     if (oidcErrorDetailCode === "unauthorized") {
       return m.oidc_error_unauthorized();
+    }
+    if (oidcErrorDetailCode === "login_unavailable") {
+      return m.oidc_error_login_unavailable();
+    }
+    if (oidcErrorDetailCode === "identity_conflict") {
+      return m.oidc_error_identity_conflict();
     }
     return m.oidc_error_generic();
   }
@@ -486,6 +491,12 @@
       {:else}
         <LoginStatusAlert {message} />
 
+        {#if data.organisationSignInUnavailable}
+          <AuthAlert tone="warning">
+            <p>{m.login_organisation_sign_in_unavailable()}</p>
+          </AuthAlert>
+        {/if}
+
         {#if federationError}
           <AuthAlert tone="error" title={m.failed_to_login()}>
             <p>{federationError}</p>
@@ -538,6 +549,8 @@
             <AuthAlert tone="error" id="login-error" tabindex={-1} bind:ref={loginErrorAlert}>
               {#if loginFailureReason === "unavailable"}
                 <p>{m.login_unavailable()}</p>
+              {:else if loginFailureReason === "deactivated"}
+                <p>{m.login_account_deactivated()}</p>
               {:else if loginAttemptsRemaining === 0 && loginRetryAfterMinutes !== null}
                 <p>{m.login_too_many_attempts({ minutes: loginRetryAfterMinutes })}</p>
               {:else}
@@ -592,8 +605,6 @@
             <Button type="button" size="lg" class="w-full" onclick={() => beginOidcLogin()}
               >{m.login()}</Button
             >
-          {:else if data.mobilityguardLink}
-            <Button size="lg" class="w-full" href={data.mobilityguardLink}>{m.login()}</Button>
           {/if}
         </form>
       {/if}

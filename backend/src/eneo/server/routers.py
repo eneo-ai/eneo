@@ -104,6 +104,12 @@ from eneo.prompt_library.presentation.prompt_library_router import (
     router as prompt_library_router,
 )
 from eneo.prompts.api.prompt_router import router as prompt_router
+from eneo.rerank_models.presentation.rerank_models_router import (
+    router as rerank_models_router,
+)
+from eneo.rerank_models.presentation.tenant_rerank_models_router import (
+    router as tenant_rerank_models_router,
+)
 from eneo.security_classifications.presentation.security_classification_router import (
     router as security_classifications_router,
 )
@@ -147,6 +153,9 @@ from eneo.tenants.presentation.tenant_federation_router import (
 from eneo.tenants.presentation.tenant_self_credentials_router import (
     router as tenant_self_credentials_router,
 )
+from eneo.tenants.presentation.tenant_self_federation_router import (
+    router as tenant_self_federation_router,
+)
 from eneo.token_usage.presentation.token_usage_router import (
     router as token_usage_router,
 )
@@ -161,6 +170,25 @@ from eneo.users.user_router import router as users_router
 from eneo.users.user_router import users_admin_router
 from eneo.websites.presentation.website_router import router as website_router
 from eneo.whats_new.whats_new_router import router as whats_new_router
+from eneo.widgets.presentation.public_widget_router import (
+    router as public_widgets_router,
+)
+from eneo.widgets.presentation.widget_router import (
+    admin_templates_router as admin_widget_templates_router,
+)
+from eneo.widgets.presentation.widget_router import (
+    overview_router as widget_overview_router,
+)
+from eneo.widgets.presentation.widget_router import (
+    policy_router as widget_policy_router,
+)
+from eneo.widgets.presentation.widget_router import router as widgets_router
+from eneo.widgets.presentation.widget_router import (
+    space_widgets_router,
+)
+from eneo.widgets.presentation.widget_router import (
+    templates_router as widget_templates_router,
+)
 
 router = APIRouter()
 
@@ -373,6 +401,51 @@ router.include_router(
     tags=["user-groups"],
     dependencies=TENANT_ADMIN_API_KEY_GUARDS,
 )
+# Widget configuration decides what the public internet can reach, so the
+# editor/admin surface is session-only (Authentication.SESSION on every
+# endpoint): a scoped API key must never be able to open, retarget or
+# re-origin a widget. The visitor surface below carries its own token
+# authentication and never resolves an Eneo user.
+router.include_router(
+    space_widgets_router,
+    prefix="/spaces",
+    tags=["widgets"],
+    dependencies=[
+        Depends(require_resource_permission_for_method("spaces")),
+        Depends(
+            require_api_key_scope_check(resource_type="space", path_param="space_id")
+        ),
+    ],
+)
+router.include_router(
+    widgets_router,
+    prefix="/widgets",
+    tags=["widgets"],
+)
+router.include_router(public_widgets_router, prefix="/widgets", tags=["widgets"])
+router.include_router(
+    widget_policy_router,
+    prefix="/admin/widget-policy",
+    tags=["admin", "widgets"],
+    dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
+router.include_router(
+    widget_overview_router,
+    prefix="/admin/widgets",
+    tags=["admin", "widgets"],
+    dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
+router.include_router(
+    widget_templates_router,
+    prefix="/widget-templates",
+    tags=["widgets"],
+)
+router.include_router(
+    admin_widget_templates_router,
+    prefix="/admin/widget-templates",
+    tags=["admin", "widgets"],
+    dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
 router.include_router(
     allowed_origins_router,
     prefix="/allowed-origins",
@@ -404,6 +477,12 @@ router.include_router(
     dependencies=TENANT_ADMIN_API_KEY_GUARDS,
 )
 router.include_router(
+    rerank_models_router,
+    prefix="/rerank-models",
+    tags=["rerank-models"],
+    dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
+router.include_router(
     model_providers_router,
     prefix="/admin/model-providers",
     tags=["admin", "model-providers"],
@@ -430,6 +509,12 @@ router.include_router(
 router.include_router(
     tenant_image_models_router,
     prefix="/admin/tenant-models/image",
+    tags=["admin", "tenant-models"],
+    dependencies=TENANT_ADMIN_API_KEY_GUARDS,
+)
+router.include_router(
+    tenant_rerank_models_router,
+    prefix="/admin/tenant-models/rerank",
     tags=["admin", "tenant-models"],
     dependencies=TENANT_ADMIN_API_KEY_GUARDS,
 )
@@ -645,6 +730,10 @@ router.include_router(
 )
 router.include_router(tenant_federation_router, prefix="/sysadmin", tags=["sysadmin"])
 router.include_router(module_router, prefix="/admin/modules", tags=["modules"])
+# Session-only: an API key is refused before any federation data is read.
+router.include_router(
+    tenant_self_federation_router, prefix="/admin/federation", tags=["admin"]
+)
 router.include_router(module_auth_router, prefix="/module-auth", tags=["module-auth"])
 router.include_router(
     federation_router, prefix="", tags=["authentication"]

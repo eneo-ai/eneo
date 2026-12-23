@@ -1,6 +1,7 @@
 import { redirect } from "@sveltejs/kit";
 import { resolve } from "$app/paths";
 import {
+  canAttachSkills,
   emptySkillBindingCatalogPage,
   loadSkillBindingCatalogPage
 } from "$lib/features/skills/skillBindingCatalog";
@@ -8,17 +9,19 @@ import {
 export const load = async (event) => {
   event.depends("space:skills");
   event.depends("organization:skills");
-  const { eneo, currentSpace } = await event.parent();
-  const canReadSkills = currentSpace.skill_permissions?.includes("read") ?? false;
+  const { eneo, currentSpace, user } = await event.parent();
   const supportsDirectSkills =
     !currentSpace.personal || currentSpace.default_assistant?.id !== event.params.assistantId;
+  const canUseSkills = canAttachSkills(currentSpace, user);
   const [
     assistant,
     mcpServers,
     promptGuideAvailability,
     skills,
     skillConfiguration,
-    documentTemplates
+    documentTemplates,
+    widgetStatus,
+    models
   ] = await Promise.all([
     eneo.assistants.get({ id: event.params.assistantId }),
     eneo.assistants.listMCPServers({ id: event.params.assistantId }),
@@ -29,21 +32,26 @@ export const load = async (event) => {
     eneo.helpAssistants.runs
       .availability({ kind: "prompt_guide", target_id: event.params.assistantId })
       .catch(() => null),
-    canReadSkills && supportsDirectSkills
+    canUseSkills && supportsDirectSkills
       ? loadSkillBindingCatalogPage({
           eneo,
           spaceId: currentSpace.id,
           organizationSpace: currentSpace.organization === true
         })
       : Promise.resolve(emptySkillBindingCatalogPage()),
-    canReadSkills && supportsDirectSkills
+    canUseSkills && supportsDirectSkills
       ? eneo.skills.getAssistantConfiguration({
           spaceId: currentSpace.id,
           assistantId: event.params.assistantId
         })
       : Promise.resolve({ bindings: [], runtime: null }),
     // The organisation's document templates, for the file-creation capability's choice.
-    eneo.documentTemplates.listAvailable().catch(() => ({ items: [] }))
+    eneo.documentTemplates.listAvailable().catch(() => ({ items: [] })),
+    // Anyone who can read the assistant may ask, widget permission or not.
+    eneo.assistants.getWidgetStatus({ id: event.params.assistantId }).catch(() => null),
+    // Rerank models carry their security status for this space, so the
+    // material settings can offer only the ones the space allows.
+    eneo.models.list({ space: currentSpace })
   ]);
 
   // Help assistants are edited in the admin UI, not in a space. If someone
@@ -60,6 +68,12 @@ export const load = async (event) => {
     skillBindings: skillConfiguration.bindings,
     skillRuntime: skillConfiguration.runtime,
     supportsDirectSkills,
-    documentTemplates: documentTemplates.items
+    canUseSkills,
+    documentTemplates: documentTemplates.items,
+    // Visitors get the assistant as configured, tools included.
+    widgetExposure: widgetStatus?.widget_exposure,
+    exposedOnPublication: widgetStatus?.exposed_on_publication ?? false,
+    servesActiveWidget: widgetStatus?.serves_active_widget ?? null,
+    rerankModels: models.rerankModels ?? []
   };
 };

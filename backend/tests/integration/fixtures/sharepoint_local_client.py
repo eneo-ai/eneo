@@ -17,16 +17,10 @@ from typing import Any
 from eneo.integration.infrastructure.clients.sharepoint_content_client import (
     SharePointContentClient,
 )
-from eneo.integration.infrastructure.content_service.originals import (
-    retain_original_bytes,
-)
-from eneo.integration.infrastructure.content_service.types import (
-    SharePointFileContent,
-    SharePointItem,
-)
+from eneo.integration.infrastructure.content_service.types import SharePointItem
 from eneo.integration.infrastructure.content_service.utils import (
-    process_sharepoint_response,
-    sync_index_text,
+    ExtractionResult,
+    extract_download,
 )
 
 FIXTURE_DRIVE_ID = "fixture-drive"
@@ -119,24 +113,10 @@ class LocalFolderSharePointClient(SharePointContentClient):
 
     async def _download_file_content(
         self, download_url: str, file_name: str
-    ) -> SharePointFileContent:
-        path = Path(download_url.removeprefix("file://"))
-        payload = path.read_bytes()
+    ) -> ExtractionResult:
+        payload = Path(download_url.removeprefix("file://")).read_bytes()
         content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
-        data = payload if retain_original_bytes(file_name, content_type) else None
-        if content_type.startswith("text/"):
-            text, detected = payload.decode("utf-8", errors="replace"), content_type
-        else:
-            text, detected = process_sharepoint_response(
-                response_content=payload, content_type=content_type, filename=file_name
-            )
-        return SharePointFileContent(
-            text=text,
-            content_type=detected,
-            file_name=file_name,
-            data=data,
-            index_text=sync_index_text(file_name, text, retained=data is not None),
-        )
+        return await extract_download(payload, content_type, file_name)
 
     # --- delta: full syncs only -------------------------------------------
 

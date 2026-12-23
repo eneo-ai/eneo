@@ -3,7 +3,7 @@ name: Tool Runtime Image
 
 on:
   pull_request:
-    paths: ['tool-runtime/**', '.github/workflows/tool_runtime_image.yml']
+    paths: ['tool-runtime/**', '.github/workflows/tool_runtime_image.yml', '.github/scripts/ci-apt-install.sh']
   workflow_call:
     inputs:
       version:
@@ -15,6 +15,10 @@ on:
       publish:
         default: false
         type: boolean
+    outputs:
+      digest:
+        description: The published image's digest, built or reused
+        value: ${{ jobs.image.outputs.digest }}
 
 env:
   REGISTRY: ghcr.io
@@ -54,7 +58,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.4.4
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -62,8 +66,7 @@ jobs:
       # The PDF tests need the WeasyPrint sidecar as the image installs it.
       - name: Install PDF sidecar
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          "$GITHUB_WORKSPACE/.github/scripts/ci-apt-install.sh" \
             libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libharfbuzz-subset0 fontconfig \
             fonts-dejavu-core fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea
           sudo fc-cache -f
@@ -84,10 +87,15 @@ jobs:
     name: Build ${{ needs.test.outputs.publish == 'true' && 'and publish ' || '' }}image
     needs: test
     runs-on: ubuntu-latest
-    # One publisher at a time so the version-tag check below cannot race.
+    # One publisher per version so the version-tag check below cannot race; other
+    # versions and pull-request builds (which publish nothing) wait for none of them,
+    # and a waiting publisher is never replaced by a later one.
     concurrency:
-      group: tool-runtime-image-${{ needs.test.outputs.publish }}
+      group: eneo-image-tool-runtime-${{ needs.test.outputs.publish == 'true' && needs.test.outputs.version || github.run_id }}
+      queue: max
       cancel-in-progress: false
+    outputs:
+      digest: ${{ steps.reuse.outputs.digest || steps.push.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -120,12 +128,28 @@ jobs:
         with:
           context: tool-runtime
           platforms: linux/amd64
+          pull: true
           load: true
           tags: eneo-tool-runtime:candidate
           build-args: |
             VERSION=${{ env.VERSION }}
             GIT_SHA=${{ inputs.revision || github.sha }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Verify runtime security updates
+        run: |
+          docker run --rm --read-only --network none --entrypoint bun eneo-tool-runtime:candidate -e '
+            const { packageManager } = await Bun.file("package.json").json();
+            if (packageManager !== `bun@${Bun.version}`) throw new Error("Bun runtime does not match packageManager");
+            console.log(`Bun ${Bun.version}`);
+          '
+          docker run --rm --read-only --network none --entrypoint /opt/pdf/bin/python3 eneo-tool-runtime:candidate -I -c '
+          import brotli
+          assert tuple(map(int, brotli.__version__.split("."))) >= (1, 2, 1), brotli.__version__
+          print("Python Brotli", brotli.__version__)
+          import pypdfium2
+          print("pypdfium2", pypdfium2.PYPDFIUM_INFO)
+          '
 
       - name: Smoke test the candidate
         run: |
@@ -185,6 +209,7 @@ jobs:
         with:
           context: tool-runtime
           platforms: linux/amd64,linux/arm64
+          pull: true
           push: true
           sbom: true
           provenance: mode=max

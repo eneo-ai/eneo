@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterable
 from datetime import datetime
 from enum import Enum
-from typing import AsyncIterable, Optional, Union
+from typing import Optional, Union
 from uuid import UUID
 
 from pydantic import (
@@ -26,6 +27,7 @@ from eneo.ai_models.completion_models.completion_model import (
 )
 from eneo.ai_models.embedding_models.embedding_model import EmbeddingModelLegacy
 from eneo.collections.presentation.collection_models import CollectionPublic
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.completion_models.domain.completion_model import CompletionModel
 from eneo.data_retention.constants import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
 from eneo.document_templates.models import DocumentTemplateChoicePublic
@@ -47,11 +49,13 @@ from eneo.mcp_servers.domain.capabilities import (
     CapabilityPurpose,
 )
 from eneo.prompts.api.prompt_models import PromptCreate, PromptPublic
-from eneo.questions.question import UseTools
+from eneo.questions.question import ToolAssistant, UseTools
 from eneo.sessions.session import SessionInDB
+from eneo.skills.domain.skill import MAX_SKILL_ATTACHMENT_LIMIT
 from eneo.skills.presentation.skill_models import AssistantSkillBindingInput
 from eneo.users.user import UserSparse
 from eneo.websites.presentation.website_models import WebsitePublic
+from eneo.widgets.presentation.widget_models import WidgetExposureStatus
 
 
 class AssistantType(str, Enum):
@@ -108,6 +112,44 @@ class GroupWithEmbeddingModel(GroupInDBBase):
 
 
 # Models
+class SpecialistInstructions(BaseModel):
+    """Fixed English instructions added by Eneo when consulting specialists."""
+
+    consultation: str
+    source_reading: str
+    specialist: str
+
+
+class AssistantSpecialistInput(ModelId):
+    """A specialist to consult, with an optional description for the orchestrator."""
+
+    user_description: Optional[str] = Field(
+        default=None,
+        description=(
+            "What to consult this specialist for. Empty means the specialist's "
+            "own description applies."
+        ),
+    )
+
+
+class AssistantSpecialistPublic(ToolAssistant):
+    available_in_chat: bool = Field(
+        default=False,
+        description="Available through this link in ordinary chat under its publication policy.",
+    )
+    default_description: Optional[str] = None
+    user_description: Optional[str] = None
+    is_help_assistant: bool = Field(
+        default=False,
+        description=(
+            "True when the specialist currently fills a Help Assistant role. "
+            "Such a specialist is left out of every question and has no chat "
+            "of its own. Only the single-assistant GET and update responses "
+            "compute it; other responses default to False."
+        ),
+    )
+
+
 class AssistantGuard(BaseModel):
     guardrail_active: bool = True
     guardrail_string: str = ""
@@ -142,6 +184,10 @@ def _empty_mcp_tool_setting_list() -> list[MCPToolSetting]:
 
 
 def _empty_mcp_tool_reference_list() -> list[McpToolReference]:
+    return []
+
+
+def _empty_file_list() -> list[File]:
     return []
 
 
@@ -264,17 +310,28 @@ class AssistantUpdatePublic(AssistantCreatePublic):
         ),
     )
     prompt: Optional[PromptCreate] = None
+    completion_model: Optional[ModelId] = None
+    completion_model_kwargs: Optional[ModelKwargs] = None
+    logging_enabled: Optional[bool] = None
     attachments: Optional[list[AssistantAttachmentInput]] = None
     groups: Optional[list[ModelId]] = None  # type: ignore[assignment]
     websites: Optional[list[ModelId]] = None  # type: ignore[assignment]
     integration_knowledge_list: Optional[list[ModelId]] = None  # type: ignore[assignment]
     mcp_servers: Optional[list[ModelId]] = None  # type: ignore[assignment]
     mcp_tools: Optional[list[MCPToolSetting]] = None
+    specialists: Optional[list[AssistantSpecialistInput]] = Field(
+        default=None,
+        description=(
+            "Other assistants in the same space this assistant consults before "
+            "answering. The list replaces the current one; an empty list clears it."
+        ),
+    )
     description: Optional[str] = Field(  # type: ignore[assignment]  # NOT_PROVIDED sentinel default
         default=NOT_PROVIDED,
         description=(
-            "A description of the assitant that will be used as "
-            "default description in GroupChatAssistantPublic"
+            "A short description of the assistant. It is also the default "
+            "description shown to an orchestrating assistant that consults this "
+            "one as a specialist, and to a group chat that has it as a member."
         ),
         json_schema_extra={"example": "This is a helpful AI assistant"},
     )
@@ -319,7 +376,17 @@ class AssistantUpdatePublic(AssistantCreatePublic):
         default=NOT_PROVIDED,
         description="Icon ID referencing an uploaded icon. Set to null to remove.",
     )
-    skill_bindings: Optional[list[AssistantSkillBindingInput]] = None
+    rerank_model_id: Union[UUID, None, NotProvided] = Field(
+        default=NOT_PROVIDED,
+        description=(
+            "Rerank model that re-scores retrieved knowledge before it reaches "
+            "the model. Must be enabled and meet the space's security "
+            "classification. Set to null to search in vector order only."
+        ),
+    )
+    skill_bindings: Optional[list[AssistantSkillBindingInput]] = Field(
+        default=None, max_length=MAX_SKILL_ATTACHMENT_LIMIT
+    )
 
 
 class AssistantCreate(AssistantBase):
@@ -368,6 +435,9 @@ class AssistantResponse(BaseModel):
     question: str
     question_id: Optional[UUID] = None
     files: list[File]
+    # The files the answer's tools made; only known up front for a complete
+    # (non-streaming) answer, since a stream delivers each file as it comes.
+    generated_files: list[File] = Field(default_factory=_empty_file_list)
     answer: str | AsyncIterable[Completion]
     info_blobs: list[InfoBlobInDBWithScore]
     completion_model: CompletionModel | CompletionModelPublic
@@ -375,6 +445,8 @@ class AssistantResponse(BaseModel):
     mcp_tool_references: list[McpToolReference] = Field(
         default_factory=_empty_mcp_tool_reference_list
     )
+    # What the turn told the model about the present, for the reader to see.
+    stated_context: StatedContext | None = None
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     description: Optional[str] = None
@@ -397,6 +469,27 @@ class AssistantSparse(ResourcePermissionsMixin, AssistantBase, InDB):
         default=None,
         description="ID of the completion model, or None if not configured",
     )
+    specialist_ids: list[UUID] = Field(
+        default_factory=list[UUID],
+        description=(
+            "IDs of the assistants in the same space this one consults before "
+            "answering, limited to those in the same list. Filled in a space's "
+            "application list; empty where an assistant is embedded elsewhere. "
+            "Consulting needs a model that supports tool calling."
+        ),
+    )
+    configured_specialist_ids: list[UUID] | None = Field(
+        default=None,
+        description=(
+            "Saved links, including readable drafts, for interactive editors in "
+            "the space applications list. Null when configuration is not exposed. "
+            "Use specialist_ids for ordinary chat."
+        ),
+    )
+
+
+class AssistantWidgetStatus(WidgetExposureStatus):
+    pass
 
 
 class AssistantPublic(InDB, ResourcePermissionsMixin):
@@ -429,19 +522,31 @@ class AssistantPublic(InDB, ResourcePermissionsMixin):
     published: bool = False
     user: UserSparse
     tools: UseTools
+    specialists: list[AssistantSpecialistPublic] = Field(
+        default_factory=lambda: list[AssistantSpecialistPublic](),
+        description=(
+            "Assistants in the same space this one consults before answering. "
+            "Consulting needs a model that supports tool calling."
+        ),
+    )
     type: AssistantType
     model_info: Optional[ModelInfo] = None
     description: Optional[str] = Field(
         default=None,
         description=(
-            "A description of the assitant that will be used "
-            "as default description in GroupChatAssistantPublic"
+            "A short description of the assistant. It is also the default "
+            "description shown to an orchestrating assistant that consults this "
+            "one as a specialist, and to a group chat that has it as a member."
         ),
         json_schema_extra={"example": "This is a helpful AI assistant"},
     )
     icon_id: Optional[UUID] = Field(
         default=None,
         description="Icon ID referencing an uploaded icon",
+    )
+    rerank_model_id: Optional[UUID] = Field(
+        default=None,
+        description="ID of the rerank model, or None for vector order only",
     )
     insight_enabled: bool = Field(
         description=(
