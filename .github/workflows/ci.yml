@@ -505,24 +505,20 @@ jobs:
       - name: Free disk for the E2E stack
         uses: ./.github/actions/free-disk
 
-      # Each develop PR runner imports published layers independently.
-      # These hosted VMs are discarded after the job, including the builder.
-      - &e2e-builder
-        name: Set up Buildx for cached E2E builds
-        id: e2e-builder
-        if: github.event_name == 'pull_request' && github.base_ref == 'develop' && !inputs.publication
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-        with:
-          version: v0.33.0
-          driver-opts: image=moby/buildkit@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
-          cleanup: false
-
+      # Isolated, prod-safe stack: own postgres/redis, a deterministic mock model,
+      # and the backend built from its Dockerfile. Nothing touches a real provider.
       - name: Start isolated E2E stack in the background
-        uses: ./.github/actions/start-e2e
-        env:
-          BUILDX_BUILDER: ${{ steps.e2e-builder.outputs.name }}
-        with:
-          app: svelte
+        # Building the backend image and waiting for the stack's health checks
+        # take ~2 min and need nothing from the frontend steps, so they overlap
+        # with bun install and the web build. "Wait for the E2E stack" collects
+        # the exit status before the tests start.
+        run: |
+          df -h
+          # Docker build space is freed again before the stack is healthy, so a
+          # snapshot afterwards misses the peak; sample free space while it builds.
+          nohup bash -c 'while :; do df --output=avail -BM / | tail -n1; sleep 5; done' > "$RUNNER_TEMP/disk-free.txt" 2>&1 &
+          nohup bash -c 'docker compose -f docker-compose.e2e.ci.yml up -d --build --wait; echo $? > "$RUNNER_TEMP/e2e-stack.exit"' \
+            > "$RUNNER_TEMP/e2e-stack.log" 2>&1 &
 
       - name: Set up frontend dependencies
         uses: ./.github/actions/setup-frontend
@@ -666,14 +662,19 @@ jobs:
       - name: Free disk for the E2E stack
         uses: ./.github/actions/free-disk
 
-      - *e2e-builder
-
+      # Isolated, prod-safe stack: own postgres/redis, a deterministic mock model,
+      # and the backend built from its Dockerfile. Nothing touches a real provider.
       - name: Start isolated E2E stack in the background
-        uses: ./.github/actions/start-e2e
-        env:
-          BUILDX_BUILDER: ${{ steps.e2e-builder.outputs.name }}
-        with:
-          app: web-next
+        # The backend image build and health checks overlap with bun install and
+        # browser setup. "Wait for the E2E stack" collects the exit status
+        # before the tests start.
+        run: |
+          df -h
+          # Docker build space is freed again before the stack is healthy, so a
+          # snapshot afterwards misses the peak; sample free space while it builds.
+          nohup bash -c 'while :; do df --output=avail -BM / | tail -n1; sleep 5; done' > "$RUNNER_TEMP/disk-free.txt" 2>&1 &
+          nohup bash -c 'docker compose -f docker-compose.e2e.ci.yml -f docker-compose.e2e.web-app.yml up -d --build --wait; echo $? > "$RUNNER_TEMP/e2e-stack.exit"' \
+            > "$RUNNER_TEMP/e2e-stack.log" 2>&1 &
 
       - name: Set up frontend dependencies
         uses: ./.github/actions/setup-frontend

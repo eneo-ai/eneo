@@ -174,57 +174,6 @@ test("both E2E jobs free disk before building their stack", () => {
   }
 });
 
-test("E2E jobs read the published backend cache independently on develop PRs", () => {
-  const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const block = (name) => ci.split("\n  " + name + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-  const svelte = block("frontend-e2e");
-  const webNext = block("frontend-web-next-e2e");
-  assert.ok(svelte.includes("- &e2e-builder"));
-  assert.ok(svelte.includes("if: github.event_name == 'pull_request' && github.base_ref == 'develop' && !inputs.publication"));
-  assert.ok(webNext.includes("- *e2e-builder"));
-  for (const job of [svelte, webNext]) {
-    assert.match(job, /uses: \.\/\.github\/actions\/start-e2e\n +env:\n +BUILDX_BUILDER: \$\{\{ steps\.e2e-builder\.outputs\.name \}\}/);
-    assert.ok(job.indexOf("uses: ./.github/actions/start-e2e") < job.indexOf("uses: ./.github/actions/setup-frontend"));
-    assert.doesNotMatch(job, /download-artifact|--no-build/);
-  }
-  assert.doesNotMatch(ci, /e2e-images/);
-  const overlay = fs.readFileSync(path.join(root, ".github/actions/start-e2e/cache.yml"), "utf8");
-  assert.match(overlay, /cache_from:\n +\- type=gha,scope=backend,timeout=\d+s/);
-  assert.doesNotMatch(overlay, /cache_to|image:|e2e-tool-runtime/);
-});
-
-test("stack startup preserves the web mode, independent builds and Compose failures", async () => {
-  const script = path.join(root, ".github/actions/start-e2e/start.mjs");
-  for (const app of ["svelte", "web-next"]) {
-    for (const builder of ["", "pr-builder"]) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eneo-compose-"));
-      try {
-        fs.writeFileSync(path.join(dir, "docker"),
-          '#!/bin/sh\necho "$COMPOSE_BAKE|$BUILDX_BUILDER|$*"\nexit "$RESULT"\n', { mode: 0o755 });
-        const status = app === "svelte" ? "0" : "17";
-        execFileSync(process.execPath, [script], {
-          cwd: root,
-          env: { PATH: dir + ":" + process.env.PATH, INPUT_APP: app, RUNNER_TEMP: dir, BUILDX_BUILDER: builder, RESULT: status },
-        });
-        const exit = path.join(dir, "e2e-stack.exit");
-        for (let i = 0; i < 200 && !fs.existsSync(exit); i++) {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        assert.equal(fs.readFileSync(exit, "utf8").trim(), status);
-        const log = fs.readFileSync(path.join(dir, "e2e-stack.log"), "utf8");
-        const command = log.split("\n")[0];
-        assert.equal(log.includes("Stack healthy after"), status === "0");
-        const web = app === "web-next" ? " -f docker-compose.e2e.web-app.yml" : "";
-        const cache = builder ? " -f .github/actions/start-e2e/cache.yml" : "";
-        assert.equal(command, (builder ? "true|pr-builder|" : "||")
-          + "compose -f docker-compose.e2e.ci.yml" + web + cache + " up -d --build --wait");
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  }
-});
-
 test("E2E stacks keep their network inside their compose project", () => {
   // A fixed network name let stacks started side by side with their own -p resolve each other's e2e-db and e2e-redis.
   for (const file of ["docker-compose.e2e.yml", "docker-compose.e2e.ci.yml"]) {
