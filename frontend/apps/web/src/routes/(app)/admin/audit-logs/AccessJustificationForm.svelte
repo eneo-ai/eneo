@@ -21,9 +21,11 @@
   // Props
   interface Props {
     onSubmit: (justification: { category: string; description: string }) => Promise<void>;
+    /** When the form takes the place of a log that was open: is given its heading. */
+    replacesLog?: (heading: HTMLElement) => void;
   }
 
-  let { onSubmit }: Props = $props();
+  let { onSubmit, replacesLog }: Props = $props();
 
   // State
   let category = $state("");
@@ -88,6 +90,9 @@
 
   // Handle submit
   async function submitJustification() {
+    // The keyboard shortcut works also while the button is disabled.
+    if (isSubmitting) return;
+
     // Validate both fields
     const categoryValid = validateCategory();
     const descriptionValid = validateDescription();
@@ -154,11 +159,17 @@
             </div>
           </div>
           <div class="flex-1">
-            <h3 class="text-default mb-2 text-lg font-semibold tracking-tight">
-              {m.audit_access_required_title()}
+            <h3
+              class="text-default mb-2 text-lg font-semibold tracking-tight outline-none"
+              tabindex="-1"
+              {@attach replacesLog}
+            >
+              {replacesLog ? m.audit_access_ended_title() : m.audit_access_required_title()}
             </h3>
             <p class="text-muted text-sm leading-relaxed">
-              {m.audit_access_required_description()}
+              {replacesLog
+                ? m.audit_access_ended_description()
+                : m.audit_access_required_description()}
             </p>
           </div>
         </div>

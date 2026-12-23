@@ -449,8 +449,8 @@
             "sv": "Exportera samma urval som granskningsloggen visar"
           },
           "body": {
-            "en": "When you export the audit log, the file now follows all the filters applied to the list, including several actions and text searches. If your access has ended, you are asked for a new reason instead of getting an error.",
-            "sv": "När du exporterar granskningsloggen följer filen nu alla filter som gäller för listan, även flera åtgärder och textsökning. Om din åtkomst har gått ut får du ange ett nytt åtkomstskäl i stället för ett felmeddelande."
+            "en": "When you export the audit log, the file now follows all the filters applied to the list, including several actions and text searches. A period covers whole days in your own time zone. If your access ends while you work, you give a new reason and continue with the same filters.",
+            "sv": "När du exporterar granskningsloggen följer filen nu alla filter som gäller för listan, även flera åtgärder och textsökning. En period omfattar hela dagar i din egen tidszon. Om din åtkomst går ut medan du arbetar anger du ett nytt skäl och fortsätter med samma filter."
           }
         },
         {
