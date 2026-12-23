@@ -37,18 +37,9 @@ from eneo.integration.infrastructure.tenant_sharepoint_app_repo_impl import (
 
 _MODULE = "eneo.integration.infrastructure.auth_service.org_token_provider"
 _REPO = "eneo.integration.infrastructure.tenant_sharepoint_app_repo_impl"
+# Only freeze inside the tests that compare stamp ages. Freezing across a
+# fixture's yield switches pytest's performance clock midway through setup.
 _NOW = datetime.now(timezone.utc)
-
-
-@pytest.fixture(autouse=True)
-def _clock_from_now():
-    """Run each test from ``_NOW``, which the stamps here are relative to.
-
-    ``_NOW`` is read at import; a test that ran 15 minutes later in a long
-    run would otherwise see a "fresh" stamp as due for writing.
-    """
-    with freeze_time(_NOW, tick=True, real_asyncio=True):
-        yield
 
 
 def _app(auth_method: str = AUTH_METHOD_TENANT_APP, **overrides) -> TenantSharePointApp:
@@ -179,6 +170,7 @@ class TestSuccess:
             ),
         ],
     )
+    @freeze_time(_NOW, real_asyncio=True)
     async def test_service_account_success_writes_the_row_only_when_it_changes(
         self, previous, rotated, persisted
     ):
@@ -212,17 +204,23 @@ class TestSuccess:
                 id="recovered",
             ),
             pytest.param(
-                {"last_auth_success_at": _NOW - timedelta(hours=1)},
-                True,
-                id="stale-stamp",
+                {"last_auth_success_at": _NOW - timedelta(minutes=14, seconds=59)},
+                False,
+                id="just-before-refresh",
             ),
             pytest.param(
-                {"last_auth_success_at": _NOW - timedelta(minutes=1)},
-                False,
-                id="fresh-stamp",
+                {"last_auth_success_at": _NOW - timedelta(minutes=15)},
+                True,
+                id="at-refresh",
+            ),
+            pytest.param(
+                {"last_auth_success_at": _NOW - timedelta(minutes=15, seconds=1)},
+                True,
+                id="just-after-refresh",
             ),
         ],
     )
+    @freeze_time(_NOW, real_asyncio=True)
     async def test_tenant_app_success_writes_the_row_only_when_it_changes(
         self, previous, persisted
     ):
@@ -485,7 +483,7 @@ async def test_access_token_provider_forces_a_fresh_token(auth_method):
     account_auth = AsyncMock(spec=ServiceAccountAuthService)
     account_auth.refresh_access_token.return_value = {"access_token": "fresh"}
     provider, _ = _provider(app_auth=app_auth, account_auth=account_auth)
-    app = _app(auth_method, last_auth_success_at=_NOW)
+    app = _app(auth_method, last_auth_success_at=datetime.now(timezone.utc))
 
     with (
         patch.object(provider.tenant_app_repo, "get_by_id", return_value=app),
