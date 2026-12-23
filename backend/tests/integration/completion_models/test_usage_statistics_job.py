@@ -10,6 +10,7 @@ from eneo.completion_models.application.completion_model_usage_service import (
 )
 from eneo.database.database import sessionmanager
 from eneo.database.tables.ai_models_table import CompletionModelUsageStats
+from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.job_table import Jobs
 from eneo.database.tables.users_table import Users
 from eneo.jobs.job_manager import JobManager
@@ -189,47 +190,6 @@ async def test_failed_model_preserves_old_counts_and_next_model_commits(
         assert dict(result.all()) == {first: 1, second: 1}
 
 
-@pytest.mark.integration
-@pytest.mark.asyncio
-@pytest.mark.parametrize("fail_during_full_recount", [True, False])
-async def test_migration_survives_statistics_failure_and_requests_manual_recalculation(
-    db_container,
-    completion_model_factory,
-    assistant_factory,
-    admin_user,
-    monkeypatch,
-    fail_during_full_recount,
-):
-    async with db_container() as container:
-        session = container.session()
-        source = await completion_model_factory(session, "gpt-3.5-turbo")
-        target = await completion_model_factory(session, "gpt-4")
-        assistant = await assistant_factory(session, "Assistant", source.id)
-        service = container.completion_model_migration_service()
-        original_count = service.usage_service._update_stats_counts
-
-        async def fail_one_model(stats, model_id, tenant_id):
-            failing = target.id if fail_during_full_recount else source.id
-            if model_id == failing:
-                await session.execute(sa.text("SELECT 1 / 0"))
-            await original_count(stats, model_id, tenant_id)
-
-        monkeypatch.setattr(
-            service.usage_service, "_update_stats_counts", fail_one_model
-        )
-        result = await service.migrate_model_usage(
-            from_model_id=source.id,
-            to_model_id=target.id,
-            user=admin_user,
-            confirm_migration=True,
-        )
-        assert result.success
-        assert result.requires_manual_recalculation
-        assert not result.auto_recalculated
-        await session.refresh(assistant)
-        assert assistant.completion_model_id == target.id
-
-
 async def _assistant_counts(*model_ids) -> dict:
     """The committed count per model, read in a session of its own."""
     async with sessionmanager.session() as session, session.begin():
@@ -240,6 +200,71 @@ async def _assistant_counts(*model_ids) -> dict:
             ).where(CompletionModelUsageStats.model_id.in_(model_ids))
         )
         return dict(result.all())
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("small", [True, False], ids=["small", "above-threshold"])
+async def test_migration_survives_statistics_failure_and_requests_manual_recalculation(
+    db_container,
+    completion_model_factory,
+    assistant_factory,
+    space_factory,
+    admin_user,
+    monkeypatch,
+    small,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = (await completion_model_factory(session, "gpt-3.5-turbo")).id
+        target = (await completion_model_factory(session, "gpt-4")).id
+        space = await space_factory(session, "Space")
+        assistant = await assistant_factory(
+            session, "Assistant", source, space_id=space.id
+        )
+        assistant_id = assistant.id
+        await container.completion_model_usage_service().recalculate_all_usage_stats(
+            admin_user.tenant_id
+        )
+
+    # A small migration counts every model, a large one only its source.
+    failing = target if small else source
+    async with db_container() as container:
+        service = container.completion_model_migration_service()
+        monkeypatch.setattr(
+            service.settings, "migration_auto_recalc_threshold", 30 if small else 0
+        )
+        count = service.usage_service._update_stats_counts
+
+        async def fail_one_model(stats, model_id, tenant_id):
+            if model_id == failing:
+                await container.session().execute(sa.text("SELECT 1 / 0"))
+            await count(stats, model_id, tenant_id)
+
+        monkeypatch.setattr(
+            service.usage_service, "_update_stats_counts", fail_one_model
+        )
+        result = await service.migrate_model_usage(
+            from_model_id=source,
+            to_model_id=target,
+            user=admin_user,
+            confirm_migration=True,
+        )
+
+    assert result.success
+    assert result.requires_manual_recalculation
+    assert not result.auto_recalculated
+    # The assistant has moved; the model that failed keeps its last count.
+    async with db_container() as container:
+        assert target == await container.session().scalar(
+            sa.select(Assistants.completion_model_id).where(
+                Assistants.id == assistant_id
+            )
+        )
+    assert await _assistant_counts(source, target) == {
+        source: 0 if small else 1,
+        target: 0,
+    }
 
 
 @pytest.mark.integration
