@@ -655,11 +655,11 @@ describe("the add-model wizard's catalog", () => {
       let answer!: (response: unknown) => void;
       api.POST.mockReturnValue(new Promise((resolve) => (answer = resolve)));
       create();
-      expect(input.readOnly).toBe(true);
+      expect(input.matches(":disabled")).toBe(true);
       await act(async () =>
         answer({ data: { success: false, error: "Not found" }, response: new Response("{}") })
       );
-      expect(input.readOnly).toBe(false);
+      expect(input.matches(":disabled")).toBe(false);
 
       fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Jag förstår/ }));
       enter(input, "0");
@@ -782,6 +782,69 @@ describe("the add-model wizard's catalog", () => {
         "1 modell vald"
       )
     );
+  });
+
+  it("keeps what is ticked while a model is looked up by its id", async () => {
+    const { dialog } = await toModels();
+    let found!: (response: unknown) => void;
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, options: unknown) =>
+      path.endsWith("/model-defaults/")
+        ? new Promise((resolve) => (found = resolve))
+        : answer(path, options)
+    );
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    fireEvent.change(id, { target: { value: "kommun-mistral" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+
+    const other = within(dialog).getByRole<HTMLInputElement>("checkbox", { name: /gpt-5/ });
+    fireEvent.click(other);
+    // Without the model that is on its way, this would create only the other.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+    expect(api.POST).not.toHaveBeenCalled();
+
+    await act(async () =>
+      found({ data: { max_input_tokens: 32768 }, response: new Response("{}") })
+    );
+    const added = within(dialog).getByRole<HTMLInputElement>("checkbox", {
+      name: /kommun-mistral/
+    });
+    expect([added.checked, other.checked]).toEqual([true, true]);
+    expect(within(dialog).getByRole("button", { name: "Lägg till 2 modeller" })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector("[data-astryx-live-region='polite']")?.textContent).toBe(
+        "2 modeller valda"
+      )
+    );
+  });
+
+  it("creates the models the provider has checked, and lets nothing change meanwhile", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    let checked!: (response: unknown) => void;
+    api.POST.mockImplementation((path: string) =>
+      path.endsWith("/validate-model/") ? new Promise((resolve) => (checked = resolve)) : ok({})
+    );
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    const create = within(dialog).getByRole("button", { name: "Lägg till 1 modell" });
+    create.focus();
+    fireEvent.click(create);
+
+    const other = within(dialog).getByRole("checkbox", { name: /kommun-llama/ });
+    const fields = [
+      other,
+      within(dialog).getByRole("combobox", { name: /^Hosting-region/ }),
+      within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" }),
+      within(dialog).getByRole("button", { name: "Lägg till modell-id" })
+    ];
+    expect(fields.map((field) => field.matches(":disabled"))).toEqual(fields.map(() => true));
+    expect(document.activeElement).toBe(create);
+
+    // Not even a click that comes through adds a model that nobody has checked.
+    fireEvent.click(other);
+    await act(async () => checked({ data: { success: true }, response: new Response("{}") }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const created = api.POST.mock.calls.filter(([path]) => path.includes("/tenant-models/"));
+    expect(created.map(([, { body }]) => body.name)).toEqual(["gpt-5"]);
   });
 
   it("asks before creating models the provider did not accept", async () => {
