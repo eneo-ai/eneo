@@ -55,23 +55,61 @@ def test_a_suppressed_context_is_left_out() -> None:
     assert facts["error_status"] is None
 
 
-def test_a_groups_facts_name_what_its_tasks_raised() -> None:
-    """An MCP or HTTP client raises its failures inside a task group."""
+def _raised(error: Exception) -> Exception:
+    try:
+        raise error
+    except Exception as caught:
+        return caught
+
+
+def _failed_with_a_status() -> Exception:
     try:
         _fail()
-    except RuntimeError as failure:
-        members = [KeyError("private input"), failure]
-    try:
-        raise ExceptionGroup("unhandled errors in a TaskGroup", members) from None
-    except ExceptionGroup as error:
-        facts = error_facts(error)
+    except RuntimeError as error:
+        return error
+    raise AssertionError("_fail did not raise")
 
-    assert facts["error_type"] == (
-        "ExceptionGroup <- KeyError <- RuntimeError <- _ProviderError"
+
+@pytest.mark.parametrize("status_first", [True, False])
+def test_a_status_and_a_place_are_those_of_the_same_failure(status_first: bool) -> None:
+    """An MCP or HTTP client raises its failures inside a task group, and one
+    that a provider refused can stand beside one that broke in the teardown."""
+    members = [_failed_with_a_status(), _raised(KeyError("private input"))]
+    chains = [
+        "ExceptionGroup <- RuntimeError <- _ProviderError",
+        "ExceptionGroup <- KeyError",
+    ]
+    if not status_first:
+        members.reverse()
+        chains.reverse()
+
+    facts = error_facts(
+        _raised(ExceptionGroup("unhandled errors in a TaskGroup", members))
     )
+
+    assert facts["error_type"] == " | ".join(chains)
     assert facts["error_status"] == 400
     assert str(facts["error_at"]).endswith("in _fail")
+    places = [
+        str(place).rpartition(" in ")[2]
+        for place in facts["error_stack"]  # type: ignore[union-attr]
+    ]
+    assert places.count("_raised") == 2 and places.count("_fail") == 2
     assert "private input" not in repr(facts)
+
+
+def test_a_failure_taken_out_of_its_group_is_described_once() -> None:
+    """Raising a group's member while handling the group links the two in a ring."""
+    group = _raised(ExceptionGroup("in a TaskGroup", [KeyError("private input")]))
+    try:
+        try:
+            raise group
+        except ExceptionGroup as error:
+            raise error.exceptions[0]
+    except KeyError as error:
+        facts = error_facts(error)
+
+    assert facts["error_type"] == "KeyError <- ExceptionGroup"
 
 
 def test_a_logged_error_names_its_kinds_and_place_never_its_text(
