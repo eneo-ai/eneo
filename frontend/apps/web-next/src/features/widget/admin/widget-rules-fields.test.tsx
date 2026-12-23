@@ -124,7 +124,7 @@ describe("WidgetRulesFields", () => {
     expect(consoleError.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
   });
 
-  it("saves the number it kept once the organisation allows it", async () => {
+  it("saves a refused number the organisation now allows once it is confirmed", async () => {
     const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
     const autosave = new WidgetAutosave(widget(), save, { delay: 10 });
     const allowing = (max_daily_token_budget: number) => ({ ...orgPolicy, max_daily_token_budget });
@@ -135,6 +135,12 @@ describe("WidgetRulesFields", () => {
 
     // As when an administrator raises it in another tab, and this one reads it again.
     rerender(<Rules autosave={autosave} policy={allowing(800_000)} />);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(save).not.toHaveBeenCalled();
+    expect(autosave.stranded).toBe(true);
+
+    fireEvent.focus(budget);
+    fireEvent.keyDown(budget, { key: "Enter" });
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
         expect.objectContaining({
