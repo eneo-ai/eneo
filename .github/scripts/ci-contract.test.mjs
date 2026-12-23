@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { checkBuildMemory, readPeakRssMb } from "./ci-build-memory.mjs";
 import { changedFiles, planCi } from "./ci-change-scope.mjs";
+import { prFlowSpecs } from "./ci-web-next-matrix.mjs";
 import { evaluateCi } from "./ci-gate.mjs";
 import { CI_WORKFLOW, proves } from "./ci-publication-acceptance.mjs";
 
@@ -838,13 +839,15 @@ test("a pull request is classified by its own diff, the merge queue runs everyth
     git("init", "--quiet");
     git("config", "user.name", "CI contract test");
     git("config", "user.email", "ci@example.invalid");
-    const scope = (baseSha, head, event = "pull_request") => {
+    const scope = (baseSha, head, event = "pull_request", revision) => {
       const eventPath = path.join(cwd, "event.json");
       fs.writeFileSync(eventPath, JSON.stringify(event === "pull_request"
-        ? { pull_request: { base: { sha: baseSha, ref: "develop" } } } : { merge_group: { base_sha: baseSha } }));
+        ? { pull_request: { base: { sha: baseSha, ref: "develop" }, head: { sha: revision } } }
+        : { merge_group: { base_sha: baseSha } }));
       return spawnSync(process.execPath, [path.join(root, ".github/scripts/ci-change-scope.mjs"), "--github-event"], {
         cwd, encoding: "utf8", timeout: 5_000,
-        env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: eventPath, GITHUB_SHA: head, GITHUB_STEP_SUMMARY: "" },
+        env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: eventPath, GITHUB_SHA: head,
+          GITHUB_REF: revision ? "refs/pull/42/merge" : "", GITHUB_STEP_SUMMARY: "" },
       });
     };
     write(backendFile, "original\n");
@@ -899,6 +902,37 @@ test("a pull request is classified by its own diff, the merge queue runs everyth
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /^web_next_e2e=true$/m);
     assert.match(run.stdout, /^docker_backend=true$/m);
+
+    // The branch was created before develop changed a shared input. GitHub
+    // tests a merge with that newer develop, while the payload can still
+    // report the older base. Both commits on the PR belong to its own diff.
+    const oldBase = git("rev-parse", "HEAD");
+    git("switch", "--quiet", "-c", "pr");
+    write(skillsFile, "skill\n");
+    git("add", skillsFile); git("commit", "--quiet", "-m", "change Skills");
+    const first = git("rev-parse", "HEAD");
+    write("backend/src/eneo/collections/service.py", "collection\n");
+    git("add", "backend/src/eneo/collections/service.py"); git("commit", "--quiet", "-m", "change knowledge");
+    const prHead = git("rev-parse", "HEAD");
+    git("switch", "--quiet", "-c", "target", oldBase);
+    write("frontend/bun.lock", "upstream only\n");
+    git("add", "frontend/bun.lock"); git("commit", "--quiet", "-m", "advance develop");
+    const newBase = git("rev-parse", "HEAD");
+    git("merge", "--quiet", "--no-ff", "-m", "test merge", prHead);
+    const merge = git("rev-parse", "HEAD");
+    for (const base of [oldBase, newBase]) {
+      run = scope(base, merge, "pull_request", prHead);
+      assert.equal(run.status, 0, run.stderr);
+      assert.match(run.stdout, /^web_next_walk_scope=knowledge,skills$/m);
+      assert.match(run.stdout, /^frontend_shared=false$/m);
+    }
+    for (const [base, candidate, revision] of [[oldBase, merge, first], [oldBase, prHead, prHead],
+      [first, merge, prHead], ["bad", merge, prHead], [oldBase, merge, "bad"]]) {
+      run = scope(base, candidate, "pull_request", revision);
+      assert.equal(run.status, 0, run.stderr);
+      assert.match(run.stdout, /^full=true$/m);
+      assert.match(run.stdout, /^web_next_walk_scope=$/m);
+    }
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
@@ -952,6 +986,9 @@ test("develop PRs keep the core and add affected flows and screens", () => {
     assert.ok(plan.docker_backend, file);
     assert.equal(plan.frontend_e2e, file.startsWith("backend/"));
     if (extra) assert.match(` smoke ${extra}.spec.ts `, new RegExp(flow(plan).grep), file);
+    for (const spec of prFlowSpecs(area)) {
+      assert.ok(fs.existsSync(path.join(root, "frontend/apps/web-next/tests", spec + ".spec.ts")), spec);
+    }
   }
   const combined = developPr(skillsFile, "backend/src/eneo/skills/api/router.py", integrationFile,
     "frontend/packages/whats-new/releases.json", "backend/src/eneo/collections/service.py");

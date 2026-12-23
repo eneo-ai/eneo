@@ -448,7 +448,10 @@ The dependency audit must pass before any browser job starts.
 ### Web-next browser checks
 
 The [planner](../.github/scripts/ci-change-scope.mjs) selects the web-next
-browser schedule for a PR targeting `develop`. The **merge queue always runs
+browser schedule for a PR targeting `develop`. It compares the GitHub test
+merge with its verified target parent so changes already on `develop` do
+not widen the PR diff. If the merge parents or base history cannot be
+verified, CI runs in full. The **merge queue always runs
 all eight groups** on the combined candidate. Push, manual and publication
 runs use the full browser schedule. Release PRs keep their existing path-based
 checks with all eight groups whenever web-next E2E is required. Use **Run

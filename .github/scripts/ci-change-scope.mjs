@@ -44,16 +44,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const eventName = process.env.GITHUB_EVENT_NAME || "pull_request";
   let files = [];
   let baseRef = process.env.GITHUB_BASE_REF;
-  let measure = false;
   try {
     if (process.argv.includes("--github-event")) {
       const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
       if (eventName === "pull_request") {
         baseRef = event.pull_request?.base?.ref;
-        files = changedFiles(event.pull_request?.base?.sha, process.env.GITHUB_SHA);
-        console.error(`PR diff from ${event.pull_request.base.sha} to ${process.env.GITHUB_SHA}, ${files.length} paths`);
-        measure = event.pull_request.draft === true && baseRef === "develop" && files.length > 0
-          && process.env.CI_PUBLICATION !== "true";
+        files = pullRequestFiles(event.pull_request, process.env.GITHUB_SHA, process.env.GITHUB_REF);
       }
     } else {
       const filesPath = getArgValue("--files");
@@ -63,13 +59,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(`::warning::Cannot determine changed files; running full CI. ${error.message}`);
   }
   const plan = planCi(files, eventName, { baseRef, publication: process.env.CI_PUBLICATION === "true" });
-  // One draft comparison of the PR sample against the full control.
-  // Leave the non-browser requirements and merge candidate untouched.
-  if (measure && plan.web_next_e2e) {
-    console.error(`Browser comparison on draft. Normal plan has ${plan.web_next_matrix.include.length} stacks. Measuring three.`);
-    plan.web_next_matrix = webNextMatrix("minimal");
-    plan.web_next_walk_scope = "minimal";
-  }
   writeOutputs(plan);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const jobs = Object.entries(plan.expected_jobs).filter(([, required]) => required).map(([job]) => job);
@@ -82,9 +71,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 }
 
+function isSha(sha) {
+  return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha);
+}
+
+function pullRequestFiles(pr, sha, ref) {
+  let base = pr?.base?.sha;
+  if (pr?.base?.ref === "develop" && /^refs\/pull\/\d+\/merge$/.test(ref)) {
+    // The event can name an older base than the synthetic merge GitHub
+    // actually tests. Trust its first parent only after verifying the PR
+    // head and the ancestry of the target. Ambiguity triggers full CI.
+    if (![base, sha, pr.head?.sha].every(isSha)) throw new Error("Missing PR merge metadata");
+    const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30_000 }).trim();
+    const parents = git("show", "-s", "--format=%P", sha).split(" ");
+    if (parents.length !== 2 || parents[1] !== pr.head.sha) throw new Error("Unexpected PR merge parents");
+    if (base !== parents[0]) {
+      git("merge-base", "--is-ancestor", base, parents[0]);
+      base = parents[0];
+    }
+  }
+  const files = changedFiles(base, sha);
+  console.error(`PR diff from ${base} to ${sha}, ${files.length} paths`);
+  return files;
+}
+
 export function changedFiles(base, head, cwd = process.cwd()) {
-  // Never substitute HEAD^: a pull request can hold several commits.
-  if (![base, head].every((sha) => typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha))) {
+  // Never take the parent of an arbitrary head. The PR can span multiple commits.
+  if (![base, head].every(isSha)) {
     throw new Error("A valid base and head SHA are required for scoped CI");
   }
   return execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", base, head, "--"], {

@@ -50,6 +50,10 @@ function list(scope, ...args) {
 const all = list("");
 const upload = list("", "--grep", "@upload-worker");
 const problems = [];
+// These cases share a file with many editor variants reserved for the queue.
+const editors = [...all.values()].filter(({ file, tags }) => file === "editor-sections" && tags.includes("pr-core"));
+if (editors.length < 2) problems.push("Missing core editor creation or draft recovery coverage");
+if (upload.size !== 1) problems.push("Expected exactly one native upload case");
 
 function verify(scope, expected) {
   const legs = webNextMatrix(scope).include;
