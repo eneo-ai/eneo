@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
   Document,
   Footer,
@@ -213,6 +213,24 @@ describe("rendering into templates", () => {
     language: "sv" as const,
     content: "## Läge\n\nText.\n\n1. ett\n2. två\n\nMellan.\n\n1. tre\n\n- punkt\n  - under",
   };
+  test("leaves out the link to the template the Word file was made from", async () => {
+    const zip = await JSZip.loadAsync(await swedishTemplate());
+    const settings = await zip.file("word/settings.xml")!.async("string");
+    zip.file(
+      "word/settings.xml",
+      settings.replace(/(<w:settings\b[^>]*>)/, '$1<w:attachedTemplate r:id="rIdMall"/>'),
+    );
+    zip.file(
+      "word/_rels/settings.xml.rels",
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdMall" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="file:///C:/Mallar/Kommunmall.dotx" TargetMode="External"/></Relationships>',
+    );
+    const template = Buffer.from(await zip.generateAsync({ type: "nodebuffer" }));
+    const buffer = await renderIntoTemplate(template, document, NO_IMAGES);
+    const result = await JSZip.loadAsync(buffer);
+    expect(result.file("word/_rels/settings.xml.rels")).toBeNull();
+    expect(await partOf(buffer, "word/settings.xml")).not.toContain("attachedTemplate");
+    expect(await partOf(buffer, "word/document.xml")).toContain("Rapport om trygghet");
+  });
   test("writes the content in the template's own styles and lists", async () => {
     const buffer = await renderIntoTemplate(await swedishTemplate(), document, {
       ...NO_IMAGES,
@@ -284,6 +302,38 @@ describe("rendering into templates", () => {
     expect(xml).not.toContain(
       '<w:pStyle w:val="Title"/></w:pPr><w:r><w:t xml:space="preserve">Rapport',
     );
+  });
+  describe("the date and year the template takes on its own", () => {
+    afterEach(() => {
+      setSystemTime();
+    });
+    const line = (name: string) => `<w:p><w:r><w:t>{{${name}}}</w:t></w:r></w:p>`;
+    const dated = async (timeZone?: string) => {
+      const buffer = await renderIntoTemplate(
+        await controlTemplate(DOCUMENT_BODY, ["date", "datum", "year", "år"].map(line).join("")),
+        document,
+        { ...NO_IMAGES, ...(timeZone ? { timeZone } : {}) },
+      );
+      const header = await partOf(buffer, "word/header1.xml");
+      return [...header.matchAll(/<w:t[^>]*>([^<]+)<\/w:t>/g)].map((match) => match[1]);
+    };
+    test("are those of the deployment's time zone, just after its midnight", async () => {
+      // 00:30 on New Year's Day in Stockholm, when UTC is still on New Year's Eve.
+      setSystemTime(new Date("2026-12-31T23:30:00Z"));
+      expect(await dated("Europe/Stockholm")).toEqual(["2027-01-01", "2027-01-01", "2027", "2027"]);
+      // Summer time puts Stockholm two hours ahead: 01:30 on the first of July.
+      setSystemTime(new Date("2026-06-30T23:30:00Z"));
+      expect(await dated("Europe/Stockholm")).toEqual(["2026-07-01", "2026-07-01", "2026", "2026"]);
+      // A zone behind UTC is still on the day before when UTC has turned.
+      setSystemTime(new Date("2027-01-01T03:00:00Z"));
+      expect(await dated("America/New_York")).toEqual(["2026-12-31", "2026-12-31", "2026", "2026"]);
+    });
+    test("are those of UTC when no time zone, or an unknown one, is given", async () => {
+      setSystemTime(new Date("2026-12-31T23:30:00Z"));
+      const utc = ["2026-12-31", "2026-12-31", "2026", "2026"];
+      expect(await dated()).toEqual(utc);
+      expect(await dated("Europe/Ingenstans")).toEqual(utc);
+    });
   });
 });
 

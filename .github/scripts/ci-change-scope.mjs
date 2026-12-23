@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 const outputNames = [
   "full",
   "backend",
+  "frontend_shared",
   "frontend",
   "frontend_e2e",
   "schema",
@@ -78,12 +79,14 @@ export function planCi(files, eventName, { publication = false } = {}) {
     expected_jobs: {
       changes: true,
       security: true,
-      "user-facing": eventName === "pull_request",
+      dependencies: true,
       "backend-quality": scope.backend,
       "backend-tests": scope.backend,
+      "frontend-shared": scope.frontend_shared,
       frontend: scope.frontend,
       "frontend-e2e": scope.frontend_e2e,
       "frontend-web-next": scope.web_next,
+      "frontend-web-next-tests": scope.web_next,
       "frontend-web-next-e2e": scope.web_next_e2e,
       "schema-drift": scope.schema,
       "docker-builds": images.length > 0,
@@ -109,27 +112,40 @@ export function classify(rawFiles) {
   const browserRedirectContract = files.includes("frontend/apps/web-next/src/lib/auth/safe-next.cases.json");
   const backend = full || whatsNewContract || browserRedirectContract || files.some(isBackendFile)
     || files.includes("scripts/backend_test_shard.py");
-  // Shared workspace files (root manifests, the lockfile, patches, packages)
-  // belong to both apps; each app's own directory only to that app.
-  const frontend =
-    full || files.some((file) => isShippedFrontendFile(file) && !isWebNextFile(file));
+  // Shared packages and developer tooling have an independent gate. The
+  // Svelte app and its UI library still run together on maintenance changes.
+  const shared = full || files.some((file) =>
+    isShippedFrontendFile(file) && !isWebNextFile(file) && !isSvelteAppFile(file));
+  const svelteInputs = files.filter(isSvelteInput);
+  const frontend = full || svelteInputs.length > 0;
+  // Both apps test the release data and the repository validates it on every
+  // PR. Content edits alone do not need a Svelte browser stack or image.
+  const dockerFrontend = full || svelteInputs.some((file) => file !== "frontend/packages/whats-new/releases.json");
   const webNext =
     full || files.some((file) => isShippedFrontendFile(file) && !isSvelteAppFile(file));
-  const frontendE2e = full || backend || frontend || files.some(isE2eFile);
-  const webNextE2e = full || backend || webNext || files.some(isE2eFile);
+  // A backend test or a React redirect fixture can require Python tests
+  // without changing the server the Svelte browser suite runs against.
+  const frontendE2e = dockerFrontend || files.some(isE2eFile)
+    || files.some((file) => isBackendFile(file) && !file.startsWith("backend/tests/"));
+  // Only an entire PR made of isolated test modules can omit browser stacks
+  // and images. Keep the normal language checks, including tests and typing.
+  // changedFiles includes both paths on a rename, so moving production code
+  // into a test directory still exercises the original runtime.
+  const unitTestsOnly = files.every(isIsolatedUnitTest);
+  const webNextE2e = full || (!unitTestsOnly && (backend || webNext || files.some(isE2eFile)));
   const schema = full || backend || files.some(isSchemaFile);
   // The news vocabulary contract test also depends on the backend permission enum.
   const scripts = full || whatsNewContract || files.some(isScriptTestFile)
     || files.includes("backend/src/eneo/roles/permissions.py");
   const routeMetadata = full || backend || files.includes("scripts/check_route_metadata.py");
   // The backend image also contains the Vite app built from this source revision.
-  const dockerBackend = full || backend || webNext;
-  const dockerFrontend = full || frontend;
+  const dockerBackend = full || (!unitTestsOnly && (backend || webNext));
   const dockerDevcontainer = full || files.some((file) => file.startsWith(".devcontainer/"));
 
   return {
     full,
     backend,
+    frontend_shared: shared,
     frontend,
     frontend_e2e: frontendE2e,
     schema,
@@ -160,6 +176,14 @@ function isFullCiFile(file) {
     || file === "docker-compose.e2e.ci.yml";
 }
 
+// Keep fixtures, browser specs, routes, shared setup and build inputs out of
+// the allowlist. Extend it only when their owning suite is known to run.
+function isIsolatedUnitTest(file) {
+  if (/\/(?:fixtures|__fixtures__|__snapshots__|testing)\//.test(file)) return false;
+  return /^backend\/tests\/(?:unit|unittests)\/(?:[\w-]+\/)*test_[\w-]+\.py$/.test(file)
+    || /^frontend\/apps\/web-next\/src\/(?:components|features|lib)\/(?:[\w-]+\/)*[\w.-]+\.test\.tsx?$/.test(file);
+}
+
 function isBackendFile(file) {
   return file.startsWith("backend/");
 }
@@ -176,6 +200,16 @@ function isSvelteAppFile(file) {
   return file.startsWith("frontend/apps/web/");
 }
 
+function isSvelteInput(file) {
+  if (!isShippedFrontendFile(file) || isWebNextFile(file)) return false;
+  // Only exempt known developer inputs. New workspace files, the lockfile,
+  // patches and any runtime package must still exercise the shipped app.
+  return !/^frontend\/[^/]+\.md$/.test(file)
+    && !/^frontend\/scripts\/frontend-dev(?:\.boundary)?(?:\.test)?\.mjs$/.test(file)
+    && file !== "frontend/scripts/fixtures/frontend-dev-fake-bun.mjs"
+    && file !== "frontend/packages/whats-new/PLAYBOOK.md";
+}
+
 function isE2eFile(file) {
   return file.startsWith("e2e/") || file === "docker-compose.e2e.ci.yml";
 }
@@ -185,7 +219,9 @@ function isSchemaFile(file) {
 }
 
 function isScriptTestFile(file) {
-  return file.startsWith("scripts/") || file.startsWith(".github/scripts/");
+  return file.startsWith("scripts/") || file.startsWith(".github/scripts/")
+    || /^\.agents\/skills\/[^/]+\/SKILL\.md$/.test(file)
+    || /^\.claude\/skills\/eneo-[a-z0-9-]+$/.test(file);
 }
 
 function normalizeFiles(rawFiles) {

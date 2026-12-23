@@ -13,11 +13,6 @@ export function retryAfterSeconds(error: unknown): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-/** A conversation the visitor cannot see: gone, or never theirs. */
-export function isSessionError(error: unknown): boolean {
-  return widgetErrorCode(error) === "session_not_owned";
-}
-
 /** Longest wait the composer is willing to sit out before asking again. */
 export const MAX_COOLDOWN_SECONDS = 600;
 
@@ -32,6 +27,8 @@ export function describeWidgetError(error: unknown, t: Translate): string {
       return wait !== null && wait <= MAX_COOLDOWN_SECONDS
         ? t("widget_error_rate_limited_wait", { seconds: String(wait) })
         : t("widget_error_rate_limited");
+    case "no_available_specialists":
+      return t("widget_error_specialists_unavailable");
     case "budget_exhausted":
       return t("widget_error_budget");
     case "widget_not_active":

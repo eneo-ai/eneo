@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import type { Writable } from "svelte/store";
-  import type { components } from "@eneo/eneo-js";
+  import { EneoError, type components } from "@eneo/eneo-js";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import FlaskConical from "@lucide/svelte/icons/flask-conical";
@@ -26,6 +26,7 @@
   import { followServiceAccountSignIn } from "./serviceAccountAuth";
   import {
     createSharePointSetupFixtureConfig,
+    maskSharePointFixtureSecret,
     isSharePointSetupFixtureScenario,
     SHAREPOINT_SETUP_FIXTURE_TEST_ERROR,
     sharePointFixtureDelay,
@@ -43,7 +44,7 @@
     fixtureScenario: fixtureScenarioOverride
   }: {
     openController: Writable<boolean>;
-    onDeleteRequested?: () => void;
+    onDeleteRequested?: (revision: string) => void;
     fixtureScenario?: SharePointSetupFixtureScenario;
   } = $props();
 
@@ -143,6 +144,11 @@
 
   async function refreshStoredConfig() {
     const data = await eneo.client.fetch("/api/v1/admin/sharepoint/app", { method: "get" });
+    if (existingConfig && data?.configuration_revision !== existingConfig.configuration_revision) {
+      dialogOpen = false;
+      toast.error(m.sharepoint_configuration_changed());
+      return;
+    }
     if (data) applyExistingConfig(data);
   }
 
@@ -216,6 +222,15 @@
     }
   });
 
+  function handleConfigurationError(error: unknown) {
+    if (error instanceof EneoError && error.status === 409) {
+      dialogOpen = false;
+      toast.error(m.sharepoint_configuration_changed());
+      return;
+    }
+    toastError(error);
+  }
+
   const saveConfig = createAsyncState(async () => {
     if (!credentialsComplete) return;
 
@@ -246,7 +261,7 @@
       toast.success(m.sharepoint_config_saved());
       dialogOpen = false;
     } catch (error) {
-      toastError(error);
+      handleConfigurationError(error);
     }
   });
 
@@ -257,7 +272,7 @@
       await sharePointFixtureDelay();
       existingConfig = {
         ...existingConfig,
-        client_secret_masked: `••••••••${newClientSecret.slice(-3)}`
+        client_secret_masked: maskSharePointFixtureSecret(newClientSecret)
       };
       toast.success(m.sharepoint_fixture_simulated_saved());
       isUpdatingSecret = false;
@@ -270,6 +285,7 @@
         method: "post",
         requestBody: {
           "application/json": {
+            expected_revision: existingConfig.configuration_revision,
             client_id: existingConfig.client_id,
             client_secret: newClientSecret,
             tenant_domain: existingConfig.tenant_domain
@@ -280,7 +296,7 @@
       isUpdatingSecret = false;
       newClientSecret = "";
     } catch (error) {
-      toastError(error);
+      handleConfigurationError(error);
     }
   });
 
@@ -317,7 +333,7 @@
 
       followServiceAccountSignIn(result);
     } catch (error) {
-      toastError(error);
+      handleConfigurationError(error);
     }
   });
 
@@ -338,16 +354,20 @@
 
     try {
       followServiceAccountSignIn(
-        await eneo.integrations.admin.sharepoint.restartServiceAccountAuth()
+        await eneo.integrations.admin.sharepoint.restartServiceAccountAuth(
+          existingConfig.configuration_revision
+        )
       );
     } catch (error) {
-      toastError(error);
+      handleConfigurationError(error);
     }
   });
 
   function requestDelete() {
+    if (!existingConfig) return;
+    const revision = existingConfig.configuration_revision;
     dialogOpen = false;
-    onDeleteRequested?.();
+    onDeleteRequested?.(revision);
   }
 
   $effect(() => {

@@ -78,6 +78,14 @@ export function initAssistants(client) {
     },
 
     /**
+     * Read the fixed instructions Eneo adds when consulting specialists.
+     * @returns {Promise<import("../types/schema").components["schemas"]["SpecialistInstructions"]>}
+     * @throws {EneoError}
+     */
+    getSpecialistInstructions: () =>
+      client.fetch("/api/v1/assistants/specialist-instructions/", { method: "get" }),
+
+    /**
      * Get info of an assistant via its id.
      * @param  {{id: string} | Assistant} assistant assistant
      * @returns {Promise<Assistant>} Full info about the queried assistant
@@ -96,7 +104,7 @@ export function initAssistants(client) {
      * Whether an active web widget publishes the assistant. Anyone who can read
      * the assistant may ask; nothing else about the widget is revealed.
      * @param {{id: string}} params
-     * @returns {Promise<{serves_active_widget: boolean}>}
+     * @returns {Promise<import("../types/schema").components["schemas"]["AssistantWidgetStatus"]>}
      * @throws {EneoError}
      * */
     getWidgetStatus: async ({ id }) => {

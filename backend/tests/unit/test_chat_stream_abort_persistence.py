@@ -67,6 +67,9 @@ def _make_session_service(*, question_id: UUID | None = None) -> SessionService:
         session_repo=session_repo,
         question_repo=question_repo,
         user=_make_user(),
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
+        include_user_uploads=True,
     )
 
 
@@ -285,8 +288,9 @@ async def test_persist_partial_question_answer_uses_fresh_session():
         update_called.update(kwargs)
 
     class FakeRepo:
-        def __init__(self, _session: object) -> None:
+        def __init__(self, _session: object, *, include_user_uploads: bool) -> None:
             captured["repo_session"] = _session
+            captured["include_user_uploads"] = include_user_uploads
 
         async def update_with_answer(self, **kwargs: object) -> None:
             await fake_update(**kwargs)
@@ -313,6 +317,7 @@ async def test_persist_partial_question_answer_uses_fresh_session():
     assert captured.get("entered") is True
     assert captured.get("txn_opened") is True
     assert captured.get("repo_session") is fresh_session
+    assert captured.get("include_user_uploads") is False
     assert update_called["question_id"] == question_id
     assert update_called["tenant_id"] == tenant_id
     assert update_called["answer"] == "part"
@@ -888,13 +893,20 @@ async def test_non_streaming_handle_response_persists_tool_calls_for_replay():
     assert persisted_call.mcp_tool_name == "server__tool"
 
 
-async def test_non_streaming_handle_response_persists_no_tool_calls_when_none():
-    """A plain non-streaming answer without tool use persists tool_calls=None."""
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize(
+    ("text", "expected_answer"),
+    [("ok", "ok"), ("", ""), (None, "")],
+)
+async def test_non_streaming_answer_without_tools_is_saved_as_returned(
+    version: int, text: str | None, expected_answer: str
+):
+    """A successful completion can have no visible text even when tokens were used."""
 
     response = SimpleNamespace(
-        completion=Completion(text="ok"),
+        completion=Completion(text=text),
         total_token_count=10,
-        usage=None,
+        usage=TokenUsage(prompt_tokens=10, completion_tokens=7),
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
@@ -904,7 +916,7 @@ async def test_non_streaming_handle_response_persists_no_tool_calls_when_none():
     from eneo.assistants.assistant_service import AssistantService
 
     with patch("eneo.assistants.assistant_service.count_tokens", return_value=4):
-        await AssistantService._handle_response(  # pyright: ignore[reportPrivateUsage]
+        answer = await AssistantService._handle_response(  # pyright: ignore[reportPrivateUsage]
             svc,  # pyright: ignore[reportArgumentType]
             response=response,
             datastore_result=SimpleNamespace(info_blobs=[], no_duplicate_chunks=[]),
@@ -915,15 +927,22 @@ async def test_non_streaming_handle_response_persists_no_tool_calls_when_none():
             stream=False,
             assistant_id=uuid4(),
             question_id=uuid4(),
+            version=version,
             **_skill_runtime_args(),
         )
 
+    assert answer == NonStreamingAnswer(text=expected_answer)
     persisted = session_service_mock.complete_question_with_answer.await_args.kwargs
+    assert persisted["answer"] == expected_answer
+    assert persisted["num_tokens_answer"] == 7
     assert persisted["tool_calls"] is None
 
 
 @pytest.mark.asyncio
-async def test_streaming_handle_response_keeps_distinct_refs_with_same_uri():
+@pytest.mark.parametrize("second_call_id", ["call_2", "call_1"])
+async def test_streaming_handle_response_keeps_distinct_refs_with_same_uri(
+    second_call_id,
+):
     first_ref = McpToolReference(
         id=uuid4(),
         tool_call_id="call_1",
@@ -936,7 +955,7 @@ async def test_streaming_handle_response_keeps_distinct_refs_with_same_uri():
     )
     second_ref = McpToolReference(
         id=uuid4(),
-        tool_call_id="call_2",
+        tool_call_id=second_call_id,
         mcp_tool_name="server__tool",
         uri="https://example.test/shared",
         mime_type="text/plain",
@@ -947,11 +966,22 @@ async def test_streaming_handle_response_keeps_distinct_refs_with_same_uri():
 
     async def fake_completion_stream():
         for ref in (first_ref, second_ref):
-            yield Completion(
+            step = ToolCallMetadata(
+                server_name="source",
+                tool_name="lookup",
+                tool_call_id=ref.tool_call_id,
+                result=ref.content,
+                result_status="succeeded",
+                upload_free_reference_ids=(ref.id,),
+            )
+            final = Completion(
                 reasoning_token_count=0,
                 response_type=ResponseType.TOOL_CALL,
                 mcp_tool_references=[ref],
+                tool_calls_metadata=[step],
             )
+            yield final
+            yield final
         yield Completion(
             reasoning_token_count=0,
             response_type=ResponseType.TEXT,
@@ -988,6 +1018,13 @@ async def test_streaming_handle_response_keeps_distinct_refs_with_same_uri():
 
     update_kwargs = session_service_mock.complete_question_with_answer.call_args.kwargs
     assert update_kwargs["mcp_tool_references"] == [first_ref, second_ref]
+    assert [
+        (step.result, step.upload_free_reference_ids)
+        for step in update_kwargs["tool_calls"]
+    ] == [
+        ("first", (first_ref.id,)),
+        ("second", (second_ref.id,)),
+    ]
 
 
 @pytest.mark.asyncio

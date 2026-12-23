@@ -5,7 +5,7 @@
 
 import re
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Annotated, Any, Optional, cast
@@ -26,6 +26,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from eneo.allowed_origins.origin_matching import normalize_origin_pattern
 from eneo.main.exceptions import BadRequestException
+from eneo.widgets.domain.widget_access import WidgetGrant
 
 PUBLIC_ID_PREFIX = "wgt_"
 _PUBLIC_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -59,17 +60,18 @@ TOKEN_GENERATION_FIELDS = frozenset(
     {"allowed_origins", "limits", "privacy", "bot_protection"}
 )
 
-# The columns pause and archive write. They never touch configuration, so
-# they bypass the revision check: a kill switch must not lose to an autosave.
-LIFECYCLE_FIELDS = frozenset({"status", "paused_at", "token_generation"})
+# These writes hold the widget row lock. Neither can lose to an autosave.
+PAUSE_FIELDS = frozenset({"status", "paused_at", "token_generation"})
+ARCHIVE_FIELDS = frozenset(
+    {"status", "token_generation", "template_id", "approved_access"}
+)
 
 
-# What each configuration blocker is about: the widget cannot serve while the
-# setting is empty.
-_SERVING_REQUIREMENTS: dict[str, Callable[["Widget"], Any]] = {
-    "allowed_origins_empty": lambda widget: widget.allowed_origins,
-    "subtitle_empty": lambda widget: widget.texts.subtitle,
-}
+# Changes to these settings on a live widget require the same publication
+# authority as activation. An editor can always prepare them while paused. The
+# limits stay with the editor: each has a hard maximum, and the policy caps
+# the token budget on every visitor request (WidgetPolicy.serving).
+GOVERNED_FIELDS = frozenset({"allowed_origins", "privacy", "bot_protection"})
 
 
 def generate_public_id() -> str:
@@ -87,6 +89,7 @@ class WidgetStatus(str, Enum):
     DRAFT = "draft"
     ACTIVE = "active"
     PAUSED = "paused"
+    PAUSED_BY_ADMIN = "paused_by_admin"
     ARCHIVED = "archived"
 
 
@@ -132,9 +135,6 @@ def validation_messages(exc: ValidationError) -> str:
     return "; ".join(str(e.get("msg", e)) for e in exc.errors())
 
 
-_clean = clean_text
-
-
 class WidgetTexts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -163,12 +163,12 @@ class WidgetTexts(BaseModel):
     )
     @classmethod
     def _strip(cls, value: str) -> str:
-        return _clean(value)
+        return clean_text(value)
 
     @field_validator("suggested_questions")
     @classmethod
     def _questions(cls, value: list[str]) -> list[str]:
-        cleaned = [_clean(q) for q in value]
+        cleaned = [clean_text(q) for q in value]
         if any(not q for q in cleaned):
             raise ValueError("Suggested questions must not be empty.")
         if any(len(q) > MAX_SUGGESTED_QUESTION_LENGTH for q in cleaned):
@@ -255,7 +255,7 @@ class WidgetPersona(BaseModel):
     @field_validator("name")
     @classmethod
     def _name(cls, value: str) -> str:
-        cleaned = _clean(value)
+        cleaned = clean_text(value)
         # The monogram is the first character; it must be a letter.
         if cleaned and not cleaned[0].isalpha():
             raise ValueError("The persona name must start with a letter.")
@@ -299,6 +299,7 @@ class WidgetPrivacy(BaseModel):
 
 
 def normalize_allowed_origins(origins: list[str]) -> list[str]:
+    """Canonical patterns in first occurrence order."""
     seen: list[str] = []
     for origin in origins:
         normalized = normalize_origin_pattern(origin)
@@ -309,16 +310,6 @@ def normalize_allowed_origins(origins: list[str]) -> list[str]:
             f"At most {MAX_ALLOWED_ORIGINS} allowed origins are supported."
         )
     return seen
-
-
-def frame_ancestor_sources(origins: list[str]) -> list[str]:
-    """Allowed-origin patterns as CSP ``frame-ancestors`` host sources.
-
-    Normalised origins are already ``scheme://host[:port]`` with optional
-    ``*.`` host and ``*`` port wildcards, which CSP host-source syntax accepts
-    verbatim; a bare host pattern gets no scheme so both http and https match.
-    """
-    return list(origins)
 
 
 _WHOLE_GROUP = (
@@ -366,6 +357,7 @@ class WidgetUpdate(BaseModel):
     bot_protection: BotProtection | SkipJsonSchema[None] = None
     show_sources: bool | SkipJsonSchema[None] = None
     show_tool_activity: bool | SkipJsonSchema[None] = None
+    show_specialist_answers: bool | SkipJsonSchema[None] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -421,8 +413,10 @@ class Widget(BaseModel):
     # Tools always run; this only decides whether visitors see which tools
     # and MCP servers the answer used.
     show_tool_activity: bool = True
+    show_specialist_answers: bool = False
+    approved_access: list[WidgetGrant] | None = None
     # The template this widget follows; None for a stand-alone widget. Only
-    # the link/detach commands change it, never a plain update.
+    # link, detach and archive change it, never a plain update.
     template_id: Optional[UUID] = None
     created_by_user_id: Optional[UUID] = None
     activated_by_user_id: Optional[UUID] = None
@@ -453,7 +447,7 @@ class Widget(BaseModel):
     @field_validator("name")
     @classmethod
     def _name(cls, value: str) -> str:
-        cleaned = _clean(value)
+        cleaned = clean_text(value)
         if not cleaned:
             raise ValueError("name must not be empty.")
         return cleaned
@@ -510,25 +504,19 @@ class Widget(BaseModel):
 
     def configuration_blockers(self) -> list[str]:
         """The activation blockers that are the widget's own settings."""
-        return [
-            code for code, setting in _SERVING_REQUIREMENTS.items() if not setting(self)
-        ]
+        blockers: list[str] = []
+        if not self.allowed_origins:
+            blockers.append("allowed_origins_empty")
+        if not self.texts.subtitle:
+            blockers.append("subtitle_empty")
+        return blockers
 
-    def blockers_introduced_since(self, before: "Widget") -> list[str]:
-        """Configuration blockers on settings that changed since ``before``.
-
-        A serving widget must never be edited into a state it could not be
-        activated in. One left standing on a setting the edit did not touch
-        does not block the edit.
-        """
-        return [
-            code
-            for code in self.configuration_blockers()
-            if _SERVING_REQUIREMENTS[code](self) != _SERVING_REQUIREMENTS[code](before)
-        ]
+    @property
+    def is_paused(self) -> bool:
+        return self.status in (WidgetStatus.PAUSED, WidgetStatus.PAUSED_BY_ADMIN)
 
     def activate(self, *, by: UUID, now: Optional[datetime] = None) -> None:
-        if self.status not in (WidgetStatus.DRAFT, WidgetStatus.PAUSED):
+        if self.status != WidgetStatus.DRAFT and not self.is_paused:
             raise BadRequestException(
                 f"Cannot activate a widget in status '{self.status.value}'."
             )
@@ -537,12 +525,16 @@ class Widget(BaseModel):
         self.paused_at = None
         self.status = WidgetStatus.ACTIVE
 
-    def pause(self, *, now: Optional[datetime] = None) -> None:
+    def pause(self, *, by_admin: bool, now: Optional[datetime] = None) -> None:
+        if by_admin and self.status == WidgetStatus.PAUSED:
+            # The original pause already revoked visitor tokens. Keep its timestamp.
+            self.status = WidgetStatus.PAUSED_BY_ADMIN
+            return
         if self.status != WidgetStatus.ACTIVE:
             raise BadRequestException(
                 f"Cannot pause a widget in status '{self.status.value}'."
             )
-        self.status = WidgetStatus.PAUSED
+        self.status = WidgetStatus.PAUSED_BY_ADMIN if by_admin else WidgetStatus.PAUSED
         self.paused_at = now or datetime.now(timezone.utc)
         self.token_generation += 1
 
@@ -551,6 +543,9 @@ class Widget(BaseModel):
             raise BadRequestException("Widget is already archived.")
         self.status = WidgetStatus.ARCHIVED
         self.token_generation += 1
+        # History keeps its own appearance, never a live template or grants.
+        self.template_id = None
+        self.approved_access = None
 
     def apply_update(self, changes: Mapping[str, object]) -> bool:
         """Apply admin-editable fields. Returns True when the token generation
@@ -569,6 +564,7 @@ class Widget(BaseModel):
             "bot_protection",
             "show_sources",
             "show_tool_activity",
+            "show_specialist_answers",
         }
         unknown = set(changes) - editable
         if unknown:

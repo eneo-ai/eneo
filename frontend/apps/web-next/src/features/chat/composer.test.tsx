@@ -22,6 +22,7 @@ const partner: ChatPartner = {
 };
 
 function Harness({
+  chatPartner = partner,
   busy = false,
   onSubmit = vi.fn(),
   onStop = vi.fn(),
@@ -31,6 +32,7 @@ function Harness({
   knowledgeMode,
   beforeAnswer = false
 }: {
+  chatPartner?: ChatPartner;
   busy?: boolean;
   onSubmit?: () => void;
   onStop?: () => void;
@@ -41,7 +43,7 @@ function Harness({
   beforeAnswer?: boolean;
 }) {
   const [value, setValue] = useState(initial);
-  const attachments = useAttachments(partner);
+  const attachments = useAttachments(chatPartner);
   return (
     <Composer
       value={value}
@@ -95,28 +97,6 @@ describe("Composer", () => {
     expect(descriptionOf(textarea)).toBe("Retur ger en ny rad. Skicka med Skicka-knappen.");
   });
 
-  it("leaves the assistant switcher pill out below 768 px, where the header has it", () => {
-    renderInApp(
-      <Composer
-        value=""
-        onChange={vi.fn()}
-        onSubmit={vi.fn()}
-        sendBlocked={null}
-        busy={false}
-        onStop={vi.fn()}
-        label="Fråga"
-        placeholder="Fråga"
-        attachments={{ attachments: [] } as unknown as ReturnType<typeof useAttachments>}
-        onOpenFileDialog={vi.fn()}
-        knowledge={[]}
-        partnerToken={<button type="button">Byt assistent</button>}
-      />
-    );
-    expect(
-      screen.getByRole("button", { name: "Byt assistent" }).parentElement?.className
-    ).toContain("max-md:hidden");
-  });
-
   it("sends on Return with a keyboard, adds a line on Shift+Return, and still sends on ⌘ or Ctrl+Return and Send", () => {
     const onSubmit = vi.fn();
     renderComposer({ onSubmit, initial: "Hej" });
@@ -164,18 +144,29 @@ describe("Composer", () => {
 
   it("says what is missing at the field when Return sends an empty draft, and sends nothing while answering", () => {
     const onSubmit = vi.fn();
-    const { unmount } = renderComposer({ onSubmit });
+    const { unmount } = renderComposer({ onSubmit, initial: "  " });
     const textarea = screen.getByRole("textbox");
     textarea.focus();
     expect(fireEvent.keyDown(textarea, { key: "Enter" })).toBe(false);
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(descriptionOf(textarea)).toContain("Skriv en fråga först.");
+    expect(descriptionOf(textarea)).toContain("Skriv ett meddelande eller bifoga en fil.");
     expect(document.activeElement).toBe(textarea);
     unmount();
 
     renderComposer({ onSubmit, busy: true, initial: "Nästa fråga" });
     expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })).toBe(false);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("only suggests typing when the assistant does not accept files", () => {
+    renderComposer({
+      chatPartner: {
+        ...partner,
+        allowedAttachments: { accepted_file_types: [], limit: { max_files: 0, max_size: 0 } }
+      }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+    expect(descriptionOf(screen.getByRole("textbox"))).toContain("Skriv en fråga först.");
   });
 
   it("keeps Send enabled and says at the field what is missing, with focus in it (decision 44)", async () => {
@@ -190,12 +181,13 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(textarea);
     expect(textarea.getAttribute("aria-invalid")).toBe("true");
-    expect(descriptionOf(textarea)).toContain("Skriv en fråga först.");
+    const missing = "Skriv ett meddelande eller bifoga en fil.";
+    expect(descriptionOf(textarea)).toContain(missing);
     // Announced too: the text appears where the user is not looking.
     await waitFor(() =>
       expect(
         [...document.querySelectorAll("[aria-live]")].some((region) =>
-          region.textContent?.includes("Skriv en fråga först.")
+          region.textContent?.includes(missing)
         )
       ).toBe(true)
     );
@@ -203,7 +195,7 @@ describe("Composer", () => {
     // Typing clears it.
     fireEvent.change(textarea, { target: { value: "H" } });
     expect(textarea.getAttribute("aria-invalid")).toBeNull();
-    expect(descriptionOf(textarea)).not.toContain("Skriv en fråga först.");
+    expect(descriptionOf(textarea)).not.toContain(missing);
   });
 
   it("says why it cannot send when the caller blocks it, and keeps the draft", () => {
@@ -267,21 +259,19 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("shows the knowledge and attach pills and the data-sovereignty note", () => {
+  it("shows the knowledge and attach pills and only the reminder to check sources", () => {
     renderComposer();
     expect(screen.getByRole("button", { name: /Kunskap: Upphandling/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bifoga filer" })).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Data behandlas inom er infrastruktur. Kontrollera viktiga uppgifter mot källorna."
-      )
-    ).toBeTruthy();
+    expect(screen.getByText("Kontrollera viktiga uppgifter mot källorna.")).toBeTruthy();
+    expect(screen.queryByText(/Data behandlas inom er infrastruktur/)).toBeNull();
   });
 
-  it("says only where the data stays before the first answer, and adds the advice to check it after", () => {
+  it("hides the note before the first answer but keeps its room, so the docked field stays put", () => {
     renderComposer({ beforeAnswer: true });
-    expect(screen.getByText("Data behandlas inom er infrastruktur")).toBeTruthy();
-    expect(screen.queryByText(/Kontrollera viktiga uppgifter/)).toBeNull();
+    const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+    expect(note.className).toContain("invisible");
+    expect(note.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("keeps the advice to check an answer on a phone", () => {
@@ -311,7 +301,7 @@ describe("Composer panels", () => {
     { id: "m-2", name: "m-2", nickname: "Modell Två" }
   ] as Schema<"CompletionModelPublic">[];
 
-  function PanelHarness() {
+  function PanelHarness({ withKnowledge = false }: { withKnowledge?: boolean }) {
     const [value, setValue] = useState("");
     const attachments = useAttachments(partner);
     return (
@@ -325,6 +315,7 @@ describe("Composer panels", () => {
         placeholder="Fråga Upphandlingsassistenten"
         attachments={attachments}
         onOpenFileDialog={vi.fn()}
+        knowledge={withKnowledge ? partner.knowledge : undefined}
         tools={
           <ChatTools
             servers={[{ id: "lou", name: "LOU-register", description: null, icon_url: null }]}
@@ -354,6 +345,17 @@ describe("Composer panels", () => {
     fireEvent.click(control);
   }
 
+  it("keeps each panel's popover beside its pill in the tools group, where `composer-crowded:` counts them", () => {
+    renderInApp(<PanelHarness withKnowledge />);
+    const tools = document.querySelector("[data-composer-tools]");
+    // Kunskap and Verktyg. A third panel (Skills) is what the variant in globals.css waits for:
+    // `.group/composer:has([data-composer-tools] > [popover] ~ [popover] ~ [popover])`.
+    expect(
+      [...(tools?.children ?? [])].filter((child) => child.hasAttribute("popover"))
+    ).toHaveLength(2);
+    expect(tools?.closest(".group\\/composer")).toBeTruthy();
+  });
+
   it("keeps focus on a control chosen in a panel, by arrow key or click, not in the field", async () => {
     renderInApp(<PanelHarness />);
     fireEvent.click(screen.getByRole("button", { name: "Chattmodell: Modell Två" }));
@@ -364,10 +366,16 @@ describe("Composer panels", () => {
         within(models).getByRole("radio", { name: /Modell Två/, checked: true })
       )
     );
-    // An arrow on a radio moves the choice with a click on the next one.
-    const next = within(models).getByRole("radio", { name: /Modell Ett/ });
-    press(next, "ArrowUp");
-    expect(document.activeElement).toBe(next);
+    // An arrow key moves the focus to the next model, and it stays there.
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(within(models).getByRole("radio", { name: /Modell Ett/ }));
+    // A click on a control in the panel: its details take the focus, not the field.
+    press(within(models).getByRole("button", { name: "Mer om Modell Ett" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(models).getByRole("group", { name: "Om Modell Ett" })
+      )
+    );
     fireEvent.keyDown(models, { key: "Escape" });
 
     fireEvent.click(screen.getByRole("button", { name: /^Verktyg/ }));

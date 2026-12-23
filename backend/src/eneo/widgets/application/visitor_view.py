@@ -3,10 +3,14 @@
 # Licensed under the MIT License.
 
 
+from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any, Optional
+from typing import Any, Optional, cast
+from urllib.parse import urlsplit
+from uuid import UUID
 
 from eneo.ai_models.completion_models.completion_model import (
+    AssistantConsultation,
     Completion,
     McpToolReference,
     ResponseType,
@@ -19,8 +23,10 @@ from eneo.assistants.reference_tags import (
     strip_inline_references,
 )
 from eneo.completion_models.domain.skill_activation import SKILL_ACTIVATION_TOOL_NAME
+from eneo.info_blobs.info_blob import InfoBlobInDB, InfoBlobInDBWithScore
 from eneo.internal_mcp.constants import KNOWLEDGE_SERVER_NAME
 from eneo.questions.question import (
+    ConsultationInfo,
     McpToolReferencePublic,
     Question,
     ToolCallInfo,
@@ -28,7 +34,12 @@ from eneo.questions.question import (
 )
 from eneo.sessions.session import SessionInDB
 from eneo.widgets.domain.exceptions import WidgetAnswerUnavailableError
+from eneo.widgets.domain.specialist_answer import (
+    WidgetSpecialistAnswer,
+    WidgetSpecialistSource,
+)
 from eneo.widgets.domain.widget import Widget
+from eneo.widgets.domain.widget_repo import WidgetRepo
 
 # The keys of a resource's `_meta` that clients render: a title, the kind of
 # source and where in it the passage sits. Anything else a server put there
@@ -41,21 +52,8 @@ DISPLAY_META_KEYS = frozenset({"title", "sourceType", "pageRange", "section"})
 KNOWLEDGE_URI_PREFIX = "eneo://info-blob/"
 KNOWLEDGE_META_KEYS = DISPLAY_META_KEYS | {"info_blob_id", "url"}
 
-# The one argument the widget shows beside a tool's name, looked up in the
-# order the widget uses (widgetToolSteps.argumentDetail) and falling back to
-# the first text argument. Web search labels read `query` or `q`.
-DISPLAY_ARGUMENT_KEYS = (
-    "query",
-    "q",
-    "search",
-    "timezone",
-    "location",
-    "url",
-    "path",
-    "name",
-    "title",
-    "id",
-)
+# Both the live stream and restored history pass through this boundary.
+DISPLAY_QUERY_LENGTH = 48
 
 # What the widget renders of a tool call. A call is rebuilt from these alone, so
 # a field added to tool calls later stays on the server until the widget needs
@@ -76,6 +74,10 @@ SHOWN_CALL_FIELDS = (
 # previous chunk plus the next one.
 _MARKER_TAIL = len('<inref id="00000000"/>') - 1
 
+# Stands in for the identifiers a knowledge reference carries but a visitor
+# has no use for; the public shape keeps its required fields.
+_NIL_UUID = UUID(int=0)
+
 
 class VisitorView:
     """What an anonymous widget visitor may see of an answer.
@@ -88,6 +90,9 @@ class VisitorView:
     Never shown: the model record, reasoning, token counts, the assistant and
     Skills behind the answer, tool results and tool ``_meta``, the raw content
     of tool resources, and any tool argument beyond the one the widget shows.
+    Of a knowledge reference only the document's id, title and address: the
+    collection, website, embedding model, size and source properties are the
+    organisation's inventory (``_visible_blob``).
     Tool calls carry only ``SHOWN_CALL_FIELDS`` and resource ``_meta`` only its
     display keys: an allowlist, so a new field is hidden until it is added.
     An error says only that the assistant cannot answer.
@@ -103,7 +108,8 @@ class VisitorView:
     """
 
     def __init__(self, widget: Widget) -> None:
-        self.widget = widget
+        self.widget = widget.model_copy()
+        self._reference_count = 0
         self._uncited: dict[str, McpToolReference] = {}
         self._tail = ""
         self._citations = InlineReferenceStripper()
@@ -126,8 +132,62 @@ class VisitorView:
             }
         )
 
+    def _may_release_details(self, chunk: Completion) -> bool:
+        if chunk.response_type == ResponseType.CONSULTATION:
+            return self.widget.show_specialist_answers and any(
+                item.status == "complete" and item.answer
+                for item in chunk.consultations or []
+            )
+        if chunk.response_type == ResponseType.TOOL_CALL:
+            return self.widget.show_sources or self.widget.show_tool_activity
+        if chunk.response_type == ResponseType.TEXT and self.widget.show_sources:
+            # The assistant repeats the cumulative references on every token.
+            # Only a new citation or a new document can add information.
+            count = len(chunk.reference_chunks or [])
+            added = count > self._reference_count
+            self._reference_count = count
+            return added or ">" in (chunk.text or "")
+        return False
+
+    async def stream_events(
+        self, chunk: Completion, repo: WidgetRepo
+    ) -> list[Completion]:
+        """A running stream may lose detail permissions, never gain them."""
+        if self._may_release_details(chunk):
+            assert self.widget.id is not None
+            current = await repo.get(self.widget.id)
+            if (
+                current is None
+                or current.token_generation != self.widget.token_generation
+            ):
+                self.widget.show_specialist_answers = False
+                self.widget.show_sources = False
+                self.widget.show_tool_activity = False
+            else:
+                self.widget.show_specialist_answers &= current.show_specialist_answers
+                self.widget.show_sources &= current.show_sources
+                self.widget.show_tool_activity &= current.show_tool_activity
+            if not self.widget.show_sources:
+                self._uncited.clear()
+        if chunk.response_type == ResponseType.TEXT and self.widget.show_sources:
+            # Never release half a tag under one setting and its ID under another.
+            text = self._citations.hold_partial(chunk.text or "")
+            if text != chunk.text:
+                chunk = replace(chunk, text=text)
+        return self.events(chunk)
+
     def events(self, chunk: Completion) -> list[Completion]:
         """The stream events a visitor gets for one pipeline event, in order."""
+        if chunk.response_type == ResponseType.CONSULTATION:
+            answers = self._specialist_answers(chunk.consultations or [])
+            if not answers:
+                return []
+            return [
+                Completion(
+                    response_type=ResponseType.WIDGET_SPECIALIST_ANSWER,
+                    widget_specialist_answers=answers,
+                )
+            ]
         if chunk.response_type in (
             ResponseType.REASONING,
             # Partial JSON cannot be restricted to the one display argument.
@@ -147,6 +207,16 @@ class VisitorView:
                     chunk,
                     text=self._citations.strip(chunk.text or ""),
                     reference_chunks=None,
+                )
+            elif chunk.reference_chunks:
+                # Text events carry the documents the answer drew on, as
+                # InfoBlobInDBWithScore rows whatever Completion's annotation says.
+                drawn_on = cast("list[InfoBlobInDBWithScore]", chunk.reference_chunks)
+                chunk = replace(
+                    chunk,
+                    reference_chunks=[
+                        self._visible_drawn_on(blob) for blob in drawn_on
+                    ],
                 )
             return [*cited, chunk]
         if chunk.response_type == ResponseType.TOOL_CALL:
@@ -233,6 +303,60 @@ class VisitorView:
             update={"questions": [self._question(q) for q in session.questions]}
         )
 
+    def _specialist_answers(
+        self, consultations: Sequence[ConsultationInfo | AssistantConsultation]
+    ) -> list[WidgetSpecialistAnswer]:
+        if not self.widget.show_specialist_answers:
+            return []
+        answers: list[WidgetSpecialistAnswer] = []
+        for item in consultations:
+            # Show finished answers as they arrive. Partial markup and private
+            # parent-to-specialist questions never reach the visitor stream.
+            if not item.answer or item.status != "complete":
+                continue
+            sources: list[WidgetSpecialistSource] = []
+            if self.widget.show_sources:
+                cited = set(INLINE_REFERENCE_PATTERN.findall(item.answer))
+                for ref in item.references:
+                    if str(ref.id)[:8] not in cited:
+                        continue
+                    # Eneo knowledge uses a resource URI and carries its public address in metadata.
+                    url = (
+                        ref.meta.get("url")
+                        if ref.uri.startswith(KNOWLEDGE_URI_PREFIX)
+                        else ref.uri
+                    )
+                    try:
+                        parsed = urlsplit(url) if isinstance(url, str) else None
+                    except ValueError:
+                        parsed = None
+                    href = (
+                        url
+                        if parsed
+                        and parsed.scheme in ("https", "http")
+                        and parsed.hostname
+                        else None
+                    )
+                    title = ref.meta.get("title") or href
+                    if isinstance(title, str):
+                        sources.append(WidgetSpecialistSource(title=title, url=href))
+            answers.append(
+                WidgetSpecialistAnswer(
+                    ordinal=item.ordinal,
+                    name=item.assistant_name,
+                    answer=strip_inline_references(item.answer),
+                    sources=sources,
+                    activity=[
+                        call.title or call.tool_name
+                        for call in item.tool_calls
+                        if self._is_shown(call)
+                    ]
+                    if self.widget.show_tool_activity
+                    else [],
+                )
+            )
+        return answers
+
     def _question(self, question: Question) -> Question:
         show_sources = self.widget.show_sources
         return question.model_copy(
@@ -247,15 +371,25 @@ class VisitorView:
                 "context_prompt_tokens": None,
                 "context_completion_tokens": None,
                 "skill_context_tokens": None,
+                # The widget shows no activity panel to read it in.
+                "stated_context": None,
                 # Without them the message's tools name no assistant.
                 "assistant_id": None,
                 "assistant_name": None,
+                "consultations": [],
+                "widget_specialist_answers": self._specialist_answers(
+                    question.consultations or []
+                ),
                 "answer": (
                     question.answer
                     if show_sources
                     else strip_inline_references(question.answer)
                 ),
-                "info_blobs": question.info_blobs if show_sources else [],
+                "info_blobs": (
+                    [self._visible_blob(blob) for blob in question.info_blobs]
+                    if show_sources
+                    else []
+                ),
                 "mcp_tool_references": (
                     [
                         self._stored_reference(ref)
@@ -279,6 +413,33 @@ class VisitorView:
     def _stored_reference(self, ref: McpToolReferencePublic) -> McpToolReferencePublic:
         return ref.model_copy(update=self._reference_changes(ref.uri, ref.meta))
 
+    @staticmethod
+    def _visible_blob(blob: InfoBlobInDB) -> InfoBlobInDB:
+        """A knowledge reference as a visitor may see it: the document's id
+        (for "copy reference"), title and address. An allowlist: the rest of
+        the row is cleared, so a field added to it stays on the server."""
+        return InfoBlobInDB(
+            id=blob.id,
+            created_at=None,
+            updated_at=None,
+            url=blob.url,
+            title=blob.title,
+            embedding_model_id=_NIL_UUID,
+            user_id=_NIL_UUID,
+            tenant_id=_NIL_UUID,
+            size=0,
+            source_id=_NIL_UUID,
+            version_state="",
+            original_available=False,
+            text="",
+        )
+
+    @classmethod
+    def _visible_drawn_on(cls, blob: InfoBlobInDBWithScore) -> InfoBlobInDBWithScore:
+        """A document a streamed answer drew on, as ``_visible_blob`` shows it;
+        its retrieval score stays on the server too."""
+        return InfoBlobInDBWithScore(**cls._visible_blob(blob).model_dump(), score=0.0)
+
     # --- shared -------------------------------------------------------------
 
     @staticmethod
@@ -299,19 +460,25 @@ class VisitorView:
         arguments = call.arguments
         if not arguments:
             return arguments
-        # With sources hidden, the document or source a knowledge call names
-        # is a source too; its search terms are the visitor's own subject.
-        keys = (
-            ("query",)
-            if not self.widget.show_sources
+        # A field named "query" on a general MCP server is not evidence that
+        # its text was intended for the visitor. Only identified search tools
+        # may supply a short display query, never tool results or document IDs.
+        if call.purpose == "web_search":
+            keys = ("query", "q")
+        elif (
+            call.is_internal is True
             and call.server_name == KNOWLEDGE_SERVER_NAME
-            and call.is_internal is not False
-            else (*DISPLAY_ARGUMENT_KEYS, *arguments)
-        )
+            and call.tool_name == "search_knowledge"
+        ):
+            keys = ("query",)
+        else:
+            return {}
         for key in keys:
             value = arguments.get(key)
-            if isinstance(value, str) and value.strip():
-                return {key: value}
+            if isinstance(value, str) and (query := value.strip()):
+                if len(query) > DISPLAY_QUERY_LENGTH:
+                    query = query[: DISPLAY_QUERY_LENGTH - 1] + "…"
+                return {key: query}
         return {}
 
     def _reference_changes(self, uri: str, meta: dict[str, Any]) -> dict[str, Any]:

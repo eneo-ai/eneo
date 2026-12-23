@@ -4,14 +4,48 @@
 
 
 from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import Enum
 from typing import Optional, Protocol
 from uuid import UUID
 
 from eneo.widgets.domain.widget import BotProtection, Widget
+from eneo.widgets.domain.widget_access import WidgetGrant
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 
 
+class WidgetExposure(str, Enum):
+    NONE = "none"
+    ON_PUBLICATION = "on_publication"
+    ACTIVE = "active"
+    UNAVAILABLE = "unavailable"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class WidgetExposureAssessment:
+    """Current visitor reachability and whether publishing a linked draft can add a route."""
+
+    current: WidgetExposure = WidgetExposure.NONE
+    exposed_on_publication: bool = False
+
+
+@dataclass(frozen=True)
+class WidgetExposurePath:
+    """A configured route through an active widget. Multiple widgets may share it."""
+
+    space_id: UUID
+    target_id: UUID
+    assistant_id: UUID
+    published: bool
+    approved_access: tuple[WidgetGrant, ...] = ()
+
+
 class WidgetRepo(Protocol):
+    async def assistant_exposure_paths(
+        self, tenant_id: UUID, target_id: UUID
+    ) -> list[WidgetExposurePath]: ...
+
     async def add(self, widget: Widget) -> Widget: ...
 
     async def get(
@@ -23,6 +57,14 @@ class WidgetRepo(Protocol):
         widget policy (``WidgetPolicy.serving``). Never write it back. None
         while the tenant is suspended."""
         ...
+
+    async def is_published_specialist(
+        self, widget: Widget, assistant_id: UUID
+    ) -> bool: ...
+
+    async def collection_exposure_paths(
+        self, tenant_id: UUID, collection_id: UUID
+    ) -> list[WidgetExposurePath]: ...
 
     async def policy_for(self, tenant_id: UUID) -> WidgetPolicy: ...
 
@@ -37,7 +79,7 @@ class WidgetRepo(Protocol):
         ...
 
     async def serves_target(self, tenant_id: UUID, target_id: UUID) -> bool:
-        """Whether an active widget publishes the assistant to visitors."""
+        """Whether a published assistant is configured on an active widget (audit metadata)."""
         ...
 
     async def revoke_tokens(
@@ -49,11 +91,11 @@ class WidgetRepo(Protocol):
 
     async def list_by_space(self, space_id: UUID) -> list[Widget]: ...
 
-    async def list_by_template(
-        self, template_id: UUID, *, include_archived: bool = False
-    ) -> list[Widget]: ...
+    async def list_by_template(self, template_id: UUID) -> list[Widget]: ...
 
-    async def count_by_template(self, tenant_id: UUID) -> dict[UUID, int]: ...
+    async def follower_ids_by_template(
+        self, tenant_id: UUID, template_id: UUID | None = None
+    ) -> dict[UUID, list[UUID]]: ...
 
     async def is_target_published(self, widget: Widget) -> bool: ...
 

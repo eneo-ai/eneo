@@ -6,6 +6,7 @@ org-space, audit trail writes, etc.) live in the role-assignment service.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -115,3 +116,12 @@ class OrgSpaceAssistantRoleRepo:
         )
         result = await self.session.scalar(stmt)
         return bool(result)
+
+    async def active_assistant_ids(self, assistant_ids: Collection[UUID]) -> set[UUID]:
+        """Which of ``assistant_ids`` currently fill a Help Assistant role."""
+        if not assistant_ids:
+            return set()
+        stmt = sa.select(OrgSpaceAssistantRoles.assistant_id).where(
+            OrgSpaceAssistantRoles.assistant_id.in_(assistant_ids)
+        )
+        return set(await self.session.scalars(stmt))

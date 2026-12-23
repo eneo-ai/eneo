@@ -33,10 +33,10 @@ describe("chat formatting", () => {
   it("groups newest-first sessions into consecutive date buckets", () => {
     const now = new Date(2026, 8, 25, 12, 0).getTime();
     const sessions = [
-      { id: "1", name: "A", updated_at: new Date(2026, 8, 25, 9).toISOString() },
-      { id: "2", name: "B", updated_at: new Date(2026, 8, 25, 8).toISOString() },
-      { id: "3", name: "C", updated_at: new Date(2026, 8, 24, 8).toISOString() },
-      { id: "4", name: "D", created_at: new Date(2025, 1, 1).toISOString() }
+      { id: "1", name: "A", at: new Date(2026, 8, 25, 9).toISOString() },
+      { id: "2", name: "B", at: new Date(2026, 8, 25, 8).toISOString() },
+      { id: "3", name: "C", at: new Date(2026, 8, 24, 8).toISOString() },
+      { id: "4", name: "D", at: new Date(2025, 1, 1).toISOString() }
     ];
     expect(
       groupSessions(sessions, now).map((group) => [group.bucket, group.sessions.map((s) => s.id)])

@@ -271,6 +271,20 @@ describe("Assistant edit loader and web widgets", () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  test.each(["unavailable", "unknown"])(
+    "carries a linked widget's %s status to the editor",
+    async (exposure) => {
+      const { event, list } = widgetEvent(
+        vi.fn().mockResolvedValue({
+          widget_exposure: exposure,
+          serves_active_widget: false
+        })
+      );
+      expect((await load(event as never)).widgetExposure).toBe(exposure);
+      expect(list).not.toHaveBeenCalled();
+    }
+  );
+
   test("no active widget, no notice", async () => {
     const { event } = widgetEvent(vi.fn().mockResolvedValue({ serves_active_widget: false }));
     expect((await load(event as never)).servesActiveWidget).toBe(false);
@@ -278,6 +292,6 @@ describe("Assistant edit loader and web widgets", () => {
 
   test("a failed status check claims nothing and keeps the page loading", async () => {
     const { event } = widgetEvent(vi.fn().mockRejectedValue(new Error("offline")));
-    expect((await load(event as never)).servesActiveWidget).toBe(false);
+    expect((await load(event as never)).servesActiveWidget).toBeNull();
   });
 });

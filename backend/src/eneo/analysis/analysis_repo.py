@@ -10,7 +10,6 @@ from eneo.analysis.analysis import MessageFeedbackCounts
 from eneo.data_retention.derivations import copy_session_valid, readable_sessions
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.group_chats_table import GroupChatsTable
-from eneo.database.tables.help_assistant_runs_table import HelpAssistantRuns
 from eneo.database.tables.questions_table import (
     QuestionFeedback,
     Questions,
@@ -21,7 +20,7 @@ from eneo.files.file_content_loader import FileContentLoader
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
 from eneo.questions.question_file_projection import attach_question_files
 from eneo.sessions.session import SessionInDB
-from eneo.sessions.sessions_repo import session_turn_options
+from eneo.sessions.sessions_repo import reportable_session, session_turn_options
 
 
 def _hour_bucket(
@@ -34,33 +33,6 @@ def _hour_bucket(
         else sa.func.date_trunc("hour", created_at, time_zone)
     )
     return bucket.label("created_at")
-
-
-# IMPORTANT: every method in this repo that returns session/question rows or
-# aggregates derived from them must apply this filter. If you add a new such
-# method, either call this helper or document the explicit exception in a
-# comment on the new method. Mirrors
-# ``SessionRepository._exclude_helper_run_sessions`` — PRD §4 ("one rule, one
-# place"). Parametrised on the session-id column so both Sessions-scoped
-# (Sessions.id) and Questions-scoped (Questions.session_id) queries can apply
-# the same filter without joining Sessions.
-def _exclude_helper_run_sessions(
-    query: sa.Select[Any], session_id_col: Any
-) -> sa.Select[Any]:
-    """Exclude rows whose session is referenced by a ``help_assistant_runs`` row.
-
-    Helper conversations live in the regular ``sessions`` / ``questions``
-    tables so streaming, RAG, model selection, and tool calling all work — but
-    they must never appear in normal conversation / insights / analytics /
-    export endpoints. See PRD §4.
-    """
-    return query.where(
-        ~sa.exists(
-            sa.select(HelpAssistantRuns.id).where(
-                HelpAssistantRuns.session_id == session_id_col
-            )
-        )
-    )
 
 
 class AssistantMetadataRow(NamedTuple):
@@ -127,10 +99,14 @@ class AnalysisRepository:
         self,
         session: AsyncSession,
         file_content_loader: FileContentLoader,
+        *,
+        include_user_uploads: bool,
     ) -> None:
         super().__init__()
         self.session = session
         self.file_content_loader = file_content_loader
+        # The principal's ``files`` read grant; see ``attach_question_files``.
+        self.include_user_uploads = include_user_uploads
 
     async def _hydrate_sessions(
         self,
@@ -146,6 +122,7 @@ class AnalysisRepository:
         await attach_question_files(
             [question for session in sessions for question in session.questions],
             loader=self.file_content_loader,
+            include_user_uploads=self.include_user_uploads,
         )
         # The turns came after the session rows' check: ask again, last.
         readable = await readable_sessions(
@@ -166,9 +143,9 @@ class AnalysisRepository:
 
         # Hide help-assistant runs from session/question totals (PRD §4).
         if table == Sessions:
-            stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+            stmt = stmt.where(reportable_session(Sessions.id))
         elif table == Questions:
-            stmt = _exclude_helper_run_sessions(stmt, Questions.session_id)
+            stmt = stmt.where(reportable_session(Questions.session_id))
 
         count = await self.session.scalar(stmt)
 
@@ -194,20 +171,18 @@ class AnalysisRepository:
             .where(Users.tenant_id == tenant_id)
             .scalar_subquery()
         )
-        session_count = _exclude_helper_run_sessions(
+        session_count = (
             sa.select(sa.func.count())
             .select_from(Sessions)
             .join(Users, Sessions.user_id == Users.id)
-            .where(Users.tenant_id == tenant_id),
-            Sessions.id,
+            .where(Users.tenant_id == tenant_id, reportable_session(Sessions.id))
         ).scalar_subquery()
-        question_count = _exclude_helper_run_sessions(
+        question_count = (
             sa.select(sa.func.count())
             .select_from(Questions)
             .join(Sessions, Questions.session_id == Sessions.id)
             .join(Users, Sessions.user_id == Users.id)
-            .where(Users.tenant_id == tenant_id),
-            Sessions.id,
+            .where(Users.tenant_id == tenant_id, reportable_session(Sessions.id))
         ).scalar_subquery()
         result = await self.session.execute(
             sa.select(assistant_count, session_count, question_count)
@@ -237,7 +212,7 @@ class AnalysisRepository:
         stmt = stmt.join(Users, Sessions.user_id == Users.id).where(
             Users.tenant_id == tenant_id
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
         stmt = _exclude_unreadable_copies(stmt, Sessions.id)
 
         if from_date is not None:
@@ -268,7 +243,7 @@ class AnalysisRepository:
         stmt = stmt.join(Users, Sessions.user_id == Users.id).where(
             Users.tenant_id == tenant_id
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
         stmt = _exclude_unreadable_copies(stmt, Sessions.id)
 
         if from_date is not None:
@@ -362,7 +337,7 @@ class AnalysisRepository:
             .where(Sessions.created_at <= to_date)
             .where(Questions.question.isnot(None))
         )
-        base_stmt = _exclude_helper_run_sessions(base_stmt, Sessions.id)
+        base_stmt = base_stmt.where(reportable_session(Sessions.id))
         base_stmt = _exclude_unreadable_copies(base_stmt, Sessions.id)
 
         if assistant_id is not None:
@@ -437,7 +412,7 @@ class AnalysisRepository:
             .where(Sessions.created_at <= to_date)
             .where(Questions.question.isnot(None))
         )
-        base_stmt = _exclude_helper_run_sessions(base_stmt, Sessions.id)
+        base_stmt = base_stmt.where(reportable_session(Sessions.id))
         base_stmt = _exclude_unreadable_copies(base_stmt, Sessions.id)
         if query:
             normalized_query = query.strip()
@@ -531,7 +506,7 @@ class AnalysisRepository:
             .join(Users, Sessions.user_id == Users.id)
             .where(Users.tenant_id == tenant_id)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
 
         if assistant_id is not None:
             stmt = stmt.where(Sessions.assistant_id == assistant_id)
@@ -571,9 +546,7 @@ class AnalysisRepository:
         session_count_stmt = sa.select(sa.func.count(Sessions.id)).where(
             Sessions.assistant_id == assistant_id
         )
-        session_count_stmt = _exclude_helper_run_sessions(
-            session_count_stmt, Sessions.id
-        )
+        session_count_stmt = session_count_stmt.where(reportable_session(Sessions.id))
 
         if tenant_id is not None:
             session_count_stmt = session_count_stmt.join(
@@ -597,9 +570,7 @@ class AnalysisRepository:
             .join(Sessions, Questions.session_id == Sessions.id)
             .where(Sessions.assistant_id == assistant_id)
         )
-        question_count_stmt = _exclude_helper_run_sessions(
-            question_count_stmt, Sessions.id
-        )
+        question_count_stmt = question_count_stmt.where(reportable_session(Sessions.id))
 
         if tenant_id is not None:
             question_count_stmt = question_count_stmt.join(
@@ -636,7 +607,7 @@ class AnalysisRepository:
             .where(Sessions.created_at >= from_date)
             .where(Sessions.created_at <= to_date)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
         return await self.session.scalar(stmt) or 0
 
     async def get_assistant_metadata_for_tenant(
@@ -690,7 +661,7 @@ class AnalysisRepository:
             .where(Users.tenant_id == tenant_id)
             .order_by(Sessions.created_at)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
 
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
@@ -731,7 +702,7 @@ class AnalysisRepository:
             .where(Questions.tenant_id == tenant_id)
             .order_by(Questions.created_at)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Questions.session_id)
+        stmt = stmt.where(reportable_session(Questions.session_id))
 
         if start_date is not None:
             stmt = stmt.where(Questions.created_at >= start_date)
@@ -790,7 +761,7 @@ class AnalysisRepository:
             .group_by(bucket)
             .order_by(bucket)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
 
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
@@ -817,7 +788,7 @@ class AnalysisRepository:
             .group_by(bucket)
             .order_by(bucket)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Questions.session_id)
+        stmt = stmt.where(reportable_session(Questions.session_id))
 
         if start_date is not None:
             stmt = stmt.where(Questions.created_at >= start_date)
@@ -845,9 +816,7 @@ class AnalysisRepository:
         session_count_stmt = sa.select(sa.func.count(Sessions.id)).where(
             Sessions.group_chat_id == group_chat_id
         )
-        session_count_stmt = _exclude_helper_run_sessions(
-            session_count_stmt, Sessions.id
-        )
+        session_count_stmt = session_count_stmt.where(reportable_session(Sessions.id))
 
         if tenant_id is not None:
             session_count_stmt = session_count_stmt.join(
@@ -871,9 +840,7 @@ class AnalysisRepository:
             .join(Sessions, Questions.session_id == Sessions.id)
             .where(Sessions.group_chat_id == group_chat_id)
         )
-        question_count_stmt = _exclude_helper_run_sessions(
-            question_count_stmt, Sessions.id
-        )
+        question_count_stmt = question_count_stmt.where(reportable_session(Sessions.id))
 
         if tenant_id is not None:
             question_count_stmt = question_count_stmt.join(
@@ -910,7 +877,7 @@ class AnalysisRepository:
             .where(Sessions.created_at >= from_date)
             .where(Sessions.created_at <= to_date)
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
         return await self.session.scalar(stmt) or 0
 
     async def get_active_assistant_count_for_tenant(
@@ -936,7 +903,7 @@ class AnalysisRepository:
             .where(Assistants.published.is_(True))
             .where(Assistants.insight_enabled.is_(True))
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
 
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
@@ -989,7 +956,7 @@ class AnalysisRepository:
             .where(Users.deleted_at.is_(None))  # Exclude deleted users
             .where(Sessions.service_id.is_(None))  # Exclude service sessions
         )
-        stmt = _exclude_helper_run_sessions(stmt, Sessions.id)
+        stmt = stmt.where(reportable_session(Sessions.id))
 
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)

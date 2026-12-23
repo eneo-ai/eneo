@@ -1607,8 +1607,23 @@ class TestTruncateToolResult:
         assert "3 image content block(s)" in notice["text"]
         assert kept == images[:2]
 
+    @staticmethod
+    def _word_file(**extra: bytes) -> str:
+        import base64
+        import io
+        import zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", b"<Types/>")
+            archive.writestr("word/document.xml", b"<w:document/>")
+            for name, data in extra.items():
+                archive.writestr(name, data)
+        return base64.b64encode(buffer.getvalue()).decode("ascii")
+
     def test_document_resource_from_a_document_provider_becomes_a_file(self):
         docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        data = self._word_file()
         result = {
             "content": [
                 {"type": "text", "text": "Created the report."},
@@ -1616,7 +1631,7 @@ class TestTruncateToolResult:
                     "type": "resource",
                     "uri": "eneo-tool-runtime://documents/1/Kvartalsrapport.docx",
                     "mime_type": docx,
-                    "blob": "UEsDBA==",
+                    "blob": data,
                 },
             ],
             "is_error": False,
@@ -1630,11 +1645,35 @@ class TestTruncateToolResult:
             {"type": "text", "text": "Created the report."},
             {
                 "type": "file",
-                "data": "UEsDBA==",
+                "data": data,
                 "mime_type": docx,
                 "filename": "Kvartalsrapport.docx",
             },
         ]
+
+    def test_document_the_file_store_would_refuse_is_dropped_with_notice(self):
+        docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        result = {
+            "content": [
+                {"type": "text", "text": "Created the report."},
+                {
+                    "type": "resource",
+                    "uri": "eneo-tool-runtime://documents/1/Kvartalsrapport.docx",
+                    "mime_type": docx,
+                    "blob": self._word_file(
+                        **{"word/embeddings/oleObject1.bin": b"ole"}
+                    ),
+                },
+            ],
+            "is_error": False,
+        }
+
+        admitted = MCPProxySession([])._truncate_tool_result(  # pyright: ignore[reportPrivateUsage]
+            result, "file_creation"
+        )
+
+        assert [block["type"] for block in admitted["content"]] == ["text", "text"]
+        assert "refused and is not attached" in admitted["content"][1]["text"]
 
     def test_csv_export_from_a_compute_provider_becomes_a_file(self):
         result = {

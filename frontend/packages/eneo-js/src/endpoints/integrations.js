@@ -587,12 +587,14 @@ export function initIntegrations(client) {
         /**
          * Restart the Microsoft sign-in for the configured service account.
          * Keeps the app and its imported knowledge; the existing callback completes it.
+         * @param {string} revision Configuration confirmed by the administrator.
          * @returns {Promise<{auth_url: string, state: string}>}
          * @throws {EneoError}
          * */
-        restartServiceAccountAuth: async () => {
+        restartServiceAccountAuth: async (revision) => {
           const res = await client.fetch("/api/v1/admin/sharepoint/service-account/auth/reauth", {
-            method: "post"
+            method: "post",
+            requestBody: { "application/json": { expected_revision: revision } }
           });
           return res;
         }

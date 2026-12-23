@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
+import { mapSessionMessages } from "@/lib/chat/map-session";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -64,6 +65,309 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it("keeps a document preview button when a heading uses its internal link ID", () => {
+    const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [{ type: "text", text: '<h3 id="eneo-doc-0">Planering</h3>\n\nLäs Plan.pdf här.' }]
+    };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        documents={[{ latest: file, versions: [file] }]}
+      />
+    );
+    expect(screen.getByRole("button", { name: /Förhandsgranska Plan.pdf/ }).textContent).toBe(
+      "Plan.pdf"
+    );
+  });
+
+  it("keeps an inline citation button when a heading uses its internal link ID", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        ...answer.parts.filter((part) => part.type === "source-document"),
+        {
+          type: "text",
+          text: `<h3 id="${answer.id}-cite-1">Lagstöd</h3>\n\nSe lagen<inref id="abcd1234"/>.`
+        }
+      ]
+    };
+    const open = vi.fn();
+    renderMessages(<ChatMessage message={message} assistant={assistant} onActivityToggle={open} />);
+    const paragraph = screen.getByText(/Se lagen/).closest("p")!;
+    const chip = within(paragraph).getByRole("button", { name: /Källa 1/ });
+    fireEvent.click(chip);
+    expect(open).toHaveBeenCalledWith(chip, { tab: "sources", source: 0 });
+  });
+
+  it("keeps authored fragments, HTML attributes, links and code separate from answer controls", () => {
+    const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
+    const text = [
+      "[Rubrik](#eneo-doc-0) [Källtext](#a-1-cite-1) [Prefix](#user-content-eneo-doc-0)",
+      '<a href="#eneo-doc-0" data-answer-control="#eneo-doc-0">Ankare</a>',
+      "[Plan.pdf](https://example.com/doc) och `Plan.pdf`",
+      "<pre>Plan.pdf</pre>"
+    ].join("\n\n");
+    const message = {
+      ...answer,
+      parts: answer.parts.map((part) => (part.type === "text" ? { ...part, text } : part))
+    };
+    renderMessages(
+      <ChatMessage
+        message={message}
+        assistant={assistant}
+        documents={[{ latest: file, versions: [file] }]}
+      />
+    );
+    for (const [name, href] of [
+      ["Rubrik", "#eneo-doc-0"],
+      ["Källtext", "#a-1-cite-1"],
+      ["Prefix", "#user-content-eneo-doc-0"],
+      ["Ankare", "#eneo-doc-0"],
+      ["Plan.pdf", "https://example.com/doc"]
+    ] as const) {
+      expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+    }
+    expect(screen.queryByRole("button", { name: /Förhandsgranska Plan/ })).toBeNull();
+  });
+
+  it("links to a heading in an earlier text part of the same answer", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        { type: "text", text: '<h3 id="budget">Budget</h3>', state: "done" },
+        { type: "reasoning", text: "Kontrollera summan.", state: "done" },
+        { type: "text", text: "[Se budget](#budget)", state: "done" }
+      ]
+    };
+    renderMessages(<ChatMessage message={message} assistant={assistant} />);
+    const heading = screen.getByRole("heading", { name: "Budget" });
+    const link = screen.getByRole("link", { name: "Se budget" });
+    expect(heading.id).toBeTruthy();
+    expect(link.getAttribute("href")).toBe(`#${heading.id}`);
+  });
+
+  it("only retargets local fragments with a sanitized id in this answer", () => {
+    const other: EneoUIMessage = {
+      ...answer,
+      id: "another-answer",
+      parts: [{ type: "text", text: '<h3 id="unrelated">Annat svar</h3>' }]
+    };
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [
+        { type: "text", text: '<h3 id="räkning">Räkning</h3>' },
+        {
+          type: "text",
+          text: [
+            "[Belopp](#r%C3%A4kning)",
+            "[Redan rätt](#user-content-r%C3%A4kning)",
+            "[Externt](https://example.com/#r%C3%A4kning)",
+            "[Sidan](#main-content)",
+            "[Annat](#unrelated)",
+            "[Felaktigt](#%AA)"
+          ].join("\n\n")
+        }
+      ]
+    };
+    renderMessages(
+      <>
+        <ChatMessage message={other} assistant={assistant} />
+        <ChatMessage message={message} assistant={assistant} />
+      </>
+    );
+    expect(screen.getByRole("heading", { name: "Räkning" }).id).toBe("user-content-räkning");
+    for (const [name, href] of [
+      ["Belopp", "#user-content-r%C3%A4kning"],
+      ["Redan rätt", "#user-content-r%C3%A4kning"],
+      ["Externt", "https://example.com/#r%C3%A4kning"],
+      ["Sidan", "#main-content"],
+      ["Annat", "#unrelated"],
+      ["Felaktigt", "#%AA"]
+    ] as const) {
+      expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+    }
+  });
+
+  it("updates a forward link as its target appears and disappears during streaming", async () => {
+    function turn(text: string) {
+      const message: EneoUIMessage = {
+        ...answer,
+        parts: [
+          { type: "text", text: "[Hoppa](#cost)", state: "done" },
+          { type: "text", text, state: "streaming" }
+        ]
+      };
+      return <ChatMessage message={message} assistant={assistant} isStreaming />;
+    }
+    const { rerender } = renderMessages(turn("Pågår"));
+    const href = () => screen.getByRole("link", { name: "Hoppa" }).getAttribute("href");
+    expect(href()).toBe("#cost");
+    rerender(turn('<h3 id="cost">Kostnad</h3>'));
+    await waitFor(() => expect(href()).toBe("#user-content-cost"));
+    rerender(turn('<h3 id="other">Nytt avsnitt</h3>'));
+    await waitFor(() => expect(href()).toBe("#cost"));
+  });
+
+  it("shows imported document properties in the inline citation preview", async () => {
+    const message = {
+      ...answer,
+      parts: answer.parts.map((part) =>
+        part.type === "source-document"
+          ? {
+              ...part,
+              providerMetadata: {
+                eneo: {
+                  source_metadata: [
+                    { name: "Department", label: "Avdelning", kind: "text", value: "Äldreomsorg" }
+                  ]
+                }
+              }
+            }
+          : part
+      )
+    };
+    renderMessages(
+      <ChatMessage message={message} assistant={assistant} onActivityToggle={() => {}} />
+    );
+    const paragraph = screen.getByText(/Gränsen stämmer/).closest("p")!;
+    const citation = within(paragraph).getByRole("button", { name: "Källa 1: LOU 19 kap." });
+    fireEvent.focus(citation);
+    expect(await screen.findByText("Äldreomsorg")).toBeTruthy();
+  });
+
+  it("opens each recorded consultation, including a follow-up to the same specialist, with its own sources", async () => {
+    const step = {
+      id: "first",
+      assistant_id: "it",
+      assistant_name: "IT-drift",
+      ordinal: 1,
+      question: "Hur många datorer?",
+      answer: 'Tolv datorer.<inref id="abcd1234"/>',
+      status: "complete" as const,
+      references: [
+        {
+          id: "abcd1234-0000",
+          tool_call_id: "reused",
+          uri: "https://example.org/inventering",
+          meta: { sourceType: "web-search", title: "Inventering" }
+        }
+      ]
+    };
+    const tools = ["first-result", "second-result"].map((step_id) => ({
+      step_id,
+      server_name: "IT",
+      tool_name: "check",
+      tool_call_id: "reused"
+    }));
+    const [, saved] = mapSessionMessages([
+      {
+        id: "parent",
+        question: "Är vi redo?",
+        answer: "Piloten kan starta.",
+        references: [],
+        files: [],
+        generated_files: [],
+        tools: { assistants: [] },
+        consultations: [
+          { ...step, tool_calls: tools },
+          {
+            ...step,
+            id: "follow",
+            ordinal: 2,
+            question: "Var hämtas de?",
+            answer: "Skåp B4.",
+            references: []
+          },
+          {
+            ...step,
+            id: "interrupt",
+            question: "Vilket avtal gäller?",
+            references: [],
+            ordinal: 3,
+            assistant_id: "inkop",
+            assistant_name: "Inköp",
+            status: "awaiting_approval",
+            answer: "",
+            approval_id: "expired",
+            awaiting_tool_call_ids: ["call"],
+            tool_calls: [
+              {
+                step_id: "stable-step",
+                tool_call_id: "call",
+                tool_name: "check",
+                server_name: "Inköp",
+                result_status: "pending"
+              }
+            ]
+          }
+        ]
+      }
+    ]);
+    const { container } = renderMessages(<ChatMessage message={saved!} assistant={assistant} />);
+    const trace = screen.getByRole("button", { name: /Visa steg.*assistenter: 2.*frågor: 3/ });
+    expect(trace.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trace);
+    fireEvent.click(screen.getByRole("button", { name: /1\. IT-drift.*Klar/ }));
+    fireEvent.click(screen.getByRole("button", { name: /2\. IT-drift.*Klar/ }));
+    expect(screen.getByText("Hur många datorer?")).toBeTruthy();
+    expect(screen.getByText("Skåp B4.")).toBeTruthy();
+    const citation = screen.getByRole("button", { name: /Källa 1: Inventering/i });
+    fireEvent.click(citation);
+    expect(document.activeElement?.textContent).toContain("Inventering");
+    expect(document.activeElement?.tagName).toBe("LI");
+    // Both provider calls have the same ID. The source belongs to the reply only.
+    const calls = screen.getByRole("group", { name: "Verktyg" });
+    expect(within(calls).queryByText("Inventering")).toBeNull();
+    expect(screen.getByRole("button", { name: /3\. Inköp.*Ofullständigt/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /godkänn|approve/i })).toBeNull();
+    await expectNoAxeViolations(container);
+  });
+
+  it("announces the active specialist without changing the disclosure's accessible name", () => {
+    const live: EneoUIMessage = {
+      id: "live",
+      role: "assistant",
+      parts: [
+        {
+          type: "data-consultation",
+          id: "step",
+          data: {
+            id: "step",
+            ordinal: 1,
+            assistant_id: "it",
+            assistant_name: "IT-drift",
+            question: "Är datorerna klara?",
+            answer: "",
+            status: "running"
+          }
+        }
+      ]
+    };
+    renderMessages(<ChatMessage message={live} assistant={assistant} isStreaming />);
+    const toggle = screen.getByRole("button", { name: "Visa steg · assistenter: 1 · frågor: 1" });
+    const status = screen.getByText(/IT-drift · Arbetar/);
+    expect(status.closest('[role="status"]')).toBeTruthy();
+    expect(toggle.contains(status)).toBe(false);
+  });
+
+  it("shows who actually answered a saved group message when its author differs from the chat assistant", () => {
+    const [, saved] = mapSessionMessages([
+      {
+        question: "När samlas vi?",
+        answer: "På måndag.",
+        files: [],
+        references: [],
+        generated_files: [],
+        tools: { assistants: [{ id: "specialist", handle: "Drift" }] }
+      }
+    ]);
+    renderMessages(<ChatMessage assistant={assistant} message={saved!} />);
+    expect(screen.getByText("@Drift")).toBeTruthy();
+  });
+
   it("sets answers in the app's sans with a reading line height (the serif voice stays one token away)", () => {
     const { container } = renderMessages(<ChatMessage message={answer} assistant={assistant} />);
     expect(container.querySelector(".font-sans.leading-\\[1\\.7\\]")).toBeTruthy();
@@ -177,10 +481,13 @@ describe("ChatMessage", () => {
         menu.className.split(/\s+/).filter((name) => /(^|:)(size|w|h|max-w|max-h)-/.test(name))
       ).toEqual([]);
       // Start-aligned, a button near the right edge left the menu only the
-      // space to its right; centred, it slides along the row to fit.
-      expect(menu.closest<HTMLElement>("[popover]")?.style.getPropertyValue("position-area")).toBe(
-        "self-block-end"
-      );
+      // space to its right; centred, it slides along the row to fit. Astryx
+      // writes a layer's place as self-alignment: below its button, centred on it.
+      const layer = menu.closest<HTMLElement>("[popover]")!;
+      expect({
+        block: layer.style.getPropertyValue("align-self"),
+        inline: layer.style.getPropertyValue("justify-self")
+      }).toEqual({ block: "self-start", inline: "anchor-center" });
       const labels = within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent);

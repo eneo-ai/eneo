@@ -11,10 +11,12 @@ from eneo.group_chat.domain.entities.group_chat import (
     GroupChat,
     GroupChatAssistant,
     GroupChatAssistantData,
+    group_chat_completion_model,
 )
 from eneo.group_chat.infrastructure.group_chat_repo import GroupChatRepository
 from eneo.main.exceptions import BadRequestException, UnauthorizedException
 from eneo.main.models import NOT_PROVIDED, NotProvided, is_provided
+from eneo.mcp_servers.domain.capabilities import CapabilityPurpose
 from eneo.questions.question import ToolAssistant, UseTools
 
 if TYPE_CHECKING:
@@ -40,6 +42,42 @@ if TYPE_CHECKING:
 # digits embedded in clarification text, which previously caused false-positive
 # routing or crashes.
 _ASSISTANT_SENTINEL = re.compile(r"\s*ASSISTANT\s*=\s*(\d+)\s*", re.IGNORECASE)
+
+# Same refusal as an assistant conversation without a model, and as preflight.
+_NO_COMPLETION_MODEL = "No completion model configured for this conversation."
+
+
+def _has_text(value: Optional[str]) -> bool:
+    return bool(value and value.strip())
+
+
+def _require_member_descriptions(
+    stored: list[GroupChatAssistant], members: list[GroupChatAssistant]
+) -> None:
+    """Refuse a member that has no description to route questions by.
+
+    Only a member that is added, or whose own description changes, is checked.
+    A stored member sent back unchanged passes even when its assistant has
+    since lost its description, so such a group chat can still be saved.
+    """
+    stored_descriptions = {
+        member.assistant.id: member.user_description for member in stored
+    }
+    for member in members:
+        assistant_id = member.assistant.id
+        if (
+            assistant_id in stored_descriptions
+            and stored_descriptions[assistant_id] == member.user_description
+        ):
+            continue
+        if _has_text(member.user_description) or _has_text(
+            member.assistant.description
+        ):
+            continue
+        raise BadRequestException(
+            f'The assistant "{member.assistant.name}" has no description of its '
+            "own, so it needs a description in this group chat."
+        )
 
 
 @dataclass
@@ -180,6 +218,9 @@ class GroupChatService:
                 )
                 for assistant in current_assistants
             ]
+            _require_member_descriptions(
+                stored=group_chat.assistants, members=assistants
+            )
 
         group_chat.update(
             name=name,
@@ -245,19 +286,26 @@ class GroupChatService:
 
     async def find_suitable_completion_model(
         self, assistants: list[GroupChatAssistant]
-    ):
-        """Return the completion model of the first assistant in the list"""
-        if not assistants:
-            raise BadRequestException("No assistants in the group chat")
+    ) -> "CompletionModel | None":
+        """The group chat's own model: the first member's model that is set.
 
-        # Use the completion model of the first assistant
-        first_assistant = assistants[0].assistant
-        return first_assistant.completion_model
+        None when no member has a model. Sending refuses such a group chat,
+        and preflight and title generation follow the same rule.
+        """
+        return group_chat_completion_model(assistants)
 
     async def _find_suitable_completion_model(
         self, assistants: list[GroupChatAssistant]
-    ):
+    ) -> "CompletionModel | None":
         return await self.find_suitable_completion_model(assistants)
+
+    async def _require_completion_model(
+        self, assistants: list[GroupChatAssistant]
+    ) -> "CompletionModel":
+        completion_model = await self.find_suitable_completion_model(assistants)
+        if completion_model is None:
+            raise BadRequestException(_NO_COMPLETION_MODEL)
+        return completion_model
 
     def create_assistant_selection_prompt(
         self, question: str, assistants: list[GroupChatAssistant]
@@ -269,7 +317,8 @@ class GroupChatService:
             description = (
                 assistant.user_description
                 or assistant.assistant.description
-                or "No description"  # should not be able to happen
+                # A stored member's assistant can lose its description.
+                or "No description"
             )
             assistant_info.append(f"{i + 1}. {assistant.assistant.name}: {description}")
 
@@ -336,15 +385,13 @@ class GroupChatService:
                 assistant_selector_tokens=0,
             )
 
-        completion_model = await self.find_suitable_completion_model(assistants)
-        assert (
-            completion_model is not None
-        )  # _find_suitable_completion_model raises if no assistants
+        completion_model = await self._require_completion_model(assistants)
 
         # create the prompt for assistant selection
         selection_prompt = self.create_assistant_selection_prompt(question, assistants)
-        model_name = completion_model.name if completion_model else ""
-        assistant_selector_tokens = count_tokens(selection_prompt, model_name)
+        assistant_selector_tokens = count_tokens(
+            selection_prompt, completion_model.name
+        )
         # get model's response
         response = await self.completion_service.get_response(
             model=completion_model,  # pyright: ignore[reportArgumentType]  # domain.CompletionModel vs ai_models.CompletionModel; structurally compatible at runtime
@@ -465,6 +512,9 @@ class GroupChatService:
         stream: bool = False,
         version: int = 1,
         tool_assistant_id: Optional["UUID"] = None,
+        require_tool_approval: bool = False,
+        disabled_mcp_server_ids: list["UUID"] | None = None,
+        disabled_capabilities: list[CapabilityPurpose] | None = None,
     ) -> AssistantResponse:
         """Ask a question to the most appropriate assistant in a group chat
 
@@ -476,6 +526,14 @@ class GroupChatService:
         response_from_selector = None
         if not group_chat.assistants:
             raise BadRequestException("No assistants in the group chat")
+
+        if require_tool_approval:
+            # A routed group answers through one member without the
+            # consultation loop that approvals belong to.
+            raise BadRequestException(
+                "Tool approval is not supported for group chats.",
+                code="not_supported",
+            )
 
         # Existing conversations contribute history to assistant selection. A
         # new conversation is not persisted until its first question can be
@@ -520,10 +578,10 @@ class GroupChatService:
             assert (
                 response_from_selector is not None
             )  # set above whenever selection_result is set
-            first_completion_model = group_chat.assistants[0].assistant.completion_model
-            assert (
-                first_completion_model is not None
-            )  # assistant must have a model to be usable
+            # The clarification reply came from the group chat's own model.
+            first_completion_model = await self._require_completion_model(
+                group_chat.assistants
+            )
             if session is None:
                 (
                     session,
@@ -575,6 +633,9 @@ class GroupChatService:
                 file_ids=file_ids or [],
                 stream=stream,
                 version=version,
+                require_tool_approval=require_tool_approval,
+                disabled_mcp_server_ids=disabled_mcp_server_ids,
+                disabled_capabilities=disabled_capabilities,
                 assistant_selector_tokens=selection_result.assistant_selector_tokens
                 if selection_result is not None
                 else 0,

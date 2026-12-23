@@ -1,9 +1,11 @@
 import { useCollator } from "@astryxdesign/core/i18n";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { Bot, SearchX } from "lucide-react";
+import { Bot, SearchX, Users } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
+import { iconUrl } from "@/components/composites/icon-field";
 import { AREA_HUES } from "@/components/composites/icon-tile";
 import { PageHeader } from "@/components/composites/page-header";
 import { Table } from "@/components/astryx/table";
@@ -31,7 +33,8 @@ import { usePhoneScreen } from "@/lib/hooks/use-media-match";
 import { ChatAppActionScope } from "./actions";
 import { CreateChatAppMenu } from "./create-menu";
 import { ChatAppActions } from "./actions";
-import { ChatAppTile } from "./tile";
+import { ChatAppTile, specialistRoleLabels } from "./tile";
+import { specialistRelations } from "./specialists";
 import { useSectionHeadingLevels } from "@/features/spaces/frame/space-frame";
 
 const DEFAULT_SORT: TableSortState<"name" | "published"> = [
@@ -84,8 +87,16 @@ export function AssistantsPage() {
   });
   const sortPlugin = useTableSortable<ChatAppItem, "name" | "published">(sortConfig);
   const showStatus = !space.personal;
+  const relations = specialistRelations(space);
+  // The list view says in a column what a card says in its tokens, where any assistant has a role.
+  const roleOf = (item: ChatAppItem) => {
+    const role = specialistRoleLabels(item, relations, t);
+    return [role.consults, role.consultedBy].filter((label) => label !== null);
+  };
+  const showRoles = items.some((item) => roleOf(item).length > 0);
   const groupByStatus = can("publish", "assistant");
-  const canCreate = can("create", "assistant");
+  // The create control offers what may be created: assistants, group chats or both.
+  const canCreate = can("create", "assistant") || can("create", "group_chat");
 
   const columns: TableColumn<ChatAppItem>[] = [
     {
@@ -94,11 +105,37 @@ export function AssistantsPage() {
       width: proportional(2),
       sortable: true,
       renderCell: (item) => (
-        <Link href={chatPartnerHref(routeId, item)} className="font-medium hover:underline">
-          {item.name}
-        </Link>
+        // The card view's icon, so a row looks the same in both views.
+        <span className="flex min-w-0 items-center gap-3">
+          <EntityAvatar
+            name={item.name}
+            id={item.id}
+            src={iconUrl(item.icon_id)}
+            icon={item.type === "group-chat" ? <Users aria-hidden="true" /> : undefined}
+            size="sm"
+            className="shrink-0"
+          />
+          <Link
+            href={chatPartnerHref(routeId, item)}
+            className="min-w-0 font-medium hover:underline"
+          >
+            {item.name}
+          </Link>
+        </span>
       )
     },
+    ...(showRoles
+      ? [
+          {
+            key: "specialists",
+            header: t("specialists"),
+            width: proportional(2),
+            renderCell: (item: ChatAppItem) => (
+              <span className="text-ax-text-secondary">{roleOf(item).join(" · ")}</span>
+            )
+          }
+        ]
+      : []),
     ...(showStatus
       ? [
           {

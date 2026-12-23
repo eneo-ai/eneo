@@ -13,7 +13,13 @@ from eneo.assistants.api.assistant_models import (
     AssistantPublic,
     AssistantUpdatePublic,
     AssistantWidgetStatus,
+    SpecialistInstructions,
 )
+from eneo.assistants.delegation import (
+    CONSULTATION_INSTRUCTION,
+    SOURCE_READING_INSTRUCTION,
+)
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 
 # Audit logging - module level imports for consistency
 from eneo.audit.application.audit_metadata import AuditMetadata
@@ -253,11 +259,35 @@ async def _assistant_response(
         effective_config,
     ) = await service.get_assistant_with_effective_config(assistant_id=assistant_id)
     is_help_assistant = await service.is_help_assistant(assistant_id=assistant_id)
+    help_specialist_ids = await service.help_assistant_ids(
+        [specialist.id for specialist in assistant.specialists]
+    )
     return assembler.from_assistant_to_model(
         assistant=assistant,
         permissions=permissions,
         effective_config=effective_config,
         is_help_assistant=is_help_assistant,
+        help_specialist_ids=help_specialist_ids,
+    )
+
+
+@router.get(
+    "/specialist-instructions/",
+    response_model=SpecialistInstructions,
+    description="Read Eneo's fixed specialist instructions. Requires a user session.",
+    dependencies=[Depends(get_container(with_user=True))],
+    responses=responses.get_responses([403]),
+)
+@endpoint_access(
+    authentication=Authentication.SESSION,
+    authorization=Authorization.AUTHENTICATED,
+    reason="All signed-in users can inspect the same fixed text without assistant or chat data.",
+)
+async def get_specialist_instructions() -> SpecialistInstructions:
+    return SpecialistInstructions(
+        consultation=CONSULTATION_INSTRUCTION,
+        source_reading=SOURCE_READING_INSTRUCTION,
+        specialist=SPECIALIST_INSTRUCTION,
     )
 
 
@@ -300,11 +330,11 @@ async def get_assistant_widget_status(
     id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
 ):
-    assistant, _ = await container.assistant_service().get_assistant(id)
+    await container.assistant_service().authorize_assistant_read(id)
+    exposure = await container.widget_service().assistant_exposure(id)
     return AssistantWidgetStatus(
-        serves_active_widget=await container.widget_repo().serves_target(
-            tenant_id=container.user().tenant_id, target_id=assistant.id
-        )
+        widget_exposure=exposure.current,
+        exposed_on_publication=exposure.exposed_on_publication,
     )
 
 
@@ -608,7 +638,8 @@ def _build_assistant_update_changes(
         new_tool_map = {str(t.tool_id): t.is_enabled for t in assistant.mcp_tools}
 
         tool_changes: list[dict[str, object]] = []
-        for tid, is_enabled in new_tool_map.items():
+        for tid in sorted(old_mcp_tool_overrides.keys() | new_tool_map.keys()):
+            is_enabled = new_tool_map.get(tid)
             old_enabled = old_mcp_tool_overrides.get(tid)
             if old_enabled != is_enabled:
                 tool_changes.append(
@@ -778,6 +809,13 @@ async def update_assistant(
     if "rerank_model_id" in request_dict:
         rerank_model_id = assistant.rerank_model_id
 
+    specialists = None
+    if assistant.specialists is not None:
+        specialists = [
+            (specialist.id, specialist.user_description)
+            for specialist in assistant.specialists
+        ]
+
     updated_assistant, _ = await service.update_assistant(
         assistant_id=id,
         name=assistant.name,
@@ -792,6 +830,7 @@ async def update_assistant(
         mcp_server_ids=mcp_server_ids,
         enabled_capabilities=assistant.enabled_capabilities,
         mcp_tools=mcp_tool_settings,
+        specialists=specialists,
         description=description,
         insight_enabled=assistant.insight_enabled,
         inline_file_text=assistant.inline_file_text,
@@ -833,12 +872,17 @@ async def update_assistant(
             space = None
 
     # Build extra context
-    extra = {
+    extra: dict[str, object] = {
         "type": updated_assistant.type.value if updated_assistant.type else "standard",
         "summary": f"Modified {', '.join(change_summary)}"
         if change_summary
         else "No changes detected",
     }
+
+    if "mcp_servers" in changes or "mcp_tools" in changes:
+        extra["serves_active_widget"] = await container.widget_repo().serves_target(
+            current_user.tenant_id, id
+        )
 
     audit_service = container.audit_service()
     await audit_service.log_async(
@@ -1504,6 +1548,11 @@ async def add_mcp_to_assistant(
                     "added": [{"id": str(mcp_server.id), "name": mcp_server.name}]
                 }
             },
+            extra={
+                "serves_active_widget": await container.widget_repo().serves_target(
+                    user.tenant_id, id
+                )
+            },
         ),
     )
 
@@ -1556,6 +1605,11 @@ async def remove_mcp_from_assistant(
                 "mcp_servers": {
                     "removed": [{"id": str(mcp_server.id), "name": mcp_server.name}]
                 }
+            },
+            extra={
+                "serves_active_widget": await container.widget_repo().serves_target(
+                    user.tenant_id, id
+                )
             },
         ),
     )

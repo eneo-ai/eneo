@@ -21,6 +21,7 @@ from sqlalchemy.sql.functions import coalesce
 from eneo.data_retention.domain.retention import RetentionKeyset, RetentionOverdue
 from eneo.data_retention.infrastructure.conversation_retention_policy import (
     conversation_retention_policy,
+    conversation_text_retention_days,
 )
 from eneo.data_retention.infrastructure.retention_sql import outside_widgets, uuid_in
 from eneo.database.tables.assistant_table import Assistants
@@ -45,19 +46,21 @@ class ConversationNameRepository:
         member = aliased(Assistants)
         # A group chat's turns come from its assistants, each on its own
         # period, so its name keeps no longer than the shortest of them.
-        shortest_member = (
+        shortest_member = cast(
+            "ColumnElement[int | None]",
             sa.select(sa.func.min(coalesce(member.data_retention_days, around)))
             .select_from(GroupChatsAssistantsMapping)
             .join(member, member.id == GroupChatsAssistantsMapping.assistant_id)
             .where(GroupChatsAssistantsMapping.group_chat_id == Sessions.group_chat_id)
-            .scalar_subquery()
+            .scalar_subquery(),
         )
-        days = conversation_retention_policy(
-            sa.case(
-                (Sessions.group_chat_id.is_not(None), shortest_member),
-                else_=Assistants.data_retention_days,
-            )
-        ).days
+        days = sa.case(
+            (
+                Sessions.group_chat_id.is_not(None),
+                conversation_retention_policy(shortest_member).days,
+            ),
+            else_=conversation_text_retention_days(),
+        )
         self.cutoff = now - sa.func.make_interval(0, 0, 0, days)
         self.days = days
 

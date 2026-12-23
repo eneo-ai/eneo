@@ -4,24 +4,14 @@ Rules for humans and AI agents working in `frontend/apps/web-next`. The repo
 root [AGENTS.md](../../../AGENTS.md) still applies (documentation and release
 changes).
 
-This app is the optional React/Vite beta with Astryx. SvelteKit remains the
-primary frontend and the default for frontend development; work here must be
-explicitly intended for the beta. See
+This is the primary frontend. Implement all new frontend work here following
 [the frontend development policy](../../../AGENTS.md#frontend-development).
-The UI rules below apply to web-next.
 
-## Vite migration
+## Architecture
 
-On `feat/web-next-vite` and its slice branches, the target is a Vite SPA with
-TanStack Router and Query; FastAPI is the only server. Build framework-neutral
-React in `src/features`, `src/components` and `src/lib`, with routes in
-`src/routes`. Do not reintroduce `src/app` or a frontend auth server. SvelteKit in `apps/web` is the production behaviour reference and
-must not be changed by migration slices.
-
-Follow the migration epic `eneo-web-next-vite-ded5` in Beads from the
-`flows-core` workspace. Land reviewed slices by fast-forward on
-`feat/web-next-vite`; never modify `develop` or merge, approve, close or enable
-auto-merge on a pull request.
+This is a React/Vite SPA with TanStack Router and Query. FastAPI is the only
+server. Keep React in `src/features`, `src/components` and `src/lib`, with routes
+in `src/routes`. Do not reintroduce `src/app` or a frontend auth server.
 
 ## In short
 
@@ -129,16 +119,56 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
 - **Fix an Astryx gap in one place**, never at each call site: a wrapper in
   `src/components/astryx/` (lint sends imports there), or the bun patch for
   what a wrapper can't reach (How it is wired → Packages). Known gaps in
-  Astryx 0.7.5:
+  Astryx 0.7.17:
   - A `Banner` has no live region unless it is given one. A banner for
     something that just happened (a refusal, a list that failed to load) gets
     `role="alert"`; a page-level notice that may change gets `role="status"`;
     a notice about a state that lasts, shown on every visit to its page or
     tab, gets no role, and what is new is announced politely with
-    `useAnnounce`.
-  - `Typeahead` and `Tokenizer` set no `aria-invalid` for an error status and
-    leave the `KEYBOARD` attributes out of their types: use the wrappers in
-    `@/components/astryx/`.
+    `useAnnounce`. Astryx puts the role on the banner's title and
+    description, so its buttons are beside the live region, not in it.
+  - A Dialog or AlertDialog whose opener is gone when it closes, or hidden by
+    a layout the screen has since changed to, gets its focus from Astryx: a
+    stand-in for the opener (its neighbour, an ancestor, `main`) that the app
+    cannot choose. `src/components/ui/dialog-focus.ts` reports it, and the
+    page's `useFocusRescue` target takes focus instead, or `main` for a hidden
+    opener. The wrappers in `@/components/astryx/dialog` and
+    `@/components/astryx/alert-dialog` make that report (lint sends both
+    imports there); `Dialog` from `@/components/ui/dialog` renders through the
+    first.
+  - On a touch screen Astryx scrolls a focused TextInput, TextArea or
+    NumberInput into view itself (it keeps the field above the on-screen
+    keyboard) and measures against the scroller's box, not its
+    `scroll-padding`: a field reached from further down lands under the sticky
+    page bar. `src/lib/field-reveal.ts` moves it back inside the padding
+    (WCAG 2.4.11; `tests/responsive-contract.spec.ts` Tabs through each screen).
+    It leaves a field in a dialog, a popover or a fixed or stuck bar alone:
+    scrolling the page does not move those.
+  - Menus and select lists open as a finger presses, and pick on release
+    (ACCESSIBILITY.md rule 9). Only DropdownMenu and MoreMenu can be told
+    otherwise (`presentation="popover"`); we follow Astryx.
+  - A disabled Button, nav item or pager button keeps its Tab stop and says
+    `aria-disabled`; it has no `disabled` attribute. Give it its reason with
+    `tooltip`, never a focusable wrapper, leave it out of a "first control"
+    selector (`:not([aria-disabled="true"])`), and assert `aria-disabled` in
+    tests.
+  - A searchable Selector names its trigger by its label and its value's
+    text: pass the plain label, never a composed one, and hide a value from
+    sight with `sr-only`, not `hidden`.
+  - A `role="alert"` on a Banner covers its title and description, not its
+    children: a banner whose children are the message goes inside a
+    `<div role="alert">`.
+  - On a coarse pointer Astryx's text follows the reader's text size (Dynamic
+    Type, Android's font scale). `globals.css` points `text-sm` and `text-xs`
+    at the same sizes; other Tailwind sizes stay fixed.
+  - When the side nav narrows to its rail, Astryx moves lost focus to the
+    rail's nearest row; only its own `SideNavCollapseButton` would be picked
+    before that. Widening is still ours (`side-nav.tsx`).
+  - `Typeahead` and `Tokenizer` leave the `KEYBOARD` attributes out of their
+    types, and a Tokenizer turns into a button with a bottom sheet on a phone
+    unless it is told `presentation="popover"` (the sheet takes no keyboard
+    preset, draws no `hasEntriesOnFocus` and reports changes only at its
+    Save): use the wrappers in `@/components/astryx/`.
   - A `Collapsible` jumps open and shut unless it is given a
     `useAnimatedLayout` handle: the wrapper in `@/components/astryx/collapsible`
     takes the one the page panel provides (`AnimatedLayoutScope`). The chat
@@ -151,23 +181,30 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     says). DateInput's `nativePicker` is deprecated since 0.6.4: use
     `presentation` (`"adaptive-bottom-sheet"` keeps the CSP-blocked browser
     picker away, see `key-expiry-field.tsx`).
-  - BottomSheet skips `data-autofocus` when opening the dialog already focused
-    its panel: focus the target yourself once the sheet is open (as
-    `activity-sources.tsx` does).
   - MoreMenu and DropdownMenu put `className` on the menu, not on its button
     (lint refuses it; the theme already makes the button 44 px on touch), and
     end a menu row's label in an ellipsis: `globals.css` (section 12d) wraps
     it. A start-aligned menu gets only the room right of its button: align a
     button near the right edge `end`, and one whose place varies `center`.
-  - A searchable Selector names its trigger by its label alone: give it an
-    `aria-label` that includes the value (as `model-selector.tsx` does).
-  - Table names every scroll region "Tabell", and absolutely positioned
+  - Table names the scroll region of an unnamed table just "Tabell"
+    (`@/components/astryx/table` requires a name), and absolutely positioned
     (screen-reader-only) cell content escaped its scroll box and widened the
-    page: `@/components/astryx/table` names the region, and `globals.css`
-    (section 9) makes the scroll box `relative`.
+    page: `globals.css` (section 9) makes the scroll box `relative`.
+  - A `SideNavItem` with children holds its rows in a one-row grid sized to
+    the longest label, so a long nested label pushed its row past the nav
+    instead of ending in an ellipsis: `globals.css` (section 12e) lets the
+    column shrink.
   - ScrollableArea's `axis="inline"` adds an `inline` class that collides with
     Tailwind's display utility. `globals.css` restores block layout for its
     viewport so overflowing content stays contained and keyboard-scrollable.
+  - A field with a status (error, warning, success) keeps the status colour
+    on its border while focused, and drew its only sign of focus, the inset
+    ring, in the muted accent (1.2:1): a form that moved focus to its first
+    invalid field showed no focus there. `globals.css` (section 11b) draws
+    that ring in the accent for every field. A theme override cannot: it has
+    no focus state, and the token on the frame would also repaint the
+    selected row of a Typeahead's or Tokenizer's list. A new field type goes
+    in that rule (`field-status-focus.test.tsx` fails until it does).
   - DateInput's calendar toggle is its 16 px icon, below the 24 px target
     size: `globals.css` (section 11) grows it. DateRangeInput's toggle
     (`astryx-date-range-input-toggle-icon`) is as small; extend section 11
@@ -198,9 +235,13 @@ truncated); from 1024 px they are a sticky list beside the form, under the
 sections' groups, still inside the editor page (no other sidebar in the space
 navigation). Keep conditional sections in that list so a link never points to
 hidden or unavailable settings. Use `SettingsGroup` for each card's heading
-and rows. Anchors and focused controls stay clear of the sticky header
-through its measured height (`--editor-header-h`); check keyboard navigation
-and narrow widths when changing the shared layout. A page under a frame's
+and rows; its heading row is tinted from 768 px (Styling, "Card headings").
+The form itself stays on the page's white surface (a grey ground behind the
+cards read as the whole page having turned grey). A phone's sections have no
+cards.
+Anchors and focused controls stay clear of the sticky header through its
+measured height (`--editor-header-h`); check keyboard navigation and narrow
+widths when changing the shared layout. A page under a frame's
 header (space settings) passes `isFramed` to start on its line instead of
 centring. An editor opened right after "Skapa …" gets the resource through
 `useJustCreated` (`src/features/spaces/just-created.ts`): it focuses the
@@ -222,9 +263,12 @@ open), so the index has no bar of its own and names itself with a heading.
 ## How it is wired
 
 - **Packages** (beta, pinned exactly; upgrade together, then run
-  `bunx astryx upgrade` and `bun run theme:build`): `@astryxdesign/core`,
+  `bunx astryx upgrade --from <old version> --apply` and
+  `bun run theme:build`): `@astryxdesign/core`,
   `@astryxdesign/theme-neutral`, `@stylexjs/stylex` (runtime only), dev
-  `@astryxdesign/cli`. `frontend/patches/@astryxdesign%2Fcore@0.7.5.patch`
+  `@astryxdesign/cli`. bun installs only releases at least 7 days old
+  (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
+  `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
   makes CommandPalette mark the highlighted option as selected, and gives
   the layers' slide-rule `<style>` the page's CSP nonce. After an upgrade bun silently skips
   the stale patch and the guard tests in `src/components/astryx/` fail:
@@ -385,23 +429,23 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 `@astryxdesign/core/tailwind-theme.css`; its unprefixed names (`text-primary`,
 `bg-accent`) mean something else here.
 
-| Role                                      | Tailwind                                                                   | Token                                       |
-| ----------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- |
-| App background behind the page panel      | `bg-ax-body`                                                               | `--color-background-body`                   |
-| Page panel / surface, card, popover       | `bg-ax-surface`, `bg-ax-card`, `bg-ax-popover`                             | `--color-background-*`                      |
-| Muted fill, sunken well                   | `bg-ax-muted`, `bg-ax-sunken`                                              | `…-muted`, `--eneo-color-background-sunken` |
-| Text                                      | `text-ax-text`, `-secondary`, `-tertiary`, `-disabled`                     | `--color-text-*`                            |
-| Accent (Eneo blue)                        | `bg-ax-accent text-ax-on-accent`, `bg-ax-accent-muted text-ax-text-accent` | `--color-accent*`                           |
-| Hover, pressed, selected row, modal scrim | `bg-ax-hover`, `bg-ax-pressed`, `bg-ax-selected`, `bg-ax-scrim`            | `--color-overlay-*`, `--color-neutral`      |
-| Borders (decorative)                      | `border-ax-border`, `border-ax-border-strong`                              | `--color-border*`                           |
-| Form-control boundary (3:1)               | `border-ax-border-control` (= shadcn `border-input`)                       | `--eneo-color-border-control`               |
-| Status                                    | `text-ax-{success,warning,error}`, `bg-ax-…-muted`, `text-ax-on-…`         | `--color-{success,warning,error}*`          |
-| Categorical (amber = orange, rose = pink) | `text-ax-{blue,teal,purple,orange,pink}` + `bg-ax-{hue}-muted`             | `--color-text-*`, `--color-background-*`    |
-| Radius                                    | `rounded-ax-{inner,element,container,page,chat}` = 6/10/12/18/20px         | `--radius-*`                                |
-| Elevation                                 | `shadow-ax-{low,med,high}` (= `shadow-sm/md/lg`)                           | `--shadow-*`                                |
+| Role                                        | Tailwind                                                                   | Token                                       |
+| ------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- |
+| Tinted chrome (top bar, a tablet's SideNav) | `bg-ax-body`                                                               | `--color-background-body`                   |
+| Page panel / surface, card, popover         | `bg-ax-surface`, `bg-ax-card`, `bg-ax-popover`                             | `--color-background-*`                      |
+| Muted fill, sunken well                     | `bg-ax-muted`, `bg-ax-sunken`                                              | `…-muted`, `--eneo-color-background-sunken` |
+| Text                                        | `text-ax-text`, `-secondary`, `-tertiary`, `-disabled`                     | `--color-text-*`                            |
+| Accent (Eneo blue)                          | `bg-ax-accent text-ax-on-accent`, `bg-ax-accent-muted text-ax-text-accent` | `--color-accent*`                           |
+| Hover, pressed, selected row, modal scrim   | `bg-ax-hover`, `bg-ax-pressed`, `bg-ax-selected`, `bg-ax-scrim`            | `--color-overlay-*`, `--color-neutral`      |
+| Borders (decorative)                        | `border-ax-border`, `border-ax-border-strong`                              | `--color-border*`                           |
+| Form-control boundary (3:1)                 | `border-ax-border-control` (= shadcn `border-input`)                       | `--eneo-color-border-control`               |
+| Status                                      | `text-ax-{success,warning,error}`, `bg-ax-…-muted`, `text-ax-on-…`         | `--color-{success,warning,error}*`          |
+| Categorical (amber = orange, rose = pink)   | `text-ax-{blue,teal,purple,orange,pink}` + `bg-ax-{hue}-muted`             | `--color-text-*`, `--color-background-*`    |
+| Radius                                      | `rounded-ax-{inner,element,container,page,chat}` = 6/10/12/18/20px         | `--radius-*`                                |
+| Elevation                                   | `shadow-ax-{low,med,high}` (= `shadow-sm/md/lg`)                           | `--shadow-*`                                |
 
 - Legacy radius classes follow the same scale: `rounded-sm` 6, `-md` 10
-  (buttons, inputs), `-lg` 12, `-xl` 14, `-2xl` 18 (page panel), `-3xl` 20.
+  (buttons, inputs), `-lg` 12, `-xl` 14, `-2xl` 18, `-3xl` 20.
 - Contrast is tested (`src/theme/eneo-theme.contrast.test.ts`): every text,
   icon, status and control-border token on every surface under every state
   (hover, selected, pressed, both stacked, the muted fills), and every fill with
@@ -413,7 +457,8 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 - `border-ax-border` and `-strong` are decorative (dividers, container edges)
   and below 3:1. Inputs, selects, checkboxes, radios and switch tracks use the
   control border; Astryx controls get it from the theme's `components`
-  overrides.
+  overrides. The chat composer is the exception and keeps the lighter border
+  (`ACCESSIBILITY.md`, section 5).
 - `--color-*` custom properties are Astryx tokens (`--color-accent` is the blue);
   `--accent` is the shadcn hover tint. Don't mix them up in `var()`.
 - Filled controls darken on hover with `bg-ax-hover-overlay` (an overlay on the
@@ -422,10 +467,21 @@ shadcn names (`bg-background`, `text-muted-foreground`, `border-input`,
 focus-visible:outline-offset-2 focus-visible:outline-ring`);
   `eneo/no-weak-focus-indicator` rejects translucent rings (`ring-ring/50`) and
   `outline-none` without a replacement.
-- Page layout: the app shell (`src/components/shell/app-shell.tsx`) puts
-  pages in a `bg-ax-surface rounded-ax-page` panel on the `bg-ax-body`
-  background, and `main#main-content` is the scroll container. Pages don't
-  set their own page background.
+- Card headings: from 768 px the row that holds a card's own title is
+  `bg-ax-muted` on every page (editors, account, administration), so a card is
+  easy to find on the white page. `SettingsGroup` has it; a card built by hand
+  adds `CARD_HEADING_TINT` (`settings-rows.tsx`) to that row, its first child.
+  Left plain: a heading alone in its card, a sub-heading inside a card
+  (SharePoint's connection health), a card that is muted as a whole, and every
+  heading on a phone. `bg-secondary`, `bg-muted` and `bg-ax-muted` are the
+  tint's own colour: a pill or tile with one of them on that row adds
+  `CARD_HEADING_FILL`, or it disappears into the tint. Astryx's neutral Badge
+  and secondary Button are overlays and show on it as they are.
+- Page layout: the app shell (`src/components/shell/app-shell.tsx`) fills
+  the window edge to edge on `bg-ax-surface`: no backdrop, margin, radius or
+  shadow around it, and no divider between the top bar's wordmark cell, the
+  SideNav and the page. `main#main-content` is the scroll container. Pages
+  don't set their own page background.
 - Page width: every page sits in one centred 1152 px column with one left
   edge, so the heading stays put from page to page. Top-level routes and the
   admin layout render `PageFrame` (`src/components/composites/page-frame.tsx`,
@@ -434,6 +490,13 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   it, outside Konto, the full-screen editors, the chat's column and a
   document's prose); a form or reading page may cap itself narrower
   (`max-w-4xl`) and so starts on the same edge. Konto keeps its own frame.
+- Unsaved changes and their Save on a page: `PageSaveBar`
+  (`src/components/composites/page-save-bar.tsx`), a raised Astryx `Card`
+  that floats above the bottom of `main#main-content`, as wide as the page's
+  own column, so Save ends where the page's content does. Render it last in
+  that column; don't build a sticky footer or a floating card of your own,
+  and no bar across the panel's whole width (it starts beside the side
+  navigation).
 
 ## Tables
 
@@ -465,8 +528,8 @@ focus-visible:outline-offset-2 focus-visible:outline-ring`);
   sets it (and runs edge to edge on a phone); a table on the page sets
   `[--table-sticky-background:var(--color-ax-surface)]`.
 - Every table is named: `aria-labelledby` its visible heading, or a translated
-  `aria-label` (the wrapper's type requires one). The wrapper gives the
-  table's horizontal scroll region the same name; Astryx would call it just
+  `aria-label` (the wrapper's type requires one). Astryx gives the table's
+  horizontal scroll region the same name; without one it would call it just
   "Tabell". Tables in answer content (Markdown) are the exception.
 - In children mode (`TableHeader` / `TableRow` / `TableHeaderCell`), header
   cells truncate with `max-width: 0`, which cancels a plain `w-*`: the column
@@ -534,7 +597,8 @@ Shared behaviour outside `composites`:
 
 - Removing something from a list: `useRemovalMutation` + `RemovalFocusScope`
   (`src/features/spaces/removal.tsx`) wait for the refetch, close the dialog and
-  move focus to the list's heading or panel, so focus never falls to `<body>`.
+  move focus to the list's heading or panel, so focus never falls to `<body>`
+  or stays on the stand-in Astryx picks for an opener that is gone.
   The scope owns that rescue (`useFocusRescue`, `src/lib/focus-rescue.ts`);
   other actions that may remove the focused element call the hook in the
   list or page that survives the change, never in the row.
@@ -564,9 +628,12 @@ build served by FastAPI. Never loosen the policy.
 - Astryx parts that still inject `<style>` at runtime and are blocked in
   production: `CodeBlock`/`CodeEditor` syntax colours (don't use them; code
   fences render through Streamdown's `@streamdown/code`) and `DateInput`'s
-  engine probe (falls back to a pointer heuristic). Chat's stream-scroll rule
-  is in `index.html` with the response nonce; Astryx skips its
-  own injection when that element is there.
+  engine probe (falls back to a pointer heuristic). The scroll-anchoring rule
+  (chat's stream scroll turns the browser's own anchoring off) is in
+  `index.html` with the response nonce; Astryx skips its own injection when
+  that element is there (`src/index-html.test.ts`). Its gesture and
+  dynamic-type rules go into constructed stylesheets
+  (`adoptedStyleSheets`), which the policy does not govern.
 - Zod probes for eval on its first object parse; `src/main.tsx`
   sets `jitless` so it doesn't (Zod's switch for strict CSPs).
 - Sonner injects its stylesheet at runtime unless patched:
@@ -586,24 +653,11 @@ build served by FastAPI. Never loosen the policy.
 
 - use-intl, locales `sv` (default) and `en`. `switchLocale` writes the `eneo_locale` preference cookie and reloads the document so React, router titles and boot data change language together. `AppIntlProvider` owns the Vite app's viewer time zone. Calendar dates and backend day aggregates keep their own semantics.
   No hardcoded UI text (`eneo/no-hardcoded-text`).
-- `src/lib/i18n/messages/{sv,en}.json` are generated; never edit them.
-  `bun run i18n:convert` builds them from the SvelteKit app's catalogs
-  (`apps/web/messages`) with `src/lib/i18n/extra/{sv,en}.json` merged over
-  them, so web-next reuses apps/web's translations and `extra/` holds every
-  string web-next owns.
-- New or changed web-next text goes in `extra/sv.json` and `extra/en.json`
-  (same keys in both; natural Swedish; append a block with your feature's
-  prefix), then run `bun run i18n:convert`. To reword an apps/web string for
-  web-next, add its key to `extra/`. Reuse existing keys when they fit.
-- `bun run lint` (`scripts/check-i18n.mjs`) fails when `messages/*` is not
-  what the converter writes, when `sv` and `en` have different keys, or when a
-  literal `t("key")` is missing.
-- So a change to apps/web's catalogs (e.g. merging `develop`) fails lint until
-  someone runs the converter. That's on purpose: the check can't tell an
-  apps/web change from a hand edit. Review the converter's diff: apps/web's new
-  wording replaces ours unless the key is in `extra/`, and keys apps/web
-  deleted are dropped. Lint lists those first ("It would drop these"): move the
-  ones web-next still uses to `extra/` before you run it.
+- Edit `src/lib/i18n/messages/{sv,en}.json` directly. Keep matching keys in
+  both languages, use natural Swedish and reuse existing keys when they fit.
+  Add new keys with the feature prefix. Use flat keys and ICU strings.
+- `bun run lint` checks for duplicates, locale parity and missing literal
+  `t("key")` lookups. Cover dynamic keys in focused tests.
 - Astryx's own strings (aria labels, pagination, …) come from its Swedish
   catalog through the provider; don't translate them yourself.
 
@@ -755,7 +809,7 @@ and with the text size at 130 %.
 
 <!-- ASTRYX:START -->
 
-Astryx 0.7.5 quick reference for this app (edited for web-next; see above).
+Astryx 0.7.17 quick reference for this app (edited for web-next; see above).
 
 - Discover: `bunx astryx search "<q>"`, `bunx astryx component <Name> --dense`,
   `bunx astryx build "<idea>"`, `bunx astryx docs layout`.

@@ -19,6 +19,9 @@ import {
 } from "@/features/skills/personal-chat-skills";
 import { useSpace } from "@/features/spaces/use-space";
 import { SkillDependencies } from "@/features/skills/skill-dependencies";
+import { useCreatedChatSkill } from "@/features/spaces/just-created";
+import { inPlaceLink } from "@/components/composites/in-place-link";
+import { pushUrl, useSearchParams } from "@/lib/navigation";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { cn } from "@/lib/utils";
 import {
@@ -282,6 +285,10 @@ function SkillsPanel({
   const { routeId } = useSpace();
   const { layer, running, canEdit } = skills;
   const base = `/spaces/${routeId}/skills`;
+  const sessionId = useSearchParams().get("session_id");
+  const origin = new URLSearchParams({ from: "chat" });
+  if (sessionId) origin.set("session_id", sessionId);
+  const createHref = `${base}/new?${origin}`;
   const panel = useFitAbove(anchor);
 
   return (
@@ -362,7 +369,9 @@ function SkillsPanel({
             size="sm"
           />
           <Button
-            href={`${base}/new`}
+            {...inPlaceLink(createHref, () =>
+              pushUrl(createHref, { state: { skillCreationFromChat: true } })
+            )}
             label={t("skills_library_create")}
             icon={<Plus aria-hidden="true" />}
             variant={stacked ? "secondary" : "ghost"}
@@ -497,17 +506,22 @@ function ToolsAndSkills({
  */
 export function ChatSkills({ tools }: { tools?: ChatToolsProps } = {}) {
   const t = useTranslations();
-  const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<PanelTab>("tools");
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
+  const { space } = useSpace();
+  const created = useCreatedChatSkill(space.id, useSearchParams().get("session_id"));
+  const [open, setOpen] = useState(Boolean(created));
+  const [tab, setTab] = useState<PanelTab>(created ? "skills" : "tools");
+  const [searchInput, setSearchInput] = useState(created);
+  const [search, setSearch] = useState(created);
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
   const skills = usePersonalChatSkills({ withLibrary: open, search });
   const toolCount = tools ? toolCounts(tools) : null;
-  const withTools = tools && toolCount && toolCount.total > 0 ? { tools, count: toolCount } : null;
+  const withTools =
+    tools && toolCount && (toolCount.total > 0 || tools.hasSpecialists)
+      ? { tools, count: toolCount }
+      : null;
   if (!skills.visible) return withTools ? <ChatTools {...withTools.tools} /> : null;
 
   // Refusals and the search belong to the visit that made them: closing forgets them.

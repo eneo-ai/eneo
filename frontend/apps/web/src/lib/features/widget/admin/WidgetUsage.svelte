@@ -2,6 +2,7 @@
 <script lang="ts">
   import type { Eneo, Widget, WidgetUsage } from "@eneo/eneo-js";
   import { untrack } from "svelte";
+  import { Button } from "$lib/components/ui/button/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
   import { m } from "$lib/paraglide/messages";
   import { calendarDayFormat, intlLocale } from "$lib/core/formatting/dateTime";
@@ -32,24 +33,32 @@
     days.reduce(
       (sum, row) => ({
         questions: sum.questions + row.questions,
+        previewQuestions: sum.previewQuestions + row.preview_questions,
+        previewTokens: sum.previewTokens + row.preview_tokens,
         blocked: sum.blocked + row.blocked_budget + row.blocked_rate,
         helpful: sum.helpful + row.helpful,
         unhelpful: sum.unhelpful + row.unhelpful
       }),
-      { questions: 0, blocked: 0, helpful: 0, unhelpful: 0 }
+      { questions: 0, previewQuestions: 0, previewTokens: 0, blocked: 0, helpful: 0, unhelpful: 0 }
     )
   );
 
+  let checked = $state("");
+  let refreshing = $state(false);
   let requests = 0;
   async function load() {
     const request = ++requests;
+    refreshing = true;
     try {
       const answer = await eneo.widgets.usage({ id: widget.id, days: 14 });
       if (request !== requests) return;
       usage = answer;
+      checked = new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(Date.now());
       failed = false;
     } catch {
       if (request === requests) failed = true;
+    } finally {
+      if (request === requests) refreshing = false;
     }
   }
 
@@ -72,10 +81,20 @@
   aria-labelledby="widget-usage-title"
   class="border-default bg-primary flex flex-col gap-3 rounded-xl border p-4"
 >
-  <h2 id="widget-usage-title" class="text-base font-semibold">{m.widget_admin_usage()}</h2>
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 id="widget-usage-title" class="text-base font-semibold">{m.widget_admin_usage()}</h2>
+    <div class="flex flex-wrap items-center gap-2">
+      {#if checked}<span class="text-secondary text-sm"
+          >{m.widget_admin_usage_checked({ time: checked })}</span
+        >{/if}
+      <Button variant="outline" size="sm" onclick={() => load()} disabled={refreshing}
+        >{m.widget_admin_usage_refresh()}</Button
+      >
+    </div>
+  </div>
 
   {#if failed}
-    <p role="alert" class="text-negative-default text-sm">{m.widget_admin_usage_failed()}</p>
+    <p role="alert" class="text-negative-stronger text-sm">{m.widget_admin_usage_failed()}</p>
   {:else if !usage}
     <p class="text-secondary text-sm" aria-live="polite">{m.loading()}</p>
   {:else}
@@ -101,13 +120,43 @@
         <div
           class={[
             "h-full rounded-full",
-            budgetPercent >= 90 ? "bg-negative-default" : "bg-accent-default"
+            !usage.budget_allows_question || budgetPercent >= 90
+              ? "bg-negative-default"
+              : "bg-accent-default"
           ]}
           style:width="{budgetPercent}%"
         ></div>
       </div>
     </div>
 
+    <div class="flex flex-col gap-1 text-sm" aria-live="polite">
+      <p>
+        {m.widget_admin_usage_spent({
+          spent: number.format(usage.budget_used_today - usage.reserved_today),
+          reserved: number.format(usage.reserved_today)
+        })}
+      </p>
+      {#if usage.budget_allows_question}
+        <p>{m.widget_admin_usage_can_answer()}</p>
+      {:else}
+        <p class="text-warning-stronger font-medium">
+          {m.widget_admin_usage_cannot_answer({
+            remaining: number.format(
+              Math.max(0, usage.daily_token_budget - usage.budget_used_today)
+            ),
+            required: number.format(usage.next_reservation)
+          })}
+        </p>
+      {/if}
+      {#if totals.previewQuestions > 0}
+        <p>
+          {m.widget_admin_usage_preview_totals({
+            questions: number.format(totals.previewQuestions),
+            tokens: number.format(totals.previewTokens)
+          })}
+        </p>
+      {/if}
+    </div>
     {#if days.length === 0}
       <p class="text-secondary text-sm">{m.widget_admin_usage_empty()}</p>
     {:else}
@@ -119,7 +168,8 @@
             <Table.Head class="text-right">{m.widget_admin_usage_questions()}</Table.Head>
             <Table.Head class="text-right">{m.widget_admin_usage_tokens_in()}</Table.Head>
             <Table.Head class="text-right">{m.widget_admin_usage_tokens_out()}</Table.Head>
-            <Table.Head class="text-right">{m.widget_admin_usage_blocked()}</Table.Head>
+            <Table.Head class="text-right">{m.widget_admin_usage_budget()}</Table.Head>
+            <Table.Head class="text-right">{m.widget_admin_usage_rate()}</Table.Head>
             <Table.Head class="text-right">{m.widget_admin_usage_helpful()}</Table.Head>
             <Table.Head class="text-right">{m.widget_admin_usage_unhelpful()}</Table.Head>
           </Table.Row>
@@ -131,9 +181,8 @@
               <Table.Cell class="text-right">{number.format(row.questions)}</Table.Cell>
               <Table.Cell class="text-right">{number.format(row.input_tokens)}</Table.Cell>
               <Table.Cell class="text-right">{number.format(row.output_tokens)}</Table.Cell>
-              <Table.Cell class="text-right"
-                >{number.format(row.blocked_budget + row.blocked_rate)}</Table.Cell
-              >
+              <Table.Cell class="text-right">{number.format(row.blocked_budget)}</Table.Cell>
+              <Table.Cell class="text-right">{number.format(row.blocked_rate)}</Table.Cell>
               <Table.Cell class="text-right">{number.format(row.helpful)}</Table.Cell>
               <Table.Cell class="text-right">{number.format(row.unhelpful)}</Table.Cell>
             </Table.Row>

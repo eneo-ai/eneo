@@ -28,6 +28,7 @@ import type { CapabilityPurpose } from "$lib/features/mcp/capabilities";
 import { documentDraft, type DocumentDraft } from "./documentDraft";
 import { conversationDocuments } from "./documentVersions";
 import { readPartialArguments, readPartialStringArguments } from "./partialToolArguments";
+import { awaitingToolCalls } from "./consultationApproval";
 
 export type PendingToolApproval = {
   approvalId: string;
@@ -112,6 +113,8 @@ export class ChatService {
   missingConversation = $state(false);
   hasMoreConversations = $derived(this.loadedConversations.length < this.totalConversations);
   #nextCursor = $state<string | null>(null);
+  #historyVersion = 0; // a new list makes the answers to earlier requests out of date
+  #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
   #pendingDiagnosticsMessageIds = $state<string[]>([]);
@@ -359,6 +362,10 @@ export class ChatService {
   #streamRef: ConversationMessage | null = null;
   #streamFlushInterval = 33; // ~30fps target, imperceptible delay but smoother rendering
   #streamGen = 0;
+  // The request of the answer being written. Leaving its conversation ends it:
+  // an answer that only streams a tool call (a document being written) sends
+  // no text for a long while, and would otherwise run on unseen.
+  #streamAbort: AbortController | null = null;
   #producerFlushThreshold = 2048; // Safety flush for background tabs or fast streams
 
   // Off for the widget, which reports a broken-off answer itself; the
@@ -375,6 +382,7 @@ export class ChatService {
     eneo: Eneo;
     chatPartner: ChatPartner;
     initialConversation?: Conversation | null;
+    testDraftSpecialists?: boolean;
     initialHistory?: Paginated<ConversationSparse>;
     missingConversation?: boolean;
   }) {
@@ -384,11 +392,16 @@ export class ChatService {
       this.#resetConversationDiagnostics();
       this.#chatPartner = data.chatPartner;
 
+      this.#historyVersion++;
+      this.#historyReload = null;
       this.loadedConversations = data.initialHistory?.items ?? [];
       this.totalConversations = data.initialHistory?.total_count ?? 0;
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
 
-      this.currentConversation = data.initialConversation ?? emptyConversation();
+      this.currentConversation = data.initialConversation ?? {
+        ...emptyConversation(),
+        test_draft_specialists: data.testDraftSpecialists ?? false
+      };
       this.missingConversation = data.missingConversation ?? false;
       if (data.initialConversation) {
         this.#seedLockedFromHistory();
@@ -397,6 +410,36 @@ export class ChatService {
       }
       this.#clearPreflight();
     });
+  }
+
+  /**
+   * Set by the conversation's view: holds a change of conversation back while
+   * something in the open one would be lost by it (unsaved edits to a
+   * document), until the reader has decided.
+   */
+  leaveGuard: ((leave: () => void) => void) | null = null;
+
+  /**
+   * Runs `leave`, which opens another conversation in place of this one, once
+   * this one may be left. For a change the reader asks for; one that has
+   * already happened elsewhere (a deleted conversation, another page) does
+   * not wait.
+   */
+  whenLeavable(leave: () => void) {
+    if (this.leaveGuard) this.leaveGuard(leave);
+    else leave();
+  }
+
+  get hasDelegatedTools() {
+    const partner = this.partner;
+    return (
+      partner?.type !== "group-chat" &&
+      !!partner?.specialists?.some(
+        (link) =>
+          !link.is_help_assistant &&
+          (link.available_in_chat || this.currentConversation.test_draft_specialists)
+      )
+    );
   }
 
   newConversation() {
@@ -656,17 +699,17 @@ export class ChatService {
   }
 
   async loadConversations(args?: { limit?: number; reset?: boolean }) {
+    if (args?.reset) this.#historyVersion++;
+    const version = this.#historyVersion;
     try {
-      if (args?.reset) {
-        this.#nextCursor = null;
-      }
       const response = await this.#eneo.conversations.list({
         chatPartner: this.#chatPartner,
         pagination: {
           limit: args?.limit ?? PAGINATION.PAGE_SIZE,
-          cursor: this.#nextCursor ?? undefined
+          cursor: args?.reset ? undefined : (this.#nextCursor ?? undefined)
         }
       });
+      if (version !== this.#historyVersion) return;
 
       if (args?.reset) {
         this.loadedConversations = response.items;
@@ -683,11 +726,15 @@ export class ChatService {
   }
 
   async loadMoreConversations(args?: { limit?: number }) {
+    // The next page follows from the list that a reload under way puts in place.
+    const version = this.#historyVersion;
+    await this.#historyReload;
+    if (version !== this.#historyVersion || !this.#nextCursor) return;
     return this.loadConversations(args);
   }
 
   async reloadHistory() {
-    return this.loadConversations({ reset: true });
+    return (this.#historyReload = this.loadConversations({ reset: true }));
   }
 
   async deleteConversation(conversation: { id: string }) {
@@ -788,9 +835,11 @@ export class ChatService {
       this.#viewCallIds.clear();
       this.#partialInputs.clear();
       const streamGen = ++this.#streamGen;
+      this.#streamAbort = abortController ?? null;
       this.#activeDiagnosticsStreamGeneration = streamGen;
       let inrefBuffer = "";
       const isStale = () => this.#streamGen !== streamGen;
+      const partnerId = this.#chatPartner.id;
 
       // The question joins the conversation at once, before any upload or
       // backend work, so sending never feels stalled. Until the backend has
@@ -873,7 +922,10 @@ export class ChatService {
           files: files.map((fileRef) => ({ id: fileRef.id })),
           tools,
           abortController,
-          requireToolApproval,
+          requireToolApproval: this.#chatPartner.type !== "group-chat" && requireToolApproval,
+          testDraftSpecialists: this.currentConversation.id
+            ? undefined
+            : this.currentConversation.test_draft_specialists,
           disabledMcpServerIds: disabledMcpServerIds?.filter((id) => !id.startsWith("capability:")),
           disabledCapabilities: disabledMcpServerIds
             ?.filter((id) => id.startsWith("capability:"))
@@ -976,6 +1028,32 @@ export class ChatService {
             onEneoEvent: (event) => {
               if (isStale()) return;
               if (!ensureCurrentSession(event)) return;
+
+              if (event.eneo_event_type === "widget_specialist_answer" && ref) {
+                ref.widget_specialist_answers = event.widget_specialist_answers;
+                return;
+              }
+
+              if (event.eneo_event_type === "consultation" && "consultations" in event && ref) {
+                const stored = new SvelteMap(
+                  (ref.consultations ?? []).map((item) => [item.id, item])
+                );
+                for (const consultation of event.consultations) {
+                  const previous = stored.get(consultation.id);
+                  stored.set(consultation.id, consultation);
+                  const awaiting = awaitingToolCalls(consultation);
+                  if (awaiting.length > 0 && consultation.approval_id) {
+                    this.pendingToolApproval = {
+                      approvalId: consultation.approval_id,
+                      tools: awaiting
+                    };
+                  } else if (previous?.approval_id === this.pendingToolApproval?.approvalId) {
+                    this.pendingToolApproval = null;
+                  }
+                }
+                ref.consultations = [...stored.values()].sort((a, b) => a.ordinal - b.ordinal);
+                return;
+              }
 
               if (event.eneo_event_type === "token_usage" && "usage" in event) {
                 // Reflect token usage on the live message so reload-from-history
@@ -1145,7 +1223,13 @@ export class ChatService {
           const index = this.currentConversation.messages.indexOf(ref);
           if (index !== -1) this.currentConversation.messages.splice(index, 1);
         }
-        if (isStale()) return;
+        if (isStale()) {
+          // Left while its answer was written, which ends the request. The
+          // conversation is saved, and belongs in the list from then on. A
+          // partner opened instead has already loaded a list of its own.
+          if (requestOpened && this.#chatPartner.id === partnerId) this.reloadHistory();
+          return;
+        }
         flushReceivedContent();
 
         if (!requestOpened) {
@@ -1162,8 +1246,15 @@ export class ChatService {
           // refresh. Falling through to reloadHistory() (below) syncs the sidebar with
           // the now-persisted state instead of leaving the new session invisible until
           // a manual reload.
-        } else if (ref && error instanceof EneoError && !ref.answer) {
-          // If streaming started but no content arrived yet, remove the empty message
+        } else if (
+          ref &&
+          error instanceof EneoError &&
+          !ref.answer &&
+          (ref.consultations?.length ?? 0) === 0
+        ) {
+          // If streaming started but no content arrived yet, remove the empty
+          // message. Specialist steps count as content: an orchestrated turn
+          // that fails before its synthesis keeps them, with the notice below.
           this.currentConversation.messages.pop();
           this.#clearDiagnosticsPending(ref.id);
           console.error(error);
@@ -1186,13 +1277,21 @@ export class ChatService {
             }
           }
 
-          this.currentConversation.messages[this.currentConversation.messages?.length - 1].answer =
-            message;
+          // An orchestrated turn that stopped on a limit or an access change
+          // has already shown its synthesis and specialist steps; the notice
+          // joins that answer instead of replacing it.
+          const failed =
+            this.currentConversation.messages[this.currentConversation.messages?.length - 1];
+          failed.answer =
+            (failed.consultations?.length ?? 0) > 0 && failed.answer
+              ? `${failed.answer}\n\n${message}`
+              : message;
           console.error(error);
         }
       } finally {
         stopMirroringUploads?.();
         if (this.#streamGen === streamGen) {
+          this.#streamAbort = null;
           flushReceivedContent();
           this.#activeDiagnosticsStreamGeneration = null;
           if (this.debugPanelOpen) {
@@ -1201,9 +1300,7 @@ export class ChatService {
         }
       }
 
-      if (this.#streamGen === streamGen) {
-        this.reloadHistory();
-      }
+      this.reloadHistory();
 
       // The $effect in constructor now handles automatic token calculation
     }
@@ -1224,6 +1321,8 @@ export class ChatService {
   #resetConversationDiagnostics() {
     this.#finalizeStream();
     this.#streamGen += 1;
+    this.#streamAbort?.abort();
+    this.#streamAbort = null;
     this.#activeDiagnosticsStreamGeneration = null;
     this.setDebugPanelOpen(false);
     this.#pendingDiagnosticsMessageIds = [];
@@ -1373,6 +1472,11 @@ function partnerRuntimeSignature(partner: ChatPartner | undefined) {
       type: partner.type,
       name: partner.name,
       completion_model_id: partner.completion_model?.id ?? null,
+      specialists: partner.specialists?.map(({ id, available_in_chat, is_help_assistant }) => [
+        id,
+        available_in_chat,
+        is_help_assistant
+      ]),
       models_enforced: effectiveConfig?.models_enforced ?? false,
       default_model_id: effectiveConfig?.default_model?.id ?? null,
       locked_model_id: effectiveConfig?.locked_model?.id ?? null,

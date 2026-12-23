@@ -1,14 +1,15 @@
 import { CircleAlert, Loader2, OctagonX } from "lucide-react";
 import { SuccessMark } from "./success-mark";
 import { useTranslations } from "use-intl";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
 
-export type SaveStatus = "dirty" | "saving" | "error";
+/** "uploading" is a file on its way to a draft: when it ends, nothing has been saved. */
+export type SaveStatus = "dirty" | "saving" | "uploading" | "error";
 
 /** A failed field saving again is not plain "saving": its link stays until the outcome is known. */
-type TrackedStatus = SaveStatus | "retrying";
+export type TrackedStatus = SaveStatus | "retrying";
 
 // Split contexts so callers that only set status don't re-render on every map
 // change. The map drives the header indicator and the unsaved-changes guard.
@@ -17,14 +18,20 @@ const SetStatusContext = createContext<((key: string, status: SaveStatus | null)
 );
 const StatusMapContext = createContext<Readonly<Record<string, TrackedStatus>>>({});
 
-/**
- * Aggregates the live save status of every autosaving field on the page. Pages
- * autosave per field, so this powers two things: the header indicator
- * (Saving… / All saved / Couldn't save) and a beforeunload guard that warns
- * while there is dirty local state, an in-flight save, or a failed save.
- */
-export function SaveStatusProvider({ children }: { children: React.ReactNode }) {
-  const [statuses, setStatuses] = useState<Record<string, TrackedStatus>>({});
+/** Collect field statuses for the header. Editors with a route blocker
+ * already cover reload and tab close through their leave confirmation. */
+export function SaveStatusProvider({
+  children,
+  controlled,
+  warnBeforeUnload = true
+}: {
+  children: React.ReactNode;
+  /** A form that saves a single snapshot owns all its field statuses together. */
+  controlled?: Readonly<Record<string, TrackedStatus>>;
+  warnBeforeUnload?: boolean;
+}) {
+  const [reported, setStatuses] = useState<Record<string, TrackedStatus>>({});
+  const statuses = controlled ? { ...reported, ...controlled } : reported;
 
   const setStatus = useCallback((key: string, status: SaveStatus | null) => {
     setStatuses((current) => {
@@ -41,13 +48,10 @@ export function SaveStatusProvider({ children }: { children: React.ReactNode }) 
     });
   }, []);
 
-  const guarded = useMemo(
-    () => Object.values(statuses).some((status) => status !== null),
-    [statuses]
-  );
+  const guarded = Object.keys(statuses).length > 0;
 
   // Catch full reloads / tab close while local state may not be durably saved.
-  useBeforeUnloadWarning(guarded);
+  useBeforeUnloadWarning(warnBeforeUnload && guarded);
 
   return (
     <SetStatusContext.Provider value={setStatus}>
@@ -56,18 +60,22 @@ export function SaveStatusProvider({ children }: { children: React.ReactNode }) 
   );
 }
 
+export function useSaveStatuses() {
+  return useContext(StatusMapContext);
+}
+
 /** Report a field's save status to the header. Returns null outside a provider. */
 export function useSetSaveStatus() {
   return useContext(SetStatusContext);
 }
 
-type IndicatorState = "error" | "saving" | "dirty" | "saved";
+type IndicatorState = "error" | "saving" | "uploading" | "dirty" | "saved";
 
 /**
  * Header chip reflecting the aggregate save state: an error (linking to the
- * field that failed) wins over an in-flight save, which wins over dirty local
- * drafts, which wins over the resting "all saved" state. `aria-live` announces
- * transitions to screen readers. A failed field saving again keeps its link,
+ * field that failed) wins over an in-flight save, which wins over an upload,
+ * then dirty local drafts, then the resting "all saved" state. A failed save
+ * and one that landed are announced. A failed field saving again keeps its link,
  * with a spinner: leaving the field to press that link is what starts the save,
  * and the link must not go from under the press or the keyboard's focus. When a
  * save lands, the check mark pops in once (tw-animate-css; the global
@@ -93,14 +101,17 @@ export function SaveStatusIndicator({
   const retryingKey = keys.find((key) => statuses[key] === "retrying");
   const linkKey = errorKey ?? retryingKey;
   const saving = retryingKey != null || keys.some((key) => statuses[key] === "saving");
+  const uploading = keys.some((key) => statuses[key] === "uploading");
   const dirtyCount = keys.filter((key) => statuses[key] === "dirty").length;
   const state: IndicatorState = errorKey
     ? "error"
     : saving
       ? "saving"
-      : dirtyCount
-        ? "dirty"
-        : "saved";
+      : uploading
+        ? "uploading"
+        : dirtyCount
+          ? "dirty"
+          : "saved";
 
   // The check animates only when a save just landed, not on first render:
   // remember the previous state and count the landings (state adjusted during
@@ -109,11 +120,14 @@ export function SaveStatusIndicator({
   // still.
   const [previous, setPrevious] = useState(state);
   const [landings, setLandings] = useState(0);
+  // Discarding a draft or an upload that ends also leads back to "saved", without a save.
+  const [justSaved, setJustSaved] = useState(false);
   if (previous !== state) {
+    const landed = state === "saved" && previous === "saving";
     setPrevious(state);
-    if (state === "saved" && previous === "saving") setLandings(landings + 1);
+    setJustSaved(landed);
+    if (landed) setLandings(landings + 1);
   }
-  const justSaved = state === "saved" && landings > 0;
 
   // Saved and failed are announced once each through the shared live region
   // (ACCESSIBILITY.md → status messages); the visible text itself is not live,
@@ -141,11 +155,11 @@ export function SaveStatusIndicator({
         {t(isCompact ? "save_status_failed_short" : "save_failed")}
       </a>
     );
-  } else if (saving) {
+  } else if (saving || uploading) {
     content = (
       <span className="text-muted-foreground inline-flex items-center gap-1.5 text-sm">
         <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-        {t("saving")}
+        {t(saving ? "saving" : "uploading")}
       </span>
     );
   } else if (dirtyCount > 0) {

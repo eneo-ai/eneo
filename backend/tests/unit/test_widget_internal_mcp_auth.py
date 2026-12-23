@@ -68,6 +68,7 @@ def case() -> WidgetAuthCase:
     widget_repo.get = AsyncMock(return_value=widget)
     widget_repo.get_by_public_id = AsyncMock(return_value=widget)
     widget_repo.is_target_published = AsyncMock(return_value=True)
+    widget_repo.is_published_specialist = AsyncMock(return_value=False)
     tenant_repo = MagicMock()
     tenant_repo.get = AsyncMock(return_value=tenant)
     user_repo = MagicMock()
@@ -220,6 +221,23 @@ def test_widget_delegation_cannot_authenticate_to_normal_api(case: WidgetAuthCas
         AuthService().get_jwt_payload(case.token(), key=get_settings().jwt_secret)
 
 
+def test_delegation_requires_preview_and_rejects_embedded_policy(case: WidgetAuthCase):
+    visitor = case.user.active_widget
+    assert visitor is not None
+    scope = visitor.model_dump(mode="json")
+    assert scope["preview"] is False
+    assert "access" not in scope and "retention_days" not in scope
+    with pytest.raises(AuthenticationException):
+        scoped_claims_from_token(
+            _resign(
+                case.token(), widget_visitor={**scope, "allow_external_tools": True}
+            )
+        )
+    del scope["preview"]
+    with pytest.raises(AuthenticationException):
+        scoped_claims_from_token(_resign(case.token(), widget_visitor=scope))
+
+
 def test_public_visitor_token_cannot_call_internal_tools(case: WidgetAuthCase):
     token, _ = VisitorTokenService().mint(case.widget, case.user.id)
     with pytest.raises(AuthenticationException):
@@ -333,7 +351,7 @@ async def test_preview_survives_delegation_but_cannot_revive_archived_widget(
     case.widget_repo.get.return_value = case.widget.model_copy(
         update={"status": WidgetStatus.DRAFT}
     )
-    user = await case.service.authenticate_internal(
+    user = await case.service.revalidate_execution_scope(
         claims.widget_visitor, assistant_id=claims.assistant_id
     )
     assert user.active_widget is not None and user.active_widget.preview is True
@@ -341,7 +359,7 @@ async def test_preview_survives_delegation_but_cannot_revive_archived_widget(
         update={"status": WidgetStatus.ARCHIVED}
     )
     with pytest.raises(WidgetNotActiveError):
-        await case.service.authenticate_internal(
+        await case.service.revalidate_execution_scope(
             claims.widget_visitor, assistant_id=claims.assistant_id
         )
 
@@ -363,7 +381,13 @@ async def test_normal_account_still_uses_existing_authentication(
 
 
 @pytest.mark.parametrize(
-    "status", [WidgetStatus.DRAFT, WidgetStatus.PAUSED, WidgetStatus.ARCHIVED]
+    "status",
+    [
+        WidgetStatus.DRAFT,
+        WidgetStatus.PAUSED,
+        WidgetStatus.PAUSED_BY_ADMIN,
+        WidgetStatus.ARCHIVED,
+    ],
 )
 async def test_public_and_internal_calls_share_widget_lifecycle(
     case: WidgetAuthCase, status: WidgetStatus
@@ -373,18 +397,20 @@ async def test_public_and_internal_calls_share_widget_lifecycle(
     with pytest.raises(WidgetNotActiveError):
         await case.service.get_active_widget(widget.public_id)
     preview_token, _ = VisitorTokenService().mint(widget, case.user.id, preview=True)
-    if status == WidgetStatus.ARCHIVED:
-        with pytest.raises(WidgetNotActiveError):
-            await case.service.get_active_widget(
-                widget.public_id, preview_token=preview_token
-            )
-    else:
+    if status == WidgetStatus.DRAFT:
         assert (
             await case.service.get_active_widget(
                 widget.public_id, preview_token=preview_token
             )
             == widget
         )
+    else:
+        # A pause is the kill switch: a preview token minted before it does
+        # not admit the embed page behind it, any more than for an archive.
+        with pytest.raises(WidgetNotActiveError):
+            await case.service.get_active_widget(
+                widget.public_id, preview_token=preview_token
+            )
 
 
 async def test_public_widget_rejects_unpublished_assistant(case: WidgetAuthCase):
@@ -401,10 +427,10 @@ async def test_resolved_visitor_uses_live_retention_policy(case: WidgetAuthCase)
     case.widget_repo.get.return_value = case.widget.model_copy(
         update={"privacy": WidgetPrivacy(retention_days=0)}
     )
-    user = await case.service.authenticate_internal(
+    user = await case.service.revalidate_execution_scope(
         claims.widget_visitor, assistant_id=claims.assistant_id
     )
-    assert user.active_widget is not None and user.active_widget.never_persist is True
+    assert user.active_widget is not None and user.active_widget.retention_days == 0
 
 
 async def test_account_shaped_visitor_token_is_refused_by_audience(
@@ -452,3 +478,45 @@ async def test_public_preview_identity_reaches_internal_tools(
         assert context.user.active_widget.preview is True
         assert context.user.id == principal.visitor_id
         assert context.assistant_id == widget.target_id
+
+
+async def test_widget_specialist_tools_require_the_current_published_link(
+    case: WidgetAuthCase,
+):
+    child = uuid4()
+    case.widget = case.widget.model_copy(update={"status": WidgetStatus.DRAFT})
+    case.widget.activate(by=uuid4())
+    case.widget_repo.get.return_value = case.widget
+    visitor = build_visitor_user(case.widget, case.user.id, case.tenant)
+    scope = visitor.active_widget
+    assert scope is not None
+    with pytest.raises(ValueError):
+        AuthService().create_scoped_mcp_token(visitor, assistant_id=child)
+    token = AuthService().create_scoped_mcp_token(
+        visitor, assistant_id=child, widget_orchestrator_id=case.widget.target_id
+    )
+    assert token
+    claims = scoped_claims_from_token(token)
+    assert claims.widget_visitor is not None
+    assert "retention_days" not in claims.widget_visitor.model_dump()
+    case.widget_repo.is_published_specialist.return_value = True
+    identity = await case.service.revalidate_execution_scope(scope, assistant_id=child)
+    assert identity.active_widget == scope
+    case.tenant.widget_policy = {"require_access_approval": True}
+    with pytest.raises(VisitorTokenInvalidError):
+        await case.service.revalidate_execution_scope(scope, assistant_id=child)
+    restricted = build_visitor_user(case.widget, case.user.id, case.tenant)
+    with pytest.raises(ValueError):
+        AuthService().create_scoped_mcp_token(
+            restricted, assistant_id=child, widget_orchestrator_id=case.widget.target_id
+        )
+    case.tenant.widget_policy = {}
+    case.widget_repo.is_published_specialist.return_value = False
+    with pytest.raises(VisitorTokenInvalidError):
+        await case.service.revalidate_execution_scope(scope, assistant_id=child)
+    case.widget_repo.is_published_specialist.return_value = True
+    case.widget.pause(by_admin=True)
+    with pytest.raises(
+        (VisitorTokenInvalidError, VisitorTokenStaleError, WidgetNotActiveError)
+    ):
+        await case.service.revalidate_execution_scope(scope, assistant_id=child)

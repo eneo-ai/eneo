@@ -29,10 +29,7 @@ from eneo.widgets.domain.exceptions import (
     VisitorTokenInvalidError,
 )
 from eneo.widgets.domain.visitor import WidgetPrincipal
-from eneo.widgets.domain.widget import (
-    BotProtection,
-    frame_ancestor_sources,
-)
+from eneo.widgets.domain.widget import BotProtection
 from eneo.widgets.presentation.public_widget_models import (
     VisitorSession,
     VisitorSessionRequest,
@@ -70,7 +67,7 @@ def _etag(config: WidgetPublicConfig) -> str:
     description=(
         "Display configuration for an active widget. Not cacheable so a pause"
         " or unpublish reaches new page views immediately;"
-        " never includes origins, internal ids or model names."
+        " includes frame ancestors for embedding, with no internal ids or model names."
     ),
     responses={
         **responses.get_responses([404]),
@@ -93,11 +90,14 @@ async def get_widget_config(request: Request, response: Response, widget: Active
         bot_protection=widget.bot_protection,
         max_question_chars=widget.limits.max_question_chars,
         token_generation=widget.token_generation,
+        token_grace_seconds=get_settings().widget_visitor_token_grace_seconds,
         show_sources=widget.show_sources,
         show_tool_activity=widget.show_tool_activity,
-        collects_feedback_text=widget.privacy.store_feedback_text,
+        show_specialist_answers=widget.show_specialist_answers,
+        collects_feedback_text=widget.privacy.store_feedback_text
+        and not widget.privacy.never_persists,
         single_turn=widget.privacy.never_persists,
-        frame_ancestors=frame_ancestor_sources(widget.allowed_origins),
+        frame_ancestors=widget.allowed_origins,
     )
     etag = _etag(config)
     response.headers["ETag"] = etag
@@ -209,10 +209,11 @@ def _principal(request: Request) -> WidgetPrincipal:
         "Ask the widget's assistant as a visitor. Always streams Server-Sent"
         " Events. Pass `session_id` to continue one of the visitor's own"
         " sessions. The assistant answers as configured, with its knowledge,"
-        " MCP servers and web search; image generation, images returned by"
-        " tools and uploads are not available to visitors. The stream never"
-        " carries the model, reasoning or tool results; references and tool"
-        " calls follow the widget's `show_sources` and `show_tool_activity`."
+        " MCP servers and web search. An activated specialist package may consult"
+        " published specialists. One visitor message covers the whole question."
+        " Specialist details, references and tool activity follow the widget's"
+        " `show_specialist_answers`, `show_sources` and `show_tool_activity`."
+        " Images, uploads, private handoffs, reasoning and tool results are excluded."
     ),
     responses=responses.streaming_response(AskChatResponse, [400, 401, 404, 429, 503]),
 )

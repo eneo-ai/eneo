@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
+import { bannerOf } from "@/test/banners";
 import { renderInApp, testQueryClient } from "@/test/render";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
@@ -102,9 +103,7 @@ function renderOverview(items: ModelProvider[] = providers) {
 }
 
 function banner(title: string) {
-  const element = screen.getByText(title).closest<HTMLElement>(".astryx-banner-frame");
-  if (!element) throw new Error(`No banner titled ${title}`);
-  return element;
+  return bannerOf(screen.getByText(title));
 }
 
 beforeEach(() => {

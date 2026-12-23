@@ -57,6 +57,12 @@ class Transcription(UploadTask):
     pass
 
 
+class AppDispatchEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[1]
+    file_ids: list[UUID]
+
+
 class UploadInfoBlobDispatchEnvelope(BaseModel):
     version: Literal[2] = 2
     task: Literal[Task.UPLOAD_FILE] = Task.UPLOAD_FILE
@@ -69,24 +75,52 @@ class TranscriptionDispatchEnvelope(BaseModel):
     params: Transcription
 
 
-DispatchEnvelope = UploadInfoBlobDispatchEnvelope | TranscriptionDispatchEnvelope
+class SharePointImport(ResourceTaskParams):
+    """Only stable references cross the commit boundary. Resolve access at start."""
+
+    model_config = ConfigDict(extra="forbid")
+    integration_knowledge_id: UUID
+
+
+class SharePointImportDispatchEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[1] = 1
+    task: Literal[Task.PULL_SHAREPOINT_CONTENT] = Task.PULL_SHAREPOINT_CONTENT
+    params: SharePointImport
+
+
+DispatchEnvelope = (
+    UploadInfoBlobDispatchEnvelope
+    | TranscriptionDispatchEnvelope
+    | SharePointImportDispatchEnvelope
+)
 _DISPATCH_ENVELOPE_ADAPTER: TypeAdapter[DispatchEnvelope] = TypeAdapter(
     DispatchEnvelope
 )
 
 
 def build_dispatch_envelope(
-    task: Task, params: UploadInfoBlob | Transcription
+    task: Task, params: UploadInfoBlob | Transcription | SharePointImport
 ) -> DispatchEnvelope:
     if task == Task.UPLOAD_FILE and isinstance(params, UploadInfoBlob):
         return UploadInfoBlobDispatchEnvelope(params=params)
     if task == Task.TRANSCRIPTION and isinstance(params, Transcription):
         return TranscriptionDispatchEnvelope(params=params)
+    if task == Task.PULL_SHAREPOINT_CONTENT and isinstance(params, SharePointImport):
+        return SharePointImportDispatchEnvelope(params=params)
     raise ValueError(f"Unsupported durable dispatch task: {task.value}")
 
 
-def validate_dispatch_envelope(value: object) -> DispatchEnvelope:
-    return _DISPATCH_ENVELOPE_ADAPTER.validate_python(value)
+def validate_dispatch_envelope(
+    value: object, *, task: Task, user_id: UUID
+) -> DispatchEnvelope:
+    """Bind the saved instructions to the task and user on the job row."""
+    envelope = _DISPATCH_ENVELOPE_ADAPTER.validate_python(value)
+    if envelope.task != task:
+        raise ValueError("task does not match the persisted job")
+    if envelope.params.user_id != user_id:
+        raise ValueError("user does not match the persisted job")
+    return envelope
 
 
 class AnalyzeConversationInsightsTask(TaskParams):

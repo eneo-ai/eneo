@@ -1,0 +1,232 @@
+# Assistants with specialists
+
+An assistant can consult other assistants in its Space before it answers. The
+asking assistant is the orchestrator: it decides which specialists to ask, can
+ask a follow-up, and writes the answer shown in the conversation. Each
+specialist uses its own instructions, model, Skills, knowledge and permitted
+tools.
+
+## Configure specialists
+
+Open the assistant's settings and go to **Specialists** (in the Svelte app,
+**Specialists** sits under **Tools**). Only assistants in the same Space can be
+chosen, and an assistant cannot be its own specialist. Describe what each
+specialist should be consulted for; an empty description falls back to the
+specialist's own description. Give the orchestrating assistant instructions for
+the kind of final answer you want.
+
+In the React app, you can edit the specialist list, instructions and model
+before choosing **Save**. Until then, people chatting with the assistant use
+the last saved settings. **Discard** cancels your edits across all sections.
+Apps and group chats use the same save controls.
+
+In the Svelte app, expand **How the assistant works with specialists** below
+the list. Choose **Show Eneo’s exact instructions** to read the wording for
+consulting a specialist, reading sources and replying as a specialist.
+The explanation follows your interface language. The fixed instructions
+appear in their original English and are read-only. They supplement your
+own instructions. The preview excludes assistant names, private prompts
+and conversation data.
+
+Consulting specialists needs a model that supports tool calling. If the
+assistant's model cannot call tools, the settings say so and the assistant
+answers on its own; its specialists stay configured for when the model changes.
+
+Specialists are consulted without their own specialists: a specialist that has
+specialists of its own answers as a single assistant when it is consulted.
+Deleting a specialist removes it from every assistant that consulted it. Moving
+an assistant to another Space clears its specialist links in both directions.
+
+Changing a specialist's availability, model, classification or tool
+configuration during a turn can stop that turn; ask again after the
+configuration has been corrected.
+
+## See the relation in a Space
+
+In the React app, a Space's **Assistants** page shows how its assistants
+relate to each other:
+
+- An assistant that consults specialists is marked **Consults N specialists**,
+  with the specialists' icons beside it. The card shows a few icons and the
+  number of the rest; select them to list every specialist by name and open
+  one's chat.
+- A specialist is marked **Specialist for** and the assistant that consults it,
+  or the number of assistants when several do. One assistant can carry both
+  marks.
+- The list view says the same in a **Specialists** column.
+
+The marks follow what happens when you ask. A specialist you may not use is not
+counted, and an assistant whose model cannot call tools is not marked, since it
+answers on its own. Those who can edit such an assistant see **Specialists are
+not consulted** instead.
+
+A new conversation with an assistant that consults specialists names them under
+**Consults when needed**, in the personal chat too. Each name opens that
+specialist's own chat. A long list starts with the first five; **Show all**
+brings the rest. A Help Assistant linked as a specialist is not named: it is
+left out of every question and has no chat of its own.
+
+The Svelte app lists the assistants without these marks.
+
+## Read the answer and its steps
+
+The main answer is the orchestrating assistant's synthesis. In either web
+app, expand **View steps** to see each question sent to a specialist, its actual answer, its
+sources and the tools it used. Repeated questions to the same specialist appear
+as separate steps. Opening a saved conversation restores these recorded steps
+without running the assistants again.
+
+```mermaid
+flowchart TD
+  U[Your question] --> O[Assistant with specialists]
+  O --> P[Procurement: review requirements]
+  O --> IT[IT: check technical requirements]
+  IT --> K[IT knowledge and Skills]
+  IT --> M[IT's permitted MCP tools]
+  P --> S[Main answer]
+  K --> IT
+  M --> IT
+  IT --> S
+  S -. Expand specialist steps .-> D[Questions, replies, sources and tool results]
+```
+
+Specialists run one at a time. A specialist can make several tool calls, but it
+cannot consult another assistant. The orchestrating assistant can ask it another
+question when the first answer is incomplete.
+
+Specialists are asked to include qualifications such as which decision applies,
+when it took effect and what it covers. When two or more specialists contribute,
+Eneo automatically looks for short passages in their cited sources. The
+orchestrating assistant receives those passages to compare the answers. For
+example, one amount may cover a whole project and another only its first phase.
+
+The automatic check covers up to three cited sources per reply. If Eneo cannot
+locate a passage reliably or access has changed, it tells the orchestrating
+assistant which evidence is missing. The assistant can search the material
+retrieved for this question, read the rest of a long reply or ask a follow-up.
+When evidence still conflicts, the assistant should explain the disagreement.
+
+Automatic and requested reads share the same tool budget. Neither starts a new
+consultation. If the budget runs out during a comparison, Eneo tells the main
+assistant which reports it could not finish checking.
+
+A citation links to the original source supplied by the specialist. Open the
+source to check that the passage supports the claim. If the retrieved text
+doesn't contain the detail, the assistant may need to ask a follow-up question.
+
+In the chat's tool menu, turn off automatic tool execution if you want to approve
+external tools before they run. This preference also applies to specialist tool
+calls. Approval requests remain visible outside the collapsed specialist steps.
+Denying a tool call prevents its execution and lets the assistant explain the
+missing evidence. Eneo's existing rules for internal knowledge and file tools
+continue to apply.
+
+## Access and limits
+
+In a shared Space, everyone who can ask the orchestrator can use its linked,
+published specialists through it. You do not need to grant each person separate
+access to each specialist. Opening a specialist's own chat uses that assistant's
+ordinary access rules.
+
+Eneo checks the link and publication status when handing off a question. It
+checks access and configuration again before returning the reply or source
+text. Space classification, model availability and tool permissions still apply.
+
+In the Svelte editor, **Specialists** marks draft assistants. Editors can choose
+**Test with drafts** to start a separate conversation with the saved configuration.
+Testing requires at least one linked specialist and a model that supports tools.
+Only current editors can start, reopen or continue their own test conversations.
+When you reopen a test with **Run tools automatically** turned off, you can
+approve or deny external tool calls from draft specialists.
+Tests can include drafts they may read and are excluded from Insights. Ordinary
+conversations in a shared Space use published specialists. Editors with publishing
+rights can publish a draft from the list. In a personal Space, the owner can
+consult their own specialists without publishing them.
+
+If a specialist is unavailable, the orchestrator is told that expertise is
+missing and should explain any resulting gap. If all linked specialists are
+unavailable, Eneo refuses the question before saving a turn. In a shared
+Space, saving only draft specialists on an assistant that supports tools
+therefore stops ordinary chats. Publish at least one available specialist
+or remove all specialist links to let the assistant answer on its own.
+
+Files handed to a specialist must fit its model together with its instructions.
+When they do not, the step is shown as failed and the orchestrating assistant is
+told that the two together were too large for that specialist, so its answer can
+say so. Attach less, or give the specialist a model with a larger context window.
+
+In either editor, the specialist picker marks drafts. When you change the
+list in the Svelte editor, the warning describes what will happen after you
+save. Before publishing, check which specialists ordinary chats will skip.
+Unpublishing or deleting a specialist lists the affected assistants and warns
+when a published assistant would be unable to answer. Unpublishing keeps the
+link. Deleting the last link lets the assistant answer on its own.
+
+One question shares a bounded execution budget across the orchestrating
+assistant and its specialists. The limits cover work Eneo dispatches, including
+the loopback request; they do not separately count provider work inside MCP
+servers, including Eneo's HTTP loopback tools. Those tools retain their own
+request limits, so the effective bound on their model work is the tool-dispatch
+limit. Part of the budget is reserved for the final answer: a specialist cannot
+start or continue on that reserve, and a consultation refused for that reason is
+reported to the orchestrating assistant, which then answers with the evidence it
+has and names the unresolved questions. Time spent waiting for a user's tool
+approval, and time spent by the client reading the answer, does not count toward
+the deadlines.
+
+| Setting                                      | Default | Meaning                                                                  |
+| -------------------------------------------- | ------- | ------------------------------------------------------------------------ |
+| `ORCHESTRATION_MAX_CONSULTATIONS`            | 6       | Specialist consultations per question, follow-ups included.              |
+| `ORCHESTRATION_MAX_MODEL_REQUESTS`           | 24      | Model requests per question, including query embeddings and reranking.   |
+| `ORCHESTRATION_MAX_TOOL_CALLS`               | 48      | Tool calls per question, including consultations and source reads.       |
+| `ORCHESTRATION_MAX_REQUEST_BYTES`            | 4 MiB   | Largest single model request. Requests are not summed over the question. |
+| `ORCHESTRATION_MAX_OUTPUT_CHARACTERS`        | 100 000 | Generated characters per question, specialists included.                 |
+| `ORCHESTRATION_TIMEOUT_SECONDS`              | 180     | Execution time per question, excluding approval waits.                   |
+| `ORCHESTRATION_CONSULTATION_TIMEOUT_SECONDS` | 60      | Execution time per consultation, excluding approval waits.               |
+| `ORCHESTRATION_RESERVED_MODEL_REQUESTS`      | 2       | Model requests kept for the final answer.                                |
+| `ORCHESTRATION_RESERVED_OUTPUT_CHARACTERS`   | 8 000   | Output kept for the final answer.                                        |
+| `ORCHESTRATION_RESERVED_SECONDS`             | 20      | Time kept for the final answer.                                          |
+
+Each reserve must be smaller than its limit; the backend refuses to start
+otherwise.
+
+Stopping the question stops local specialist work and closes its pending streams
+and approvals. Completed actions in an external system remain completed. A
+stopped, timed-out or denied step is shown as such; it is not presented as a
+successful answer. The orchestrating assistant may use available partial results
+and must identify missing evidence.
+
+This version is available through interactive user sessions. An API key asking
+an assistant that has specialists receives `400` with
+`code: "orchestration_requires_session"`. Group chats are unchanged: they route
+each question to one member assistant.
+
+## Coming from group chats
+
+Group chats are deprecated in favour of assistants with specialists. They keep
+working as before and get no new features. Both bring several assistants
+together, and they answer in different ways:
+
+- A group chat hands each question to one member, and that member's answer is
+  the answer.
+- An assistant with specialists asks the specialists it needs and writes the
+  answer itself. It therefore needs its own model, one that supports tool
+  calling, and its own instructions for the kind of answer you want.
+- **Mentions** (choosing which member answers) and **Response labels** have no
+  counterpart. **View steps** under the answer shows which specialists were
+  asked and what they replied.
+- An API key can reach a group chat but cannot ask an assistant with
+  specialists in this version (see [Access and limits](#access-and-limits)).
+
+To set up the same thing as an assistant with specialists:
+
+1. Create an assistant in the group chat's Space. Choose a model that supports
+   tool calling and write instructions for the final answer.
+2. Under **Specialists** (under **Tools** in the Svelte app), add the group
+   chat's members. Give each one the description it has in the group chat, so
+   the assistant knows what to ask whom.
+3. Publish the assistant if the group chat is published, and turn on insights
+   if the group chat has them.
+
+The new assistant starts without history: the group chat's conversations stay
+with the group chat. Deleting the group chat also deletes its conversations.

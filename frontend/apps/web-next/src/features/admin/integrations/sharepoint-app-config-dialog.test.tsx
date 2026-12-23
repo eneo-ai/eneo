@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schema } from "@/lib/api/models";
 import { expectNoAxeViolations } from "@/test/axe";
-import { renderInApp, testQueryClient } from "@/test/render";
+import { recordAnnouncements, renderInApp, testQueryClient } from "@/test/render";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
 const toast = vi.hoisted(() => ({
@@ -21,6 +21,7 @@ vi.mock("./service-account-sign-in", async (original) => ({
   followServiceAccountSignIn: signIn.follow
 }));
 
+import { SHAREPOINT_APP_KEY } from "./integrations";
 import { SharePointAppConfigDialog } from "./sharepoint-app-config-dialog";
 
 const ok = (data: unknown) => Promise.resolve({ data, response: new Response("{}") });
@@ -29,6 +30,7 @@ const configured: Schema<"TenantSharePointAppPublic"> = {
   id: "app-1",
   tenant_id: "tenant-1",
   client_id: "c0ffee",
+  configuration_revision: "11111111-2222-4333-8444-555555555555",
   client_secret_masked: "****a1b2",
   tenant_domain: "sundsvall.onmicrosoft.com",
   is_active: true,
@@ -49,7 +51,7 @@ async function renderDialog(config: typeof configured | null, queryClient = test
   );
   const dialog = screen.getByRole("dialog", { name: "Konfigurera SharePoint-app" });
   // Loaded: the current configuration, or the fields for a first one.
-  if (config) await within(dialog).findByRole("button", { name: "Uppdatera secret" });
+  if (config) await within(dialog).findByRole("button", { name: "Byt klienthemlighet" });
   else await within(dialog).findByLabelText(/^Klient-ID/);
   return dialog;
 }
@@ -88,7 +90,10 @@ describe("SharePointAppConfigDialog", () => {
         expect(api.POST).toHaveBeenCalledWith(
           "/api/v1/admin/sharepoint/service-account/auth/reauth",
           expect.objectContaining({
-            body: { redirect_uri: `${window.location.origin}/integrations/callback/token/` }
+            body: {
+              expected_revision: configured.configuration_revision,
+              redirect_uri: `${window.location.origin}/integrations/callback/token/`
+            }
           })
         )
       );
@@ -123,17 +128,17 @@ describe("SharePointAppConfigDialog", () => {
     const dialog = await renderDialog(configured);
     const test = within(dialog).getByRole("button", { name: "Testa anslutningen" });
     fireEvent.click(test);
-    expect(
-      await within(dialog).findByText("Anslutningen fungerar", { selector: "p" })
-    ).toBeTruthy();
+    expect(await within(dialog).findByText("Anslutningen fungerar")).toBeTruthy();
     await waitFor(() => expect(test.getAttribute("aria-busy")).toBeNull());
     fireEvent.click(test);
-    expect(within(dialog).queryByText("Anslutningen fungerar", { selector: "p" })).toBeNull();
+    expect(within(dialog).queryByText("Anslutningen fungerar")).toBeNull();
     expect(
-      await within(dialog).findByText(/Den sparade inloggningen gäller inte längre/, {
-        selector: "p"
-      })
+      await within(dialog).findByText(/Den sparade inloggningen gäller inte längre/)
     ).toBeTruthy();
+    // What to do leads; Microsoft's own words wait behind the disclosure.
+    expect(within(dialog).getByText("Tekniska detaljer").closest("details")?.textContent).toContain(
+      "invalid_grant: stale refresh token"
+    );
     expect(api.POST).toHaveBeenCalledTimes(2);
   });
 
@@ -169,13 +174,14 @@ describe("SharePointAppConfigDialog", () => {
           })
       );
       const dialog = await renderDialog(configured, queryClient);
-      fireEvent.click(within(dialog).getByRole("button", { name: "Uppdatera secret" }));
-      fireEvent.change(field(dialog, /^Ny Client Secret/), { target: { value: secret } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Byt klienthemlighet" }));
+      fireEvent.change(field(dialog, /^Ny klienthemlighet/), { target: { value: secret } });
       fireEvent.change(field(dialog, /^Bekräfta klienthemlighet/), { target: { value: secret } });
       fireEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
       await waitFor(() =>
         expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
           body: {
+            expected_revision: configured.configuration_revision,
             client_id: configured.client_id,
             client_secret: secret,
             tenant_domain: configured.tenant_domain
@@ -264,15 +270,172 @@ describe("SharePointAppConfigDialog", () => {
     await expectNoAxeViolations(document.body);
   });
 
+  it("explains each method and field, and leads a failed draft test with Microsoft's guidance", async () => {
+    api.POST.mockImplementation(() =>
+      ok({ success: false, error_message: "invalid_client: AADSTS7000215" })
+    );
+    const dialog = await renderDialog(null);
+    const guide = within(dialog).getByRole("link", {
+      name: /Så registrerar du appen i Microsoft Entra ID/
+    });
+    expect(guide.getAttribute("href")).toMatch(
+      /^https:\/\/docs\.eneo\.ai\/[^/]+\/sv\/guides\/sharepoint-integration#creating-a-microsoft-entra-id-application$/
+    );
+    // The choice is the one that cannot be undone, so it says so where it is made.
+    const methods = within(dialog).getByRole("radiogroup", {
+      name: "Välj autentiseringsmetod",
+      description: /går inte att byta senare/
+    });
+    const serviceAccount = within(methods).getByRole("radio", {
+      name: "Tjänstekonto Rekommenderas"
+    }) as HTMLInputElement;
+    expect(serviceAccount.checked).toBe(true);
+    expect(within(methods).getByText(/undviker personberoende/)).toBeTruthy();
+    expect(within(methods).getByText(/Sites\.Read\.All/)).toBeTruthy();
+    expect(
+      within(dialog).getByRole("textbox", {
+        name: /^Klient-ID/,
+        description: /Azure AD-applikation \(Klient\) ID/
+      })
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("textbox", { name: /^Tenant-ID eller domän/, description: /UUID/ })
+    ).toBeTruthy();
+
+    fireEvent.click(within(methods).getByRole("radio", { name: /^Tenant-app/ }));
+    fireEvent.change(field(dialog, /^Klient-ID/), { target: { value: "c0ffee" } });
+    fireEvent.change(field(dialog, /^Klienthemlighet/), { target: { value: "hemlis-1" } });
+    fireEvent.change(field(dialog, /^Bekräfta klienthemlighet/), {
+      target: { value: "hemlis-1" }
+    });
+    fireEvent.change(field(dialog, /^Tenant-ID eller domän/), {
+      target: { value: "sundsvall.onmicrosoft.com" }
+    });
+    const said = recordAnnouncements();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Testa anslutning" }));
+
+    await waitFor(() =>
+      expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app/test", {
+        body: {
+          client_id: "c0ffee",
+          client_secret: "hemlis-1",
+          tenant_domain: "sundsvall.onmicrosoft.com"
+        }
+      })
+    );
+    expect(await within(dialog).findByText("Anslutning misslyckades")).toBeTruthy();
+    expect(within(dialog).getByText(/Klienthemligheten är fel eller har gått ut/)).toBeTruthy();
+    expect(within(dialog).getByText("invalid_client: AADSTS7000215").getAttribute("lang")).toBe(
+      "en"
+    );
+    await waitFor(() => expect(said.join(" ")).toMatch(/^Klienthemligheten är fel/));
+    expect(said.join(" ")).not.toMatch(/AADSTS/);
+    await expectNoAxeViolations(document.body);
+
+    // Another method makes the result moot.
+    fireEvent.click(within(methods).getByRole("radio", { name: /^Tjänstekonto/ }));
+    expect(within(dialog).queryByText("Anslutning misslyckades")).toBeNull();
+  });
+
+  describe("a draft test only speaks for the values it tested", () => {
+    async function startTenantAppTest() {
+      let finish!: (value: unknown) => void;
+      api.POST.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const dialog = await renderDialog(null);
+      fireEvent.click(within(dialog).getByRole("radio", { name: /^Tenant-app/ }));
+      fireEvent.change(field(dialog, /^Klient-ID/), { target: { value: "c0ffee" } });
+      fireEvent.change(field(dialog, /^Klienthemlighet/), { target: { value: "hemlis-1" } });
+      fireEvent.change(field(dialog, /^Bekräfta klienthemlighet/), {
+        target: { value: "hemlis-1" }
+      });
+      fireEvent.change(field(dialog, /^Tenant-ID eller domän/), {
+        target: { value: "sundsvall.onmicrosoft.com" }
+      });
+      const said = recordAnnouncements();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Testa anslutning" }));
+      await waitFor(() => expect(api.POST).toHaveBeenCalled());
+      const settle = async () => {
+        await act(async () => {
+          finish({ data: { success: true }, response: new Response("{}") });
+        });
+      };
+      return { dialog, said, settle };
+    }
+
+    it.each([
+      [
+        "the dialog is closed",
+        (dialog: HTMLElement) => within(dialog).getByRole("button", { name: "Avbryt" })
+      ],
+      [
+        "another method is picked",
+        (dialog: HTMLElement) => within(dialog).getByRole("radio", { name: /^Tjänstekonto/ })
+      ],
+      ["a field is edited", null]
+    ] as const)("drops a result that arrives after %s", async (_, control) => {
+      const { dialog, said, settle } = await startTenantAppTest();
+      if (control) fireEvent.click(control(dialog));
+      else fireEvent.change(field(dialog, /^Klient-ID/), { target: { value: "c0ffee-2" } });
+      await settle();
+      expect(within(dialog).queryByText("Anslutning lyckades")).toBeNull();
+      expect(said).toEqual([]);
+    });
+
+    it("clears a passing result once a tested value changes", async () => {
+      const { dialog, settle } = await startTenantAppTest();
+      await settle();
+      expect(await within(dialog).findByText("Anslutning lyckades")).toBeTruthy();
+      fireEvent.change(field(dialog, /^Tenant-ID eller domän/), {
+        target: { value: "annan.onmicrosoft.com" }
+      });
+      expect(within(dialog).queryByText("Anslutning lyckades")).toBeNull();
+    });
+  });
+
+  it("keeps a secret bound to the reviewed revision when a refetch replaces the app", async () => {
+    const client = testQueryClient();
+    const dialog = await renderDialog(configured, client);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Byt klienthemlighet" }));
+    for (const name of [/^Ny klienthemlighet/, /^Bekräfta klienthemlighet/]) {
+      fireEvent.change(field(dialog, name), { target: { value: "draft-secret" } });
+    }
+    const replacement = { ...configured, client_id: "new-app", configuration_revision: "new" };
+    api.GET.mockImplementation(() => ok(replacement));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
+    });
+    api.POST.mockResolvedValueOnce({
+      error: { detail: "changed" },
+      response: new Response("{}", { status: 409 })
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("har ändrats"))
+    );
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
+      body: expect.objectContaining({
+        client_id: configured.client_id,
+        expected_revision: configured.configuration_revision
+      })
+    });
+    expect(within(dialog).queryByLabelText(/^Ny klienthemlighet/)).toBeNull();
+  });
+
   it("moves focus into a new secret's fields, saves it, and returns focus when dropped", async () => {
     api.POST.mockReturnValue(new Promise(() => {}));
     const dialog = await renderDialog(configured);
-    const update = within(dialog).getByRole("button", { name: "Uppdatera secret" });
+    const update = within(dialog).getByRole("button", { name: "Byt klienthemlighet" });
     update.focus();
     fireEvent.click(update);
 
-    expect(document.activeElement).toBe(field(dialog, /^Ny Client Secret/));
-    fireEvent.change(field(dialog, /^Ny Client Secret/), { target: { value: "hemlis-3" } });
+    expect(document.activeElement).toBe(field(dialog, /^Ny klienthemlighet/));
+    fireEvent.change(field(dialog, /^Ny klienthemlighet/), { target: { value: "hemlis-3" } });
     field(dialog, /^Bekräfta klienthemlighet/).focus();
     fireEvent.change(field(dialog, /^Bekräfta klienthemlighet/), {
       target: { value: "hemlis" }
@@ -295,6 +458,7 @@ describe("SharePointAppConfigDialog", () => {
       expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
         body: {
           client_id: "c0ffee",
+          expected_revision: configured.configuration_revision,
           client_secret: "hemlis-3",
           tenant_domain: "sundsvall.onmicrosoft.com"
         }
@@ -302,9 +466,9 @@ describe("SharePointAppConfigDialog", () => {
     );
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Tillbaka" }));
-    expect(within(dialog).queryByLabelText(/^Ny Client Secret/)).toBeNull();
+    expect(within(dialog).queryByLabelText(/^Ny klienthemlighet/)).toBeNull();
     expect(document.activeElement).toBe(
-      within(dialog).getByRole("button", { name: "Uppdatera secret" })
+      within(dialog).getByRole("button", { name: "Byt klienthemlighet" })
     );
   });
 });

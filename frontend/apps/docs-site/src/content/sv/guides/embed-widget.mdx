@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@018d24133d42
+translationSource: guides/embed-widget.mdx@4c9fba630b8f
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -38,8 +38,7 @@ ska lägga in det på webbplatsen, börja med
 
 ## Vad besökare kommer åt [#what-visitors-can-reach]
 
-En widget publicerar assistenten så som den är konfigurerad. Det finns ingen
-separat verktygsinställning per widget. En besökare får:
+Assistentens inställningar avgör vilken kunskap och vilka verktyg widgeten kan använda. Organisationen kan begränsa åtkomsten och kräva godkännande av nya resurser. Kontrollera följande inför publicering.
 
 - **Kunskap**: assistentens samlingar och webbplatser, i assistentens
   kunskapsläge. Med _Vid behov (sökverktyg)_ söker assistenten i dem med Eneos
@@ -47,13 +46,16 @@ separat verktygsinställning per widget. En besökare får:
   kräver något Eneo-konto. Annars hämtas relevanta avsnitt och läggs till
   frågan.
 - **Assistentens egna MCP-servrar**: de som är aktiverade på assistenten och
-  som ytans säkerhetsklassificering tillåter, med verktygen så som de är
-  konfigurerade. Besökaren är anonym: en server med _Vidarebefordra
+  som ytans säkerhetsklassificering tillåter, med de aktiverade verktyg som
+  modellen får använda. Verktyg som bara är till för en MCP-apps gränssnitt
+  ingår inte. Besökaren är anonym: en server med _Vidarebefordra
   användaridentitet_ får inga identitetsrubriker, och inget verktygsanrop
-  väntar på godkännande.
-- **Webbsökning**, när både ytan och assistenten har den påslagen och modellen
-  kan anropa verktyg. Webbsökningen körs på organisationens externa sökserver
-  (se [Webbsökning och bildgenerering](/guides/capabilities)).
+  väntar på godkännande. På assistentens externa MCP-servrar gäller dess verktygsval. Eneo
+  loggar varje godkänt försök att anropa dem, och organisationens policy kan
+  förbjuda verktygen. Se
+  [MCP-servrar utanför Eneo](#external-mcp-servers).
+- **Webbsökning** kräver att widgetpolicyn, ytan och assistenten tillåter det, att modellen kan anropa verktyg och att det finns en tillgänglig extern sökleverantör. Se [MCP-servrar utanför Eneo](#external-mcp-servers)
+  och [Webbsökning och bildgenerering](/guides/capabilities).
 
 Aldrig tillgängligt för besökare, oavsett hur assistenten är konfigurerad:
 bildgenerering, filanalys, filskapande och diagram, filuppladdning, inbyggda
@@ -67,17 +69,29 @@ kontextfönster avvisas besökarnas frågor och servern loggar en varning; se ti
 att bilagorna ryms eller välj en modell med större fönster.
 Publicera bara kunskap och verktyg som är lämpliga för anonyma besökare.
 
+**Specialister.** Vid aktivering får widgeten använda assistentens kopplade, publicerade specialister. Om huvudassistenten är inställd på att rådfråga specialister kräver aktiveringen minst en tillgänglig publicerad specialist. Fasta instruktioner och bilagor måste rymmas både i modellernas kontextfönster och i den gemensamma frågebudgeten med reserv för slutsvaret. Widgeten kan ändå aktiveras om en annan publicerad specialist kan svara. När publicering av en kopplad specialist kan ge besökare åtkomst till en samling visas en varning i samlingen. Även en förhandsvisning använder publicerade specialister. Med standardpolicyn kan en nykopplad eller nypublicerad specialist ge anonyma besökare tillgång till specialistens kunskap och verktyg utan ny aktivering. Ändringar gäller från nästa konsultation, även i en öppen chatt. Om kopplingar finns kvar men ingen publicerad specialist är tillgänglig kan widgeten inte svara förrän en specialist blir tillgänglig eller alla kopplingar tas bort.
+
+I assistenten och samlingen kan redaktörer se om en aktiv widget kan använda innehållet, om konfigurationen hindrar det eller om Eneo saknar underlag för att avgöra det. Om flera specialister använder samma samling räcker det att en av dem är tillgänglig. När en redaktör rättar specialistens konfiguration uppdateras statusen utan att widgeten behöver aktiveras igen.
+
+**Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och färdiga svar. Avbrutna svar och svar som klipps av vid modellens svarsgräns döljs. Om du stänger av en visningsinställning döljs nya detaljer även i ett pågående svar. Om du slår på den visas detaljerna vid nästa fråga eller när chatten laddas om. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Publiceringsdialogen varnar när en kopplad assistent kan nå anonyma besökare. I widgetredigeraren visas resurserna för huvudassistenten och varje tillgänglig specialist, inklusive vald sökleverantör.
+
+Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. För ett slutfört anrop används leverantörens tokenstatistik eller en uppskattning utifrån begäran och svaret. Ett avbrutet modellanrop behåller sin reservation. Om orkestreringen avbryts före det första modellanropet används noll token.
+
 <Callout type="warning">
-  En ändring av assistentens MCP-servrar eller funktioner ändrar direkt vad en
-  aktiv widget exponerar, utan ny aktivering. Allt som en servers verktyg kan
-  läsa eller göra kan en anonym besökare be assistenten att använda. Medan en
-  aktiv widget publicerar assistenten visar redigeringssidan det överst i
-  avsnittet **Verktyg** ("Publicerad som webbwidget") för alla som kan redigera
+  Med standardpolicyn gäller assistentens nya verktygsval från nästa besökarfråga.
+  Organisationen kan kräva godkännande av nya resurser. Allt som en
+  servers nåbara verktyg kan läsa eller göra kan en anonym besökare be
+  assistenten att använda. Medan en aktiv widget publicerar assistenten visar
+  redigeringssidan det överst i avsnittet **MCP-servrar** (**Verktyg** i
+  Svelte-appen) ("Publicerad som webbwidget") för alla som kan redigera
   assistenten, med en länk till widgeten för dem som hanterar widgetar.
 </Callout>
 
-Fliken **Publicera** i widgeten listar vad besökare får av assistenten så som
-den är konfigurerad just nu.
+Fliken **Publicera** och organisationens widgetöversikt visar samma underlag. Granska specialister, samlingar, webbplatser, integrationer och verktyg. För bilagor ser du antalet per åtkomststatus. Filnamnen visas inte. Du ser även om besökarna får se källor och färdiga specialistsvar. Där ser du också vilka resurser som är blockerade av organisationen, vilka som väntar på godkännande och om webbsökning saknar leverantör. Om organisationen kräver godkännande av resurser och ett tidigare godkännande finns, ser du hur många resurser av varje typ som tillkommer eller försvinner. Om någon ersätter en resurs med en annan med samma namn syns både tillägget och borttagningen.
+
+Du ser gränserna för meddelanden per besökare och IP-adress, hur lång en fråga får vara och hur många frågor ett samtal får innehålla. Vid noll dagars lagring går det att ställa en fråga per samtal. Om dygnsbudgeten ändras under granskningen visar jämförelsen båda beloppen.
+
+Arkiverade widgetar behåller sin användningshistorik i översikten. Korten saknar länkar till redigeraren och visar inte längre assistentens aktuella resurser.
 
 Alla svar och återlästa konversationer passerar samma filter på servern.
 Filtret tar bort intern metadata om modellen, resonemang, bakomliggande
@@ -92,11 +106,11 @@ verktyg som är lämpliga för anonyma besökare.
 
 ## För redaktörer: publicera en widget [#for-editors-publish-a-widget]
 
-Du behöver behörigheten för webbwidgetar och rätt att redigera assistenten.
+Du behöver behörigheten för webbwidgetar och rätt att redigera assistenten. Som standard kan du publicera widgeten själv. Organisationen kan begränsa publicering till administratörer.
 
 1. Publicera assistenten i dess yta under **Publicering**.
-2. Öppna **Webbwidget** på samma sida och skapa en widget, eventuellt från en
-   organisationsmall. Assistenten måste ligga i en delad yta. Organisationsytan
+2. Öppna **Webbwidget**. Om assistenten har flera widgetar får du välja vilken du vill redigera. Från organisationens översikt öppnar du den valda widgeten direkt. Du kan skapa den första widgeten från en mall.
+   Assistenten måste ligga i en delad yta. Organisationsytan
    kan inte ha widgetar eftersom anonyma besökare inte får läsa dess assistenter,
    och personliga ytor stöds inte ännu: en widget tillhör organisationen, inte
    ett enskilt konto. En widget där en inloggad person når sin egen personliga
@@ -136,20 +150,17 @@ Du behöver behörigheten för webbwidgetar och rätt att redigera assistenten.
      visas. Förhandsvisningen följer det tema du använder i Eneo om inte
      widgeten låser ljust eller mörkt läge.
    - **Regler**: tillåtna webbplatser (en origin per rad, exempelvis
-     `https://www.kommun.se` eller `https://*.kommun.se`; minst en och högst 20),
-     begränsningar, integritet (lagringstid i dagar och om fritextåterkoppling
-     sparas) och botskydd. Lagringstid `0` innebär att konversationen inte
-     behålls efter svaret; chatten besvarar då en fråga i taget, utan
-     följdfrågor eller återkoppling. Organisationens policygränser visas vid de
-     fält de begränsar.
+     `https://www.kommun.se` eller `https://*.kommun.se`; minst en och högst 20;
+     ett jokertecken kräver minst två led efter asterisken, så `https://*.se`
+     avvisas), begränsningar, integritet (lagringstid i dagar och om
+     fritextåterkoppling sparas) och botskydd. Lagringstid `0` innebär att
+     konversationen inte behålls efter svaret; chatten besvarar då en fråga i
+     taget, utan följdfrågor eller återkoppling. Organisationens policygränser
+     visas vid de fält de begränsar.
    - **Publicera**: aktiveringskontroll, vad besökare får tillgång till,
      installationskod, **Testa i Eneo** och användningsstatistik.
-4. Prova förhandsvisningen (den riktiga chattsidan) och gärna **Testa i Eneo**,
-   som visar den riktiga knappen och chatten på administrationssidan innan
-   något har installerats.
-5. När statusraden inte visar några hinder aktiverar en
-   organisationsadministratör widgeten. Fram till dess är den ett utkast och
-   visas inte på den externa webbplatsen.
+4. Prova förhandsvisningen eller **Testa i Eneo** när widgeten är ett utkast eller är aktiv. Du kan testa knappen och tangentbordsnavigeringen före installationen. En testfråga kan anropa riktiga verktyg och använder samma dagsbudget som besökarnas frågor. Pausen stänger även förhandsvisningen.
+5. Spara alla ändringar. Välj **Aktivera** eller **Återuppta**. Granska webbplatser, gällande inställningar och resurser och välj **Godkänn och aktivera**. Om organisationen kräver administratörsgodkännande gör en administratör det här steget. Om uppgifterna ändras under tiden behöver den som publicerar hämta och granska den aktuella versionen. Webbplatslistan styr inbäddning. Alla med direktlänken kan öppna den aktiva chatten utan att logga in.
 6. Kopiera installationskoden och lämna den till webbansvarig. Den läggs in en
    gång, helst strax före `</body>`:
 
@@ -162,8 +173,8 @@ Du behöver behörigheten för webbwidgetar och rätt att redigera assistenten.
 ```
 
 Installationskoden innehåller inget du kan ändra senare: widgetens sparade
-språk, placering och färger når alla webbplatser där den är installerad inom
-ungefär en minut. Adressen `v1` följer Eneo-utgåvorna. Webbplatser som kräver
+språk, placering och färger når alla webbplatser där den är installerad nästa
+gång en sida där laddas. Adressen `v1` följer Eneo-utgåvorna. Webbplatser som kräver
 Subresource Integrity (SRI) kan i stället använda den låsta varianten; den
 fortsätter att fungera efter Eneo-uppgraderingar. Byt till en ny version när ni
 vill ta del av ändringar i laddaren (se
@@ -195,8 +206,15 @@ sparandet, och dina osparade värden ligger kvar. Kopiera det du vill behålla
 och välj att ladda om och kasta osparade ändringar innan du fortsätter. En
 inaktuell sparning kan inte upphäva en paus eller arkivering.
 
-En redaktör kan **pausa** widgeten direkt för alla besökare. **Arkivering**
-kräver administratör och är permanent.
+En widgetredaktör kan **pausa** widgeten direkt för alla besökare. Widgeten behåller mallkopplingen och resursgodkännandena. Om en administratör pausar widgeten får bara en administratör återuppta den. Det gäller även om organisationen senare stänger av kravet på administratörsgodkännande. När en administratör har återupptagit widgeten gäller de vanliga reglerna vid nästa paus.
+
+Bara en administratör kan **arkivera** en widget. Arkiveringen är permanent och tar
+bort mallkopplingen och godkännandena. Det sparade utseendet och
+användningshistoriken finns kvar.
+
+Redaktören kan öppna widgeten från den delade ytan och pausa den även om en specialistbilaga inte går att läsa. Administratören kan också arkivera widgeten i det läget. Översikten visar vilka paket Eneo inte kunde kontrollera. Vid aktivering kontrolleras paketet igen.
+
+På en aktiv widget behöver du rätt att publicera för att ändra tillåtna webbplatser, integritet och botskydd eller för att koppla loss eller byta mall. Om organisationen kräver administratörsgodkännande kan du pausa widgeten, förbereda ändringarna och be en administratör att återuppta den. Du kan fortfarande koppla en första mall, tillämpa samma mall igen och justera gränser inom organisationens policy.
 
 ### Källor, verktygsaktivitet och återkoppling [#sources-tool-activity-and-feedback]
 
@@ -220,13 +238,7 @@ Ett steg i Eneos kunskapsverktyg visar då högst söktermerna, aldrig ett dokum
 eller en källa. Modellens svarstext kan fortfarande innehålla källtitlar och
 länkar.
 
-**Verktygsaktivitet.** Med **Visa verktygsaktivitet** påslaget (standard) ser
-besökaren vilka verktyg och MCP-servrar ett svar använder medan det skrivs
-("via TimeMCP"): verktygets katalogtitel, eller dess tekniska namn om titel
-saknas, och ett av värdena som assistenten skickade till verktyget. Eneos egen
-kunskapssökning och webbsökning visas som en mening med söktermerna, till
-exempel "Sökte ”öppettider” i kunskapen", utan servernamn. Flera steg fälls ihop
-till en rad som öppnar listan. Råa verktygsresultat skickas inte till besökaren.
+**Verktygsaktivitet.** Med **Visa verktygsaktivitet** påslaget ser besökaren namn på verktyg och servrar samt status. Reglaget är på från början. Externa verktyg visas med sin katalogtitel eller sitt tekniska namn. Argumenten och de råa resultaten stannar på servern. Vid kunskapssökning och webbsökning kan upp till 48 tecken av sökfrågan visas. Det gäller både pågående svar och återöppnade samtal. Flera steg fälls ihop till en lista.
 Med reglaget avstängt skickas ingen strukturerad verktygsaktivitet till
 besökaren. Verktygen används ändå, och källor de returnerar kan fortfarande
 listas när **Visa källor** är påslaget. Reglaget hindrar inte modellen från att
@@ -332,7 +344,7 @@ in i webbplatsen:
    Manager en anpassad HTML-tagg. `async` gör att hämtningen inte blockerar
    sidans rendering.
 2. **Exakt webbplatsadress.** Redaktören anger tillåtna webbplatser under
-   _Regler → Tillåtna webbplatser_ i Eneo. En origin består av protokoll och
+   _Regler → Webbplatser som får bädda in chatten_ i Eneo. En origin består av protokoll och
    värdnamn: `https://kommun.se` och `https://www.kommun.se` är olika, liksom
    HTTP och HTTPS. `https://*.kommun.se` tillåter underdomäner. Om adressen
    saknas kan knappen synas medan panelen förblir tom, eftersom webbläsaren
@@ -391,22 +403,21 @@ organisationens widgetar (var de finns, om de är aktiva, frågor och token de
 senaste 7 och 30 dagarna, blockerade anrop och dagens budget). Under fliken
 **Policy** sätter administratören de tak som alla widgetar måste hålla sig inom:
 högsta dagliga tokenbudget (standard 2 000 000, högst 2 000 000 000),
-intervallet för lagringstid (standard 0–365 dagar) och om widgetar får köras
-utan botskydd (av som standard). Bara administratörer ändrar policyn. Alla med
+intervallet för lagringstid (standard 0–365 dagar), om widgetar får köras
+utan botskydd (av som standard) och om widgetar får publicera assistenter med
+verktyg på MCP-servrar utanför Eneo (på som standard; se
+[MCP-servrar utanför Eneo](#external-mcp-servers)). Bara administratörer ändrar policyn. Alla med
 behörigheten för webbwidgetar kan läsa den, så widgetredigeraren visar gränserna
 under fliken **Regler** och markerar värden utanför dem innan de sparas;
 kvarstående policybrott visas som aktiveringshinder. Antalet widgetar är inte
-begränsat. Varje aktivering är ett administratörsbeslut, och översikten håller
-den publika ytan synlig.
+begränsat. Översikten visar även widgetar som redaktörer har publicerat.
 
 Policyn gäller befintliga widgetar så som den ser ut nu, inte bara vid senare
 ändringar:
 
 - En daglig budget över taket begränsas till taket för besökarna, och
   användningssiffrorna visar den budget som faktiskt gäller.
-- Den nattliga rensningen håller varje widgets konversationer inom det
-  tillåtna intervallet. En widget med lagringstid `0` behåller fortfarande
-  inga konversationer, även om minimum är högre.
+- Den nattliga rensningen använder den kortaste av två tider, den som gällde när samtalet startade och den som gäller nu. Vid `0` dagar tar widgeten bort varje nytt samtal efter svaret, även om organisationen senare höjer minimitiden. För tidigare sparade samtal gäller fortfarande minimitiden, upp till samtalets ursprungliga gräns.
 - När widgetar inte längre får köras utan botskydd kräver sådana widgetar
   beräkningsuppgiften igen direkt, och deras utfärdade besökartoken slutar
   gälla. Redaktörer som har en sådan widget öppen behöver ladda om sidan innan
@@ -414,6 +425,18 @@ Policyn gäller befintliga widgetar så som den ser ut nu, inte bara vid senare
 
 Widgeten behåller sina egna sparade värden och visar dem som policybrott som
 behöver åtgärdas.
+
+Nya utkast får värden inom organisationens gränser. Befintliga widgetar behåller sina sparade värden. En höjd minimigräns förlänger inte automatiskt lagringen av gamla samtal. Kontrollera vilka värden som gäller i granskningsvyn.
+
+**Tillåt webbsökning i widgetar** är på från början. Stänger du av reglaget stoppas webbsökning även i förhandsvisningen. Inställningen är oberoende av assistentens egna externa MCP-verktyg.
+
+**Kräv administratörsgodkännande för publicering** är av från början. Slå på reglaget om bara administratörer ska få aktivera och återuppta widgetar eller ändra skyddade inställningar på aktiva widgetar. Aktiva widgetar fortsätter att vara publicerade. En administratör kan pausa enskilda widgetar direkt.
+
+Om widgeten redan är pausad går du till **Admin → Webbwidgetar**, väljer **Lås pausen** på widgetens kort och bekräftar. Widgeten förblir pausad. Bara en administratör kan återuppta den, även om kravet på administratörsgodkännande är avstängt.
+
+**Kräv godkännande av nya resurser** är ett separat krav som också är av från början. Den som aktiverar widgeten godkänner resurserna. Om bara det här kravet är på kan widgetredaktörer själva granska och godkänna nya resurser. Slår du på reglaget begränsas alla widgetar och förhandsvisningar direkt till resurser som godkänts vid aktivering. En widget utan sparat godkännande förlorar åtkomst till kopplade resurser tills någon med publiceringsrätt pausar, granskar och aktiverar den igen. Planera granskningen innan du slår på reglaget. Eneo ber dig alltid bekräfta innan kravet slås på. Dialogen hämtar det totala antalet aktiva widgetar, inklusive dem som har godkända resurser. Om antalet inte går att hämta behöver du ändå bekräfta. Resurser som godkändes vid den senaste aktiveringen är fortsatt tillgängliga när du slår på kravet igen.
+
+Tar du bort en resurs upphör åtkomsten vid nästa fråga. Godkända resurser kan fortsätta användas medan nya väntar på godkännande. Granskningen gäller resursens identitet, inklusive specialist, leverantör och verktyg. Ändrat innehåll i en godkänd samling behöver granskas separat. Stänger du av reglaget följer widgeten åter assistentens val inom övriga policygränser.
 
 ### Mallar [#templates]
 
@@ -441,6 +464,8 @@ till den enskilda assistenten och ingår aldrig i mallen. Låst språk och
 utseende når installerade webbplatser som vilken ändring som helst, utan ny
 installationskod.
 
+Om någon ändrar utkastet eller vilka widgetar som följer mallen stoppas publiceringen. Granska den uppdaterade mallen och antalet anslutna widgetar. Välj sedan **Publicera** igen.
+
 Mallsidan visar hur många widgetar som följer mallen och om utkastet har
 opublicerade ändringar; mallistan markerar mallar som ännu inte är publicerade.
 Bara publicerade mallar erbjuds när en widget skapas eller kopplas, och
@@ -451,11 +476,26 @@ lös widget behåller sina värden och alla delar blir redigerbara. En mall som
 widgetar följer kan inte tas bort. Redaktörer med en öppen widgetsida uppmanas
 att ladda om när mallen har ändrat deras widget.
 
+### Publicera via API:t [#publication-api]
+
+För att aktivera eller återuppta en widget skickar du dess `revision` och
+värdet från `access_review.fingerprint` som `access_fingerprint` i JSON-kroppen
+till `POST /api/v1/widgets/{id}/activate/`. Båda värdena krävs även när
+organisationen tillåter nya resurser utan särskilt godkännande. En assistent
+kan få ett nytt verktyg utan att widgetens versionsnummer ändras. Organisationens `require_admin_approval` styr vem som får publicera och `require_access_approval` styr godkännande av resurser. En widget med status `paused_by_admin` kan bara återupptas av en administratör.
+
+För att publicera en mall skickar du dess `publication_fingerprint` i
+JSON-kroppen till `POST /api/v1/admin/widget-templates/{id}/publish/`.
+Värdet omfattar utkastet, den publicerade versionen och de kopplade widgetarna.
+
+Vid båda åtgärderna betyder HTTP 409 att underlaget har ändrats. Hämta de
+aktuella uppgifterna och granska dem på nytt före nästa försök.
+
 ### När assistenten ändras [#when-the-assistant-changes]
 
-- **Verktyg och funktioner.** En ändring av assistentens MCP-servrar eller
-  funktioner når besökarna direkt; se
-  [Vad besökare kommer åt](#what-visitors-can-reach).
+- **Verktyg och funktioner.** Ändringar gäller från nästa fråga inom organisationens policy och eventuella krav på godkännande. Se
+  [Vad besökare kommer åt](#what-visitors-can-reach) och
+  [MCP-servrar utanför Eneo](#external-mcp-servers).
 - **Avpublicering** av assistenten tar en aktiv widget offline. Besökare ser
   meddelandet om att chatten inte är tillgänglig, och widgeten visar vad som
   behöver åtgärdas.
@@ -467,10 +507,54 @@ att ladda om när mallen har ändrat deras widget.
   loggar varje arkivering i granskningsloggen. En mall som widgetarna följde
   kan därefter tas bort.
 
+### MCP-servrar utanför Eneo [#external-mcp-servers]
+
+Följande regler gäller verktyg på assistentens egna externa MCP-servrar.
+Webbsökning godkänns separat enligt beskrivningen nedan.
+
+- **Besökare är anonyma och deras frågor är obetrodd indata.** En fråga kan
+  bära instruktioner till assistenten (promptinjektion är trivial på en publik
+  sida), och ingen människa godkänner ett verktygsanrop i en besökares tur:
+  godkännandesteget som inloggade användare har finns inte på widgetytan. Allt
+  ett verktyg kan läsa eller göra kan en besökare få assistenten att göra, med
+  argument besökaren själv väljer.
+- **Välj helst verktyg som bara läser**, eller servrar som själva prövar vad
+  de ombeds göra. En MCP-server som nås från en widget måste behandla varje
+  argument som obetrodd indata: validera det, auktorisera åtgärden på sin egen
+  sida och föra sin egen logg över vad den gjorde.
+- **Assistentens verktygsval gäller även widgeten.** Widgeten och förhandsvisningen följer sparade ändringar inom organisationens policy. Nya verktyg kan kräva godkännande vid en ny aktivering. Redaktören ser en varning vid MCP-inställningarna. Betan sparar varje ändring automatiskt. Om loggning av assistentändringar är påslagen visar granskningsposten om assistenten användes i en aktiv widget vid ändringen. Nyupptäckta verktyg på en MCP-server går fortfarande genom Eneos ordinarie kataloggranskning och måste slås på för assistenten.
+- **Översikten visar vilka widgetar som når utanför Eneo**, med servrarnas
+  namn, så att organisationens publika yta kan granskas utan att öppna varje
+  widget.
+- **Eneo loggar varje godkänt försök att anropa ett av dessa verktyg**
+  (`widget_external_tool_called`), oavsett lagringstid och granskningsinställningar.
+  Under en besökares tur godkänns försöket automatiskt. Posten anger widgeten,
+  det pseudonyma besökar-id:t, konversationen, servern, verktyget och om
+  försöket gjordes i förhandsvisningen. Verktygets argument utelämnas både i granskningsposten och i felloggen.
+  `succeeded` betyder att verktyget rapporterade att anropet lyckades.
+  `failed` omfattar både verktygsfel och lokala avslag, till exempel när
+  MCP-proxyns kretsbrytare stoppar anropet innan det når servern. `unknown`
+  betyder att turen avslutades innan Eneo fick ett resultat. Kontrollera den
+  externa serverns egen logg för att bekräfta en ändring där. Om Eneo inte
+  kan köa granskningsposten skrivs uppgifterna till backendens fellogg.
+- **Policyreglaget "Tillåt assistentens externa MCP-verktyg"**
+  (på som standard) låter en organisation avböja detta helt: avstängt kan en
+  sådan widget inte aktiveras, och en aktiv svarar utan de verktygen och
+  flaggas i översikten tills den pausas eller assistenten förlorar dem.
+
+**Webbsökning hanteras separat och dess anrop undantas från
+`widget_external_tool_called`.** Organisationen väljer sökleverantören. Om organisationen kräver godkännande granskar den som aktiverar widgeten även leverantörens verktyg. Eneo begränsar
+inte verktygen till läsning. Granska vad varje verktyg kan läsa eller ändra
+innan anonyma besökare får använda webbsökningen. Även Eneos egna kunskaps-
+och filservrar ligger utanför dessa widgetkontroller. En besökares tur
+kontaktar bara servrar med aktiverade verktyg.
+
 ### Säkerhet [#security-properties]
 
 - **Vem som får rama in chatten** avgörs av besökarens webbläsare utifrån
-  widgetens tillåtna origins. En webbplats som inte är listad får en tom ram.
+  widgetens tillåtna origins. Ett jokertecken kräver minst två led efter
+  asterisken (`https://*.kommun.se`). Eneo avvisar jokertecken över en hel
+  toppdomän (`https://*.se`). En webbplats som inte är listad får en tom ram.
   En pausad widget visar ingen chattknapp på nyligen inlästa sidor. En chatt
   som öppnades före pausen visar ett kort meddelande om att den inte är
   tillgänglig vid nästa anrop. Chattsidan är den enda delen av Eneo som kan
@@ -494,18 +578,37 @@ att ladda om när mallen har ändrat deras widget.
   besökartoken godtas aldrig som en användares inloggning. Paus eller
   ändringar av tillåtna webbplatser, begränsningar, integritetsinställningar
   eller botskydd gör alla utfärdade token ogiltiga, liksom en policyändring som
-  förbjuder widgetar utan botskydd.
-- **ALTCHA** är en beräkningsuppgift som körs i er egen installation, utan
-  CAPTCHA-leverantör, kakor eller fingeravtryck. En widget utan botskydd kräver
-  att organisationens policy tillåter det. En utmaning signeras för den widget
-  som utfärdade den, och bara den widgeten godtar lösningen.
-  Beräkningsuppgiften gör det dyrare att skapa besökaridentiteter; den bevisar
-  inte att besökaren är en människa och ger ingen rätt att läsa privat
-  information. Serverns anropsgränser och dagliga budget gäller fortfarande.
-  Verifieringen använder ALTCHA:s solver i en worker från samma origin, utan
-  dolt formulär eller tredjepartstjänst. Hela försöket har en tidsgräns på
-  30 sekunder; vid fel kan besökaren försöka igen, och workern avslutas när
-  chattsidan lämnas.
+  förbjuder widgetar utan botskydd. Token bakom förhandsvisningen och **Testa i
+  Eneo** är också en besökartoken: den gäller i 15 minuter (förhandsvisningen
+  förnyar den medan sidan visas, så en sida som lämnas öppen i bakgrunden
+  utfärdar inga fler), utfärdas för utkast och aktiva widgetar men aldrig för
+  en pausad, och varje utfärdande skrivs till granskningsloggen som
+  `widget_preview_token_minted`, om inte organisationens
+  granskningsinställningar stänger av den händelsen.
+- **ALTCHA är en kostnadsbarriär, inte ett botskydd.** Det är en
+  beräkningsuppgift som körs i er egen installation, utan CAPTCHA-leverantör,
+  kakor eller fingeravtryck. En widget utan botskydd kräver att organisationens
+  policy tillåter det. En utmaning signeras för den widget som utfärdade den,
+  och bara den widgeten godtar lösningen, en gång.
+  Beräkningsuppgiften gör att varje besökaridentitet kostar några hundra
+  millisekunder beräkning i en webbläsare (ungefär 16 000 hashiterationer med
+  standardvärdena, uppmätt till 0,24 s per försök i headless Chromium); en
+  specialbyggd klient löser samma uppgift på millisekunder. Den stoppar naiva
+  skript och ingenting mer: den bevisar inte att besökaren är en människa och
+  ger ingen rätt till någonting. Skyddet som håller mot en motståndare är
+  serverns anropsgränser och den dagliga tokenbudgeten, som standardvärdena
+  också är byggda kring; höj `WIDGET_ALTCHA_COST` och
+  `WIDGET_ALTCHA_KEY_PREFIX` för en widget som missbrukas. Verifieringen
+  använder ALTCHA:s solver i en worker från samma origin, utan dolt formulär
+  eller tredjepartstjänst. Hela försöket har en tidsgräns på 30 sekunder; vid
+  fel kan besökaren försöka igen, och workern avslutas när chattsidan lämnas.
+- **Administrationsgränssnittet för widgetar kräver inloggad session.**
+  Widgetar, organisationens policy, mallar (en publicering skriver på varje
+  aktiv widget) och översikten kan bara läsas och ändras från en inloggad
+  webbläsarsession. Ingen API-nyckel, hur begränsad den än är, når något av
+  det.
+- **Publicering kräver granskning.** Den som publicerar kontrollerar aktuella inställningar och resurser. Organisationen kan begränsa publicering till administratörer och kräva separat godkännande av nya resurser.
+- **Organisationens widgetpolicy gäller vid varje fråga.** Om externa verktyg stängs av blockeras de för besökare och i förhandsvisningen.
 
 - **Begränsningarna stänger vid fel som standard.** Redis skyddar
   anropsfrekvens och återanvändning av utmaningar. Den dagliga budgeten och
@@ -513,7 +616,7 @@ att ladda om när mallen har ändrat deras widget.
   inte budgeten.
 - **Budgetavräkning.** Före ett svar reserveras token, och efter svaret ersätts
   reservationen en gång med den uppmätta användningen, inklusive varje omgång
-  verktygsanrop. Ett fel innan strömningen börjar släpper reservationen. Osäker
+  verktygsanrop. Ett fel före det första modellanropet släpper reservationen. Osäker
   användning efter ett avbrott förblir debiterad för dagen. Reservationen är en
   uppskattning för att avgöra om ett anrop kan starta, inte ett hårt tak för
   modellens svar; den faktiska användningen kan bli högre. En widget vars
@@ -522,7 +625,7 @@ att ladda om när mallen har ändrat deras widget.
 - **Laddaren** serveras från er Eneo-origin med `nosniff`, öppen CORS (krävs
   för `integrity`) och en ETag; den låsta varianten ändras aldrig. De sparade
   inställningar laddaren läser är widgetens publika visningsinställningar och
-  cachas i en minut.
+  cachas inte.
 - Chattsidan skickar `Referrer-Policy: strict-origin-when-cross-origin`, en
   restriktiv `Permissions-Policy` och en CSP utan `unsafe-inline`-skript.
 
@@ -531,28 +634,32 @@ att ladda om när mallen har ändrat deras widget.
 Driftsansvariga kan justera den publika widgetytan med miljövariabler på
 backend. Standardvärdena passar de flesta installationer.
 
-| Variabel                                 | Standard           | Betydelse                                                                                                                                                                                                    |
-| ---------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `WIDGET_VISITOR_TOKEN_TTL_SECONDS`       | `900`              | Livslängd för en besökartoken. Chatten förnyar den automatiskt.                                                                                                                                              |
-| `WIDGET_VISITOR_TOKEN_GRACE_SECONDS`     | `900`              | Hur länge en utgången token fortfarande kan styrka besökarens identitet vid förnyelse, utan ny beräkningsuppgift. Högst livslängden; föregångaren till en förnyad token slutar gälla direkt.                 |
-| `WIDGET_PREVIEW_TOKEN_TTL_SECONDS`       | `3600`             | Livslängd för token bakom förhandsvisningen och **Testa i Eneo**. Förhandsvisningen får en ny token strax innan den går ut. Det gör inte **Testa i Eneo**, så ta bort widgeten från sidan och visa den igen. |
-| `WIDGET_ALTCHA_COST`                     | `1000`             | Hashiterationer per försök i beräkningsuppgiften (minst 1000). Höj värdet för en widget som missbrukas.                                                                                                      |
-| `WIDGET_ALTCHA_KEY_PREFIX`               | `0`                | Ett till fyra hexadecimala tecken som varje försök måste träffa; varje extra tecken gör uppgiften 16 gånger dyrare.                                                                                          |
-| `WIDGET_ALTCHA_CHALLENGE_TTL_SECONDS`    | `300`              | Hur länge en utmaning gäller.                                                                                                                                                                                |
-| `WIDGET_CHALLENGE_RATE_LIMIT_PER_MINUTE` | `60`               | Anrop efter utmaningar, och separat efter besökartoken, per widget, IP-adress och minut.                                                                                                                     |
-| `WIDGET_RATE_LIMIT_FAIL_OPEN`            | `false`            | Vad som händer när Redis inte svarar: `false` nekar widgettrafik (`503`); `true` hoppar över begränsningarna och kontrollen av återanvända utmaningar, så en löst uppgift kan användas igen under tiden.     |
-| `WIDGET_BUDGET_TIMEZONE`                 | `Europe/Stockholm` | Tidszon vars midnatt startar ett nytt budgetdygn.                                                                                                                                                            |
-| `WIDGET_BUDGET_RESERVATION_TOKENS`       | `8000`             | Token som reserveras mot den dagliga budgeten före varje svar och avräknas mot den uppmätta användningen efteråt. En uppskattning för att släppa in anrop, inte ett tak för ett svar.                        |
-| `WIDGET_RETRIEVAL_CHUNKS`                | `30`               | Antal kunskapsavsnitt som hämtas för varje besökarfråga.                                                                                                                                                     |
+| Variabel                                 | Standard           | Betydelse                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WIDGET_VISITOR_TOKEN_TTL_SECONDS`       | `900`              | Livslängd för en besökartoken. Chatten förnyar den automatiskt.                                                                                                                                                                                                                                                                                                                              |
+| `WIDGET_VISITOR_TOKEN_GRACE_SECONDS`     | `900`              | Antal sekunder efter att en token gått ut som chatten kan återöppnas automatiskt och token förnyas utan ny beräkningsuppgift. Med `0` upphör båda möjligheterna direkt. Tiden får som mest vara lika lång som tokens livslängd. Vid förnyelse slutar den tidigare token att gälla.                                                                                                                                                                                                 |
+| `WIDGET_PREVIEW_TOKEN_TTL_SECONDS`       | `900`              | Livslängd för token bakom förhandsvisningen och **Testa i Eneo**. Förhandsvisningen får en ny token strax innan den går ut, eller när sidan visas igen om den var dold då. Det gör inte **Testa i Eneo**, så ta bort widgeten från sidan och visa den igen.                                                                                                                                  |
+| `WIDGET_ALTCHA_COST`                     | `1000`             | Hashiterationer per försök i beräkningsuppgiften (minst 1000). Höj värdet för en widget som missbrukas.                                                                                                                                                                                                                                                                                      |
+| `WIDGET_ALTCHA_KEY_PREFIX`               | `0`                | Ett till fyra hexadecimala tecken som varje försök måste träffa; varje extra tecken gör uppgiften 16 gånger dyrare. Standardvärdet håller det första meddelandet under några sekunder på en telefon; `00` skulle kosta besökarna ungefär 4 s medan en specialbyggd klient ändå löser uppgiften på millisekunder, så höj värdet per installation när en widget missbrukas, inte som standard. |
+| `WIDGET_ALTCHA_CHALLENGE_TTL_SECONDS`    | `300`              | Hur länge en utmaning gäller.                                                                                                                                                                                                                                                                                                                                                                |
+| `WIDGET_CHALLENGE_RATE_LIMIT_PER_MINUTE` | `60`               | Anrop efter utmaningar, och separat efter besökartoken, per widget, IP-adress och minut.                                                                                                                                                                                                                                                                                                     |
+| `WIDGET_RATE_LIMIT_FAIL_OPEN`            | `false`            | Vad som händer när Redis inte svarar: `false` nekar widgettrafik (`503`); `true` hoppar över begränsningarna och kontrollen av återanvända utmaningar, så en löst uppgift kan användas igen under tiden.                                                                                                                                                                                     |
+| `WIDGET_BUDGET_TIMEZONE`                 | `Europe/Stockholm` | Tidszon vars midnatt startar ett nytt budgetdygn.                                                                                                                                                                                                                                                                                                                                            |
+| `WIDGET_QUESTION_TOKEN_LIMIT` | `64000` | Gemensam gräns för indata och utdata per orkestrerad widgetfråga, inklusive specialistkonsultationer. |
+| `WIDGET_BUDGET_RESERVATION_TOKENS`       | `8000`             | Token som reserveras mot den dagliga budgeten före varje svar och avräknas mot den uppmätta användningen efteråt. En uppskattning för att släppa in anrop, inte ett tak för ett svar.                                                                                                                                                                                                        |
+| `WIDGET_RETRIEVAL_CHUNKS`                | `30`               | Antal kunskapsavsnitt som hämtas för varje besökarfråga.                                                                                                                                                                                                                                                                                                                                     |
 
 Begränsningarna per widget (meddelanden per besökare och per IP-adress,
 frågelängd, konversationslängd och daglig budget) sätts under fliken **Regler**
 för varje widget. Organisationens policy sätter taket för den dagliga budgeten.
+Standardgränsen är 10 meddelanden per besökare på 10 minuter. Välj mellan 1 och 100. Vid noll dagars lagring inaktiveras fälten för samtalslängd och fritextåterkoppling. Tidigare val sparas.
 Gränsen per IP-adress är som standard 60 meddelanden i timmen, högst 1 000,
 vilket motsvarar standardtilldelningen för en besökare. En skola, ett bibliotek
 eller ett kommunhus kan låta många besökare dela samma publika IP-adress. Anpassa
 därför gränsen efter den förväntade användningen, så att besökarna inte förbrukar
 den gemensamma tilldelningen för snabbt.
+
+Välj **Uppdatera statistiken** under **Publicera** för att se förbrukning, reservationer, testfrågor och tid för senaste uppdatering. Stopp på grund av frågetakt och budget visas separat. Om 5 100 av 12 000 token har använts återstår 6 900. Nästa fråga stoppas om den kräver en reservation på 8 000 token. Servern kontrollerar utrymmet på nytt vid varje fråga.
 
 ### Bakom en omvänd proxy [#behind-a-reverse-proxy]
 
@@ -575,7 +682,10 @@ Widgeten använder inga kakor. När besökaren skickar sitt första meddelande
 sparar ramen en slumpmässig besökaridentitet från Eneo, ett tillhörande bevis,
 aktuell token med dess giltighetstid och konversationens id i sin `localStorage`.
 Själva samtalstexten sparas inte där. Det kan göra att samtalet fortsätter när
-besökaren byter sida. Med lagringstid `0` sparas inget konversations-id och
+besökaren byter sida. Om ett tillfälligt nätfel hindrar chatten från att öppna
+samtalet kan besökaren försöka igen eller starta ett nytt. När besökarens token
+har gått ut och tiden för förnyelse har passerat öppnas en tom chatt om
+besökaren laddar om sidan. Med lagringstid `0` sparas inget konversations-id och
 samtalet kan inte fortsätta. Webbläsare kan dela upp, rensa eller blockera
 lagring i tredjepartsramar, så fortsättningen är inte garanterad. Redan när
 chattsidan laddas håller webbramverket också sidans rullningsläge i ramens
@@ -603,8 +713,9 @@ För en widget med lagringstid `0`:
 ### Lagring av konversationer [#conversation-retention]
 
 Workern tar bort utgångna widgetkonversationer dagligen klockan 03:30 UTC,
-inklusive frågor, källreferenser, återkoppling och frågornas modelloggar. Varje
-widgets egen lagringstid gäller, inom intervallet i organisationens policy. Den
+inklusive frågor, källreferenser, återkoppling och frågornas modelloggar. Widgetens lagringstid följer organisationens policy och samtalets ursprungliga gräns.
+När en ny tid gör att en widget som har varit aktiv behåller sina samtal kortare
+tid än nu ber redigeraren dig bekräfta innan den sparar: nästa rensning tar permanent bort de samtal som då är för gamla. Den
 lagringstid som är inställd för assistenten, ytan eller organisationen tar
 aldrig bort widgetkonversationer. Kunskapskällor och granskningsloggar har egna
 livscykler. Med lagringstid `0` behålls inte konversationen efter avslutat svar.
@@ -613,8 +724,11 @@ transaktionen slutförs, även om budgetavräkningen misslyckas. Besökaren erbj
 därefter en ny fråga i stället för följdfrågor eller återkoppling. Lagringstid
 `0` gäller det som Eneo behåller: frågan skickas fortfarande till modellen och
 assistentens verktyg, och webbläsarens lokala lagring av besökaridentitet och
-token stängs inte av. Om en befintlig widget ändras till `0` blir tidigare samtal
-möjliga att rensa vid nästa schemalagda körning.
+token stängs inte av. Om du ändrar lagringstiden till `0` kan besökaren inte längre öppna tidigare samtal.
+Nästa rensning tar bort dem om organisationens minimitid fortfarande är noll.
+Om minimitiden höjs till sju dagar före rensningen tas ett samtal som från början
+fick sparas i 30 dagar bort vid första körningen efter sju dagar. Ett samtal
+som från början fick sparas i tre dagar tas fortfarande bort efter tre dagar.
 
 Daglig statistik och budgetkvitton innehåller varken samtalstext eller
 besökaridentitet. Budgetkvitton löper ut efter sju dagar; den dagliga
@@ -637,6 +751,10 @@ Innan en widget aktiveras på en publik webbplats, kontrollera att:
   användning: det verktygen kan läsa eller göra kan en besökare be om, och
   senare ändringar av assistenten gäller direkt
   ([Vad besökare kommer åt](#what-visitors-can-reach));
+- varje påslaget verktyg på en MCP-server utanför Eneo är ett beslut ni står
+  för: verktygen behandlar sina argument som obetrodd indata, läsning föredras
+  framför skrivning, och granskningsposterna för deras anrop följs upp
+  ([MCP-servrar utanför Eneo](#external-mcp-servers));
 - namnen på assistentens MCP-servrar tål att visas offentligt: besökaren ser
   dem som källa till verktygsaktiviteten ("via TimeMCP"), och verktyg utan
   katalogtitel visas med sitt tekniska namn. Stäng av _Visa
@@ -644,8 +762,11 @@ Innan en widget aktiveras på en publik webbplats, kontrollera att:
   används ändå;
 - den dagliga tokenbudgeten motsvarar den kostnad ni accepterar och att
   användningen följs upp regelbundet;
-- granskningsloggning är påslagen: skapande, ändringar, aktivering, paus,
-  arkivering och förbrukad budget loggas.
+- granskningsloggning är påslagen: skapande, ändringar (med inställningarna
+  före och efter), aktivering, paus, arkivering, förbrukad budget och varje
+  utfärdad förhandsgranskningstoken loggas. Eneo loggar varje godkänt försök att
+  anropa ett verktyg på assistentens egna externa MCP-servrar oavsett
+  granskningsinställningarna.
 
 ## Tillgänglighet [#accessibility]
 

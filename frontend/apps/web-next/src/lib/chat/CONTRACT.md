@@ -16,8 +16,15 @@ code was ambiguous it was changed and the change is called out.
 
 `frontend/apps/web-next/package.json` pins exact versions (no caret):
 
-- `ai` **6.0.291**
-- `@ai-sdk/react` **3.0.294**
+- `ai` **6.0.339**
+- `@ai-sdk/react` **3.0.342**
+
+Changing conversations remounts `ChatView`. An answer in the previous
+conversation must still be able to finish and get a title without updating
+the new view. [`@ai-sdk/react` 3.0.343](https://github.com/vercel/ai/commit/380f2e1)
+started stopping hook-owned chats on unmount. Before upgrading
+past 3.0.342, preserve that lifetime and run the conversation-switch test
+in `src/features/chat/chat-page.test.tsx`.
 
 Every statement below about client behaviour ("the SDK throws…", "status
 becomes…") was verified against these versions. See
@@ -52,7 +59,7 @@ message's text parts (joined with `\n`) and the per-send options
 
 | Field                     | Type                                       | Notes                                                                                       |
 | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `question`                | `string`                                   | The user's text.                                                                            |
+| `question`                | `string`                                   | The user's text, or `""` when sending only files.                                           |
 | `stream`                  | `true`                                     | Always `true` on this path.                                                                 |
 | `files`                   | `{ id: string }[]`                         | Uploaded attachment ids (defaults to `[]`).                                                 |
 | `session_id`              | `string \| null`                           | Continue a conversation.                                                                    |
@@ -64,7 +71,13 @@ message's text parts (joined with `\n`) and the per-send options
 | `require_tool_approval`   | `boolean`                                  | Ask before running MCP tools. Requires `stream: true`; rejected with `400` for group chats. |
 
 Exactly one of `session_id`, `assistant_id`, `group_chat_id` identifies the
-target (backend `ConversationRequest`).
+target (backend `ConversationRequest`). The partner is the space's default
+assistant (`type=default-assistant`, the personal assistant in the personal
+space), a named assistant (`type=assistant`) or a group chat
+(`type=group-chat`). A group chat that was converted to an assistant keeps
+its id, so a `type=group-chat` link whose id names no group chat but an
+assistant in the space opens that assistant (`space-chat.client.tsx` rewrites
+the URL).
 
 ## Stream parts
 
@@ -96,13 +109,28 @@ transient, so it lands in `message.parts` (first part of every live answer).
     "files": [/* FilePublic[] — the question's uploaded attachments */],
     "web_search_references": [],
     "mcp_tool_references": [/* McpToolReferencePublic[] known at start (usually []) */],
-    "answering_assistant": { "id": "<uuid>", "handle": "…" } /* group chats; else null */
+    "answering_assistant": { "id": "<uuid>", "handle": "…" } /* group chat member; else null */,
+    "stated_context": {
+      "at": "2026-11-27T14:32:10+01:00",
+      "date": "2026-11-27",
+      "time": "14:32",
+      "iso_week": 48,
+      "time_zone": "Europe/Stockholm",
+      "utc_offset": "UTC+01:00"
+    } /* key absent when the turn stated nothing */
   }
 }
 ```
 
 The client reads `session_id` (to continue the conversation and to enable
 title generation), `answering_assistant`, and `completion_model.{id,name,nickname,token_limit}`.
+
+`stated_context` is what the turn told the model about the present, value for
+value: the date, the local time (`null` for a turn told the date alone), the
+ISO week and the zone, all in the deployment's time zone. The Aktivitet panel
+shows it above the steps. The same object is saved with the answer and
+returned as `stated_context` on each message of the conversation history
+(`null` for turns from before it was recorded).
 
 ### Text and reasoning
 
@@ -277,6 +305,16 @@ MCP resource citations produced by a tool call; emitted with the snapshot
 that carries them, before that snapshot's tool parts. Not transient (one
 part per batch, no id).
 
+### `data-consultation` (eneo)
+
+The part carries a public `ConsultationInfo` snapshot. Its ID is the consultation
+ID. Updates replace the same part as the specialist works. A specialist's
+pending approval carries the approval ID and the tool call IDs awaiting a decision.
+The parent's final answer continues on the ordinary text stream. View steps renders
+the specialist's question, answer, sources and tool calls from this part. History
+maps persisted consultations back to the same parts. An interrupted consultation
+reopens as incomplete, with no actionable approval.
+
 ### `data-tool-approval` (eneo) — see [Tool approval](#tool-approval)
 
 ```json
@@ -386,7 +424,9 @@ What `useChat` ends in, verified against the pinned versions:
 
 Cancel semantics decided here: **a cancel is only ever initiated by the
 client** (`stop()`); the backend has no "abort" part and a server-side
-interruption is a failure. The SDK never retries or resubmits on any of
+interruption is a failure. In the mid-stream cancellation fixture, the pinned
+SDK is already `ready` when `await chat.stop()` resolves. The composer watches
+`status` directly to enable Send. The SDK never retries or resubmits on any of
 these outcomes (`sendAutomaticallyWhen` unset; `onFinish` is informational).
 "Försök igen" is an explicit new `sendMessage` by the user.
 

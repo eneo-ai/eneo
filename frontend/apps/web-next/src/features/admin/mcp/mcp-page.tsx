@@ -20,7 +20,7 @@ import { invalidateSpaces } from "@/features/spaces/space";
 import { getCapability } from "@/features/capabilities/capabilities";
 import { EmptyState } from "@/components/composites/empty-state";
 import { PageHeader } from "@/components/composites/page-header";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EntityAvatar } from "@/components/composites/entity-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -41,7 +41,7 @@ import { matchesSearch } from "@/lib/search";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { McpServerDialog } from "./mcp-dialog";
-import { activationState, hostFromUrl, initials, pendingTools } from "./mcp-helpers";
+import { activationState, hostFromUrl, pendingTools } from "./mcp-helpers";
 import {
   bundledToolsQueryOptions,
   createBundledMcpServer,
@@ -154,16 +154,14 @@ function McpServerCard({
   return (
     <Card className="gap-0 overflow-hidden p-0">
       <div className="flex items-center gap-3 px-4 py-3.5">
-        <Avatar className="size-9 rounded-md">
-          {server.icon_url ? <AvatarImage src={server.icon_url} alt="" /> : null}
-          <AvatarFallback className="rounded-md text-xs font-medium">
-            {initials(server.name)}
-          </AvatarFallback>
-        </Avatar>
+        <EntityAvatar id={server.id} name={server.name} src={server.icon_url} size="lg" />
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={detailHref} className="font-medium hover:underline">
+            <Link
+              href={detailHref}
+              className="inline-flex min-h-6 items-center font-medium hover:underline pointer-coarse:min-h-11"
+            >
               {server.name}
             </Link>
             {securityEnabled && server.security_classification && (
@@ -201,7 +199,7 @@ function McpServerCard({
           <div className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
             <Link
               href={`${detailHref}?tab=tools`}
-              className="inline-flex items-center gap-1 hover:underline"
+              className="inline-flex min-h-6 items-center gap-1 hover:underline pointer-coarse:min-h-11"
             >
               <Wrench className="size-3.5" aria-hidden="true" />
               {t("mcp_tools_count", { count: server.tools_count })}

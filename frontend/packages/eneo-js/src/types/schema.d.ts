@@ -1293,6 +1293,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/assistants/specialist-instructions/": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Specialist Instructions
+     * @description Read Eneo's fixed specialist instructions. Requires a user session.
+     */
+    get: operations["get_specialist_instructions_api_v1_assistants_specialist_instructions__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/assistants/{id}/": {
     parameters: {
       query?: never;
@@ -1517,21 +1537,24 @@ export interface paths {
     };
     /**
      * Get Group Chat
-     * @description Get an existing group chat by its ID.
+     * @deprecated
+     * @description Get an existing group chat by its ID. Deprecated: use an assistant with specialists instead.
      */
     get: operations["get_group_chat_api_v1_group_chats__id___get"];
     put?: never;
     post?: never;
     /**
      * Delete Group Chat
-     * @description Delete an existing group chat by its ID.
+     * @deprecated
+     * @description Delete an existing group chat by its ID. Deprecated: use an assistant with specialists instead.
      */
     delete: operations["delete_group_chat_api_v1_group_chats__id___delete"];
     options?: never;
     head?: never;
     /**
      * Update Group Chat
-     * @description Updates an existing group chat. Omitted fields are not updated
+     * @deprecated
+     * @description Updates an existing group chat. Omitted fields are not updated. Deprecated: use an assistant with specialists instead.
      */
     patch: operations["update_group_chat_api_v1_group_chats__id___patch"];
     trace?: never;
@@ -1547,7 +1570,8 @@ export interface paths {
     put?: never;
     /**
      * Publish Group Chat
-     * @description Publishes or unpublishes an existing group chat by its ID.
+     * @deprecated
+     * @description Publishes or unpublishes an existing group chat by its ID. Deprecated: use an assistant with specialists instead.
      */
     post: operations["publish_group_chat_api_v1_group_chats__id__publish__post"];
     delete?: never;
@@ -3684,7 +3708,7 @@ export interface paths {
     put?: never;
     /**
      * Create Space Widget
-     * @description Create a widget draft for an assistant in the space. Requires the `widgets` permission and edit rights in the space; activation is a separate tenant-admin step.
+     * @description Create a widget draft for an assistant in the space. Requires the `widgets` permission and edit rights in the space. Activation is a separate step subject to the organisation's policy.
      */
     post: operations["create_space_widget_api_v1_spaces__space_id__widgets__post"];
     delete?: never;
@@ -3704,7 +3728,7 @@ export interface paths {
     put?: never;
     /**
      * Link Widget Template
-     * @description Make the widget follow a published template. Its texts, appearance and language are copied now; the release's locked groups are then written onto the widget with every publication and cannot be edited on the widget. Refused with `widget_serving_blocked` when the release would leave an active widget unable to serve.
+     * @description Make the widget follow a published template. Its texts, appearance and language are copied now; the release's locked groups are then written onto the widget with every publication and cannot be edited on the widget. Refused with `widget_serving_blocked` when the release would leave an active widget unable to serve. Switching an active widget to another template requires publication rights (`admin_required_while_active`).
      */
     post: operations["link_widget_template_api_v1_widgets__id__link_template__post"];
     delete?: never;
@@ -3724,7 +3748,7 @@ export interface paths {
     put?: never;
     /**
      * Detach Widget Template
-     * @description Stop following the template. The widget keeps its current texts, appearance and language and every part becomes editable again.
+     * @description Stop following the template. The widget keeps its current texts, appearance and language and every part becomes editable again. On an active widget this requires publication rights (`admin_required_while_active`).
      */
     post: operations["detach_widget_template_api_v1_widgets__id__detach_template__post"];
     delete?: never;
@@ -3752,7 +3776,7 @@ export interface paths {
     head?: never;
     /**
      * Update Widget
-     * @description Update a widget's configuration. Changes to allowed origins, limits, privacy or bot protection invalidate outstanding visitor tokens. A value outside the tenant's widget policy is refused with `widget_policy_violation` (listing `violations`); an edit that would leave an active widget unable to serve is refused with `widget_serving_blocked` (listing `blockers`).
+     * @description Update a widget's configuration. Changes to allowed origins, limits, privacy or bot protection invalidate outstanding visitor tokens. A value outside the tenant's widget policy is refused with `widget_policy_violation` (listing `violations`); an edit that would leave an active widget unable to serve is refused with `widget_serving_blocked` (listing `blockers`). On an active widget, changes to allowed origins, privacy or bot protection require publication rights (`admin_required_while_active`, listing `fields`).
      */
     patch: operations["update_widget_api_v1_widgets__id___patch"];
     trace?: never;
@@ -3788,7 +3812,7 @@ export interface paths {
     put?: never;
     /**
      * Create Widget Preview Token
-     * @description Mint a visitor token for the live preview on the admin page. Admits the embed page for draft and paused widgets; each call is a fresh pseudonymous visitor.
+     * @description Mint a visitor token for the live preview on the admin page. Admits the embed page for a draft widget; refused for a paused one with `preview_unavailable_while_paused`. Each call is a fresh pseudonymous visitor and is recorded in the audit log.
      */
     post: operations["create_widget_preview_token_api_v1_widgets__id__preview_token__post"];
     delete?: never;
@@ -3808,7 +3832,7 @@ export interface paths {
     put?: never;
     /**
      * Activate Widget
-     * @description Activate a widget so it serves visitors. Tenant admins only. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy and with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
+     * @description Activate or resume the reviewed revision. Space editors with the widgets permission may publish unless the organisation requires admin approval or an administrator paused this widget. Send the access fingerprint from the review. A stale revision or fingerprint returns 409. Fails with `widget_policy_violation` (listing `violations`) when settings are outside the tenant's widget policy, with `widget_serving_blocked` (listing `blockers`) when the configuration is incomplete.
      */
     post: operations["activate_widget_api_v1_widgets__id__activate__post"];
     delete?: never;
@@ -3828,7 +3852,7 @@ export interface paths {
     put?: never;
     /**
      * Pause Widget
-     * @description Pause a widget immediately. Visitors get a paused notice and existing visitor tokens stop validating.
+     * @description Pause a widget immediately. Visitors get a paused notice and existing visitor tokens stop validating. An administrator can also lock an existing editor pause without reactivating the widget. Only administrators can resume a widget paused or locked by an administrator.
      */
     post: operations["pause_widget_api_v1_widgets__id__pause__post"];
     delete?: never;
@@ -3866,7 +3890,7 @@ export interface paths {
     };
     /**
      * Get Widget Config
-     * @description Display configuration for an active widget. Not cacheable so a pause or unpublish reaches new page views immediately; never includes origins, internal ids or model names.
+     * @description Display configuration for an active widget. Not cacheable so a pause or unpublish reaches new page views immediately; includes frame ancestors for embedding, with no internal ids or model names.
      */
     get: operations["get_widget_config_api_v1_widgets__public_id__config__get"];
     put?: never;
@@ -3928,7 +3952,7 @@ export interface paths {
     put?: never;
     /**
      * Ask Widget
-     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search; image generation, images returned by tools and uploads are not available to visitors. The stream never carries the model, reasoning or tool results; references and tool calls follow the widget's `show_sources` and `show_tool_activity`.
+     * @description Ask the widget's assistant as a visitor. Always streams Server-Sent Events. Pass `session_id` to continue one of the visitor's own sessions. The assistant answers as configured, with its knowledge, MCP servers and web search. An activated specialist package may consult published specialists. One visitor message covers the whole question. Specialist details, references and tool activity follow the widget's `show_specialist_answers`, `show_sources` and `show_tool_activity`. Images, uploads, private handoffs, reasoning and tool results are excluded.
      */
     post: operations["ask_widget_api_v1_widgets__public_id__ask__post"];
     delete?: never;
@@ -4070,7 +4094,7 @@ export interface paths {
     };
     /**
      * Get Widget Template
-     * @description A widget template. Tenant admins only.
+     * @description A widget template. Readable by everyone with the widgets permission, like the template list; only tenant admins change it.
      */
     get: operations["get_widget_template_api_v1_admin_widget_templates__id___get"];
     put?: never;
@@ -4100,7 +4124,7 @@ export interface paths {
     put?: never;
     /**
      * Publish Widget Template
-     * @description Publish the draft. The release is what widgets link to; its locked groups are written onto every widget that follows the template, in the same transaction.
+     * @description Publish the reviewed draft and write its locked groups onto the reviewed followers in the same transaction. Reload and review again on conflict.
      */
     post: operations["publish_widget_template_api_v1_admin_widget_templates__id__publish__post"];
     delete?: never;
@@ -5417,7 +5441,8 @@ export interface paths {
     put?: never;
     /**
      * Create Group Chat
-     * @description Creates a group chat.
+     * @deprecated
+     * @description Creates a group chat. Deprecated: use an assistant with specialists instead.
      */
     post: operations["create_group_chat_api_v1_spaces__id__applications_group_chats__post"];
     delete?: never;
@@ -10470,6 +10495,8 @@ export interface components {
       | "widget_archived"
       | "widget_policy_updated"
       | "widget_budget_exhausted"
+      | "widget_preview_token_minted"
+      | "widget_external_tool_called"
       | "widget_template_created"
       | "widget_template_updated"
       | "widget_template_deleted"
@@ -10499,7 +10526,7 @@ export interface components {
      * @description Categorize who performed the action
      * @enum {string}
      */
-    ActorType: "user" | "system" | "api_key";
+    ActorType: "user" | "system" | "api_key" | "widget_visitor";
     /** AddSpaceGroupMemberRequest */
     AddSpaceGroupMemberRequest: {
       /**
@@ -11713,6 +11740,7 @@ export interface components {
     /** Applications */
     Applications: {
       assistants: components["schemas"]["PaginatedPermissions_AssistantSparse_"];
+      /** @description The space's group chats. Deprecated: use an assistant with specialists instead. */
       group_chats: components["schemas"]["PaginatedPermissions_GroupChatSparse_"];
       services: components["schemas"]["PaginatedPermissions_ServiceSparse_"];
       apps: components["schemas"]["PaginatedPermissions_AppSparse_"];
@@ -11775,6 +11803,10 @@ export interface components {
       /** References */
       references: components["schemas"]["InfoBlobAskAssistantPublic"][];
       tools: components["schemas"]["UseTools"];
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       /**
        * Mcp Tool References
        * @default []
@@ -11806,6 +11838,10 @@ export interface components {
       /** References */
       references: components["schemas"]["InfoBlobAskAssistantPublic"][];
       tools: components["schemas"]["UseTools"];
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       /**
        * Mcp Tool References
        * @default []
@@ -12125,11 +12161,16 @@ export interface components {
       published?: boolean;
       user: components["schemas"]["UserSparse"];
       tools: components["schemas"]["UseTools"];
+      /**
+       * Specialists
+       * @description Assistants in the same space this one consults before answering. Consulting needs a model that supports tool calling.
+       */
+      specialists?: components["schemas"]["AssistantSpecialistPublic"][];
       type: components["schemas"]["AssistantType"];
       model_info?: components["schemas"]["ModelInfo"] | null;
       /**
        * Description
-       * @description A description of the assitant that will be used as default description in GroupChatAssistantPublic
+       * @description A short description of the assistant. It is also the default description shown to an orchestrating assistant that consults this one as a specialist, and to a group chat that has it as a member.
        * @example This is a helpful AI assistant
        */
       description?: string | null;
@@ -12306,6 +12347,58 @@ export interface components {
        * @description ID of the completion model, or None if not configured
        */
       completion_model_id?: string | null;
+      /**
+       * Specialist Ids
+       * @description IDs of the assistants in the same space this one consults before answering, limited to those in the same list. Filled in a space's application list; empty where an assistant is embedded elsewhere. Consulting needs a model that supports tool calling.
+       */
+      specialist_ids?: string[];
+      /**
+       * Configured Specialist Ids
+       * @description Saved links, including readable drafts, for interactive editors in the space applications list. Null when configuration is not exposed. Use specialist_ids for ordinary chat.
+       */
+      configured_specialist_ids?: string[] | null;
+    };
+    /**
+     * AssistantSpecialistInput
+     * @description A specialist to consult, with an optional description for the orchestrator.
+     */
+    AssistantSpecialistInput: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * User Description
+       * @description What to consult this specialist for. Empty means the specialist's own description applies.
+       */
+      user_description?: string | null;
+    };
+    /** AssistantSpecialistPublic */
+    AssistantSpecialistPublic: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Handle */
+      handle: string;
+      /**
+       * Available In Chat
+       * @description Available through this link in ordinary chat under its publication policy.
+       * @default false
+       */
+      available_in_chat?: boolean;
+      /** Default Description */
+      default_description?: string | null;
+      /** User Description */
+      user_description?: string | null;
+      /**
+       * Is Help Assistant
+       * @description True when the specialist currently fills a Help Assistant role. Such a specialist is left out of every question and has no chat of its own. Only the single-assistant GET and update responses compute it; other responses default to False.
+       * @default false
+       */
+      is_help_assistant?: boolean;
     };
     /**
      * AssistantTemplateAdminCreate
@@ -12507,10 +12600,14 @@ export interface components {
     /** AssistantWidgetStatus */
     AssistantWidgetStatus: {
       /**
-       * Serves Active Widget
-       * @description Whether an active web widget publishes this assistant to visitors. Visitors get the assistant as configured, so changes to its MCP servers and capabilities reach them immediately.
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
        */
-      serves_active_widget: boolean;
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
     };
     /** AttachmentLimits */
     AttachmentLimits: {
@@ -13054,6 +13151,41 @@ export interface components {
         | components["schemas"]["SkillActivationEvidenceV2"]
         | components["schemas"]["SkillActivationEvidenceV3"]
         | null;
+    };
+    /** CollectionDetailsPublic */
+    CollectionDetailsPublic: {
+      /**
+       * @description Current reachability through an active widget, evaluated for the visitor configuration.
+       * @default none
+       */
+      widget_exposure?: components["schemas"]["WidgetExposure"];
+      /** Exposed On Publication */
+      readonly exposed_on_publication: boolean;
+      /** Created At */
+      created_at?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Permissions
+       * @default []
+       */
+      permissions?: components["schemas"]["ResourcePermission"][];
+      /** Name */
+      name: string;
+      embedding_model: components["schemas"]["EmbeddingModelPublic"];
+      metadata: components["schemas"]["CollectionMetadata"];
+      /**
+       * Space Id
+       * Format: uuid
+       */
+      space_id: string;
+      /** Serves Active Widget */
+      readonly serves_active_widget: boolean;
     };
     /** CollectionMetadata */
     CollectionMetadata: {
@@ -13613,6 +13745,115 @@ export interface components {
      */
     ConstrainingSource: "admin_policy" | "operator_ceiling";
     /**
+     * ConsultationInfo
+     * @description Version-one consultation history, owned by its parent question.
+     */
+    ConsultationInfo: {
+      /**
+       * Schema Version
+       * @default 1
+       * @constant
+       */
+      schema_version?: 1;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Ordinal */
+      ordinal: number;
+      /**
+       * Assistant Id
+       * Format: uuid
+       */
+      assistant_id: string;
+      /** Assistant Name */
+      assistant_name: string;
+      /** Question */
+      question: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status:
+        | "running"
+        | "awaiting_approval"
+        | "complete"
+        | "denied"
+        | "timeout"
+        | "cancelled"
+        | "incomplete"
+        | "failed";
+      /** Answer */
+      answer: string;
+      /** Tool Calls */
+      tool_calls?: components["schemas"]["ConsultationToolCall"][];
+      /** References */
+      references?: components["schemas"]["McpToolReferencePublic"][];
+      usage?: components["schemas"]["TokenUsage"] | null;
+      /** Approval Id */
+      approval_id?: string | null;
+      /** Awaiting Tool Call Ids */
+      awaiting_tool_call_ids?: string[];
+      /** Completion Model Id */
+      completion_model_id?: string | null;
+      /** Input Tokens */
+      input_tokens?: number | null;
+      /** Output Tokens */
+      output_tokens?: number | null;
+    };
+    /**
+     * ConsultationToolCall
+     * @description A stored step has a server identity independent of provider approval IDs.
+     */
+    ConsultationToolCall: {
+      /** Server Name */
+      server_name: string;
+      /** Tool Name */
+      tool_name: string;
+      /** Title */
+      title?: string | null;
+      /** Arguments */
+      arguments?: {
+        [key: string]: unknown;
+      } | null;
+      /** Tool Call Id */
+      tool_call_id?: string | null;
+      /** Approved */
+      approved?: boolean | null;
+      /** Result Status */
+      result_status?: string | null;
+      /** Result */
+      result?: string | null;
+      /** Mcp Tool Name */
+      mcp_tool_name?: string | null;
+      /** Purpose */
+      purpose?: string | null;
+      /** Is Internal */
+      is_internal?: boolean | null;
+      /** Is Bundled */
+      is_bundled?: boolean | null;
+      /** Meta */
+      meta?: {
+        [key: string]: unknown;
+      } | null;
+      /** Generated File Ids */
+      generated_file_ids?: string[] | null;
+      /** Structured Content */
+      structured_content?: {
+        [key: string]: unknown;
+      } | null;
+      /** App View */
+      app_view?: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Step Id
+       * Format: uuid
+       */
+      step_id: string;
+    };
+    /**
      * ContentDisposition
      * @enum {string}
      */
@@ -13687,7 +13928,11 @@ export interface components {
       session_id?: string | null;
       /** Assistant Id */
       assistant_id?: string | null;
-      /** Group Chat Id */
+      /**
+       * Group Chat Id
+       * @deprecated
+       * @description The group chat to start a new conversation with. Deprecated: use an assistant with specialists instead.
+       */
       group_chat_id?: string | null;
       /** Question */
       question: string;
@@ -13702,6 +13947,12 @@ export interface components {
        */
       stream?: boolean;
       tools?: components["schemas"]["UseTools"] | null;
+      /**
+       * Test Draft Specialists
+       * @description Start a separate assistant editor conversation including readable drafts.
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /**
        * Require Tool Approval
        * @default false
@@ -14501,11 +14752,16 @@ export interface components {
       published?: boolean;
       user: components["schemas"]["UserSparse"];
       tools: components["schemas"]["UseTools"];
+      /**
+       * Specialists
+       * @description Assistants in the same space this one consults before answering. Consulting needs a model that supports tool calling.
+       */
+      specialists?: components["schemas"]["AssistantSpecialistPublic"][];
       type: components["schemas"]["AssistantType"];
       model_info?: components["schemas"]["ModelInfo"] | null;
       /**
        * Description
-       * @description A description of the assitant that will be used as default description in GroupChatAssistantPublic
+       * @description A short description of the assistant. It is also the default description shown to an orchestrating assistant that consults this one as a specialist, and to a group chat that has it as a member.
        * @example This is a helpful AI assistant
        */
       description?: string | null;
@@ -15374,6 +15630,7 @@ export interface components {
       | 9081
       | 9082
       | 9085
+      | 9086
       | 9090;
     /**
      * ExpiringKeySummaryItem
@@ -15443,8 +15700,13 @@ export interface components {
        * @description Filter by actor
        */
       actor_id?: string | null;
-      /** @description Filter by action type */
+      /** @description Filter by single action type (deprecated, use actions) */
       action?: components["schemas"]["ActionType"] | null;
+      /**
+       * Actions
+       * @description Filter by multiple action types
+       */
+      actions?: components["schemas"]["ActionType"][] | null;
       /**
        * From Date
        * @description Filter from date
@@ -15455,6 +15717,11 @@ export interface components {
        * @description Filter to date
        */
       to_date?: string | null;
+      /**
+       * Search
+       * @description Search entity names in log descriptions (min 3 chars)
+       */
+      search?: string | null;
       /**
        * Format
        * @description Export format: csv, json, or jsonl
@@ -17869,6 +18136,8 @@ export interface components {
       question: string;
       /** Answer */
       answer: string;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       completion_model?: components["schemas"]["CompletionModel"] | null;
       /** References */
       references: components["schemas"]["InfoBlobPublicNoText"][];
@@ -17887,10 +18156,14 @@ export interface components {
        * @default []
        */
       tool_calls?: components["schemas"]["ToolCallInfo"][];
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
       /** Skill Provenance */
       skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
       /** Reasoning */
       reasoning?: string | null;
+      /** @description What this turn told the model about the present (date, local time, ISO week, time zone), value for value. Null for a turn that stated nothing, which includes every turn from before this was recorded. */
+      stated_context?: components["schemas"]["StatedContext"] | null;
       /** @description The conversation owner's rating of this answer; null when it is not rated. Separate from the conversation-level feedback. */
       feedback?: components["schemas"]["MessageFeedback"] | null;
       /**
@@ -17965,6 +18238,8 @@ export interface components {
       question: string;
       /** Answer */
       answer: string;
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       completion_model?: components["schemas"]["CompletionModel"] | null;
       /** References */
       references: components["schemas"]["InfoBlobPublicNoText"][];
@@ -17983,10 +18258,14 @@ export interface components {
        * @default []
        */
       tool_calls?: components["schemas"]["ToolCallInfo"][];
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
       /** Skill Provenance */
       skill_provenance?: components["schemas"]["SkillExecutionReference"][] | null;
       /** Reasoning */
       reasoning?: string | null;
+      /** @description What this turn told the model about the present (date, local time, ISO week, time zone), value for value. Null for a turn that stated nothing, which includes every turn from before this was recorded. */
+      stated_context?: components["schemas"]["StatedContext"] | null;
       /** @description The conversation owner's rating of this answer; null when it is not rated. Separate from the conversation-level feedback. */
       feedback?: components["schemas"]["MessageFeedback"] | null;
       /**
@@ -18128,6 +18407,11 @@ export interface components {
       step?: number | null;
       /** Options */
       options?: string[] | null;
+      /**
+       * Manual
+       * @default false
+       */
+      manual?: boolean;
     };
     /** ModelKwargs */
     ModelKwargs: {
@@ -20016,8 +20300,13 @@ export interface components {
       /** Mcp Tools */
       mcp_tools?: components["schemas"]["MCPToolSetting"][] | null;
       /**
+       * Specialists
+       * @description Other assistants in the same space this assistant consults before answering. The list replaces the current one; an empty list clears it.
+       */
+      specialists?: components["schemas"]["AssistantSpecialistInput"][] | null;
+      /**
        * Description
-       * @description A description of the assitant that will be used as default description in GroupChatAssistantPublic
+       * @description A short description of the assistant. It is also the default description shown to an orchestrating assistant that consults this one as a specialist, and to a group chat that has it as a member.
        * @example This is a helpful AI assistant
        */
       description?: string | null;
@@ -20601,7 +20890,11 @@ export interface components {
       session_id?: string | null;
       /** Assistant Id */
       assistant_id?: string | null;
-      /** Group Chat Id */
+      /**
+       * Group Chat Id
+       * @deprecated
+       * @description The group chat to start a new conversation with. Deprecated: use an assistant with specialists instead.
+       */
       group_chat_id?: string | null;
       /**
        * Question
@@ -21712,6 +22005,8 @@ export interface components {
      * @description Request model to start service account OAuth flow.
      */
     ServiceAccountAuthStart: {
+      /** Expected Revision */
+      expected_revision?: string | null;
       /**
        * Redirect Uri
        * @description An exact operator-registered OAuth callback URL.
@@ -21757,6 +22052,11 @@ export interface components {
      * @description Request model to restart the service account sign-in with stored credentials.
      */
     ServiceAccountReauthStart: {
+      /**
+       * Expected Revision
+       * Format: uuid
+       */
+      expected_revision: string;
       /**
        * Redirect Uri
        * @description An exact operator-registered OAuth callback URL.
@@ -21934,6 +22234,11 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Test Draft Specialists
+       * @default false
+       */
+      test_draft_specialists?: boolean;
       /** Messages */
       messages: components["schemas"]["Message"][];
       feedback?: components["schemas"]["SessionFeedback"] | null;
@@ -23492,6 +23797,18 @@ export interface components {
       data_retention_days?: number | null;
     };
     /**
+     * SpecialistInstructions
+     * @description Fixed English instructions added by Eneo when consulting specialists.
+     */
+    SpecialistInstructions: {
+      /** Consultation */
+      consultation: string;
+      /** Source Reading */
+      source_reading: string;
+      /** Specialist */
+      specialist: string;
+    };
+    /**
      * StartRunRequest
      * @description Body for ``POST /runs/`` — start a new helper run.
      *
@@ -23523,6 +23840,27 @@ export interface components {
      * @enum {string}
      */
     StateFilter: "active" | "inactive";
+    /**
+     * StatedContext
+     * @description What one turn told the model about the present, for showing the reader.
+     *
+     *     The reader of an answer can open this next to it, so a wrong clock or the
+     *     wrong zone is theirs to see rather than the model's to hide.
+     */
+    StatedContext: {
+      /** At */
+      at: string;
+      /** Date */
+      date: string;
+      /** Time */
+      time: string | null;
+      /** Iso Week */
+      iso_week: number;
+      /** Time Zone */
+      time_zone: string;
+      /** Utc Offset */
+      utc_offset: string;
+    };
     /**
      * Status
      * @enum {string}
@@ -24001,6 +24339,12 @@ export interface components {
       /** Output Cost Per Token */
       output_cost_per_token?: number | string | null;
       model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand for a model whose levels cannot be discovered (a self-hosted one, say). Needs `reasoning`. An empty list means the model reasons but takes no level. Left out, the levels are discovered. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       security_classification?: components["schemas"]["ModelId"] | null;
     };
     /** TenantCompletionModelUpdate */
@@ -24032,6 +24376,12 @@ export interface components {
       /** Output Cost Per Token */
       output_cost_per_token?: number | string | null;
       model_kwargs_capabilities?: components["schemas"]["SupportedModelKwargs"] | null;
+      /**
+       * Reasoning Effort Options
+       * @description The reasoning levels the model takes, set by hand. Needs a model marked as reasoning. An empty list means the model reasons but takes no level; `null` goes back to the discovered levels. Left out, levels set by hand are kept for as long as the model stays marked as reasoning. Ignored when `model_kwargs_capabilities` is given.
+       */
+      reasoning_effort_options?:
+        ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
       /** Is Default */
       is_default?: boolean | null;
       security_classification?: components["schemas"]["ModelId"] | null;
@@ -24576,6 +24926,11 @@ export interface components {
      */
     TenantSharePointAppCreate: {
       /**
+       * Expected Revision
+       * @description Configuration revision from GET. Omit only when creating an app.
+       */
+      expected_revision?: string | null;
+      /**
        * Client Id
        * @description Microsoft Entra ID Application (Client) ID
        * @example 12345678-1234-1234-1234-123456789012
@@ -24609,6 +24964,12 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Configuration Revision
+       * Format: uuid
+       * @description Version to confirm on update, service account sign-in or deletion.
+       */
+      configuration_revision: string;
       /**
        * Tenant Id
        * Format: uuid
@@ -24888,6 +25249,26 @@ export interface components {
      * @enum {string}
      */
     TokenCountSource: "litellm" | "fallback_estimate";
+    /**
+     * TokenUsage
+     * @description Provider usage for one logical completion.
+     *
+     *     The base fields accumulate reported usage across every provider request made
+     *     by that completion. The context fields retain only the final provider request
+     *     and response, which is the snapshot relevant to model headroom.
+     */
+    TokenUsage: {
+      /** Prompt Tokens */
+      prompt_tokens?: number | null;
+      /** Completion Tokens */
+      completion_tokens?: number | null;
+      /** Reasoning Tokens */
+      reasoning_tokens?: number | null;
+      /** Context Prompt Tokens */
+      context_prompt_tokens?: number | null;
+      /** Context Completion Tokens */
+      context_completion_tokens?: number | null;
+    };
     /** TokenUsageSummary */
     TokenUsageSummary: {
       /**
@@ -26420,6 +26801,60 @@ export interface components {
        */
       version: string;
     };
+    /**
+     * WidgetAccessReview
+     * @description The same publication decision in the editor, the overview and the write.
+     */
+    WidgetAccessReview: {
+      /** Assistants */
+      assistants: components["schemas"]["WidgetAssistantAccess"][];
+      /** Approval Required */
+      approval_required: boolean;
+      /** Retention Days */
+      retention_days: number;
+      /** Daily Token Budget */
+      daily_token_budget: number;
+      /** Messages Per Visitor 10Min */
+      messages_per_visitor_10min: number;
+      /** Messages Per Ip Hour */
+      messages_per_ip_hour: number;
+      /** Max Question Chars */
+      max_question_chars: number;
+      /** Max Session Turns */
+      max_session_turns: number;
+      /** Bot Protection */
+      bot_protection: string;
+      /** Allowed Origins */
+      allowed_origins: string[];
+      /** Show Sources */
+      show_sources: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers: boolean;
+      /** Show Tool Activity */
+      show_tool_activity: boolean;
+      /** Store Feedback Text */
+      store_feedback_text: boolean;
+      /**
+       * Changes Since Approval
+       * @description Compare identities so a replacement counts even if the name is unchanged.
+       *
+       *     Return only counts. Names and IDs of previously approved resources can
+       *     belong to assistants the reviewer can no longer see.
+       */
+      readonly changes_since_approval: components["schemas"]["WidgetGrantChange"][];
+      /** Fingerprint */
+      readonly fingerprint: string;
+    };
+    /**
+     * WidgetActivation
+     * @description The saved settings the publisher reviewed, including when resuming.
+     */
+    WidgetActivation: {
+      /** Revision */
+      revision: number;
+      /** Access Fingerprint */
+      access_fingerprint: string;
+    };
     /** WidgetAsk */
     WidgetAsk: {
       /** Question */
@@ -26429,6 +26864,18 @@ export interface components {
        * @description Continue one of the visitor's own sessions.
        */
       session_id?: string | null;
+    };
+    /** WidgetAssistantAccess */
+    WidgetAssistantAccess: {
+      /**
+       * Assistant Id
+       * Format: uuid
+       */
+      assistant_id: string;
+      /** Name */
+      name: string;
+      /** Resources */
+      resources: components["schemas"]["WidgetResource"][];
     };
     /**
      * WidgetChallenge
@@ -26487,6 +26934,11 @@ export interface components {
       revision: number;
     };
     /**
+     * WidgetExposure
+     * @enum {string}
+     */
+    WidgetExposure: "none" | "on_publication" | "active" | "unavailable" | "unknown";
+    /**
      * WidgetFeedback
      * @description A visitor's vote on the answer, with an optional comment.
      */
@@ -26501,6 +26953,52 @@ export interface components {
        * @description A comment with the vote. Replaces the stored comment; leave it out (or blank) to change only the vote and keep the comment.
        */
       text?: string | null;
+    };
+    /** WidgetGrant */
+    WidgetGrant: {
+      /**
+       * Assistant Id
+       * Format: uuid
+       */
+      assistant_id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "specialist"
+        | "collection"
+        | "website"
+        | "integration"
+        | "attachment"
+        | "tool"
+        | "web_search";
+      /**
+       * Resource Id
+       * Format: uuid
+       */
+      resource_id: string;
+      /** Server Id */
+      server_id?: string | null;
+    };
+    /** WidgetGrantChange */
+    WidgetGrantChange: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "specialist"
+        | "collection"
+        | "website"
+        | "integration"
+        | "attachment"
+        | "tool"
+        | "web_search";
+      /** Added */
+      added: number;
+      /** Removed */
+      removed: number;
     };
     /**
      * WidgetLanguage
@@ -26560,6 +27058,8 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /** Revision */
+      revision: number;
       /** Public Id */
       public_id: string;
       /** Name */
@@ -26612,6 +27112,8 @@ export interface components {
       unhelpful_30d: number;
       /** Last Activity */
       last_activity?: string | null;
+      /** Budget Allows Question */
+      budget_allows_question: boolean;
       /**
        * Daily Token Budget
        * @description The budget in force: the widget's, capped by the tenant policy.
@@ -26622,11 +27124,12 @@ export interface components {
        * @description Durable usage plus in-flight reservations for today's budget.
        */
       budget_used_today: number;
+      access_review: components["schemas"]["WidgetAccessReview"] | null;
       /**
        * Activation Blockers
        * @description Why the widget could not be activated as configured: empty when it can. A policy violation does not stop an active widget: it is served within the policy.
        */
-      activation_blockers?: string[];
+      activation_blockers: string[];
     };
     /** WidgetOverviewPublic */
     WidgetOverviewPublic: {
@@ -26687,6 +27190,23 @@ export interface components {
       min_retention_days: number;
       /** Max Retention Days */
       max_retention_days: number;
+      /** Allow Web Search */
+      allow_web_search: boolean;
+      /**
+       * Require Admin Approval
+       * @description Reserve activation, resumption and protected live changes for administrators. Only administrators can resume an administrative pause under either setting.
+       */
+      require_admin_approval: boolean;
+      /**
+       * Require Access Approval
+       * @description Limit visitor access to resources approved by the publisher at activation.
+       */
+      require_access_approval: boolean;
+      /**
+       * Allow External Tools
+       * @description Whether widgets may publish assistants with tools switched on at MCP servers outside Eneo. Default true; off, such widgets cannot be activated, and live ones serve visitors without those tools and are flagged in the overview.
+       */
+      allow_external_tools: boolean;
     };
     /** WidgetPolicyUpdate */
     WidgetPolicyUpdate: {
@@ -26698,6 +27218,14 @@ export interface components {
       min_retention_days?: number | null;
       /** Max Retention Days */
       max_retention_days?: number | null;
+      /** Allow External Tools */
+      allow_external_tools?: boolean | null;
+      /** Allow Web Search */
+      allow_web_search?: boolean | null;
+      /** Require Admin Approval */
+      require_admin_approval?: boolean | null;
+      /** Require Access Approval */
+      require_access_approval?: boolean | null;
     };
     /**
      * WidgetPosition
@@ -26772,6 +27300,9 @@ export interface components {
       show_sources: boolean;
       /** Show Tool Activity */
       show_tool_activity: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers: boolean;
+      access_review: components["schemas"]["WidgetAccessReview"] | null;
       /**
        * Activation Blockers
        * @description Empty when the widget can be activated as configured.
@@ -26800,8 +27331,7 @@ export interface components {
     };
     /**
      * WidgetPublicConfig
-     * @description What the embed page needs to render. Display fields only — no origins,
-     *     limits beyond the question length, internal ids or model names.
+     * @description Display and session settings for the embed page, without internal IDs or model names.
      */
     WidgetPublicConfig: {
       /** Public Id */
@@ -26819,6 +27349,11 @@ export interface components {
       /** Token Generation */
       token_generation: number;
       /**
+       * Token Grace Seconds
+       * @description Seconds after token expiry during which a conversation can automatically reopen.
+       */
+      token_grace_seconds: number;
+      /**
        * Show Sources
        * @description False when answers are shown without citations or a source list.
        */
@@ -26828,6 +27363,8 @@ export interface components {
        * @description False when the tools and MCP servers behind an answer stay out of the visitor's view; the tools run either way.
        */
       show_tool_activity: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers: boolean;
       /**
        * Collects Feedback Text
        * @description True when the widget stores what a visitor writes with a vote; the embed page only offers a comment box then.
@@ -26844,16 +27381,75 @@ export interface components {
        */
       frame_ancestors: string[];
     };
+    /** WidgetResource */
+    WidgetResource: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind:
+        | "specialist"
+        | "collection"
+        | "website"
+        | "integration"
+        | "attachment"
+        | "tool"
+        | "web_search";
+      /** Name */
+      name: string;
+      /** Server Name */
+      server_name?: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "allowed" | "blocked" | "unavailable" | "pending";
+      grant: components["schemas"]["WidgetGrant"] | null;
+    };
+    /** WidgetSpecialistAnswer */
+    WidgetSpecialistAnswer: {
+      /** Ordinal */
+      ordinal: number;
+      /** Name */
+      name: string;
+      /** Answer */
+      answer: string;
+      /** Sources */
+      sources?: components["schemas"]["WidgetSpecialistSource"][];
+      /** Activity */
+      activity?: string[];
+    };
+    /** WidgetSpecialistSource */
+    WidgetSpecialistSource: {
+      /** Title */
+      title: string;
+      /** Url */
+      url?: string | null;
+    };
     /**
      * WidgetStatus
      * @enum {string}
      */
-    WidgetStatus: "draft" | "active" | "paused" | "archived";
+    WidgetStatus: "draft" | "active" | "paused" | "paused_by_admin" | "archived";
     /**
      * WidgetTargetType
      * @enum {string}
      */
     WidgetTargetType: "assistant";
+    /** WidgetTemplateConflictDetail */
+    WidgetTemplateConflictDetail: {
+      /**
+       * Code
+       * @constant
+       */
+      code: "template_publication_conflict";
+      /** Message */
+      message: string;
+    };
+    /** WidgetTemplateConflictResponse */
+    WidgetTemplateConflictResponse: {
+      detail: components["schemas"]["WidgetTemplateConflictDetail"];
+    };
     /** WidgetTemplateCreate */
     WidgetTemplateCreate: {
       /** Name */
@@ -26923,6 +27519,11 @@ export interface components {
       /** Locked Groups */
       locked_groups: components["schemas"]["TemplateLockGroup"][];
       /**
+       * Publication Fingerprint
+       * @description Send back when publishing the reviewed draft to these followers.
+       */
+      publication_fingerprint: string;
+      /**
        * Linked Widgets
        * @description Widgets that follow this template right now.
        */
@@ -26953,6 +27554,11 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** WidgetTemplatePublication */
+    WidgetTemplatePublication: {
+      /** Publication Fingerprint */
+      publication_fingerprint: string;
     };
     /**
      * WidgetTemplateReleasePublic
@@ -27092,6 +27698,8 @@ export interface components {
       show_sources?: boolean;
       /** Show Tool Activity */
       show_tool_activity?: boolean;
+      /** Show Specialist Answers */
+      show_specialist_answers?: boolean;
     };
     /** WidgetUsageDayPublic */
     WidgetUsageDayPublic: {
@@ -27102,6 +27710,10 @@ export interface components {
       day: string;
       /** Questions */
       questions: number;
+      /** Preview Questions */
+      preview_questions: number;
+      /** Preview Tokens */
+      preview_tokens: number;
       /** Input Tokens */
       input_tokens: number;
       /** Output Tokens */
@@ -27125,6 +27737,12 @@ export interface components {
     WidgetUsagePublic: {
       /** Days */
       days: components["schemas"]["WidgetUsageDayPublic"][];
+      /** Reserved Today */
+      reserved_today: number;
+      /** Next Reservation */
+      next_reservation: number;
+      /** Budget Allows Question */
+      budget_allows_question: boolean;
       /**
        * Budget Used Today
        * @description Tokens charged against today's budget, including reservations in flight.
@@ -27397,7 +28015,40 @@ export interface components {
       set_at: string;
     };
     /** @enum {string} */
-    EneoEventType: "tool_call" | "tool_approval_required" | "tool_approval_timeout" | "token_usage";
+    EneoEventType:
+      | "tool_call"
+      | "tool_approval_required"
+      | "tool_approval_timeout"
+      | "token_usage"
+      | "consultation";
+    /** SSEConsultation */
+    SSEConsultation: {
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /** @default consultation */
+      eneo_event_type?: components["schemas"]["EneoEventType"];
+      /** Consultations */
+      consultations: components["schemas"]["ConsultationInfo"][];
+    };
+    /** SSEWidgetSpecialistAnswer */
+    SSEWidgetSpecialistAnswer: {
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /**
+       * Eneo Event Type
+       * @default widget_specialist_answer
+       * @constant
+       */
+      eneo_event_type?: "widget_specialist_answer";
+      /** Widget Specialist Answers */
+      widget_specialist_answers: components["schemas"]["WidgetSpecialistAnswer"][];
+    };
     /** SSEText */
     SSEText: {
       /**
@@ -27590,6 +28241,10 @@ export interface components {
       /** References */
       references: components["schemas"]["InfoBlobAskAssistantPublic"][];
       tools: components["schemas"]["UseTools"];
+      /** Consultations */
+      consultations?: components["schemas"]["ConsultationInfo"][];
+      /** Widget Specialist Answers */
+      widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       /**
        * Mcp Tool References
        * @default []
@@ -30736,7 +31391,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["CollectionPublic"];
+          "application/json": components["schemas"]["CollectionDetailsPublic"];
         };
       };
       /** @description Not Found */
@@ -31829,6 +32484,35 @@ export interface operations {
       };
     };
   };
+  get_specialist_instructions_api_v1_assistants_specialist_instructions__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpecialistInstructions"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+    };
+  };
   get_assistant_api_v1_assistants__id___get: {
     parameters: {
       query?: never;
@@ -32155,6 +32839,10 @@ export interface operations {
             /** References */
             references: components["schemas"]["InfoBlobAskAssistantPublic"][];
             tools: components["schemas"]["UseTools"];
+            /** Consultations */
+            consultations?: components["schemas"]["ConsultationInfo"][];
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             /**
              * Mcp Tool References
              * @default []
@@ -32257,6 +32945,115 @@ export interface operations {
                 provider_name?: string | null;
                 /** Deprecation Date */
                 deprecation_date?: string | null;
+              };
+              /**
+               * ConsultationInfo
+               * @description Version-one consultation history, owned by its parent question.
+               */
+              ConsultationInfo: {
+                /**
+                 * Schema Version
+                 * @default 1
+                 * @constant
+                 */
+                schema_version?: 1;
+                /**
+                 * Id
+                 * Format: uuid
+                 */
+                id: string;
+                /** Ordinal */
+                ordinal: number;
+                /**
+                 * Assistant Id
+                 * Format: uuid
+                 */
+                assistant_id: string;
+                /** Assistant Name */
+                assistant_name: string;
+                /** Question */
+                question: string;
+                /**
+                 * Status
+                 * @enum {string}
+                 */
+                status:
+                  | "running"
+                  | "awaiting_approval"
+                  | "complete"
+                  | "denied"
+                  | "timeout"
+                  | "cancelled"
+                  | "incomplete"
+                  | "failed";
+                /** Answer */
+                answer: string;
+                /** Tool Calls */
+                tool_calls?: components["schemas"]["ConsultationToolCall"][];
+                /** References */
+                references?: components["schemas"]["McpToolReferencePublic"][];
+                usage?: components["schemas"]["TokenUsage"] | null;
+                /** Approval Id */
+                approval_id?: string | null;
+                /** Awaiting Tool Call Ids */
+                awaiting_tool_call_ids?: string[];
+                /** Completion Model Id */
+                completion_model_id?: string | null;
+                /** Input Tokens */
+                input_tokens?: number | null;
+                /** Output Tokens */
+                output_tokens?: number | null;
+              };
+              /**
+               * ConsultationToolCall
+               * @description A stored step has a server identity independent of provider approval IDs.
+               */
+              ConsultationToolCall: {
+                /** Server Name */
+                server_name: string;
+                /** Tool Name */
+                tool_name: string;
+                /** Title */
+                title?: string | null;
+                /** Arguments */
+                arguments?: {
+                  [key: string]: unknown;
+                } | null;
+                /** Tool Call Id */
+                tool_call_id?: string | null;
+                /** Approved */
+                approved?: boolean | null;
+                /** Result Status */
+                result_status?: string | null;
+                /** Result */
+                result?: string | null;
+                /** Mcp Tool Name */
+                mcp_tool_name?: string | null;
+                /** Purpose */
+                purpose?: string | null;
+                /** Is Internal */
+                is_internal?: boolean | null;
+                /** Is Bundled */
+                is_bundled?: boolean | null;
+                /** Meta */
+                meta?: {
+                  [key: string]: unknown;
+                } | null;
+                /** Generated File Ids */
+                generated_file_ids?: string[] | null;
+                /** Structured Content */
+                structured_content?: {
+                  [key: string]: unknown;
+                } | null;
+                /** App View */
+                app_view?: {
+                  [key: string]: unknown;
+                } | null;
+                /**
+                 * Step Id
+                 * Format: uuid
+                 */
+                step_id: string;
               };
               /** FilePublic */
               FilePublic: {
@@ -32383,6 +33180,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -32438,6 +33240,26 @@ export interface operations {
                 frequency_penalty?: components["schemas"]["ModelKwargCapability"];
                 top_k?: components["schemas"]["ModelKwargCapability"];
               };
+              /**
+               * TokenUsage
+               * @description Provider usage for one logical completion.
+               *
+               *     The base fields accumulate reported usage across every provider request made
+               *     by that completion. The context fields retain only the final provider request
+               *     and response, which is the snapshot relevant to model headroom.
+               */
+              TokenUsage: {
+                /** Prompt Tokens */
+                prompt_tokens?: number | null;
+                /** Completion Tokens */
+                completion_tokens?: number | null;
+                /** Reasoning Tokens */
+                reasoning_tokens?: number | null;
+                /** Context Prompt Tokens */
+                context_prompt_tokens?: number | null;
+                /** Context Completion Tokens */
+                context_completion_tokens?: number | null;
+              };
               /** ToolAssistant */
               ToolAssistant: {
                 /**
@@ -32452,6 +33274,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Ordinal */
+                ordinal: number;
+                /** Name */
+                name: string;
+                /** Answer */
+                answer: string;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+                /** Activity */
+                activity?: string[];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -32612,6 +33454,10 @@ export interface operations {
             /** References */
             references: components["schemas"]["InfoBlobAskAssistantPublic"][];
             tools: components["schemas"]["UseTools"];
+            /** Consultations */
+            consultations?: components["schemas"]["ConsultationInfo"][];
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             /**
              * Mcp Tool References
              * @default []
@@ -32714,6 +33560,115 @@ export interface operations {
                 provider_name?: string | null;
                 /** Deprecation Date */
                 deprecation_date?: string | null;
+              };
+              /**
+               * ConsultationInfo
+               * @description Version-one consultation history, owned by its parent question.
+               */
+              ConsultationInfo: {
+                /**
+                 * Schema Version
+                 * @default 1
+                 * @constant
+                 */
+                schema_version?: 1;
+                /**
+                 * Id
+                 * Format: uuid
+                 */
+                id: string;
+                /** Ordinal */
+                ordinal: number;
+                /**
+                 * Assistant Id
+                 * Format: uuid
+                 */
+                assistant_id: string;
+                /** Assistant Name */
+                assistant_name: string;
+                /** Question */
+                question: string;
+                /**
+                 * Status
+                 * @enum {string}
+                 */
+                status:
+                  | "running"
+                  | "awaiting_approval"
+                  | "complete"
+                  | "denied"
+                  | "timeout"
+                  | "cancelled"
+                  | "incomplete"
+                  | "failed";
+                /** Answer */
+                answer: string;
+                /** Tool Calls */
+                tool_calls?: components["schemas"]["ConsultationToolCall"][];
+                /** References */
+                references?: components["schemas"]["McpToolReferencePublic"][];
+                usage?: components["schemas"]["TokenUsage"] | null;
+                /** Approval Id */
+                approval_id?: string | null;
+                /** Awaiting Tool Call Ids */
+                awaiting_tool_call_ids?: string[];
+                /** Completion Model Id */
+                completion_model_id?: string | null;
+                /** Input Tokens */
+                input_tokens?: number | null;
+                /** Output Tokens */
+                output_tokens?: number | null;
+              };
+              /**
+               * ConsultationToolCall
+               * @description A stored step has a server identity independent of provider approval IDs.
+               */
+              ConsultationToolCall: {
+                /** Server Name */
+                server_name: string;
+                /** Tool Name */
+                tool_name: string;
+                /** Title */
+                title?: string | null;
+                /** Arguments */
+                arguments?: {
+                  [key: string]: unknown;
+                } | null;
+                /** Tool Call Id */
+                tool_call_id?: string | null;
+                /** Approved */
+                approved?: boolean | null;
+                /** Result Status */
+                result_status?: string | null;
+                /** Result */
+                result?: string | null;
+                /** Mcp Tool Name */
+                mcp_tool_name?: string | null;
+                /** Purpose */
+                purpose?: string | null;
+                /** Is Internal */
+                is_internal?: boolean | null;
+                /** Is Bundled */
+                is_bundled?: boolean | null;
+                /** Meta */
+                meta?: {
+                  [key: string]: unknown;
+                } | null;
+                /** Generated File Ids */
+                generated_file_ids?: string[] | null;
+                /** Structured Content */
+                structured_content?: {
+                  [key: string]: unknown;
+                } | null;
+                /** App View */
+                app_view?: {
+                  [key: string]: unknown;
+                } | null;
+                /**
+                 * Step Id
+                 * Format: uuid
+                 */
+                step_id: string;
               };
               /** FilePublic */
               FilePublic: {
@@ -32840,6 +33795,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -32895,6 +33855,26 @@ export interface operations {
                 frequency_penalty?: components["schemas"]["ModelKwargCapability"];
                 top_k?: components["schemas"]["ModelKwargCapability"];
               };
+              /**
+               * TokenUsage
+               * @description Provider usage for one logical completion.
+               *
+               *     The base fields accumulate reported usage across every provider request made
+               *     by that completion. The context fields retain only the final provider request
+               *     and response, which is the snapshot relevant to model headroom.
+               */
+              TokenUsage: {
+                /** Prompt Tokens */
+                prompt_tokens?: number | null;
+                /** Completion Tokens */
+                completion_tokens?: number | null;
+                /** Reasoning Tokens */
+                reasoning_tokens?: number | null;
+                /** Context Prompt Tokens */
+                context_prompt_tokens?: number | null;
+                /** Context Completion Tokens */
+                context_completion_tokens?: number | null;
+              };
               /** ToolAssistant */
               ToolAssistant: {
                 /**
@@ -32909,6 +33889,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Ordinal */
+                ordinal: number;
+                /** Name */
+                name: string;
+                /** Answer */
+                answer: string;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+                /** Activity */
+                activity?: string[];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -33604,7 +34604,10 @@ export interface operations {
       query?: {
         /** @description The UUID of the assistant */
         assistant_id?: string | null;
-        /** @description The UUID of the group chat */
+        /**
+         * @deprecated
+         * @description The UUID of the group chat. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
         limit?: number | null;
         cursor?: string | null;
@@ -33795,7 +34798,8 @@ export interface operations {
                     | "tool_call"
                     | "tool_approval_required"
                     | "tool_approval_timeout"
-                    | "token_usage";
+                    | "token_usage"
+                    | "consultation";
                   /**
                    * McpToolReferencePublic
                    * @description One MCP resource block captured from a tool call.
@@ -33913,7 +34917,8 @@ export interface operations {
                     | "tool_call"
                     | "tool_approval_required"
                     | "tool_approval_timeout"
-                    | "token_usage";
+                    | "token_usage"
+                    | "consultation";
                   /**
                    * ToolCallInfo
                    * @description Info about a single tool being called.
@@ -33983,7 +34988,8 @@ export interface operations {
                     | "tool_call"
                     | "tool_approval_required"
                     | "tool_approval_timeout"
-                    | "token_usage";
+                    | "token_usage"
+                    | "consultation";
                   /**
                    * ToolCallInfo
                    * @description Info about a single tool being called.
@@ -34094,7 +35100,8 @@ export interface operations {
                     | "tool_call"
                     | "tool_approval_required"
                     | "tool_approval_timeout"
-                    | "token_usage";
+                    | "token_usage"
+                    | "consultation";
                   /** TokenUsageEvent */
                   TokenUsageEvent: {
                     /**
@@ -34154,6 +35161,10 @@ export interface operations {
                 /** References */
                 references: components["schemas"]["InfoBlobAskAssistantPublic"][];
                 tools: components["schemas"]["UseTools"];
+                /** Consultations */
+                consultations?: components["schemas"]["ConsultationInfo"][];
+                /** Widget Specialist Answers */
+                widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
                 /**
                  * Mcp Tool References
                  * @default []
@@ -34256,6 +35267,115 @@ export interface operations {
                     provider_name?: string | null;
                     /** Deprecation Date */
                     deprecation_date?: string | null;
+                  };
+                  /**
+                   * ConsultationInfo
+                   * @description Version-one consultation history, owned by its parent question.
+                   */
+                  ConsultationInfo: {
+                    /**
+                     * Schema Version
+                     * @default 1
+                     * @constant
+                     */
+                    schema_version?: 1;
+                    /**
+                     * Id
+                     * Format: uuid
+                     */
+                    id: string;
+                    /** Ordinal */
+                    ordinal: number;
+                    /**
+                     * Assistant Id
+                     * Format: uuid
+                     */
+                    assistant_id: string;
+                    /** Assistant Name */
+                    assistant_name: string;
+                    /** Question */
+                    question: string;
+                    /**
+                     * Status
+                     * @enum {string}
+                     */
+                    status:
+                      | "running"
+                      | "awaiting_approval"
+                      | "complete"
+                      | "denied"
+                      | "timeout"
+                      | "cancelled"
+                      | "incomplete"
+                      | "failed";
+                    /** Answer */
+                    answer: string;
+                    /** Tool Calls */
+                    tool_calls?: components["schemas"]["ConsultationToolCall"][];
+                    /** References */
+                    references?: components["schemas"]["McpToolReferencePublic"][];
+                    usage?: components["schemas"]["TokenUsage"] | null;
+                    /** Approval Id */
+                    approval_id?: string | null;
+                    /** Awaiting Tool Call Ids */
+                    awaiting_tool_call_ids?: string[];
+                    /** Completion Model Id */
+                    completion_model_id?: string | null;
+                    /** Input Tokens */
+                    input_tokens?: number | null;
+                    /** Output Tokens */
+                    output_tokens?: number | null;
+                  };
+                  /**
+                   * ConsultationToolCall
+                   * @description A stored step has a server identity independent of provider approval IDs.
+                   */
+                  ConsultationToolCall: {
+                    /** Server Name */
+                    server_name: string;
+                    /** Tool Name */
+                    tool_name: string;
+                    /** Title */
+                    title?: string | null;
+                    /** Arguments */
+                    arguments?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /** Tool Call Id */
+                    tool_call_id?: string | null;
+                    /** Approved */
+                    approved?: boolean | null;
+                    /** Result Status */
+                    result_status?: string | null;
+                    /** Result */
+                    result?: string | null;
+                    /** Mcp Tool Name */
+                    mcp_tool_name?: string | null;
+                    /** Purpose */
+                    purpose?: string | null;
+                    /** Is Internal */
+                    is_internal?: boolean | null;
+                    /** Is Bundled */
+                    is_bundled?: boolean | null;
+                    /** Meta */
+                    meta?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /** Generated File Ids */
+                    generated_file_ids?: string[] | null;
+                    /** Structured Content */
+                    structured_content?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /** App View */
+                    app_view?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /**
+                     * Step Id
+                     * Format: uuid
+                     */
+                    step_id: string;
                   };
                   /** FilePublic */
                   FilePublic: {
@@ -34382,6 +35502,11 @@ export interface operations {
                     step?: number | null;
                     /** Options */
                     options?: string[] | null;
+                    /**
+                     * Manual
+                     * @default false
+                     */
+                    manual?: boolean;
                   };
                   /**
                    * SecurityClassificationPublic
@@ -34437,6 +35562,26 @@ export interface operations {
                     frequency_penalty?: components["schemas"]["ModelKwargCapability"];
                     top_k?: components["schemas"]["ModelKwargCapability"];
                   };
+                  /**
+                   * TokenUsage
+                   * @description Provider usage for one logical completion.
+                   *
+                   *     The base fields accumulate reported usage across every provider request made
+                   *     by that completion. The context fields retain only the final provider request
+                   *     and response, which is the snapshot relevant to model headroom.
+                   */
+                  TokenUsage: {
+                    /** Prompt Tokens */
+                    prompt_tokens?: number | null;
+                    /** Completion Tokens */
+                    completion_tokens?: number | null;
+                    /** Reasoning Tokens */
+                    reasoning_tokens?: number | null;
+                    /** Context Prompt Tokens */
+                    context_prompt_tokens?: number | null;
+                    /** Context Completion Tokens */
+                    context_completion_tokens?: number | null;
+                  };
                   /** ToolAssistant */
                   ToolAssistant: {
                     /**
@@ -34452,6 +35597,26 @@ export interface operations {
                     /** Assistants */
                     assistants: components["schemas"]["ToolAssistant"][];
                   };
+                  /** WidgetSpecialistAnswer */
+                  WidgetSpecialistAnswer: {
+                    /** Ordinal */
+                    ordinal: number;
+                    /** Name */
+                    name: string;
+                    /** Answer */
+                    answer: string;
+                    /** Sources */
+                    sources?: components["schemas"]["WidgetSpecialistSource"][];
+                    /** Activity */
+                    activity?: string[];
+                  };
+                  /** WidgetSpecialistSource */
+                  WidgetSpecialistSource: {
+                    /** Title */
+                    title: string;
+                    /** Url */
+                    url?: string | null;
+                  };
                 };
               }
             | {
@@ -34466,6 +35631,195 @@ export interface operations {
                 error_code?: number | null;
                 /** Code */
                 code?: string | null;
+              }
+            | {
+                /**
+                 * Session Id
+                 * Format: uuid
+                 */
+                session_id: string;
+                /** @default consultation */
+                eneo_event_type?: components["schemas"]["EneoEventType"];
+                /** Consultations */
+                consultations: components["schemas"]["ConsultationInfo"][];
+                $defs: {
+                  /**
+                   * ConsultationInfo
+                   * @description Version-one consultation history, owned by its parent question.
+                   */
+                  ConsultationInfo: {
+                    /**
+                     * Schema Version
+                     * @default 1
+                     * @constant
+                     */
+                    schema_version?: 1;
+                    /**
+                     * Id
+                     * Format: uuid
+                     */
+                    id: string;
+                    /** Ordinal */
+                    ordinal: number;
+                    /**
+                     * Assistant Id
+                     * Format: uuid
+                     */
+                    assistant_id: string;
+                    /** Assistant Name */
+                    assistant_name: string;
+                    /** Question */
+                    question: string;
+                    /**
+                     * Status
+                     * @enum {string}
+                     */
+                    status:
+                      | "running"
+                      | "awaiting_approval"
+                      | "complete"
+                      | "denied"
+                      | "timeout"
+                      | "cancelled"
+                      | "incomplete"
+                      | "failed";
+                    /** Answer */
+                    answer: string;
+                    /** Tool Calls */
+                    tool_calls?: components["schemas"]["ConsultationToolCall"][];
+                    /** References */
+                    references?: components["schemas"]["McpToolReferencePublic"][];
+                    usage?: components["schemas"]["TokenUsage"] | null;
+                    /** Approval Id */
+                    approval_id?: string | null;
+                    /** Awaiting Tool Call Ids */
+                    awaiting_tool_call_ids?: string[];
+                    /** Completion Model Id */
+                    completion_model_id?: string | null;
+                    /** Input Tokens */
+                    input_tokens?: number | null;
+                    /** Output Tokens */
+                    output_tokens?: number | null;
+                  };
+                  /**
+                   * ConsultationToolCall
+                   * @description A stored step has a server identity independent of provider approval IDs.
+                   */
+                  ConsultationToolCall: {
+                    /** Server Name */
+                    server_name: string;
+                    /** Tool Name */
+                    tool_name: string;
+                    /** Title */
+                    title?: string | null;
+                    /** Arguments */
+                    arguments?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /** Tool Call Id */
+                    tool_call_id?: string | null;
+                    /** Approved */
+                    approved?: boolean | null;
+                    /** Result Status */
+                    result_status?: string | null;
+                    /** Result */
+                    result?: string | null;
+                    /** Mcp Tool Name */
+                    mcp_tool_name?: string | null;
+                    /** Purpose */
+                    purpose?: string | null;
+                    /** Is Internal */
+                    is_internal?: boolean | null;
+                    /** Is Bundled */
+                    is_bundled?: boolean | null;
+                    /** Meta */
+                    meta?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /** Generated File Ids */
+                    generated_file_ids?: string[] | null;
+                    /** Structured Content */
+                    structured_content?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /** App View */
+                    app_view?: {
+                      [key: string]: unknown;
+                    } | null;
+                    /**
+                     * Step Id
+                     * Format: uuid
+                     */
+                    step_id: string;
+                  };
+                  /**
+                   * EneoEventType
+                   * @enum {string}
+                   */
+                  EneoEventType:
+                    | "tool_call"
+                    | "tool_approval_required"
+                    | "tool_approval_timeout"
+                    | "token_usage"
+                    | "consultation";
+                  /**
+                   * McpToolReferencePublic
+                   * @description One MCP resource block captured from a tool call.
+                   *
+                   *     Generic across MCP servers: only `uri`, `mime_type`, `content`, and the
+                   *     raw `meta` dict are exposed. Frontend may read generic keys from `meta`
+                   *     (e.g. `sourceType`, `title`) to drive richer affordances but must degrade
+                   *     gracefully when meta is empty.
+                   */
+                  McpToolReferencePublic: {
+                    /** Created At */
+                    created_at?: string | null;
+                    /** Updated At */
+                    updated_at?: string | null;
+                    /**
+                     * Id
+                     * Format: uuid
+                     */
+                    id: string;
+                    /** Uri */
+                    uri: string;
+                    /** Mime Type */
+                    mime_type?: string | null;
+                    /** Content */
+                    content?: string | null;
+                    /**
+                     * Meta
+                     * @default {}
+                     */
+                    meta?: {
+                      [key: string]: unknown;
+                    };
+                    /** Tool Call Id */
+                    tool_call_id?: string | null;
+                    /** Mcp Tool Name */
+                    mcp_tool_name?: string | null;
+                  };
+                  /**
+                   * TokenUsage
+                   * @description Provider usage for one logical completion.
+                   *
+                   *     The base fields accumulate reported usage across every provider request made
+                   *     by that completion. The context fields retain only the final provider request
+                   *     and response, which is the snapshot relevant to model headroom.
+                   */
+                  TokenUsage: {
+                    /** Prompt Tokens */
+                    prompt_tokens?: number | null;
+                    /** Completion Tokens */
+                    completion_tokens?: number | null;
+                    /** Reasoning Tokens */
+                    reasoning_tokens?: number | null;
+                    /** Context Prompt Tokens */
+                    context_prompt_tokens?: number | null;
+                    /** Context Completion Tokens */
+                    context_completion_tokens?: number | null;
+                  };
+                };
               };
         };
       };
@@ -36538,6 +37892,10 @@ export interface operations {
         start_time?: string | null;
         end_time?: string | null;
         assistant_id?: string | null;
+        /**
+         * @deprecated
+         * @description The group chat whose conversations to use. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
       };
       header?: never;
@@ -36601,6 +37959,10 @@ export interface operations {
         to_date?: string | null;
         include_followups?: boolean;
         assistant_id?: string | null;
+        /**
+         * @deprecated
+         * @description The group chat whose conversations to use. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
         processing_mode?: components["schemas"]["AnalysisProcessingMode"];
       };
@@ -36714,6 +38076,10 @@ export interface operations {
     parameters: {
       query?: {
         assistant_id?: string | null;
+        /**
+         * @deprecated
+         * @description The group chat whose conversations to use. Deprecated: use an assistant with specialists instead.
+         */
         group_chat_id?: string | null;
         limit?: number | null;
         cursor?: string | null;
@@ -42076,7 +43442,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetActivation"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {
@@ -42499,6 +43869,10 @@ export interface operations {
             /** References */
             references: components["schemas"]["InfoBlobAskAssistantPublic"][];
             tools: components["schemas"]["UseTools"];
+            /** Consultations */
+            consultations?: components["schemas"]["ConsultationInfo"][];
+            /** Widget Specialist Answers */
+            widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
             /**
              * Mcp Tool References
              * @default []
@@ -42600,6 +43974,115 @@ export interface operations {
                 provider_name?: string | null;
                 /** Deprecation Date */
                 deprecation_date?: string | null;
+              };
+              /**
+               * ConsultationInfo
+               * @description Version-one consultation history, owned by its parent question.
+               */
+              ConsultationInfo: {
+                /**
+                 * Schema Version
+                 * @default 1
+                 * @constant
+                 */
+                schema_version?: 1;
+                /**
+                 * Id
+                 * Format: uuid
+                 */
+                id: string;
+                /** Ordinal */
+                ordinal: number;
+                /**
+                 * Assistant Id
+                 * Format: uuid
+                 */
+                assistant_id: string;
+                /** Assistant Name */
+                assistant_name: string;
+                /** Question */
+                question: string;
+                /**
+                 * Status
+                 * @enum {string}
+                 */
+                status:
+                  | "running"
+                  | "awaiting_approval"
+                  | "complete"
+                  | "denied"
+                  | "timeout"
+                  | "cancelled"
+                  | "incomplete"
+                  | "failed";
+                /** Answer */
+                answer: string;
+                /** Tool Calls */
+                tool_calls?: components["schemas"]["ConsultationToolCall"][];
+                /** References */
+                references?: components["schemas"]["McpToolReferencePublic"][];
+                usage?: components["schemas"]["TokenUsage"] | null;
+                /** Approval Id */
+                approval_id?: string | null;
+                /** Awaiting Tool Call Ids */
+                awaiting_tool_call_ids?: string[];
+                /** Completion Model Id */
+                completion_model_id?: string | null;
+                /** Input Tokens */
+                input_tokens?: number | null;
+                /** Output Tokens */
+                output_tokens?: number | null;
+              };
+              /**
+               * ConsultationToolCall
+               * @description A stored step has a server identity independent of provider approval IDs.
+               */
+              ConsultationToolCall: {
+                /** Server Name */
+                server_name: string;
+                /** Tool Name */
+                tool_name: string;
+                /** Title */
+                title?: string | null;
+                /** Arguments */
+                arguments?: {
+                  [key: string]: unknown;
+                } | null;
+                /** Tool Call Id */
+                tool_call_id?: string | null;
+                /** Approved */
+                approved?: boolean | null;
+                /** Result Status */
+                result_status?: string | null;
+                /** Result */
+                result?: string | null;
+                /** Mcp Tool Name */
+                mcp_tool_name?: string | null;
+                /** Purpose */
+                purpose?: string | null;
+                /** Is Internal */
+                is_internal?: boolean | null;
+                /** Is Bundled */
+                is_bundled?: boolean | null;
+                /** Meta */
+                meta?: {
+                  [key: string]: unknown;
+                } | null;
+                /** Generated File Ids */
+                generated_file_ids?: string[] | null;
+                /** Structured Content */
+                structured_content?: {
+                  [key: string]: unknown;
+                } | null;
+                /** App View */
+                app_view?: {
+                  [key: string]: unknown;
+                } | null;
+                /**
+                 * Step Id
+                 * Format: uuid
+                 */
+                step_id: string;
               };
               /** FilePublic */
               FilePublic: {
@@ -42726,6 +44209,11 @@ export interface operations {
                 step?: number | null;
                 /** Options */
                 options?: string[] | null;
+                /**
+                 * Manual
+                 * @default false
+                 */
+                manual?: boolean;
               };
               /**
                * SecurityClassificationPublic
@@ -42781,6 +44269,26 @@ export interface operations {
                 frequency_penalty?: components["schemas"]["ModelKwargCapability"];
                 top_k?: components["schemas"]["ModelKwargCapability"];
               };
+              /**
+               * TokenUsage
+               * @description Provider usage for one logical completion.
+               *
+               *     The base fields accumulate reported usage across every provider request made
+               *     by that completion. The context fields retain only the final provider request
+               *     and response, which is the snapshot relevant to model headroom.
+               */
+              TokenUsage: {
+                /** Prompt Tokens */
+                prompt_tokens?: number | null;
+                /** Completion Tokens */
+                completion_tokens?: number | null;
+                /** Reasoning Tokens */
+                reasoning_tokens?: number | null;
+                /** Context Prompt Tokens */
+                context_prompt_tokens?: number | null;
+                /** Context Completion Tokens */
+                context_completion_tokens?: number | null;
+              };
               /** ToolAssistant */
               ToolAssistant: {
                 /**
@@ -42795,6 +44303,26 @@ export interface operations {
               UseTools: {
                 /** Assistants */
                 assistants: components["schemas"]["ToolAssistant"][];
+              };
+              /** WidgetSpecialistAnswer */
+              WidgetSpecialistAnswer: {
+                /** Ordinal */
+                ordinal: number;
+                /** Name */
+                name: string;
+                /** Answer */
+                answer: string;
+                /** Sources */
+                sources?: components["schemas"]["WidgetSpecialistSource"][];
+                /** Activity */
+                activity?: string[];
+              };
+              /** WidgetSpecialistSource */
+              WidgetSpecialistSource: {
+                /** Title */
+                title: string;
+                /** Url */
+                url?: string | null;
               };
             };
           };
@@ -43325,7 +44853,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetTemplatePublication"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {
@@ -43361,6 +44893,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description The template or its followers changed since review. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WidgetTemplateConflictResponse"];
         };
       };
       /** @description Validation Error */
@@ -50966,6 +52507,15 @@ export interface operations {
           "application/json": components["schemas"]["AuditLogListResponse"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -51028,6 +52578,15 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -51079,6 +52638,15 @@ export interface operations {
           "application/json": components["schemas"]["ExportJobResponse"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
       /** @description Forbidden */
       403: {
         headers: {
@@ -51127,6 +52695,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ExportJobStatusResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
         };
       };
       /** @description Forbidden */
@@ -51181,6 +52758,15 @@ export interface operations {
       };
       /** @description Bad Request */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -51311,6 +52897,15 @@ export interface operations {
       };
       /** @description Bad Request */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GeneralError"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -57078,6 +58673,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another administrator changed the SharePoint configuration. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -57091,7 +58693,9 @@ export interface operations {
   };
   delete_sharepoint_app_api_v1_admin_sharepoint_app_delete: {
     parameters: {
-      query?: never;
+      query?: {
+        expected_revision?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -57123,8 +58727,24 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No SharePoint app configured */
-      404: {
+      /** @description The confirmed SharePoint configuration changed. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Include the expected_revision query parameter from GET. */
+      428: {
         headers: {
           [name: string]: unknown;
         };
@@ -57397,6 +59017,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The SharePoint configuration changed. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -57415,9 +59042,9 @@ export interface operations {
       path?: never;
       cookie?: never;
     };
-    requestBody?: {
+    requestBody: {
       content: {
-        "application/json": components["schemas"]["ServiceAccountReauthStart"] | null;
+        "application/json": components["schemas"]["ServiceAccountReauthStart"];
       };
     };
     responses: {
@@ -57446,6 +59073,13 @@ export interface operations {
       };
       /** @description Admin permissions required */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The SharePoint configuration changed. */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -57500,6 +59134,13 @@ export interface operations {
       };
       /** @description Admin permissions required */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The SharePoint configuration changed during sign-in. */
+      409: {
         headers: {
           [name: string]: unknown;
         };

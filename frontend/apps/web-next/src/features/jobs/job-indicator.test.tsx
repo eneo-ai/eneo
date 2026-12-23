@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { Dialog } from "@astryxdesign/core/Dialog";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Dialog } from "@/components/astryx/dialog";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { JobIndicator } from "./job-indicator";

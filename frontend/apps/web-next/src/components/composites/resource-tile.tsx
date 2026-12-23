@@ -75,6 +75,16 @@ export function ResourceCollection({
   );
 }
 
+/**
+ * A metadata token: plain text, or text with a leading glyph. `emphasis` marks
+ * the one token that sets a resource apart from its neighbours.
+ */
+export type ResourceMeta = string | { label: string; icon?: React.ReactNode; emphasis?: boolean };
+
+function metaLabel(token: ResourceMeta): string {
+  return typeof token === "string" ? token : token.label;
+}
+
 export type ResourceCardProps = {
   /** The resource's main view (chat, run page, playground). */
   href: string;
@@ -84,10 +94,12 @@ export type ResourceCardProps = {
   tile: React.ReactNode;
   /** Status beside the tile, e.g. `<StatusLabel status="success" label="Publicerad" />`. */
   status?: React.ReactNode;
+  /** A small picture at the end of the tile's line (cards only), e.g. a stack of tiles. */
+  aside?: React.ReactNode;
   /** At most two lines; when clamped, hovering shows the full text. */
   description?: React.ReactNode;
   /** Short metadata tokens under the description (model name, counts). */
-  meta?: readonly string[];
+  meta?: readonly ResourceMeta[];
   /** A menu trigger in the top corner. */
   actions?: React.ReactNode;
   className?: string;
@@ -118,6 +130,7 @@ export function ResourceCard({
   name,
   tile,
   status,
+  aside,
   description,
   meta,
   actions,
@@ -126,7 +139,7 @@ export function ResourceCard({
   const layout = useResourceLayout();
 
   if (layout === "rows") {
-    const metaLine = meta?.length ? meta.join(" · ") : null;
+    const metaLine = meta?.length ? meta.map(metaLabel).join(" · ") : null;
     const beside = description || metaLine;
     return (
       <ListItem
@@ -185,7 +198,12 @@ export function ResourceCard({
         >
           <div className={cn("flex min-h-9 items-start gap-3", actions ? "pe-10" : null)}>
             {tile}
-            {status ? <div className="ms-auto flex min-w-0 items-center pt-2">{status}</div> : null}
+            {status || aside ? (
+              <div className="ms-auto flex min-h-9 min-w-0 items-center gap-2">
+                {aside}
+                {status}
+              </div>
+            ) : null}
           </div>
           <div className="flex min-w-0 flex-col gap-1">
             <Text type="body" weight="bold" wordBreak="break-word">
@@ -199,14 +217,25 @@ export function ResourceCard({
           </div>
           {meta && meta.length > 0 ? (
             <ul className="mt-auto flex flex-wrap gap-1.5">
-              {meta.map((token, index) => (
-                <li
-                  key={`${index}-${token}`}
-                  className="border-ax-border text-ax-text-secondary rounded-ax-inner inline-flex min-h-6 items-center border px-2 text-xs"
-                >
-                  {token}
-                </li>
-              ))}
+              {meta.map((token, index) => {
+                const label = metaLabel(token);
+                const icon = typeof token === "string" ? null : token.icon;
+                const emphasis = typeof token !== "string" && token.emphasis;
+                return (
+                  <li
+                    key={`${index}-${label}`}
+                    className={cn(
+                      "rounded-ax-inner inline-flex min-h-6 max-w-full min-w-0 items-center gap-1 border px-2 text-xs [&_svg]:size-3.5 [&_svg]:shrink-0",
+                      emphasis
+                        ? "bg-ax-accent-muted text-ax-text-accent border-transparent font-semibold"
+                        : "border-ax-border text-ax-text-secondary"
+                    )}
+                  >
+                    {icon}
+                    <span className="truncate">{label}</span>
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
         </ClickableCard>

@@ -1,11 +1,11 @@
 import { notFound } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
-import { ModelSelector } from "@/components/ai-elements/model-selector";
+import { useEffect } from "react";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
-import { unwrap } from "@/lib/api/errors";
+import { EneoApiError, unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import type { ChatPartner } from "@/lib/chat/types";
 import { selectEffectiveModelId } from "@/features/ai-models/select-effective-chat-model";
@@ -14,6 +14,7 @@ import { ChatPage } from "@/features/chat/chat-page";
 import { partnerCompletionModel } from "@/features/chat/partner-model";
 import { chatPartnerSwitcherItems } from "@/features/chat/partner-switcher";
 import { partnerKnowledge } from "@/features/chat/partner-knowledge";
+import { partnerSpecialists } from "@/features/chat/partner-specialists";
 import { queuePartnerUpdate } from "@/features/chat/partner-updates";
 import {
   ModelReasoningPicker,
@@ -21,10 +22,6 @@ import {
 } from "@/features/chat/model-reasoning-picker";
 import { personalChatSkillsConfigurationQueryOptions } from "@/features/skills/personal-chat-skills";
 import { useSpace } from "@/features/spaces/use-space";
-
-/** The composer's compact (ghost) trigger look of the model picker. */
-const COMPOSER_PICKER_CLASS =
-  "text-ax-text-secondary hover:text-ax-text rounded-ax-element h-8 border-0 px-2 text-[13px] font-semibold pointer-coarse:h-11 pointer-coarse:min-w-11";
 
 /**
  * The personal chat's model and reasoning-level choices, with their saves.
@@ -87,9 +84,6 @@ function usePersonalChatModel() {
       assistant.completion_model?.id ??
       null,
     lockedModel,
-    // The picker shows the new choice while it saves and keeps focus; a
-    // disabled trigger would drop focus to the page.
-    selectModel: (id: string) => save({ completion_model: { id } }),
     /** Whether the governance policy lets people choose the reasoning level. */
     levelConfigurable: config?.reasoning_effort_user_configurable ?? false,
     storedLevel: assistant.completion_model_kwargs?.reasoning_effort ?? null,
@@ -109,37 +103,25 @@ function usePersonalChatModel() {
 }
 
 /**
- * The personal assistant's composer picker: the model, and in the same
- * control the reasoning level where the governance policy lets people choose it.
+ * The personal assistant's composer picker: the model, and beside it the
+ * reasoning level where the governance policy lets people choose it.
  */
 function ComposerPickers() {
   const { tenant } = useAppContext();
   const choice = usePersonalChatModel();
   if (!choice) return null;
 
-  if (choice.levelConfigurable) {
-    return (
-      <ModelReasoningPicker
-        assistantId={choice.assistantId}
-        models={choice.models}
-        selectedId={choice.selectedId}
-        locked={choice.lockedModel}
-        showPricing={tenant.show_model_pricing}
-        storedLevel={choice.storedLevel}
-        policyDefaultLevel={choice.policyDefaultLevel}
-        onSave={choice.saveChoice}
-      />
-    );
-  }
   return (
-    <ModelSelector
+    <ModelReasoningPicker
+      assistantId={choice.assistantId}
       models={choice.models}
       selectedId={choice.selectedId}
-      onSelect={choice.selectModel}
       locked={choice.lockedModel}
-      size="sm"
       showPricing={tenant.show_model_pricing}
-      className={COMPOSER_PICKER_CLASS}
+      levelConfigurable={choice.levelConfigurable}
+      storedLevel={choice.storedLevel}
+      policyDefaultLevel={choice.policyDefaultLevel}
+      onSave={choice.saveChoice}
     />
   );
 }
@@ -147,11 +129,35 @@ function ComposerPickers() {
 export function SpaceChat() {
   const t = useTranslations();
   const { space, routeId } = useSpace();
+  const router = useRouter();
   const searchParams = useSearchParams();
 
-  const type = searchParams.get("type") ?? "default-assistant";
+  const requestedType = searchParams.get("type") ?? "default-assistant";
   const partnerId = searchParams.get("id");
   const sessionId = searchParams.get("session_id");
+
+  const groupChatQuery = useQuery({
+    queryKey: ["group-chats", partnerId],
+    enabled: requestedType === "group-chat" && partnerId !== null,
+    queryFn: () =>
+      unwrap(browserApi.GET("/api/v1/group-chats/{id}/", { params: { path: { id: partnerId! } } }))
+  });
+  // A group chat converted to an assistant keeps its id. A saved group chat
+  // link whose group chat is gone opens the space's assistant with that id,
+  // and the URL follows.
+  const convertedGroupChat =
+    requestedType === "group-chat" &&
+    groupChatQuery.error instanceof EneoApiError &&
+    groupChatQuery.error.status === 404 &&
+    (space.applications?.assistants.items.some((item) => item.id === partnerId) ?? false);
+  const type = convertedGroupChat ? "assistant" : requestedType;
+
+  useEffect(() => {
+    if (!convertedGroupChat) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("type", "assistant");
+    router.replace(`/spaces/${routeId}/chat?${params}`);
+  }, [convertedGroupChat, routeId, router, searchParams]);
 
   const defaultAssistant = space.default_assistant;
   const defaultModel = defaultAssistant
@@ -176,12 +182,6 @@ export function SpaceChat() {
       unwrap(browserApi.GET("/api/v1/assistants/{id}/", { params: { path: { id: partnerId! } } }))
   });
 
-  const groupChatQuery = useQuery({
-    queryKey: ["group-chats", partnerId],
-    enabled: type === "group-chat" && partnerId !== null,
-    queryFn: () =>
-      unwrap(browserApi.GET("/api/v1/group-chats/{id}/", { params: { path: { id: partnerId! } } }))
-  });
   // The query that loads a non-default partner (null for the space's own assistant).
   const partnerQuery =
     partnerId === null
@@ -228,6 +228,13 @@ export function SpaceChat() {
     };
   } else if (type === "assistant" && assistantQuery.data) {
     const assistant = assistantQuery.data;
+    const specialists = partnerSpecialists(
+      assistant.specialists ?? [],
+      space,
+      routeId,
+      space.applications?.assistants.items.find((item) => item.id === assistant.id)
+        ?.specialist_ids ?? undefined
+    );
     partner = {
       type: "assistant",
       id: assistant.id,
@@ -240,6 +247,7 @@ export function SpaceChat() {
       knowledge: partnerKnowledge(assistant),
       knowledgeMode: assistant.knowledge_mode,
       ...spaceInfo,
+      ...specialists,
       mcpServers: assistant.mcp_servers ?? [],
       enabledCapabilities: assistant.enabled_capabilities,
       availableCapabilities: assistant.available_capabilities,
@@ -249,6 +257,7 @@ export function SpaceChat() {
   } else if (type === "default-assistant" || !partnerId) {
     const assistant = space.default_assistant;
     if (assistant) {
+      const specialists = partnerSpecialists(assistant.specialists ?? [], space, routeId);
       partner = {
         type: "default-assistant",
         id: assistant.id,
@@ -259,6 +268,7 @@ export function SpaceChat() {
         knowledge: partnerKnowledge(assistant),
         knowledgeMode: assistant.knowledge_mode,
         ...spaceInfo,
+        ...specialists,
         mcpServers: assistant.mcp_servers ?? [],
         enabledCapabilities: assistant.enabled_capabilities,
         availableCapabilities: assistant.available_capabilities,

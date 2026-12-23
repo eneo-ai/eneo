@@ -4,11 +4,13 @@ import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from time import perf_counter
-from uuid import uuid4
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 
 from eneo.ai_models.completion_models.completion_model import (
+    AssistantConsultation,
     Completion,
     McpToolReference,
     ResponseType,
@@ -19,8 +21,13 @@ from eneo.assistants.api import assistant_protocol
 from eneo.assistants.api.assistant_models import AssistantResponse
 from eneo.assistants.reference_tags import strip_inline_references
 from eneo.completion_models.domain.skill_activation import SKILL_ACTIVATION_TOOL_NAME
-from eneo.info_blobs.info_blob import InfoBlobInDB, InfoBlobInDBWithScore
+from eneo.info_blobs.info_blob import (
+    InfoBlobInDB,
+    InfoBlobInDBWithScore,
+    SourceMetadataEntry,
+)
 from eneo.questions.question import (
+    ConsultationInfo,
     McpToolReferencePublic,
     Question,
     ToolAssistant,
@@ -213,7 +220,7 @@ def test_tool_event_keeps_the_call_and_the_argument_the_widget_shows():
             "server_name": "casefiles",
             "tool_name": "search_casefiles",
             "title": "Search case files",
-            "arguments": {"query": "bibliotek"},
+            "arguments": {},
             "tool_call_id": "call_1",
             "approved": None,
             "result_status": "success",
@@ -286,24 +293,21 @@ def test_tool_argument_deltas_never_reach_visitor_sse(
     assert payloads[-1]["answer"] == "Hej"
     if show_tool_activity:
         assert payloads[0]["tools"][0]["result_status"] == "pending"
-        assert payloads[1]["tools"][0]["arguments"] == {"query": "bibliotek"}
+        assert payloads[1]["tools"][0]["arguments"] == {}
 
 
 @pytest.mark.parametrize(
     ("arguments", "shown"),
     [
-        ({"q": "öppettider", "id": "7"}, {"q": "öppettider"}),
-        (
-            {"query": " ", "timezone": "Europe/Stockholm"},
-            {"timezone": "Europe/Stockholm"},
-        ),
-        ({"limit": 5, "filter": "open"}, {"filter": "open"}),
-        ({"limit": 5}, {}),
+        ({"note": "private" * 30}, {}),
+        ({"q": "secret"}, {}),
+        ({"query": "subject"}, {}),
+        ({"timezone": "UTC"}, {}),
         ({}, {}),
         (None, None),
     ],
 )
-def test_only_one_argument_leaves_the_server(arguments, shown):
+def test_general_tools_never_share_arguments(arguments, shown):
     call = replace(_tool_call(), arguments=arguments)
     chunk = Completion(
         text="", response_type=ResponseType.TOOL_CALL, tool_calls_metadata=[call]
@@ -563,7 +567,7 @@ def test_restored_session_with_everything_shown():
     assert ref["meta"] == {"title": "Ärende 2026-123"}
     assert ref["tool_call_id"] == "call_1"
     [call] = message["tool_calls"]
-    assert call["arguments"] == {"query": "bibliotek"}
+    assert call["arguments"] == {}
     assert call["result"] is None and call["meta"] is None
     assert call["app_view"] is None
     assert call["generated_file_ids"] is None
@@ -648,14 +652,14 @@ def _knowledge_call(**overrides) -> ToolCallMetadata:
             ),
             {},
         ),
-        # A row stored before the flag existed counts as Eneo's own.
-        (_knowledge_call(is_internal=None), {"query": "bygglov"}),
+        # Without evidence of the tool type, show its name only.
+        (_knowledge_call(is_internal=None), {}),
         # An external server may be named "knowledge" too.
         (
             _knowledge_call(
                 is_internal=False, arguments={"document_id": "Offentlig sida"}
             ),
-            {"document_id": "Offentlig sida"},
+            {},
         ),
     ],
 )
@@ -680,7 +684,18 @@ def test_hidden_sources_show_a_knowledge_call_only_its_search_terms(call, shown)
     assert message["tool_calls"][0]["arguments"] == shown
 
 
-def test_shown_sources_keep_the_argument_a_knowledge_call_displays():
+def test_web_search_only_shares_a_bounded_query():
+    call = replace(
+        _tool_call(),
+        purpose="web_search",
+        arguments={"q": "x" * 150, "note": SECRET_CONTENT},
+    )
+    chunk = replace(_tool_chunk(), tool_calls_metadata=[call])
+    [visible] = VisitorView(_widget()).events(chunk)
+    assert _sse(visible)["tools"][0]["arguments"] == {"q": "x" * 47 + "…"}
+
+
+def test_shown_sources_do_not_publish_internal_document_ids():
     call = _knowledge_call(
         tool_name="read_source", arguments={"document_id": "Rutin", "offset": 0}
     )
@@ -688,7 +703,7 @@ def test_shown_sources_keep_the_argument_a_knowledge_call_displays():
 
     [visible] = VisitorView(_widget()).events(chunk)
 
-    assert _sse(visible)["tools"][0]["arguments"] == {"document_id": "Rutin"}
+    assert _sse(visible)["tools"][0]["arguments"] == {}
 
 
 CITED_ANSWER = (
@@ -893,3 +908,232 @@ def test_a_skill_activation_never_reaches_a_restored_session():
     [message] = payload.model_dump(mode="json")["messages"]
     assert [call["tool_name"] for call in message["tool_calls"]] == ["search_casefiles"]
     assert "rutin-for-arenden" not in json.dumps(message)
+
+
+# --- knowledge references (security audit L9) --------------------------------
+
+
+def test_a_restored_knowledge_reference_names_only_the_document():
+    blob = InfoBlobInDB(
+        **_blob(
+            group_id=uuid4(),
+            website_id=uuid4(),
+            sharepoint_item_id="01ABC",
+            integration_knowledge_id=uuid4(),
+        ).model_dump(exclude={"score"})
+    )
+    question = Question(
+        id=uuid4(),
+        created_at=NOW,
+        question="Öppettider?",
+        answer="10–18.",
+        num_tokens_question=10,
+        num_tokens_answer=5,
+        tenant_id=uuid4(),
+        session_id=uuid4(),
+        info_blobs=[blob],
+    )
+    session = SessionInDB(id=uuid4(), name="s", questions=[question])
+
+    public = to_session_public(VisitorView(_widget()).session(session))
+    serialised = public.model_dump_json()
+    reference = json.loads(serialised)["messages"][0]["references"][0]
+
+    assert reference["id"] == str(blob.id)
+    assert reference["metadata"]["title"] == blob.title
+    assert reference["metadata"]["url"] == blob.url
+    # The inventory stays on the server: collection, website, embedding model,
+    # size, availability and the source system's properties.
+    assert reference["group_id"] is None and reference["website_id"] is None
+    assert reference["metadata"]["embedding_model_id"] == str(UUID(int=0))
+    assert reference["metadata"]["size"] == 0
+    assert reference["original_available"] is False
+    assert reference["source_metadata"] == []
+    for secret in (
+        blob.group_id,
+        blob.website_id,
+        blob.embedding_model_id,
+        blob.integration_knowledge_id,
+        blob.user_id,
+    ):
+        assert str(secret) not in serialised
+    assert "01ABC" not in serialised
+    assert "Öppettider" not in reference.get("text", "")
+    # The visitor surface and the signed-in surface stay on one shape.
+    assert set(reference) == set(
+        json.loads(to_session_public(session).model_dump_json())["messages"][0][
+            "references"
+        ][0]
+    )
+
+
+def test_a_streamed_knowledge_reference_names_only_the_document():
+    blob = _blob(
+        group_id=uuid4(),
+        website_id=uuid4(),
+        sharepoint_item_id="01ABC",
+        integration_knowledge_id=uuid4(),
+        source_metadata=[
+            SourceMetadataEntry(name="Handlaggare", label="Handläggare", value="Kim")
+        ],
+    )
+    chunk = Completion(
+        text="10–18.", response_type=ResponseType.TEXT, reference_chunks=[blob]
+    )
+
+    [event] = VisitorView(_widget(show_sources=True)).events(chunk)
+    serialised = assistant_protocol.to_sse_response(event, uuid4()).data
+    [reference] = json.loads(serialised)["references"]
+
+    assert reference["id"] == str(blob.id)
+    assert reference["metadata"]["title"] == blob.title
+    assert reference["metadata"]["url"] == blob.url
+    # As on restore: the inventory and the retrieval score stay on the server.
+    assert reference["group_id"] is None and reference["website_id"] is None
+    assert reference["metadata"]["embedding_model_id"] == str(UUID(int=0))
+    assert reference["metadata"]["size"] == 0
+    assert reference["original_available"] is False
+    assert reference["source_metadata"] == []
+    assert reference["score"] == 0
+    for secret in (
+        blob.group_id,
+        blob.website_id,
+        blob.embedding_model_id,
+        blob.integration_knowledge_id,
+        blob.user_id,
+    ):
+        assert str(secret) not in serialised
+    assert "01ABC" not in serialised and "Kim" not in serialised
+    # The visitor stream and the signed-in stream stay on one shape.
+    assert set(reference) == set(_sse(chunk)["references"][0])
+    # The pipeline's own event is not touched: persistence reads it.
+    assert chunk.reference_chunks == [blob]
+
+
+@pytest.mark.parametrize(
+    "sources, activity", [(False, True), (True, False), (False, False)]
+)
+async def test_live_specialist_details_respect_restrictions(sources, activity):
+    widget = _widget(show_specialist_answers=True)
+    view = VisitorView(widget)
+    ref = _mcp_ref()
+    item = AssistantConsultation(
+        id=uuid4(),
+        ordinal=1,
+        assistant_id=uuid4(),
+        assistant_name="Library",
+        question="Private assignment",
+        status="complete",
+        answer=f'Open today <inref id="{str(ref.id)[:8]}"/>.',
+        step_ids=[uuid4()],
+        tool_calls=[_tool_call()],
+        references=[ref],
+    )
+    event = Completion(response_type=ResponseType.CONSULTATION, consultations=[item])
+    repo = AsyncMock()
+    repo.get.return_value = widget.model_copy(
+        update={"show_sources": sources, "show_tool_activity": activity}
+    )
+    [visible] = await view.stream_events(event, repo)
+    [answer] = visible.widget_specialist_answers
+    assert bool(answer.sources) == sources
+    assert bool(answer.activity) == activity
+    assert widget.show_sources and widget.show_tool_activity
+
+
+async def test_hiding_sources_also_withholds_previously_buffered_tool_references():
+    widget = _widget()
+    view = VisitorView(widget)
+    ref = _mcp_ref()
+    repo = AsyncMock()
+    repo.get.return_value = widget
+    tool = Completion(response_type=ResponseType.TOOL_CALL, mcp_tool_references=[ref])
+    assert await view.stream_events(tool, repo) == []
+    repo.get.return_value = widget.model_copy(update={"show_sources": False})
+    [text] = await view.stream_events(
+        _text(f'Open <inref id="{str(ref.id)[:8]}"/>.'), repo
+    )
+    assert text.text == "Open."
+    assert text.reference_chunks is None
+
+
+async def test_switching_off_sources_in_the_middle_of_a_citation_withholds_the_whole_tag():
+    widget = _widget()
+    view = VisitorView(widget)
+    repo = AsyncMock()
+    repo.get.return_value = widget
+    [start] = await view.stream_events(_text('Open <inref id="abcd'), repo)
+    repo.get.return_value = widget.model_copy(update={"show_sources": False})
+    [end] = await view.stream_events(_text('1234"/>.'), repo)
+    assert start.text + end.text == "Open."
+    assert view.finish() == []
+
+
+@pytest.mark.parametrize("show_answers", [False, True])
+@pytest.mark.parametrize("show_sources", [False, True])
+@pytest.mark.parametrize("show_activity", [False, True])
+@pytest.mark.parametrize("injected", [False, True])
+@pytest.mark.parametrize("status", ["complete", "incomplete"])
+def test_specialist_visibility_is_identical_in_stream_and_history(
+    show_answers, show_sources, show_activity, status, injected
+):
+    view = VisitorView(
+        _widget(
+            show_specialist_answers=show_answers,
+            show_sources=show_sources,
+            show_tool_activity=show_activity,
+        )
+    )
+    ref = _mcp_ref()
+    public_url = ref.uri
+    if injected:
+        ref = replace(
+            ref,
+            uri=f"eneo://info-blob/{ref.id}",
+            meta={"title": "IT policy", "url": public_url},
+        )
+    item = AssistantConsultation(
+        id=uuid4(),
+        ordinal=1,
+        assistant_id=uuid4(),
+        assistant_name="Library",
+        question="Private assignment",
+        status=status,
+        answer=f'Open today <inref id="{str(ref.id)[:8]}"/>.',
+        step_ids=[uuid4()],
+        tool_calls=[_tool_call()],
+        references=[ref],
+        input_tokens=314,
+    )
+    session = _stored_session()
+    session.questions[0].consultations = [ConsultationInfo.from_execution(item)]
+    [message] = to_session_public(view.session(session)).messages
+    chunks = view.events(
+        Completion(response_type=ResponseType.CONSULTATION, consultations=[item])
+    )
+    streamed = [
+        a
+        for chunk in chunks
+        for a in json.loads(assistant_protocol.to_sse_response(chunk, session.id).data)[
+            "widget_specialist_answers"
+        ]
+    ]
+    assert message.consultations == []
+    assert streamed == [
+        answer.model_dump() for answer in message.widget_specialist_answers
+    ]
+    assert streamed == (
+        [
+            {
+                "ordinal": 1,
+                "name": "Library",
+                "answer": "Open today.",
+                "sources": [{"title": ref.meta["title"], "url": public_url}]
+                if show_sources
+                else [],
+                "activity": ["Search case files"] if show_activity else [],
+            }
+        ]
+        if show_answers and status == "complete"
+        else []
+    )

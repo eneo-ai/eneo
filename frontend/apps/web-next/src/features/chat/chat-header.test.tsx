@@ -7,7 +7,7 @@ import { router } from "@/test/navigation";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
 import { OPEN_NAV_EVENT } from "@/components/shell/routes";
-import { ChatHeader, PartnerSwitcher } from "./chat-header";
+import { ChatHeader } from "./chat-header";
 import { CHAT_PANEL_IDS } from "./chat-url";
 import type { ChatPartnerSwitcherItem } from "./partner-switcher";
 
@@ -223,17 +223,19 @@ describe("ChatHeader beside an icon rail (below 1280 px: an iPad, a small laptop
       name: "Default",
       personalSpace: false
     } as const;
-    renderHeader({ partner: shared, minimal: true });
+    renderHeader({ partner: shared });
     const wide = screen.getByRole("tablist").closest<HTMLElement>("[class*='wide:flex']")!;
-    expect(within(wide).getByText("Assistent för Upphandling")).toBeTruthy();
-    expect(within(wide).queryByText("Personlig assistent")).toBeNull();
+    // The switcher's face; its menu lists the other assistants by their own names.
+    const face = within(wide).getByRole("button", { name: /Byt assistent$/ });
+    expect(within(face).getByText("Assistent för Upphandling")).toBeTruthy();
+    expect(within(face).queryByText("Personlig assistent")).toBeNull();
     cleanup();
     renderHeader({ partner: { ...shared, personalSpace: true } });
     const personal = screen.getByRole("tablist").closest<HTMLElement>("[class*='wide:flex']")!;
     expect(within(personal).getByText("Personlig assistent")).toBeTruthy();
   });
 
-  it("gives a shared space's default assistant its switcher once the conversation has started", () => {
+  it("gives a shared space's default assistant its switcher, before the first question too", () => {
     renderHeader({
       partner: { ...partner, type: "default-assistant", name: "Default", personalSpace: false }
     });
@@ -287,7 +289,16 @@ describe("ChatHeader below 1024px (decision 2)", () => {
     expect(within(phoneHeader()).queryByRole("heading")).toBeNull();
   });
 
-  it("does not repeat a title's own punctuation or name the personal space", () => {
+  it("does not repeat a title's own punctuation", () => {
+    renderHeader({ title: "Hur långt har ärende BN 2026-0412 kommit?" });
+    expect(
+      within(phoneHeader()).getByRole("button", {
+        name: "Hur långt har ärende BN 2026-0412 kommit? Upphandlingsassistenten Intern. I Upphandling. Byt assistent"
+      })
+    ).toBeTruthy();
+  });
+
+  it("shows the personal chat without a switcher on a phone, and does not name the personal space", () => {
     renderHeader({
       partner: {
         type: "default-assistant",
@@ -298,11 +309,11 @@ describe("ChatHeader below 1024px (decision 2)", () => {
       },
       title: "Hur långt har ärende BN 2026-0412 kommit?"
     });
-    expect(
-      within(phoneHeader()).getByRole("button", {
-        name: "Hur långt har ärende BN 2026-0412 kommit? Personlig assistent. Byt assistent"
-      })
-    ).toBeTruthy();
+    const header = phoneHeader();
+    expect(within(header).queryByRole("button", { name: /Byt assistent/ })).toBeNull();
+    expect(header.textContent).toContain("Hur långt har ärende BN 2026-0412 kommit?");
+    expect(header.textContent).toContain("Personlig assistent");
+    expect(header.textContent).not.toContain("Personligt");
   });
 
   it("starts each switcher's name with what it shows, in order, so a voice command reaches it (WCAG 2.5.3)", () => {
@@ -320,14 +331,6 @@ describe("ChatHeader below 1024px (decision 2)", () => {
       );
       cleanup();
     }
-  });
-
-  it("names the composer's assistant token by the name it shows, then what it does", () => {
-    const name = "Upphandlingsassistenten. Byt assistent";
-    renderInApp(
-      <PartnerSwitcher partner={partner} items={items} subtitle={null} variant="token" />
-    );
-    expectNameToHoldVisibleText(screen.getByRole("button", { name }), name);
   });
 
   it("shows the same lines without a menu when there is no other assistant to switch to", () => {

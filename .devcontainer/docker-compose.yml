@@ -41,10 +41,11 @@ services:
     # .devcontainer/.env when something else on the host already uses its
     # default port.
     ports:
-      - "127.0.0.1:${ENEO_WEB_PORT:-3000}:3000"
-      - "127.0.0.1:${ENEO_API_PORT:-8123}:8123"
-      # The React/Vite beta (bun run dev:web-next).
+      # React (bun run dev).
       - "127.0.0.1:${ENEO_WEB_NEXT_PORT:-3101}:3101"
+      - "127.0.0.1:${ENEO_API_PORT:-8123}:8123"
+      # Svelte maintenance (bun run dev:svelte).
+      - "127.0.0.1:${ENEO_WEB_PORT:-3000}:3000"
     volumes:
       - ../:/workspace
       # Isolate .venv from host to prevent host-side uv/python from corrupting it

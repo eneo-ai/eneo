@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
@@ -28,8 +28,20 @@ const USAGE = {
   start_date: "2026-09-02T00:00:00Z",
   end_date: "2026-10-02T00:00:00Z",
   models: [
-    { model_id: "m1", model_nickname: "Claude", input_token_usage: 1000, output_token_usage: 500 },
-    { model_id: "m2", model_nickname: "GPT", input_token_usage: 200, output_token_usage: 300 }
+    {
+      model_id: "m1",
+      model_nickname: "Claude",
+      input_token_usage: 1000,
+      output_token_usage: 500,
+      total_token_usage: 1500
+    },
+    {
+      model_id: "m2",
+      model_nickname: "GPT",
+      input_token_usage: 200,
+      output_token_usage: 300,
+      total_token_usage: 500
+    }
   ],
   total_input_token_usage: 1200,
   total_output_token_usage: 800,
@@ -52,24 +64,24 @@ const CRAWLER = {
   }
 };
 
-const AUDIT = {
-  logs: [
-    {
-      id: "log-1",
-      tenant_id: "tenant-1",
-      actor_id: "user-1",
-      actor_type: "user",
-      action: "password_changed",
-      entity_type: "user",
-      entity_id: "user-1",
-      timestamp: "2026-10-02T08:00:00Z",
-      description: "Anna Lind bytte lösenord"
-    }
-  ],
-  total_count: 1,
-  page: 1,
-  page_size: 5,
-  total_pages: 1
+/** Five questions today and two the day before, in the viewer's own days. */
+function questionsAt(daysAgo: number, count: number) {
+  const at = new Date();
+  at.setDate(at.getDate() - daysAgo);
+  at.setHours(12, 0, 0, 0);
+  return { created_at: at.toISOString(), count };
+}
+const QUESTIONS = {
+  assistants: [],
+  sessions: [],
+  questions: [questionsAt(0, 5), questionsAt(1, 2)]
+};
+
+const ACTIVITY = {
+  active_assistant_count: 1,
+  total_trackable_assistants: 1,
+  active_assistant_pct: 100,
+  active_user_count: 7
 };
 
 const MODELS = {
@@ -122,12 +134,6 @@ function inDays(days: number) {
 type Responses = Record<string, unknown | (() => Promise<unknown>)>;
 
 const ok = (data: unknown) => ({ data, error: undefined, response: new Response("{}") });
-const failure = (status: number) => ({
-  data: undefined,
-  error: { message: "nope" },
-  response: new Response("{}", { status })
-});
-
 function answer(responses: Responses) {
   api.GET.mockImplementation((path: string) => {
     const response = responses[path];
@@ -142,7 +148,8 @@ const ALL_OK: Responses = {
   "/api/v1/admin/users/": ok(USERS),
   "/api/v1/token-usage/": ok(USAGE),
   "/api/v1/admin/crawler/": ok(CRAWLER),
-  "/api/v1/audit/logs": ok(AUDIT),
+  "/api/v1/analysis/metadata-statistics/aggregated/": ok(QUESTIONS),
+  "/api/v1/analysis/assistant-activity/": ok(ACTIVITY),
   "/api/v1/ai-models/": ok(MODELS),
   [PROVIDERS]: ok([provider()]),
   "/api/v1/admin/model-providers/capabilities/": ok(CAPABILITIES)
@@ -154,13 +161,10 @@ const HEALTHY: Responses = {
   "/api/v1/admin/crawler/": ok({ ...CRAWLER, summary: { ongoing: 1, queued: 2, issues: 0 } })
 };
 
-function renderOverview({ auditLogging = true, queryClient = testQueryClient() } = {}) {
+function renderOverview({ insights = false, queryClient = testQueryClient() } = {}) {
   return renderInApp(<AdminOverviewPage />, {
     queryClient,
-    appContext: testAppContext({
-      permissions: ["admin"],
-      settings: { audit_logging_enabled: auditLogging }
-    })
+    appContext: testAppContext({ permissions: insights ? ["admin", "insights"] : ["admin"] })
   });
 }
 
@@ -174,7 +178,7 @@ afterEach(() => {
 describe("AdminOverviewPage", () => {
   it("shows one linked card per area once the data is in", async () => {
     answer(ALL_OK);
-    const { container } = renderOverview();
+    const { container } = renderOverview({ insights: true });
     expect(screen.getByRole("heading", { level: 1, name: "Översikt" })).toBeTruthy();
 
     const users = region("Aktiva användare");
@@ -185,48 +189,91 @@ describe("AdminOverviewPage", () => {
     expect(within(users).getByRole("link", { name: "Visa användare" }).getAttribute("href")).toBe(
       "/admin/users"
     );
+    // Who used Eneo in each of the last four weeks, one bar a week, read as "period: number".
+    const weeks = await within(users).findByRole("list", {
+      name: "Användare som använt Eneo, per vecka"
+    });
+    expect(within(weeks).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(weeks).getAllByText(/ till .+: 7$/)).toHaveLength(4);
+
+    const questions = region("Frågor till assistenter senaste 7 dagarna");
+    expect(await within(questions).findByText("7")).toBeTruthy();
+    const days = within(questions).getByRole("list", { name: "Frågor per dag" });
+    // Every day of the week has its bar, the days without questions too.
+    expect(
+      within(days)
+        .getAllByRole("listitem")
+        .map((day) => day.querySelector(".sr-only")?.textContent?.replace(/^.*: /, ""))
+    ).toEqual(["0", "0", "0", "0", "0", "2", "5"]);
+    expect(
+      within(questions).getByRole("link", { name: "Visa insikter" }).getAttribute("href")
+    ).toBe("/admin/insights");
 
     const usage = region("Tokenanvändning senaste 30 dagarna");
     expect(await within(usage).findByText(/^2\s?000$/)).toBeTruthy();
-    expect(within(usage).getByText("2 modeller använda")).toBeTruthy();
+    // The models' shares as one bar, named in its legend.
+    expect(within(usage).getByText("Claude").parentElement?.textContent).toMatch(/^Claude: 1,5/);
+    expect(within(usage).getByText("GPT")).toBeTruthy();
     expect(within(usage).getByRole("link", { name: "Visa användning" }).getAttribute("href")).toBe(
       "/admin/usage"
     );
 
     const crawler = region("Crawler");
     expect(await within(crawler).findByText("I kö")).toBeTruthy();
-    expect(within(crawler).getByText("Pågående").nextElementSibling?.textContent).toBe("1");
-    expect(within(crawler).getByText("Fel och varningar").nextElementSibling?.textContent).toBe(
-      "4"
-    );
-    // A label that wraps in its narrow column keeps the three numbers on one line.
-    expect(within(crawler).getByText("Fel och varningar").parentElement?.className).toContain(
-      "justify-between"
+    expect(within(crawler).getByText("Pågående").parentElement?.textContent).toBe("Pågående: 1");
+    expect(within(crawler).getByText("Fel och varningar").parentElement?.textContent).toBe(
+      "Fel och varningar: 4"
     );
     expect(within(crawler).getByText("Fungerar")).toBeTruthy();
     expect(within(crawler).getByRole("link", { name: "Visa crawler" }).getAttribute("href")).toBe(
       "/admin/crawler"
     );
 
-    const audit = region("Senaste granskningshändelser");
-    expect(await within(audit).findByText("Anna Lind bytte lösenord")).toBeTruthy();
-    expect(within(audit).getByText("Lösenord ändrat")).toBeTruthy();
-    expect(within(audit).getByRole("list").children).toHaveLength(1);
+    const models = region("Modeller som fasas ut");
     expect(
-      within(audit).getByRole("link", { name: "Visa granskningsloggar" }).getAttribute("href")
-    ).toBe("/admin/audit-logs");
+      await within(models).findByText("Inga modeller är utfasade eller på väg att fasas ut")
+    ).toBeTruthy();
+    expect(within(models).getByRole("link", { name: "Visa modeller" }).getAttribute("href")).toBe(
+      "/admin/models"
+    );
 
     // Nothing is left loading.
-    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull());
     await expectNoAxeViolations(container);
   });
 
-  it("leaves the audit card out while audit logging is off", async () => {
+  it("leaves out what needs the insights permission for an admin without it", async () => {
     answer(ALL_OK);
-    renderOverview({ auditLogging: false });
-    expect(await within(region("Aktiva användare")).findByText("42")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Senaste granskningshändelser" })).toBeNull();
-    expect(api.GET).not.toHaveBeenCalledWith("/api/v1/audit/logs", expect.anything());
+    renderOverview();
+    const users = region("Aktiva användare");
+    expect(await within(users).findByText("42")).toBeTruthy();
+    expect(within(users).queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Frågor till assistenter/ })).toBeNull();
+    expect(api.GET).not.toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/analysis/"),
+      expect.anything()
+    );
+  });
+
+  it("counts the models to act on: those about to be retired and deprecated ones still in use", async () => {
+    answer({
+      ...ALL_OK,
+      "/api/v1/ai-models/": ok({
+        ...MODELS,
+        completion_models: [
+          { ...MODELS.completion_models[0], is_deprecated: true },
+          { ...MODELS.completion_models[0], id: "m2", deprecation_date: inDays(20) }
+        ]
+      })
+    });
+    renderOverview();
+    const models = region("Modeller som fasas ut");
+    expect(
+      (await within(models).findByText("Fasas ut snart")).nextElementSibling?.textContent
+    ).toBe("1");
+    expect(
+      within(models).getByText("Utfasade, fortfarande aktiva").nextElementSibling?.textContent
+    ).toBe("1");
   });
 
   it("fails one card at a time, with a retry that keeps focus and recovers", async () => {
@@ -255,30 +302,6 @@ describe("AdminOverviewPage", () => {
     expect(attempts).toBe(2);
   });
 
-  it("asks for an access session when the audit logs answer 401", async () => {
-    answer({ ...ALL_OK, "/api/v1/audit/logs": failure(401) });
-    renderOverview();
-
-    const audit = region("Senaste granskningshändelser");
-    expect(await within(audit).findByText("Visas efter en motiverad åtkomstsession")).toBeTruthy();
-    // One route to the access session: the card's own link.
-    expect(
-      within(audit)
-        .getAllByRole("link")
-        .map((link) => link.getAttribute("href"))
-    ).toEqual(["/admin/audit-logs"]);
-    expect(within(audit).queryByRole("button", { name: "Försök igen" })).toBeNull();
-    // Any other failure gets the generic error with retry.
-    cleanup();
-    answer({ ...ALL_OK, "/api/v1/audit/logs": failure(500) });
-    renderOverview();
-    expect(
-      await within(region("Senaste granskningshändelser")).findByRole("button", {
-        name: "Försök igen"
-      })
-    ).toBeTruthy();
-  });
-
   it("says so when a tenant has nothing yet, instead of showing zeros", async () => {
     answer({
       ...ALL_OK,
@@ -293,8 +316,7 @@ describe("AdminOverviewPage", () => {
         ...CRAWLER,
         summary: { ongoing: 0, queued: 0, issues: 0 },
         scheduler: { ...CRAWLER.scheduler, status: "unknown", ran_at: null }
-      }),
-      "/api/v1/audit/logs": ok({ ...AUDIT, logs: [], total_count: 0 })
+      })
     });
     const { container } = renderOverview();
 
@@ -306,53 +328,10 @@ describe("AdminOverviewPage", () => {
     const crawler = region("Crawler");
     expect(await within(crawler).findByText("Inga indexeringar pågår eller väntar")).toBeTruthy();
     expect(within(crawler).getByText("Status okänd")).toBeTruthy();
-    expect(
-      await within(region("Senaste granskningshändelser")).findByText(
-        "Inga händelser har loggats ännu"
-      )
-    ).toBeTruthy();
     // The links to each page stay, so the admin can still get there.
     expect(screen.getAllByRole("link")).toHaveLength(4);
     await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull());
     await expectNoAxeViolations(container);
-  });
-
-  it("takes loaded audit events off the screen when the access session expires, and brings them back after an authorized refetch", async () => {
-    const queryClient = testQueryClient();
-    answer(ALL_OK);
-    renderOverview({ queryClient });
-    const events = region("Senaste granskningshändelser");
-    expect(await within(events).findByText("Anna Lind bytte lösenord")).toBeTruthy();
-
-    // The backend refuses the next read: the justified access session has ended.
-    answer({ ...ALL_OK, "/api/v1/audit/logs": failure(401) });
-    await act(async () => {
-      await queryClient.refetchQueries({ type: "active" });
-    });
-    await waitFor(() => expect(within(events).queryByText("Anna Lind bytte lösenord")).toBeNull());
-    expect(within(events).getByText("Visas efter en motiverad åtkomstsession")).toBeTruthy();
-
-    // A session opened again: the next read works and the events are back.
-    answer(ALL_OK);
-    await act(async () => {
-      await queryClient.refetchQueries({ type: "active" });
-    });
-    expect(await within(events).findByText("Anna Lind bytte lösenord")).toBeTruthy();
-    expect(within(events).queryByText("Visas efter en motiverad åtkomstsession")).toBeNull();
-  });
-
-  it("keeps loaded audit events when a refresh only fails", async () => {
-    const queryClient = testQueryClient();
-    answer(ALL_OK);
-    renderOverview({ queryClient });
-    const events = region("Senaste granskningshändelser");
-    expect(await within(events).findByText("Anna Lind bytte lösenord")).toBeTruthy();
-    answer({ ...ALL_OK, "/api/v1/audit/logs": failure(500) });
-    await act(async () => {
-      await queryClient.refetchQueries({ type: "active" });
-    });
-    expect(within(events).getByText("Anna Lind bytte lösenord")).toBeTruthy();
-    expect(within(events).queryByText("Visas efter en motiverad åtkomstsession")).toBeNull();
   });
 });
 
@@ -475,19 +454,12 @@ describe("AdminOverviewPage on a phone (decision 30)", () => {
       "/admin/users",
       "/admin/models",
       "/admin/usage",
-      "/admin/crawler",
-      "/admin/audit-logs"
+      "/admin/crawler"
     ]);
     expect(await within(areas).findByText("42 aktiva · 3 inaktiva konton")).toBeTruthy();
     expect(await within(areas).findByText("1 av 1 aktiva")).toBeTruthy();
     expect(await within(areas).findByText(/^2\s?000 tokens, 30 dagar · 2 modeller$/)).toBeTruthy();
     expect(await within(areas).findByText("1 pågående · 2 i kö")).toBeTruthy();
-    // The latest event, and when it was.
-    expect(
-      await within(areas).findByRole("link", {
-        name: /^Granskningsloggar ?, Senast: Anna Lind bytte lösenord, \S/
-      })
-    ).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Aktiva användare" })).toBeNull();
     await expectNoAxeViolations(container);
   });
@@ -520,31 +492,13 @@ describe("AdminOverviewPage on a phone (decision 30)", () => {
     ).toBeTruthy();
   });
 
-  it("keeps the audit logs locked while their query asks again", async () => {
-    setViewport("phone");
-    const queryClient = testQueryClient();
-    answer({ ...HEALTHY, "/api/v1/audit/logs": failure(401) });
-    renderOverview({ queryClient });
-    const areas = await screen.findByRole("region", { name: "Läget just nu" });
-    const locked = "Visas efter en motiverad åtkomstsession";
-    expect(await within(areas).findByText(locked)).toBeTruthy();
-
-    // A refetch clears the query's error while it runs.
-    answer({ ...HEALTHY, "/api/v1/audit/logs": () => new Promise(() => {}) });
-    act(() => {
-      void queryClient.refetchQueries({ type: "active" });
-    });
-    await waitFor(() => expect(queryClient.isFetching()).toBeGreaterThan(0));
-    expect(within(areas).getByText(locked)).toBeTruthy();
-    expect(within(areas).queryByText("Innehållet kunde inte hämtas")).toBeNull();
-  });
-
-  it("leaves Granskningsloggar out while audit logging is off", async () => {
+  it("adds the week's questions for an admin with the insights permission", async () => {
     setViewport("phone");
     answer(HEALTHY);
-    renderOverview({ auditLogging: false });
+    renderOverview({ insights: true });
     const areas = await screen.findByRole("region", { name: "Läget just nu" });
-    await within(areas).findByText("42 aktiva · 3 inaktiva konton");
-    expect(within(areas).queryByRole("link", { name: /^Granskningsloggar/ })).toBeNull();
+    expect(
+      await within(areas).findByRole("link", { name: /^Frågor ?, 7 frågor senaste 7 dagarna$/ })
+    ).toBeTruthy();
   });
 });

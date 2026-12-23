@@ -2,15 +2,20 @@ import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-q
 import { Bot, Play, Send, SlidersHorizontal, Wrench } from "lucide-react";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { IconField } from "@/components/composites/icon-field";
-import { SaveStatusProvider } from "@/components/composites/save-status";
+import { useEffect, useRef, useState } from "react";
+import { FieldProblem, fieldProblemProps } from "@/components/composites/field-problem";
+import { EditorIconField } from "@/features/spaces/editor-icon-field";
+import {
+  ResourceEditor,
+  EditorSaveBar,
+  useEditorField,
+  useEditorChanges
+} from "@/features/spaces/resource-editor";
 import {
   SectionedSettings,
   type SettingsSection
 } from "@/components/composites/sectioned-settings";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosave, useAutosaveField } from "@/components/composites/use-autosave";
 import { Badge } from "@/components/ui/badge";
 import { Button as AstryxButton } from "@astryxdesign/core/Button";
 import { Button } from "@/components/ui/button";
@@ -31,6 +36,7 @@ import {
 import { useJustCreated } from "@/features/spaces/just-created";
 import { useSpace } from "@/features/spaces/use-space";
 import { GroupChatAssistantList } from "./assistant-list";
+import { GroupChatDeprecationBanner } from "./deprecation-notice";
 import {
   groupChatQueryOptions,
   useUpdateGroupChat,
@@ -50,17 +56,17 @@ function GeneralSection({
   focusName?: boolean;
 }) {
   const t = useTranslations();
-  const update = useUpdateGroupChat(groupChat.id);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const name = useAutosaveField({
+  const name = useEditorField({
     key: "group-chat-name",
     value: groupChat.name,
-    save: (value) => update.mutateAsync({ name: value }),
-    normalize: (value) => value.trim(),
-    validate: (value) => value.length > 0
+    clean: (value) => value.trim(),
+    patch: (name) => ({ name }),
+    problem: (value) => (value.trim() ? undefined : t("editor_name_required"))
   });
 
+  const nameProblem = name.value.trim() ? null : t("editor_name_required");
   useEffect(() => {
     if (!focusName) return;
     nameRef.current?.focus();
@@ -79,15 +85,12 @@ function GeneralSection({
           id="group-chat-name"
           value={name.value}
           onChange={(event) => name.setValue(event.target.value)}
-          // A group chat must keep a name — revert an emptied field on blur.
-          onBlur={() => (name.value.trim() ? name.commit() : name.reset())}
+          {...fieldProblemProps("group-chat-name", nameProblem)}
         />
+        <FieldProblem id="group-chat-name" problem={nameProblem} />
       </SettingsRow>
       <SettingsRow title={t("avatar")} description={t("avatar_description")}>
-        <IconField
-          iconId={groupChat.icon_id}
-          onSave={(iconId) => update.mutateAsync({ icon_id: iconId })}
-        />
+        <EditorIconField iconId={groupChat.icon_id} />
       </SettingsRow>
     </SettingsGroup>
   );
@@ -95,46 +98,20 @@ function GeneralSection({
 
 function AssistantsSection({ groupChat }: { groupChat: GroupChat }) {
   const t = useTranslations();
-  const update = useUpdateGroupChat(groupChat.id);
-  const autosave = useAutosave("assistants");
-  const saved = useMemo(() => groupChat.tools.assistants, [groupChat.tools.assistants]);
-  const [selected, setSelected] = useState<GroupChatAssistant[]>(saved);
-  const selectionKey = (assistants: GroupChatAssistant[]) => JSON.stringify(assistants);
-
-  // Adopt server changes (our own save landing) unless the user diverged.
-  const savedKey = JSON.stringify(saved);
-  const savedRef = useRef(savedKey);
-  useEffect(() => {
-    if (savedRef.current === savedKey) return;
-    const previous = savedRef.current;
-    savedRef.current = savedKey;
-    setSelected((current) => (JSON.stringify(current) === previous ? saved : current));
-  }, [savedKey, saved]);
-
-  function handleChange(next: GroupChatAssistant[]) {
-    const previous = selected;
-    const attemptedKey = selectionKey(next);
-    setSelected(next);
-    void autosave(() =>
-      update.mutateAsync({
-        tools: {
-          assistants: next.map((assistant) => ({
-            id: assistant.id,
-            user_description: assistant.user_description
-          }))
-        }
-      })
-    ).then((result) => {
-      if (result !== undefined) return;
-      setSelected((current) => (selectionKey(current) === attemptedKey ? previous : current));
-    });
-  }
+  const selection = useEditorField<GroupChatAssistant[]>({
+    key: "assistants",
+    value: groupChat.tools.assistants,
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    patch: (next) => ({
+      tools: { assistants: next.map(({ id, user_description }) => ({ id, user_description })) }
+    })
+  });
 
   return (
     // Named as its section is in the editor's links and on a phone's index.
     <SettingsGroup title={t("assistants")}>
       <SettingsRow description={t("assistants_will_be_able_to_answer_questions")}>
-        <GroupChatAssistantList selected={selected} onChange={handleChange} />
+        <GroupChatAssistantList selected={selection.value} onChange={selection.setValue} />
       </SettingsRow>
     </SettingsGroup>
   );
@@ -142,15 +119,16 @@ function AssistantsSection({ groupChat }: { groupChat: GroupChat }) {
 
 function AdvancedSection({ groupChat }: { groupChat: GroupChat }) {
   const t = useTranslations();
-  const update = useUpdateGroupChat(groupChat.id);
-  const autosave = useAutosave("advanced");
-  // Saving, a switch stays enabled so it keeps focus (aria-busy on the one
-  // being saved); a toggle meanwhile is ignored.
-  const saving = (field: "allow_mentions" | "show_response_label") =>
-    (update.isPending && update.variables?.[field] !== undefined) || undefined;
-  const saveField = (body: { allow_mentions: boolean } | { show_response_label: boolean }) => {
-    if (!update.isPending) void autosave(() => update.mutateAsync(body));
-  };
+  const mentions = useEditorField({
+    key: "mentions",
+    value: groupChat.allow_mentions,
+    patch: (allow_mentions) => ({ allow_mentions })
+  });
+  const labels = useEditorField({
+    key: "labels",
+    value: groupChat.show_response_label,
+    patch: (show_response_label) => ({ show_response_label })
+  });
 
   return (
     <SettingsGroup title={t("advanced_settings")}>
@@ -160,11 +138,7 @@ function AdvancedSection({ groupChat }: { groupChat: GroupChat }) {
       >
         <Label className="flex items-center justify-between gap-2 py-1 font-normal">
           {t("enable_mentions")}
-          <Switch
-            checked={groupChat.allow_mentions}
-            aria-busy={saving("allow_mentions")}
-            onCheckedChange={(checked) => saveField({ allow_mentions: checked })}
-          />
+          <Switch checked={mentions.value} onCheckedChange={mentions.setValue} />
         </Label>
       </SettingsRow>
       <SettingsRow
@@ -173,11 +147,7 @@ function AdvancedSection({ groupChat }: { groupChat: GroupChat }) {
       >
         <Label className="flex items-center justify-between gap-2 py-1 font-normal">
           {t("show_labels")}
-          <Switch
-            checked={groupChat.show_response_label}
-            aria-busy={saving("show_response_label")}
-            onCheckedChange={(checked) => saveField({ show_response_label: checked })}
-          />
+          <Switch checked={labels.value} onCheckedChange={labels.setValue} />
         </Label>
       </SettingsRow>
     </SettingsGroup>
@@ -188,8 +158,6 @@ function PublishingSection({ groupChat }: { groupChat: GroupChat }) {
   const t = useTranslations();
   const { routeId } = useSpace();
   const queryClient = useQueryClient();
-  const update = useUpdateGroupChat(groupChat.id);
-  const autosave = useAutosave("publishing");
   const [showDialog, setShowDialog] = useState(false);
 
   const permissions = groupChat.permissions ?? [];
@@ -211,6 +179,12 @@ function PublishingSection({ groupChat }: { groupChat: GroupChat }) {
     onError: (error) => toastApiError(error, t)
   });
 
+  const insights = useEditorField({
+    key: "insights",
+    value: groupChat.insight_enabled,
+    patch: (insight_enabled) => ({ insight_enabled }),
+    problem: () => (canToggleInsights ? undefined : t("only_space_admins_toggle"))
+  });
   if (!canPublish && !canToggleInsights) return null;
 
   return (
@@ -246,14 +220,10 @@ function PublishingSection({ groupChat }: { groupChat: GroupChat }) {
         >
           <Label className="flex items-center justify-between gap-2 py-1 font-normal">
             {t("enable_insights")}
-            {/* Saving, it stays enabled so it keeps focus; a toggle meanwhile is ignored. */}
             <Switch
-              checked={groupChat.insight_enabled}
-              aria-busy={update.isPending || undefined}
-              onCheckedChange={(checked) => {
-                if (!update.isPending)
-                  void autosave(() => update.mutateAsync({ insight_enabled: checked }));
-              }}
+              checked={insights.value}
+              disabled={!canToggleInsights}
+              onCheckedChange={insights.setValue}
             />
           </Label>
         </SettingsRow>
@@ -262,16 +232,21 @@ function PublishingSection({ groupChat }: { groupChat: GroupChat }) {
   );
 }
 
-/**
- * Group chat settings, saved per section. The editor owns the surface (see
- * AssistantEditor); "Testa" opens a chat with the group. Opened right after
- * "Skapa ny gruppchatt", it focuses the (default) name and announces the
- * creation.
- */
 export function GroupChatEditor({ groupChatId }: { groupChatId: string }) {
+  const update = useUpdateGroupChat(groupChatId);
+  return (
+    <ResourceEditor key={groupChatId} save={update.mutateAsync}>
+      <GroupChatEditorContent groupChatId={groupChatId} />
+    </ResourceEditor>
+  );
+}
+
+function GroupChatEditorContent({ groupChatId }: { groupChatId: string }) {
   const t = useTranslations();
   const { routeId } = useSpace();
   const { data: groupChat } = useSuspenseQuery(groupChatQueryOptions(browserApi, groupChatId));
+  const changes = useEditorChanges();
+  const members = changes.tools?.assistants ?? groupChat.tools.assistants;
   const created = useJustCreated("group-chat", groupChatId);
   useCreatedAnnouncement(created, t("group_chat_created_announcement"));
   const permissions = groupChat.permissions ?? [];
@@ -288,8 +263,8 @@ export function GroupChatEditor({ groupChatId }: { groupChatId: string }) {
       label: t("assistants"),
       icon: Bot,
       summary:
-        groupChat.tools.assistants.length > 0
-          ? t("space_assistants_count", { count: groupChat.tools.assistants.length })
+        members.length > 0
+          ? t("space_assistants_count", { count: members.length })
           : t("editor_summary_no_assistants"),
       node: <AssistantsSection groupChat={groupChat} />
     },
@@ -335,13 +310,13 @@ export function GroupChatEditor({ groupChatId }: { groupChatId: string }) {
   });
 
   return (
-    <SaveStatusProvider>
-      <SectionedSettings
-        navigationLabel={t("editor_sections_label")}
-        sections={sections}
-        phone={phone}
-        header={<EditorHeader section="assistants" name={groupChat.name} actions={test} />}
-      />
-    </SaveStatusProvider>
+    <SectionedSettings
+      footer={<EditorSaveBar />}
+      navigationLabel={t("editor_sections_label")}
+      sections={sections}
+      phone={phone}
+      header={<EditorHeader section="assistants" name={groupChat.name} actions={test} />}
+      notice={<GroupChatDeprecationBanner />}
+    />
   );
 }

@@ -1,6 +1,6 @@
 import { useTranslations } from "use-intl";
 import { SettingsGroup } from "@/components/composites/settings-rows";
-import { useAutosave } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -13,7 +13,7 @@ import {
 import { useSpace } from "@/features/spaces/use-space";
 import { AssistantDocumentTemplateChoice } from "./document-template-choice";
 import { assistantToolModel } from "./effective-config";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import type { Assistant } from "./use-assistant";
 
 /** The capabilities the assistant has: the policy's where a policy governs them. */
 export function selectedCapabilities(assistant: Assistant) {
@@ -25,10 +25,13 @@ export function selectedCapabilities(assistant: Assistant) {
 export function CapabilitiesSection({ assistant }: { assistant: Assistant }) {
   const t = useTranslations();
   const { space } = useSpace();
-  const update = useUpdateAssistant(assistant.id);
-  const autosave = useAutosave("capabilities");
   const governed = assistant.effective_config?.mcp_enforced === true;
-  const selected = selectedCapabilities(assistant);
+  const { value: selected, setValue } = useEditorField({
+    key: "capabilities",
+    value: selectedCapabilities(assistant),
+    equals: (a, b) => a.length === b.length && a.every((item) => b.includes(item)),
+    patch: (enabled_capabilities) => ({ enabled_capabilities })
+  });
   const editable = assistant.permissions?.includes("edit") ?? false;
   // A picked model without tool calling never receives a capability: it reads
   // as unavailable, and only an already-enabled one can be switched off. No
@@ -94,8 +97,6 @@ export function CapabilitiesSection({ assistant }: { assistant: Assistant }) {
                   )}
                   <p className="text-muted-foreground text-sm">{hint}</p>
                 </div>
-                {/* Saving, it stays enabled so it keeps focus. A toggle meanwhile is
-                ignored: each save sends the whole selection. */}
                 <Switch
                   id={`assistant-${capability.purpose}`}
                   checked={
@@ -106,27 +107,11 @@ export function CapabilitiesSection({ assistant }: { assistant: Assistant }) {
                       : enabled
                   }
                   disabled={governed || !editable || blocked !== null}
-                  aria-busy={
-                    (update.isPending &&
-                      update.variables?.enabled_capabilities?.includes(capability.purpose) !==
-                        enabled) ||
-                    undefined
-                  }
-                  onCheckedChange={() => {
-                    if (update.isPending) return;
-                    void autosave(() =>
-                      update.mutateAsync({
-                        enabled_capabilities: toggleCapability(selected, capability.purpose)
-                      })
-                    );
-                  }}
+                  onCheckedChange={() => setValue(toggleCapability(selected, capability.purpose))}
                 />
               </div>
-              {capability.purpose === "file_creation" && enabled && (
-                <AssistantDocumentTemplateChoice
-                  assistant={assistant}
-                  isDisabled={update.isPending}
-                />
+              {capability.purpose === "file_creation" && (
+                <AssistantDocumentTemplateChoice assistant={assistant} enabled={enabled} />
               )}
             </div>
           );

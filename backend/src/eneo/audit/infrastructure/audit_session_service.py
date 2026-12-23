@@ -5,13 +5,13 @@ Audit access sessions store justification data server-side to prevent
 sensitive information from appearing in URLs, browser history, or server logs.
 """
 
+import json
 import logging
 import secrets
 from datetime import datetime, timezone
 from typing import cast
 from uuid import UUID, uuid4
 
-import orjson
 import redis.exceptions
 from fastapi import HTTPException
 from typing_extensions import TypedDict
@@ -78,7 +78,7 @@ class AuditSessionService:
             await self.redis.setex(
                 f"audit_session:{session_id}",
                 self.ttl_seconds,
-                orjson.dumps(session_data),
+                json.dumps(session_data),
             )
         except redis.exceptions.RedisError as e:
             logger.error(f"Redis error creating audit session: {e}", exc_info=True)
@@ -107,7 +107,7 @@ class AuditSessionService:
             if not data:
                 return None
 
-            parsed = orjson.loads(data)
+            parsed = json.loads(data)
 
             # Validate that parsed data is a dict with required keys
             if not isinstance(parsed, dict):
@@ -123,13 +123,13 @@ class AuditSessionService:
                 or "description" not in parsed
                 or "created_at" not in parsed
             ):
-                logger.warning(f"Session {session_id} missing required fields")
+                logger.warning("Audit session is missing required fields")
                 return None
 
             return cast(AuditSessionData, parsed)
-        except orjson.JSONDecodeError as e:
+        except json.JSONDecodeError as e:
             # Handle corrupted JSON in Redis (should not happen in normal operation)
-            logger.warning(f"Corrupted session JSON for {session_id}: {e}")
+            logger.warning(f"Audit session holds invalid JSON: {e.msg}")
             return None
         except redis.exceptions.RedisError as e:
             logger.error(f"Redis error retrieving audit session: {e}", exc_info=True)
@@ -177,7 +177,7 @@ class AuditSessionService:
             return session
         except (TypeError, AttributeError) as e:
             # Handle unexpected data types in session
-            logger.warning(f"Invalid session data type for {session_id}: {e}")
+            logger.warning(f"Audit session holds an unexpected type: {e}")
             return None
 
     async def revoke_session(self, session_id: str) -> None:

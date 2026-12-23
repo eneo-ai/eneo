@@ -4,14 +4,16 @@ vi.mock("$lib/paraglide/messages", () => ({
   m: new Proxy({}, { get: (_target, key) => () => String(key) })
 }));
 
-import type { ImageModel, RerankModel } from "@eneo/eneo-js";
+import type { CompletionModel, ImageModel, RerankModel } from "@eneo/eneo-js";
 import {
   applyCatalogModelToDraft,
   createEmptyDraft,
   draftToWizardModel,
   findDraftCostOverflow,
   isDraftComplete,
-  modelToDraft
+  lookedUpReasoningLevels,
+  modelToDraft,
+  reasoningLevelsPatch
 } from "./draft";
 
 const imageModel = {
@@ -180,5 +182,160 @@ describe("rerank model drafts", () => {
 
     expect(isDraftComplete(draft, "rerank")).toBe(true);
     expect(draftToWizardModel(draft)).toMatchObject({ candidateFactor: 4, maxCandidates: 200 });
+  });
+});
+
+describe("reasoning levels", () => {
+  function completion(reasoningEffort: object | null, reasoning = true): CompletionModel {
+    return {
+      id: "c1",
+      name: "google/gemma-4-31B-it",
+      nickname: "Gemma 4",
+      hosting: "swe",
+      description: null,
+      max_input_tokens: 128000,
+      max_output_tokens: 8192,
+      vision: false,
+      reasoning,
+      supports_tool_calling: true,
+      security_classification: null,
+      supported_model_kwargs: reasoningEffort ? { reasoning_effort: reasoningEffort } : {}
+    } as unknown as CompletionModel;
+  }
+
+  it("leaves discovered levels to Eneo, ticked for when they are taken over", () => {
+    const draft = modelToDraft(
+      completion({ supported: true, control: "select", options: ["high", "low", "medium"] }),
+      "completion"
+    );
+
+    expect(draft.ownReasoningLevels).toBe(false);
+    expect(draft.reasoningLevels).toEqual(["low", "medium", "high"]);
+    expect(draft.knownReasoningLevels).toEqual(["low", "medium", "high"]);
+    expect(draft.storedReasoningLevels).toEqual({
+      levels: ["low", "medium", "high"],
+      isOwn: false
+    });
+    expect(reasoningLevelsPatch(draft)).toEqual({});
+  });
+
+  it("says nothing of levels set by hand that the draft leaves as they were", () => {
+    const own = modelToDraft(
+      completion({ supported: true, control: "select", options: ["none", "high"], manual: true }),
+      "completion"
+    );
+    expect(own.ownReasoningLevels).toBe(true);
+    expect(own.reasoningLevels).toEqual(["none", "high"]);
+    // Levels set by hand are not what Eneo finds for the model.
+    expect(own.knownReasoningLevels).toEqual([]);
+    expect(reasoningLevelsPatch(own)).toEqual({});
+
+    const none = modelToDraft(
+      completion({ supported: false, options: [], manual: true }),
+      "completion"
+    );
+    expect(none.ownReasoningLevels).toBe(true);
+    expect(reasoningLevelsPatch(none)).toEqual({});
+  });
+
+  it("sends levels set by hand once they are changed, an empty list too", () => {
+    const own = modelToDraft(
+      completion({ supported: true, control: "select", options: ["none", "high"], manual: true }),
+      "completion"
+    );
+
+    expect(reasoningLevelsPatch({ ...own, reasoningLevels: ["high"] })).toEqual({
+      reasoning_effort_options: ["high"]
+    });
+    expect(reasoningLevelsPatch({ ...own, reasoningLevels: [] })).toEqual({
+      reasoning_effort_options: []
+    });
+  });
+
+  it("sends Eneo's levels when they are taken over as they are", () => {
+    const draft = modelToDraft(
+      completion({ supported: true, control: "select", options: ["low", "medium", "high"] }),
+      "completion"
+    );
+
+    expect(reasoningLevelsPatch({ ...draft, ownReasoningLevels: true })).toEqual({
+      reasoning_effort_options: ["low", "medium", "high"]
+    });
+  });
+
+  it("gives levels back to Eneo with null, and says nothing for a model that does not reason", () => {
+    const draft = modelToDraft(
+      completion({ supported: true, control: "select", options: ["none"], manual: true }),
+      "completion"
+    );
+
+    expect(reasoningLevelsPatch({ ...draft, ownReasoningLevels: false })).toEqual({
+      reasoning_effort_options: null
+    });
+    expect(reasoningLevelsPatch({ ...draft, reasoning: false })).toEqual({});
+  });
+
+  it("starts a model without levels known with no level ticked", () => {
+    const saved = modelToDraft(completion(null, false), "completion");
+    expect(saved.reasoningLevels).toEqual([]);
+    expect(saved.knownReasoningLevels).toEqual([]);
+    expect(saved.storedReasoningLevels).toEqual({ levels: [], isOwn: false });
+
+    const added = createEmptyDraft("completion", "hosted_vllm");
+    expect(added.reasoningLevels).toEqual([]);
+    expect(reasoningLevelsPatch({ ...added, reasoning: true, ownReasoningLevels: true })).toEqual({
+      reasoning_effort_options: []
+    });
+  });
+
+  it("ticks the levels the registry lists for a picked model, in effort order", () => {
+    const draft = applyCatalogModelToDraft(
+      {
+        ...createEmptyDraft("completion", "openai"),
+        ownReasoningLevels: true,
+        reasoningLevels: ["max"]
+      },
+      {
+        name: "gpt-5.2",
+        supports_reasoning: true,
+        reasoning_effort_options: ["xhigh", "none", "low", "medium", "high", "later-word"]
+      },
+      "completion"
+    );
+
+    expect(draft.reasoning).toBe(true);
+    expect(draft.ownReasoningLevels).toBe(false);
+    expect(draft.reasoningLevels).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    expect(draft.knownReasoningLevels).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    expect(draftToWizardModel(draft).reasoningEffortOptions).toBeUndefined();
+    expect(
+      draftToWizardModel({ ...draft, ownReasoningLevels: true }).reasoningEffortOptions
+    ).toEqual(["none", "low", "medium", "high", "xhigh"]);
+  });
+
+  it("leaves the boxes empty for a picked model the registry lists no levels of", () => {
+    const draft = applyCatalogModelToDraft(
+      { ...createEmptyDraft("completion", "hosted_vllm"), reasoningLevels: ["low"] },
+      { name: "google/gemma-4-31B-it" },
+      "completion"
+    );
+
+    expect(lookedUpReasoningLevels(undefined).reasoningLevels).toEqual([]);
+    expect(draft.reasoningLevels).toEqual([]);
+    expect(draft.knownReasoningLevels).toEqual([]);
+  });
+
+  it("creates a model with levels only when they are set by hand", () => {
+    const draft = { ...createEmptyDraft("completion", "hosted_vllm"), reasoning: true };
+
+    expect(draftToWizardModel(draft).reasoningEffortOptions).toBeUndefined();
+    expect(
+      draftToWizardModel({ ...draft, ownReasoningLevels: true, reasoningLevels: ["none", "high"] })
+        .reasoningEffortOptions
+    ).toEqual(["none", "high"]);
+    expect(
+      draftToWizardModel({ ...draft, reasoning: false, ownReasoningLevels: true })
+        .reasoningEffortOptions
+    ).toBeUndefined();
   });
 });

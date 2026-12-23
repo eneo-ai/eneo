@@ -53,7 +53,7 @@ dependencies = [
     "httpx~=0.28.0",
     "yarl>=1.24.2,<2", # Credential origins use the aiohttp transport's URL rules
     "pandas>=2.2.3,<3",
-    "orjson>=3.9,<4",
+    "tzdata>=2026.2",  # IANA catalog for deployment time zone validation
     "aiofiles>=23.0,<24",
     "python-calamine>=0.3.1,<1",  # Fast Excel reader engine for pandas
     "typing-extensions>=4.12.0,<5",
@@ -68,7 +68,7 @@ dependencies = [
 ]
 
 [project.scripts]
-start = "eneo.server.main:start"
+start = "eneo.server.dev:start"
 worker = "eneo.worker.cli:start"
 run-cron = "eneo.worker.run_cron:main"
 
@@ -103,9 +103,25 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.uv]
+# The relative `exclude-newer` below needs a uv that writes it to uv.lock as a
+# span. Older versions reject it or record a timestamp that changes on each lock.
+required-version = ">=0.13.7"
+# Resolve only versions uploaded to PyPI at least 7 days ago.
+# Exceptions go in `exclude-newer-package`, one package each, set to a time just
+# after the last file of the needed release was uploaded (PyPI shows the upload
+# times). uv then admits that package's releases up to that time. Add an
+# advisory link and a removal date at most 7 days out. Never `false`, which
+# would lift the limit for every future release of that package. Example:
+#   exclude-newer-package = { example = "2026-11-18T09:30:00Z" }
+exclude-newer = "7 days"
 # LiteLLM's <4 cap excludes the fixes for UnixFileLock and SoftFileLock used
 # by huggingface-hub. Remove this override when LiteLLM permits patched 4.x.
-override-dependencies = ["filelock==4.2.4"]
+override-dependencies = ["filelock==4.3.3"]
+# orjson has unfixed memory-safety and key-cache advisories (PYSEC-2026-4403,
+# -4405, -4406; no fixed release as of 3.13.0). Eneo does not import it, and
+# langsmith, which requires it, falls back to the standard library's json when
+# it is absent. Remove this exclusion when a fixed orjson is released.
+exclude-dependencies = ["orjson"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/eneo"]
@@ -212,6 +228,7 @@ exclude = ["*/completion_models/infrastructure/adapters/base_adapter.py"]
 ignore_names = [
     "exc_val",                     # __aexit__ context-manager protocol params
     "exc_tb",
+    "memo",                        # __deepcopy__ protocol param
     "priority",                    # accepted-but-not-yet-persisted API param (documented in code)
     "BaseDBModel",                 # imports below are used only in string/future annotations
     "DomainIntegrationKnowledge",
@@ -224,4 +241,5 @@ ignore_names = [
     "DomainUserTokenUsageSummary",
     "TranscriptionModelsDB",
     "Options",                     # jwt.types.Options; used only in a string cast: cast("Options", ...)
+    "CursorResult",                # sqlalchemy.engine.CursorResult; used only in a string cast
 ]

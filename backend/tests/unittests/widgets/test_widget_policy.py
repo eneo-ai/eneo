@@ -37,10 +37,9 @@ def test_defaults_apply_when_tenant_has_no_policy():
     assert (policy.min_retention_days, policy.max_retention_days) == (0, 365)
 
 
-def test_unknown_keys_are_ignored_and_window_is_validated():
-    # Keys from older policies (the removed active-widget ceiling) are ignored.
-    policy = WidgetPolicy.from_tenant({"max_active_widgets": 2, "legacy": True})
-    assert policy.max_daily_token_budget == 2_000_000
+def test_unknown_keys_and_invalid_retention_window_are_rejected():
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        WidgetPolicy.from_tenant({"allow_external_tool": True})
     with pytest.raises(ValueError):
         WidgetPolicy.from_tenant({"min_retention_days": 10, "max_retention_days": 5})
 
@@ -182,3 +181,13 @@ def test_the_editors_budget_ceiling_is_the_apis():
     ):
         schema = model.model_json_schema()["properties"][field]
         assert maximum(schema) == MAX_DAILY_TOKEN_BUDGET, (model.__name__, field)
+
+
+def test_external_servers_are_allowed_unless_the_policy_says_otherwise():
+    assert WidgetPolicy.from_tenant(None).allow_external_tools is True
+    assert (
+        WidgetPolicy.from_tenant({"allow_external_tools": False}).allow_external_tools
+        is False
+    )
+    assert WidgetPolicyUpdate(allow_external_tools=False).allow_external_tools is False
+    assert WidgetPolicyUpdate().allow_external_tools is None

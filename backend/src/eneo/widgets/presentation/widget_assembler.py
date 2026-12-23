@@ -46,6 +46,8 @@ class WidgetAssembler:
             bot_protection=widget.bot_protection,
             show_sources=widget.show_sources,
             show_tool_activity=widget.show_tool_activity,
+            show_specialist_answers=widget.show_specialist_answers,
+            access_review=view.access_review,
             activation_blockers=list(view.activation_blockers),
             template=template,
             created_by_user_id=widget.created_by_user_id,

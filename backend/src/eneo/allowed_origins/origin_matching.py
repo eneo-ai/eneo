@@ -6,8 +6,12 @@ from eneo.main.config import serialize_origin
 
 # A DNS label sequence with an optional leading `*.` wildcard, ASCII only
 # (IDNs must be given in their punycode form, which is what browsers send).
+# A wildcard needs at least two labels after it: `*.kommun.se` names one
+# organisation's hosts, `*.se` would let every site in a country frame the
+# chat.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 _HOST_RE = re.compile(
-    r"^(\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$",
+    rf"^(?:\*\.{_LABEL}\.{_LABEL}(?:\.{_LABEL})*|{_LABEL}(?:\.{_LABEL})*)$",
     re.IGNORECASE,
 )
 _IPV6_HOST_RE = re.compile(r"^[0-9a-f:.]+$", re.IGNORECASE)
@@ -163,6 +167,11 @@ def normalize_origin_pattern(pattern: str) -> str:
         if not _IPV6_HOST_RE.match(host):
             raise ValueError(f"Invalid origin '{pattern}': malformed host.")
     elif not _HOST_RE.match(host):
+        if host.startswith("*.") and "." not in host[2:]:
+            raise ValueError(
+                f"Invalid origin '{pattern}': a wildcard needs at least two"
+                " labels after '*.', for example https://*.kommun.se."
+            )
         raise ValueError(
             f"Invalid origin '{pattern}': host may only contain letters, digits,"
             " '.', '-' and a leading '*.' wildcard."

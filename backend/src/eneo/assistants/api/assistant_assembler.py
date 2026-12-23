@@ -1,8 +1,11 @@
+from collections.abc import Collection
 from typing import TYPE_CHECKING, cast
+from uuid import UUID
 
 from eneo.assistants.api.assistant_models import (
     AssistantAttachmentPublic,
     AssistantPublic,
+    AssistantSpecialistPublic,
     AssistantType,
     DefaultAssistant,
     EffectiveConfigPublic,
@@ -32,6 +35,7 @@ from eneo.integration.presentation.assemblers.integration_knowledge_assembler im
 from eneo.main.config import get_settings
 from eneo.mcp_servers.presentation.assemblers.mcp_server_assembler import (
     MCPServerAssembler,
+    sees_connection_details,
 )
 from eneo.prompts.api.prompt_assembler import PromptAssembler
 from eneo.questions.question import ToolAssistant, UseTools
@@ -143,7 +147,9 @@ class AssistantAssembler:
             available_mcp_servers=[
                 cast(
                     MCPServerPublicDict,
-                    MCPServerAssembler.to_dict_with_tools(server),
+                    MCPServerAssembler.to_dict_with_tools(
+                        server, with_address=sees_connection_details(self.user)
+                    ),
                 )
                 for server in effective_config.available_mcp_servers
             ],
@@ -166,6 +172,7 @@ class AssistantAssembler:
         permissions: list["ResourcePermission"] | None = None,
         effective_config: "EffectiveConfig | None" = None,
         is_help_assistant: bool = False,
+        help_specialist_ids: Collection[UUID] = (),
     ) -> AssistantPublic:
         permissions = permissions or []
 
@@ -181,6 +188,18 @@ class AssistantAssembler:
                 for tool_assistant in assistant.tool_assistants
             ]
         )
+        specialists = [
+            AssistantSpecialistPublic(
+                id=specialist.id,
+                handle=specialist.name,
+                default_description=specialist.default_description,
+                user_description=specialist.user_description,
+                available_in_chat=specialist.available_in_chat
+                and specialist.id not in help_specialist_ids,
+                is_help_assistant=specialist.id in help_specialist_ids,
+            )
+            for specialist in assistant.specialists
+        ]
 
         groups = [
             CollectionPublic.from_domain(collection=group)
@@ -215,7 +234,12 @@ class AssistantAssembler:
             )
 
         mcp_servers: list[MCPServerPublicDict] = [
-            cast(MCPServerPublicDict, MCPServerAssembler.to_dict_with_tools(server))
+            cast(
+                MCPServerPublicDict,
+                MCPServerAssembler.to_dict_with_tools(
+                    server, with_address=sees_connection_details(self.user)
+                ),
+            )
             for server in assistant.mcp_servers
         ]
 
@@ -258,6 +282,7 @@ class AssistantAssembler:
             logging_enabled=assistant.logging_enabled,
             published=assistant.published,
             tools=tools,
+            specialists=specialists,
             permissions=permissions,
             description=assistant.description,
             insight_enabled=assistant.insight_enabled,

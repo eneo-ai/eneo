@@ -1,6 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@/components/astryx/collapsible";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Link } from "@astryxdesign/core/Link";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -8,6 +7,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useId, useState } from "react";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { useClientTimeText } from "@/components/composites/client-time";
 import { LoadMore, QueryStateBoundary } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";

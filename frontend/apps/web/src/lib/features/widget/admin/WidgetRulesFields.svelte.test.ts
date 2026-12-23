@@ -1,4 +1,3 @@
-/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { EneoError, type Widget, type WidgetPolicy, type WidgetUpdate } from "@eneo/eneo-js";
@@ -15,37 +14,23 @@ vi.mock("$lib/paraglide/messages", () => ({
   )
 }));
 
+import { accessReview, reviewedWidget } from "./widgetReviewFixture";
 import WidgetRulesFields from "./WidgetRulesFields.svelte";
 import { WidgetAutosave } from "./widgetAutosave.svelte";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "draft",
-    revision: 0,
-    texts: { title: "", welcome: "" },
-    theme: { primary_color: "#1F4E79", radius: 12 },
-    limits: {
-      messages_per_visitor_10min: 10,
-      messages_per_ip_hour: 60,
-      daily_token_budget: 4000,
-      max_question_chars: 2000,
-      max_session_turns: 30
-    },
-    privacy: { retention_days: 30, store_feedback_text: false },
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    activation_blockers: [],
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ id: "w1", name: "Chatt", status: "draft", ...overrides });
 }
 
 const policy: WidgetPolicy = {
   max_daily_token_budget: 5000,
   min_retention_days: 7,
   max_retention_days: 90,
-  allow_bot_protection_none: false
+  allow_bot_protection_none: false,
+  allow_external_tools: true,
+  allow_web_search: true,
+  require_admin_approval: false,
+  require_access_approval: false
 };
 
 type Save = (update: WidgetUpdate) => Promise<Widget>;
@@ -53,12 +38,96 @@ type Save = (update: WidgetUpdate) => Promise<Widget>;
 function setup(
   start: Widget,
   save: Save = vi.fn(async (update: WidgetUpdate) => widget(update as Partial<Widget>)),
-  rules: WidgetPolicy | null = policy
+  rules: WidgetPolicy | null = policy,
+  canPublish = true
 ) {
   const autosave = new WidgetAutosave(start, save, { delay: 10 });
-  render(WidgetRulesFields, { autosave, policy: rules });
+  render(WidgetRulesFields, { autosave, policy: rules, canPublish });
   return { autosave, save };
 }
+
+describe("WidgetRulesFields governed settings", () => {
+  test("per-visitor and shared IP limits are saved independently", async () => {
+    const { save } = setup(widget());
+    const limit = page.getByLabelText("widget_admin_messages_per_visitor", { exact: true });
+    await userEvent.fill(limit, "101");
+    await userEvent.tab();
+    await expect.element(limit).toHaveAttribute("aria-invalid", "true");
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.fill(limit, "1");
+    await userEvent.tab();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limits: expect.objectContaining({
+            messages_per_visitor_10min: 1,
+            messages_per_ip_hour: 60
+          })
+        })
+      )
+    );
+  });
+
+  test("the server's zero-day cap applies even if the policy cannot be loaded", async () => {
+    setup(widget({ access_review: { ...accessReview(), retention_days: 0 } }), undefined, null);
+    await expect
+      .element(page.getByLabelText("widget_admin_max_turns", { exact: true }))
+      .toBeDisabled();
+    await expect.element(page.getByRole("switch")).toBeDisabled();
+  });
+
+  test("zero retention disables turns and feedback without overwriting them", async () => {
+    setup(widget({ privacy: { retention_days: 30, store_feedback_text: true } }), undefined, null);
+    const turns = page.getByLabelText("widget_admin_max_turns", { exact: true });
+    const feedback = page.getByRole("switch");
+    await userEvent.fill(retention(), "0");
+    await userEvent.tab();
+    await expect.element(turns).toBeDisabled();
+    await expect.element(feedback).toBeDisabled();
+    await userEvent.fill(retention(), "14");
+    await userEvent.tab();
+    await expect.element(turns).toBeEnabled();
+    await expect.element(turns).toHaveValue(30);
+    await expect.element(feedback).toBeEnabled();
+    await expect.element(feedback).toBeChecked();
+  });
+
+  test("an editor without publication rights cannot change protected live settings", async () => {
+    setup(widget({ status: "active" }), undefined, policy, false);
+    await expect
+      .element(page.getByRole("note"))
+      .toHaveTextContent("widget_admin_governed_while_active");
+    await expect.element(origins()).toBeDisabled();
+    await expect.element(retention()).toBeDisabled();
+    await expect.element(page.getByRole("switch")).toBeDisabled();
+    // A locked field says why when it is reached.
+    for (const field of [
+      origins(),
+      retention(),
+      page.getByRole("switch"),
+      page.getByLabelText("widget_admin_bot_protection", { exact: true })
+    ]) {
+      await expect.element(field).toHaveAccessibleDescription(/widget_admin_governed_while_active/);
+    }
+    // The budget is policy-capped at run time and stays editable.
+    await expect.element(budget()).toBeEnabled();
+    await expect
+      .element(budget())
+      .not.toHaveAccessibleDescription(/widget_admin_governed_while_active/);
+  });
+
+  test("an admin, or anyone on a draft, edits every rule", async () => {
+    setup(widget({ status: "active" }), undefined, policy, true);
+    await expect.element(origins()).toBeEnabled();
+    expect(page.getByRole("note").elements()).toHaveLength(0);
+  });
+
+  test("a non-admin edits the rules of a draft", async () => {
+    setup(widget(), undefined, policy, false);
+    await expect.element(origins()).toBeEnabled();
+    await expect.element(retention()).toBeEnabled();
+  });
+});
 
 const origins = () => page.getByLabelText("widget_admin_allowed_origins", { exact: true });
 const budget = () => page.getByLabelText("widget_admin_daily_budget", { exact: true });
@@ -93,6 +162,23 @@ describe("WidgetRulesFields origins", () => {
     await expect.element(origins()).toHaveValue("https://www.kommun.se\nhttps://*.kommun.se");
     await expect.element(origins()).toHaveAttribute("aria-invalid", "false");
     expect(autosave.stranded).toBe(false);
+  });
+
+  test("rejects a top-level wildcard until a valid website is entered", async () => {
+    const save = vi.fn(async (update: WidgetUpdate) => widget(update as Partial<Widget>));
+    const { autosave } = setup(widget({ allowed_origins: ["https://www.kommun.se"] }), save);
+    await userEvent.fill(origins(), "https://*.se");
+    await userEvent.tab();
+    await expect.element(origins()).toHaveAccessibleDescription(/widget_admin_origins_invalid/);
+    expect(autosave.stranded).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+
+    await userEvent.fill(origins(), "https://*.kommun.se");
+    await userEvent.tab();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ allowed_origins: ["https://*.kommun.se"], revision: 0 })
+    );
+    await expect.element(origins()).toHaveAttribute("aria-invalid", "false");
   });
 
   test("follows the saved list after a reload instead of keeping a stale copy", async () => {
@@ -184,6 +270,92 @@ describe("WidgetRulesFields policy", () => {
     });
     await expect.element(retention()).toHaveAttribute("aria-invalid", "false");
     await vi.waitFor(() => expect(autosave.stranded).toBe(false));
+  });
+
+  describe("a shorter retention, which deletes conversations", () => {
+    const warning = () => page.getByRole("alert");
+
+    test("uses the API default when the stored period is absent", async () => {
+      const { autosave } = setup(widget({ status: "active", privacy: {}, access_review: null }));
+      await expect.element(retention()).toHaveValue(30);
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await expect.element(warning()).toHaveTextContent("widget_admin_retention_shorter_warning");
+      expect(autosave.hasPending).toBe(false);
+    });
+
+    test("waits for confirmation on a widget that has been live", async () => {
+      const { autosave, save } = setup(widget({ status: "paused" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+
+      await expect.element(warning()).toHaveTextContent("widget_admin_retention_shorter_warning");
+      await vi.waitFor(() => expect(autosave.stranded).toBe(true));
+      expect(autosave.widget.privacy.retention_days).toBe(30);
+
+      await page.getByRole("button", { name: "widget_admin_retention_shorter_save" }).click();
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith({
+          privacy: expect.objectContaining({ retention_days: 14 }),
+          revision: 0
+        })
+      );
+      await expect.element(warning()).not.toBeInTheDocument();
+      await expect.element(retention()).toHaveFocus();
+    });
+
+    test("goes back to the saved value when it is cancelled", async () => {
+      const { autosave } = setup(widget({ status: "active" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await page.getByRole("button", { name: "cancel" }).click();
+
+      await expect.element(retention()).toHaveValue(30);
+      await expect.element(retention()).toHaveFocus();
+      expect(autosave.unsaved).toBe(false);
+    });
+
+    test("saves at once on a draft, which has had no visitors", async () => {
+      const { save } = setup(widget());
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      await expect.element(warning()).not.toBeInTheDocument();
+    });
+
+    test("lets go of the warning when a longer period is typed instead", async () => {
+      const { save } = setup(widget({ status: "active" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await expect.element(warning()).toBeVisible();
+      await userEvent.fill(retention(), "45");
+      // Gone while the field still has focus: a press on Cancel would first save 45.
+      await expect.element(warning()).not.toBeInTheDocument();
+      expect(save).not.toHaveBeenCalled();
+      await userEvent.tab();
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith({
+          privacy: expect.objectContaining({ retention_days: 45 }),
+          revision: 0
+        })
+      );
+      await expect.element(warning()).not.toBeInTheDocument();
+      expect(document.activeElement).not.toBe(document.body);
+    });
+
+    test.each(["9999", ""])("cannot be confirmed once the field holds %j", async (typed) => {
+      setup(widget({ status: "active" }));
+      await userEvent.fill(retention(), "14");
+      await userEvent.tab();
+      await expect.element(warning()).toHaveTextContent("widget_admin_retention_shorter_warning");
+      await userEvent.fill(retention(), typed);
+      await userEvent.tab();
+      await expect
+        .element(page.getByRole("button", { name: "widget_admin_retention_shorter_save" }))
+        .not.toBeInTheDocument();
+      await expect.element(retention()).toHaveAttribute("aria-invalid", "true");
+      expect(document.activeElement).not.toBe(document.body);
+    });
   });
 
   test("an editor is held to the organisation's limits before saving", async () => {

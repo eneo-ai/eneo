@@ -6,7 +6,7 @@ covered separately by integration tests; this suite starts no external services.
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -23,6 +23,7 @@ from eneo.database.tables.assistant_table import (
     Assistants,
     AssistantsFiles,
     AssistantsGroups,
+    AssistantSpecialists,
     AssistantsWebsites,
 )
 from eneo.database.tables.capabilities_table import (
@@ -87,6 +88,7 @@ def persisted():
         AssistantIntegrationKnowledge,
         AssistantMCPServers,
         AssistantMCPServerTools,
+        AssistantSpecialists,
         AssistantCapabilities,
         AssistantDocumentTemplates,
         GroupChatsTable,
@@ -107,7 +109,14 @@ def persisted():
     for model in models:
         columns = []
         for column in model.__table__.columns:
-            # Use the actual column types/PKs and all in-scope cascading FKs.
+            # Adapt PostgreSQL types while keeping the PKs and cascading FKs.
+            column_type = column.type
+            if isinstance(column_type, JSONB):
+                column_type = sa.JSON()
+            elif isinstance(column_type, sa.UUID):
+                # SQLite gives UUID numeric affinity. Uuid uses CHAR(32) here
+                # so even digit-only or exponent-shaped IDs round-trip as text.
+                column_type = sa.Uuid(as_uuid=column_type.as_uuid)
             foreign_keys = [
                 sa.ForeignKey(fk.target_fullname, ondelete=fk.ondelete)
                 for fk in column.foreign_keys
@@ -116,7 +125,7 @@ def persisted():
             columns.append(
                 sa.Column(
                     column.name,
-                    sa.JSON() if isinstance(column.type, JSONB) else column.type,
+                    column_type,
                     *foreign_keys,
                     primary_key=column.primary_key,
                     nullable=column.nullable,
@@ -906,7 +915,8 @@ async def test_assistant_move_preserves_history_and_destination_links(persisted)
     )
     persisted.connection.execute(
         sa.insert(persisted.tables[Questions]).values(
-            id=uuid4(),
+            # Its hex form looks like scientific notation to SQLite.
+            id=UUID("12345678-1234-4234-8123-456789e12345"),
             session_id=session_id,
             assistant_id=persisted.assistant_id,
             tenant_id=persisted.tenant_id,

@@ -1,3 +1,4 @@
+import type { Element, ElementContent, Root } from "hast";
 import { FileText, Globe2 } from "lucide-react";
 import { useTranslations } from "use-intl";
 import {
@@ -9,17 +10,18 @@ import {
   type ReactNode
 } from "react";
 
+import { SourceMetadataList, type SourceMetadataEntry } from "@/features/knowledge/source-metadata";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { RESOLVED_INREF } from "@/lib/chat/inref";
 import { hostOf } from "@/lib/chat/metadata";
+import { answerControl, controlMarker, linkAnswerText } from "./answer-markdown";
 
 /**
- * Inline citations. A remark plugin rewrites private markers generated from
+ * Inline citations. A rehype plugin rewrites private markers generated from
  * validated `<inref>` tags (N a 1-based source index) into `#<prefix>-cite-N`
- * link nodes, and the `a` component override renders exactly those (the
+ * control markers, and the `a` component override renders exactly those (the
  * message's own prefix, N within its sources) as small numbered chips named
- * "Källa N: <titel>". Other links stay plain links. Operating on the markdown
- * AST (not a string regex) means code blocks and existing links are untouched.
+ * "Källa N: <titel>". Other links stay plain links. Code blocks and existing links stay untouched.
  *
  * Real backend answers cite via `<inref id="…"/>` tags; lib/chat/inref.ts
  * rewrites those to private render markers before the text reaches this plugin.
@@ -30,15 +32,13 @@ import { hostOf } from "@/lib/chat/metadata";
  * link that forces `target="_blank"` and a native `title`.
  */
 
-type MdNode = {
-  type: string;
-  value?: string;
-  url?: string;
-  children?: MdNode[];
-};
-
-function splitCitations(value: string, sourceCount: number, prefix: string): MdNode[] {
-  const out: MdNode[] = [];
+function splitCitations(
+  value: string,
+  sourceCount: number,
+  prefix: string
+): ElementContent[] | undefined {
+  if (!value.includes("\uE000")) return;
+  const out: ElementContent[] = [];
   const regex = new RegExp(RESOLVED_INREF);
   let last = 0;
   let match: RegExpExecArray | null;
@@ -48,61 +48,41 @@ function splitCitations(value: string, sourceCount: number, prefix: string): MdN
     out.push(
       n < 1 || n > sourceCount
         ? { type: "text", value: `[${n}]` }
-        : {
-            type: "link",
-            url: `#${prefix}-cite-${n}`,
-            children: [{ type: "text", value: String(n) }]
-          }
+        : answerControl(`#${prefix}-cite-${n}`, String(n))
     );
     last = match.index + match[0].length;
   }
-  if (out.length === 0) return [{ type: "text", value }];
+  if (out.length === 0) return;
   if (last < value.length) out.push({ type: "text", value: value.slice(last) });
   return out;
 }
 
-function transform(node: MdNode, sourceCount: number, prefix: string) {
-  if (!node.children) return;
-  const next: MdNode[] = [];
-  for (const child of node.children) {
-    if (child.type === "text" && child.value?.includes("\uE000")) {
-      next.push(...splitCitations(child.value, sourceCount, prefix));
-    } else {
-      // Don't descend into code/inline-code: a citation there would be noise.
-      if (child.type !== "code" && child.type !== "inlineCode") {
-        transform(child, sourceCount, prefix);
-      }
-      next.push(child);
-    }
-  }
-  node.children = next;
-}
+type CitationRehypeOptions = { sourceCount: number; prefix: string };
 
-type CitationRemarkOptions = { sourceCount: number; prefix: string };
-
-function citationRemark({ sourceCount, prefix }: CitationRemarkOptions) {
-  return (tree: MdNode) => {
-    if (sourceCount > 0) transform(tree, sourceCount, prefix);
+function citationRehype({ sourceCount, prefix }: CitationRehypeOptions) {
+  return (tree: Root) => {
+    if (sourceCount > 0)
+      linkAnswerText(tree, (value) => splitCitations(value, sourceCount, prefix));
   };
 }
 
 /** Rewrites resolved inref markers (1 ≤ N ≤ sourceCount) into citation links. */
-export function remarkCitations(
+export function rehypeCitations(
   sourceCount: number,
   prefix: string
-): [typeof citationRemark, CitationRemarkOptions] {
+): [typeof citationRehype, CitationRehypeOptions] {
   // Streamdown caches processors by plugin name and serialized options. Passing
   // sourceCount/prefix as options keeps different messages' numbering separate.
-  return [citationRemark, { sourceCount, prefix }];
+  return [citationRehype, { sourceCount, prefix }];
 }
 
 /**
- * The citation remark plugin list for a message, stable while the source count
+ * The citation rehype plugin list for a message, stable while the source count
  * and prefix stay the same (MessageResponse re-parses every block when its
  * plugin list changes identity).
  */
-export function useCitationRemarkPlugins(sourceCount: number, prefix: string) {
-  return useMemo(() => [remarkCitations(sourceCount, prefix)], [sourceCount, prefix]);
+export function useCitationRehypePlugins(sourceCount: number, prefix: string) {
+  return useMemo(() => [rehypeCitations(sourceCount, prefix)], [sourceCount, prefix]);
 }
 
 /** The minimal source shape a citation needs to name and preview itself. */
@@ -110,11 +90,12 @@ export type CitationSource = {
   title: string;
   url?: string;
   mcpSnippet?: { excerptNumber?: number };
+  infoBlob?: { properties: readonly SourceMetadataEntry[] };
 };
 
 type CitationContextValue = {
   sources: CitationSource[];
-  /** The message's citation link prefix (the `prefix` given to remarkCitations). */
+  /** The message's citation link prefix (the `prefix` given to rehypeCitations). */
   prefix: string;
   /**
    * Opens source `index` (0-based), e.g. in the activity panel's source list.
@@ -147,17 +128,16 @@ export function CitationSourcesProvider({
 }
 
 /**
- * The 1-based source number a citation link generated for this message points
- * at: exactly `#<prefix>-cite-N`, N within the sources. Null for anything else.
+ * Only accept a marker for this message and an existing source.
  */
 export function citationNumber(
-  href: string | undefined,
+  marker: string | undefined,
   prefix: string,
   sourceCount: number
 ): number | null {
-  const marker = `#${prefix}-cite-`;
-  if (!href?.startsWith(marker)) return null;
-  const digits = href.slice(marker.length);
+  const start = `#${prefix}-cite-`;
+  if (!marker?.startsWith(start)) return null;
+  const digits = marker.slice(start.length);
   if (!/^\d{1,3}$/.test(digits)) return null;
   const number = Number(digits);
   return number >= 1 && number <= sourceCount ? number : null;
@@ -202,10 +182,11 @@ function CitationChip({
       <Tooltip
         anchorRef={ref}
         content={
-          <span className="flex max-w-xs flex-col gap-0.5">
+          <div className="flex max-h-[50dvh] max-w-xs flex-col gap-0.5 overflow-y-auto">
             <span className="font-medium">{label}</span>
             {host && <span className="text-ax-text-secondary text-xs">{host}</span>}
-          </span>
+            {source.infoBlob && <SourceMetadataList entries={source.infoBlob.properties} inline />}
+          </div>
         }
       />
     </>
@@ -215,12 +196,12 @@ function CitationChip({
 function CitationLink({
   href,
   children,
-  node: _node,
+  node,
   ...props
-}: ComponentProps<"a"> & { node?: unknown }) {
+}: ComponentProps<"a"> & { node?: Element }) {
   const citations = useContext(CitationSourcesContext);
   const number = citations
-    ? citationNumber(href, citations.prefix, citations.sources.length)
+    ? citationNumber(controlMarker(node), citations.prefix, citations.sources.length)
     : null;
 
   if (citations && number !== null) {
@@ -248,5 +229,5 @@ function CitationLink({
   );
 }
 
-/** Pass to <MessageResponse components={citationComponents}> so `#…-cite-N` links render as chips. */
+/** Render citation markers as chips and leave authored links as links. */
 export const citationComponents = { a: CitationLink };

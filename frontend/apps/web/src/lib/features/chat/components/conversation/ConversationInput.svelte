@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tableLocationLabel } from "$lib/features/file-preview/tableReference";
   import { AUTO_ACCEPT_TOOLS_STORAGE_KEY } from "../../toolApprovalPreference";
+  import { clipboardHasFormattedText } from "@eneo/rich-paste";
   import { onMount, untrack } from "svelte";
   import { browser } from "$app/environment";
   import AttachmentUploadIconButton from "$lib/features/attachments/components/AttachmentUploadIconButton.svelte";
@@ -185,6 +186,8 @@
 
   function queueUploadsFromClipboard(event: ClipboardEvent) {
     if (!event.clipboardData?.files || event.clipboardData.files.length === 0) return;
+    // A word processor adds a picture of the copied text; the text is the paste.
+    if (clipboardHasFormattedText(event.clipboardData)) return;
     // A message in flight owns the attachment list; files pasted now would be
     // dropped with the sent batch.
     if (chat.askQuestion.isLoading || sendPending) return;
@@ -202,7 +205,7 @@
     clearUploadError();
     errorInputSnapshot = { question: "", attachmentIds: "" };
     if (onNewConversation) onNewConversation();
-    else chat.newConversation();
+    else chat.whenLeavable(() => chat.newConversation());
   };
 
   // Set synchronously on send and held until the conversation request has
@@ -242,9 +245,6 @@
             })
           }
         : undefined;
-    // Approval controls external MCP servers only. Eneo's read-only internal
-    // knowledge/files tools are core capabilities and always auto-execute.
-    const toolApprovalEnabled = !autoAcceptTools && hasMcpTools;
     // The question is echoed in the conversation as soon as the backend
     // confirms it, so clear the composer now instead of showing it dimmed
     // behind a spinner until the answer finishes. The full draft (mention
@@ -265,7 +265,7 @@
         questionText,
         files,
         tools,
-        toolApprovalEnabled,
+        !autoAcceptTools,
         controller,
         disabledMcpServerIds.size > 0 ? Array.from(disabledMcpServerIds) : undefined
       );
@@ -470,6 +470,9 @@
   // capabilities this user may use (a capability the role withholds is not a
   // row, so it must not open an empty popover either).
   const hasMcpTools = $derived(generalMcpServers.length + capabilityServers.length > 0);
+  // An assistant with specialists consults them with their own tools, so the
+  // approval switch covers those tools even when the assistant has none itself.
+  const hasDelegatedTools = $derived(supportsToolCalling && chat.hasDelegatedTools);
 
   // Knowledge sources attached to the partner (read-only indicator; knowledge
   // cannot be toggled per conversation the way MCP servers can).
@@ -682,12 +685,13 @@
         />
       {/if}
 
-      {#if hasMcpTools || internalMcpServers.length > 0}
+      {#if hasMcpTools || hasDelegatedTools || internalMcpServers.length > 0}
         <ChatMcpServers
           servers={generalMcpServers}
           {capabilityServers}
           internalServers={internalMcpServers}
           modelSupportsTools={supportsToolCalling}
+          delegatedTools={hasDelegatedTools}
           disabledServerIds={disabledMcpServerIds}
           onSelectionChange={persistMcpServerSelection}
           bind:autoAcceptTools

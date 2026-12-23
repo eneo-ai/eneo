@@ -13,8 +13,10 @@ export function docsVersionPath(release: Pick<Release, "version" | "date"> | und
 
 /** Pages the app links, by the What's new entry of the release that documents them. */
 const INTRODUCED_BY = {
+  "guides/assistant-specialists": "assistant-specialists",
   "guides/embed-widget": "web-widgets",
-  "guides/oidc-federation/single-tenant": "admin-sign-in-settings"
+  "guides/oidc-federation/single-tenant": "admin-sign-in-settings",
+  "guides/sharepoint-integration": "sharepoint-credential-health"
 } as const;
 
 /** Public docs keep English at existing URLs; Swedish is a sibling route. */

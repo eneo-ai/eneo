@@ -33,6 +33,10 @@ export type ChatPartner = {
   showResponseLabel?: boolean;
   /** MCP servers that can be toggled for this partner when no policy overrides them. */
   mcpServers?: Schema<"MCPServerPublicDict">[];
+  /** Includes unpublished links available during an editor's draft test. */
+  hasConfiguredSpecialists?: boolean;
+  /** The specialists the reader may use, by name, each with a link to its own chat. */
+  specialists?: { id: string; name: string; iconId?: string | null; href: string }[];
   enabledCapabilities?: Schema<"AssistantPublic">["enabled_capabilities"];
   availableCapabilities?: Schema<"AssistantPublic">["available_capabilities"];
   /** Personal-assistant governance hints, including enforced MCP defaults. */
@@ -65,6 +69,15 @@ export type CompletionModelInfo = {
   reasoning?: boolean | null;
 } & Record<string, unknown>;
 
+/**
+ * What a turn told the model about the present, value for value: the instant
+ * (`at`), the local `date` and `time` in `time_zone` (time is null for a turn
+ * told the date alone), the ISO week and the offset as stated ("UTC+01:00").
+ * The reader can open it next to the answer, so a wrong clock or zone is
+ * theirs to see.
+ */
+export type StatedContext = Schema<"StatedContext">;
+
 /** `data-session` part: v3's replacement for the v2 first_chunk metadata. */
 export type SessionData = {
   session_id: string;
@@ -72,8 +85,13 @@ export type SessionData = {
   files: Schema<"FilePublic">[];
   web_search_references: { id: string; title: string; url: string }[];
   mcp_tool_references?: Schema<"McpToolReferencePublic">[];
-  /** Group chats: which member assistant answered (null = none / clarification). */
+  /**
+   * The assistant that authored the answer: a group chat's member, or an
+   * assistant's directed and historical replies (null = none / clarification).
+   */
   answering_assistant?: { id: string; handle: string } | null;
+  /** Absent for a turn that stated nothing. */
+  stated_context?: StatedContext | null;
 };
 
 export type TokenUsageData = {
@@ -157,6 +175,7 @@ export type EneoDataParts = {
   "mcp-tool-references": { mcp_tool_references: Schema<"McpToolReferencePublic">[] };
   "token-usage": TokenUsageData;
   "tool-approval": ToolApprovalData;
+  consultation: Schema<"ConsultationInfo">;
   error: { code?: number | null; reason?: string | null };
 };
 
@@ -173,10 +192,12 @@ export type EneoMessageMetadata = {
   mcpToolReferences?: Schema<"McpToolReferencePublic">[];
   tokens?: { prompt?: number | null; completion?: number | null };
   completionModel?: CompletionModelInfo | null;
-  /** Group chats: which member assistant answered this message. */
+  /** The assistant the backend names as the answerer (a group chat's member), when it names one. */
   answeringAssistant?: { id: string; handle: string } | null;
   /** When the message was created (ISO 8601), for the timestamp under answers. */
   createdAt?: string | null;
+  /** A saved answer's stated context; a live answer has it in its session data. */
+  statedContext?: StatedContext | null;
   /** A saved answer's rating by the conversation's owner. */
   feedback?: AnswerRating;
 };

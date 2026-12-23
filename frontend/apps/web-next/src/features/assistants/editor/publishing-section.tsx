@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosave } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -12,12 +12,19 @@ import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
 import { useSpace } from "@/features/spaces/use-space";
 import { PublishDialog } from "../publish-dialog";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import { specialistNotices, specialistSpace } from "../specialist-publication";
+import type { Assistant } from "./use-assistant";
 import { invalidateExpiringApiKeys } from "@/features/api-keys/api-keys";
 
-function PublishStatusRow({ assistant }: { assistant: Assistant }) {
+type PublishingAssistant = Pick<
+  Assistant,
+  "id" | "name" | "published" | "permissions" | "insight_enabled"
+>;
+
+function PublishStatusRow({ assistant }: { assistant: PublishingAssistant }) {
   const t = useTranslations();
-  const { routeId } = useSpace();
+  const locale = useLocale();
+  const { space, routeId } = useSpace();
   const queryClient = useQueryClient();
   const [showDialog, setShowDialog] = useState(false);
   const published = assistant.published ?? false;
@@ -56,23 +63,39 @@ function PublishStatusRow({ assistant }: { assistant: Assistant }) {
         open={showDialog}
         onOpenChange={setShowDialog}
         name={assistant.name}
+        assistantId={assistant.id}
         published={published}
         pending={publish.isPending}
         publishHint={t("api_keys_notifications_publish_assistant_hint")}
+        notices={
+          showDialog
+            ? specialistNotices(
+                assistant,
+                published ? "unpublish" : "publish",
+                specialistSpace(space),
+                t,
+                locale
+              )
+            : undefined
+        }
         onConfirm={() => publish.mutate()}
       />
     </SettingsRow>
   );
 }
 
-export function PublishingSection({ assistant }: { assistant: Assistant }) {
+export function PublishingSection({ assistant }: { assistant: PublishingAssistant }) {
   const t = useTranslations();
-  const update = useUpdateAssistant(assistant.id);
-  const autosave = useAutosave("publishing");
 
   const permissions = assistant.permissions ?? [];
   const canPublish = permissions.includes("publish");
   const canToggleInsights = permissions.includes("insight_toggle");
+  const insights = useEditorField({
+    key: "insights",
+    value: assistant.insight_enabled,
+    patch: (insight_enabled) => ({ insight_enabled }),
+    problem: () => (canToggleInsights ? undefined : t("only_space_admins_toggle"))
+  });
   if (!canPublish && !canToggleInsights) return null;
 
   return (
@@ -89,15 +112,10 @@ export function PublishingSection({ assistant }: { assistant: Assistant }) {
       >
         <Label className="flex items-center justify-between gap-2 py-1 font-normal">
           {t("enable_insights")}
-          {/* Saving, it stays enabled so it keeps focus; a toggle meanwhile is ignored. */}
           <Switch
-            checked={assistant.insight_enabled}
+            checked={insights.value}
             disabled={!canToggleInsights}
-            aria-busy={update.isPending || undefined}
-            onCheckedChange={(checked) => {
-              if (!update.isPending)
-                void autosave(() => update.mutateAsync({ insight_enabled: checked }));
-            }}
+            onCheckedChange={insights.setValue}
           />
         </Label>
       </SettingsRow>

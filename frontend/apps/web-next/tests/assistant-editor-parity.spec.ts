@@ -4,6 +4,25 @@ import type { components } from "../src/lib/api/schema";
 type Assistant = components["schemas"]["AssistantPublic"];
 
 test.use({ viewport: { width: 320, height: 800 }, isMobile: true, hasTouch: true });
+test("opens a former group editor bookmark in the same assistant's settings", async ({ page }) => {
+  const space = await createSpace(page, uniqueName("Former group bookmarks"));
+  const name = uniqueName("Former group");
+  const assistant = await apiPostJson<Assistant>(page, `${space}/applications/assistants/`, {
+    name
+  });
+  await page.goto(`${space}/group-chats/${assistant.id}/edit`);
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `${space}/assistants/${assistant.id}/edit`
+  );
+  await expect(page).toHaveTitle(new RegExp(name));
+  await page
+    .locator("[data-editor-index]")
+    .getByRole("link", { name: /^Specialister/ })
+    .click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("section") === "specialists");
+  await expect(page.getByRole("heading", { name: "Specialister", exact: true })).toBeVisible();
+});
+
 test("edits, restores and deletes real prompt history and validates, previews and downloads a native avatar", async ({
   page
 }, info) => {
@@ -78,6 +97,10 @@ test("edits, restores and deletes real prompt history and validates, previews an
       r.request().postDataJSON().prompt?.text === "First native instructions"
   );
   await dialog.getByRole("button", { name: "Återställ denna version" }).click();
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   const saved: Assistant = await (await restored).json();
   expect(saved.prompt?.description).toMatch(/^Återställd prompt från /);
   await expect(page.locator("#assistant-prompt")).toHaveValue("First native instructions");
@@ -106,8 +129,12 @@ test("edits, restores and deletes real prompt history and validates, previews an
     mimeType: "text/plain",
     buffer: Buffer.from("not an image")
   });
-  await expect(page.getByText(/Endast PNG, JPEG och WebP/)).toBeVisible();
+  const invalidType = page.getByRole("listitem").filter({ hasText: /Endast PNG, JPEG och WebP/ });
+  await expect(invalidType).toBeVisible();
   expect(uploads).toHaveLength(0);
+  // The error stays until dismissed and can cover Save on a phone.
+  await invalidType.getByRole("button", { name: "Stäng aviseringen" }).click();
+  await expect(invalidType).toHaveCount(0);
   const avatarSaved = page.waitForResponse(
     (r) =>
       r.url().includes(path) &&
@@ -122,6 +149,10 @@ test("edits, restores and deletes real prompt history and validates, previews an
       "base64"
     )
   });
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   expect((await avatarSaved).ok()).toBe(true);
   expect(uploads).toHaveLength(1);
   await page.getByRole("button", { name: "Visa avatar" }).click();
@@ -229,6 +260,10 @@ test("keeps manual provenance clear when returning during a pending save", async
   try {
     await field.fill("Manual B");
     await field.blur();
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     await writing;
     const returned = page.waitForResponse(
       (response) =>
@@ -239,6 +274,12 @@ test("keeps manual provenance clear when returning during a pending save", async
     await field.fill("Original A");
     await field.blur();
     release();
+    await expect(page.getByText("Sparar…").filter({ visible: true })).toHaveCount(0);
+    await expect(field).toHaveValue("Original A");
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     const response = await returned;
     expect(response.ok()).toBe(true);
     expect(response.request().postDataJSON().prompt).toEqual({

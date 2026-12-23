@@ -1,13 +1,15 @@
 # Eneo Production Deployment
 
-Quick deployment reference for Eneo using Docker Compose.
+The reference Docker Compose stack serves React by default on new installations.
+New frontend features are available in React only. Svelte remains available for
+existing deployments and rollback while it is phased out.
 
 > **First time deploying?** See the [Full Deployment Guide](../DEPLOYMENT.md) for detailed explanations and troubleshooting.
 
 ## Files in This Directory
 
 - `docker-compose.yml` - Complete production stack (Traefik, frontend, backend, worker, tools runtime, PostgreSQL, Redis)
-- `docker-compose.web-next.yml` - Optional React/Vite beta served by the existing backend; see [parallel frontend deployment](https://docs.eneo.ai/dev/guides/deployment#run-the-react-beta-alongside-the-existing-app)
+- `docker-compose.web-next.yml` - Optional second React host for installations keeping Svelte on the main host. See [parallel frontend deployment](https://docs.eneo.ai/dev/guides/deployment#run-the-react-beta-alongside-the-existing-app)
 - `docker-compose.object-content.yml` - Optional bundled SeaweedFS profile
 - `docker-compose.without-tools.yml` - Optional overlay that omits the tools runtime (see [TOOL_RUNTIME.md](TOOL_RUNTIME.md))
 - `setup.py` - Generates the missing tools runtime token in `.env`, preserving existing settings
@@ -23,6 +25,8 @@ Quick deployment reference for Eneo using Docker Compose.
 
 ## Quick Start
 
+Upgrading from 2.3? [Choose Svelte, both apps or React](https://docs.eneo.ai/dev/guides/deployment#choose-web-app) before replacing the Compose file.
+
 ```bash
 # 1. Copy templates
 cp env_backend.template env_backend.env
@@ -33,7 +37,7 @@ chmod 600 .env env_backend.env env_frontend.env env_db.env
 
 # 2. Edit docker-compose.yml (every line to edit is marked "# CHANGE THIS"):
 #    - your-email@domain.com (Let's Encrypt email, 1 location)
-#    - your-domain.com (your actual domain, 4 locations)
+#    - your-domain.com (your main domain, every occurrence)
 
 # 3. Configure env_db.env:
 #    - POSTGRES_PASSWORD=your-secure-password
@@ -51,8 +55,7 @@ chmod 600 .env env_backend.env env_frontend.env env_db.env
 #    - The default deployment uses bounded PostgreSQL-inline content
 #    - Follow https://docs.eneo.ai/guides/object-content-storage before enabling it
 
-# 5. Configure env_frontend.env:
-#    - JWT_SECRET=<same as backend>
+# 5. Configure env_frontend.env for Svelte and UI rollback:
 #    - ENEO_BACKEND_URL=https://your-domain.com
 #    - ENEO_BACKEND_SERVER_URL=http://backend:8000
 #    - PUBLIC_ENEO_BACKEND_URL=https://your-domain.com

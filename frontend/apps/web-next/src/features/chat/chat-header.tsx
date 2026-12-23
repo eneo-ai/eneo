@@ -22,7 +22,6 @@ import { displayPartnerName } from "@/lib/chat/partner-name";
 import type { ChatPartner } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import type { ChatPartnerSwitcherItem } from "./partner-switcher";
-import { BrandMark } from "./start-state";
 import { CHAT_PANEL_IDS, type ChatTab } from "./chat-url";
 
 /**
@@ -42,7 +41,23 @@ function AppMenuButton() {
   );
 }
 
-type SwitcherVariant = "header" | "token" | "mobile";
+type SwitcherVariant = "header" | "mobile";
+
+// The Eneo mark, decorative: the partner's name is beside it.
+const MARK_PATH =
+  "M58.907 25.2079C92.3974 -8.28227 146.632 -7.74821 180.04 25.6601C213.448 59.0684 213.981 113.302 180.491 146.792C147.001 180.282 92.7675 179.749 59.3591 146.341L42.3884 129.37L102.728 69.0302C112.101 59.6577 127.297 59.6577 136.67 69.0302C146.042 78.4027 146.042 93.5982 136.67 102.971L116.21 123.431C127.132 124.616 138.361 121.04 146.55 112.852C160.964 98.4371 161.094 74.5971 146.098 59.6015C131.103 44.6059 107.262 44.7349 92.8474 59.1493L75.8767 76.1191L41.9362 42.1786L58.907 25.2079ZM66.3328 85.7548L32.5876 119.5L1.67155 88.583C0.109466 87.0209 0.109504 84.4888 1.67155 82.9267L32.5876 52.0097L66.3328 85.7548Z";
+
+function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 -21 214 214"
+      aria-hidden="true"
+      className={cn("text-ax-text-accent", className)}
+    >
+      <path d={MARK_PATH} fill="currentColor" />
+    </svg>
+  );
+}
 
 function PartnerTile({
   partner,
@@ -90,8 +105,7 @@ const asSentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`
  * face leaves out for room and what the button does. On a phone (decision 2):
  * "Upphandlingsanalys mot LOU. Upphandlingsassistenten Intern. I Upphandling.
  * Byt assistent"; from 768 px: "Upphandlingsassistenten. Upphandling · Claude
- * Haiku 4.5. Byt assistent"; the composer's token: "Upphandlingsassistenten. Byt
- * assistent".
+ * Haiku 4.5. Byt assistent".
  */
 function switcherName(
   t: ReturnType<typeof useTranslations>,
@@ -103,17 +117,15 @@ function switcherName(
   const name = displayPartnerName(partner, t);
   const space = partnerSpace(partner);
   const parts =
-    variant === "token"
-      ? [name]
-      : variant === "header"
-        ? [name, subtitle]
-        : [
-            title,
-            [name, title === null ? space : null, partner.securityClassification]
-              .filter(Boolean)
-              .join(" "),
-            title !== null && space ? t("chat_header_space_tail", { space }) : null
-          ];
+    variant === "header"
+      ? [name, subtitle]
+      : [
+          title,
+          [name, title === null ? space : null, partner.securityClassification]
+            .filter(Boolean)
+            .join(" "),
+          title !== null && space ? t("chat_header_space_tail", { space }) : null
+        ];
   return parts
     .filter((part): part is string => !!part)
     .map(asSentence)
@@ -189,15 +201,6 @@ function SwitcherFace({
       </span>
     );
   }
-  if (variant === "token") {
-    return (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <PartnerTile partner={partner} size="sm" />
-        <span className="truncate">{name}</span>
-        {chevron}
-      </span>
-    );
-  }
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <PartnerTile partner={partner} size="md" />
@@ -218,8 +221,6 @@ function SwitcherFace({
 const SWITCHER_CLASS: Record<SwitcherVariant, string> = {
   header:
     "text-ax-text flex h-[42px] max-w-[min(22rem,40vw)] min-w-0 items-center justify-start rounded-ax-element ps-1.5 pe-2 text-start text-sm pointer-coarse:h-11",
-  token:
-    "text-ax-text border-ax-border-control flex h-8 max-w-[min(16rem,40vw)] min-w-0 items-center justify-start rounded-full border ps-1 pe-2 text-[13px] font-semibold pointer-coarse:h-11",
   // Start-aligned (one control before it, two after); on an iPad held
   // upright no wider than its lines need.
   mobile:
@@ -238,7 +239,7 @@ function itemValue(item: Pick<ChatPartnerSwitcherItem, "type" | "id">): string {
  * Picking another opens its chat. Without switcher items it is a static
  * identity.
  */
-export function PartnerSwitcher({
+function PartnerSwitcher({
   partner,
   items,
   title = null,
@@ -258,7 +259,7 @@ export function PartnerSwitcher({
 
   if (!interactive) {
     return (
-      <div className={cn(SWITCHER_CLASS[variant], variant === "token" && "border-transparent")}>
+      <div className={SWITCHER_CLASS[variant]}>
         <SwitcherFace
           partner={partner}
           title={title}
@@ -365,8 +366,6 @@ export type ChatHeaderProps = {
   editHref?: string | null;
   /** Felsökning; isEnabled is false until a saved answer exists to inspect. */
   debug?: { isEnabled: boolean; onOpen: (trigger: HTMLElement) => void } | null;
-  /** A space's default assistant before its first question: the selector lives in the composer. */
-  minimal?: boolean;
 };
 
 /**
@@ -389,10 +388,12 @@ export function ChatHeader({
   onNewConversation,
   menuItems,
   editHref = null,
-  debug = null,
-  minimal = false
+  debug = null
 }: ChatHeaderProps) {
   const t = useTranslations();
+  // The personal chat has no switcher, at any width: it shows who answers, and
+  // the other assistants are in the navigation.
+  const personal = partner.type === "default-assistant" && partner.personalSpace === true;
   const compact = useMediaQuery(`not all and ${MEDIA.xl}`);
   // Felsökning waits for a saved answer with its reason in a tooltip, which
   // touch cannot reach: on touch it shows once it can be opened.
@@ -425,9 +426,12 @@ export function ChatHeader({
           SideNav holds, not the window: the title gives way, then the switcher
           down to its floor, and past that the buttons move to a row of their
           own, whole. */}
-      <div className="border-ax-border wide:flex hidden min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b py-1.5 ps-4 pe-3">
+      <div
+        data-chat-header=""
+        className="wide:flex hidden min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5 ps-4 pe-3"
+      >
         <div className="flex min-w-48 flex-1 items-center gap-3">
-          {(partner.type === "default-assistant" && partner.personalSpace) || minimal ? (
+          {personal ? (
             <span className="min-w-0 truncate text-lg font-bold">
               {displayPartnerName(partner, t)}
             </span>
@@ -516,7 +520,7 @@ export function ChatHeader({
         {title !== null && <h1 className="sr-only">{title}</h1>}
         <PartnerSwitcher
           partner={partner}
-          items={switcherItems}
+          items={personal ? undefined : switcherItems}
           title={title}
           subtitle={subtitle}
           variant="mobile"

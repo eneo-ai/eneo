@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { EneoError } from "@eneo/eneo-js";
-import {
-  describeWidgetError,
-  isSessionError,
-  retryAfterSeconds,
-  widgetErrorCode
-} from "./widgetErrors";
+import { describeWidgetError, retryAfterSeconds, widgetErrorCode } from "./widgetErrors";
 
 vi.mock("$lib/paraglide/messages", () => ({
   m: new Proxy<Record<string, (params?: Record<string, unknown>) => string>>(
@@ -30,11 +25,9 @@ function error(status: number, code?: string, headers?: Record<string, string>) 
 }
 
 describe("widget errors", () => {
-  it("reads the backend code and the session ownership case", () => {
+  it("reads the backend code", () => {
     expect(widgetErrorCode(error(404, "session_not_owned"))).toBe("session_not_owned");
     expect(widgetErrorCode(new Error("plain"))).toBeNull();
-    expect(isSessionError(error(404, "session_not_owned"))).toBe(true);
-    expect(isSessionError(error(404, "widget_not_active"))).toBe(false);
   });
 
   it("only trusts a positive Retry-After on a 429", () => {
@@ -56,6 +49,12 @@ describe("widget errors", () => {
       "widget_error_budget"
     );
     expect(describeWidgetError(error(404, "widget_not_active"))).toBe("widget_error_unavailable");
+    expect(describeWidgetError(error(503, "rate_limit_unavailable"))).toBe(
+      "widget_error_unavailable"
+    );
+    expect(describeWidgetError(error(400, "no_available_specialists"))).toBe(
+      "widget_error_specialists_unavailable"
+    );
     expect(describeWidgetError(error(503, "answer_unavailable"))).toBe("widget_error_unavailable");
     expect(describeWidgetError(error(400, "challenge_expired"))).toBe("widget_error_verification");
     // Retrying the same conversation can never succeed; the visitor must start a new one.

@@ -1,15 +1,25 @@
 # Authentication Architecture
 
-Technical reference for Eneo's OIDC authentication system, including protocol details, security mechanisms, and internal components.
+This page explains how sign-in to Eneo works: the OIDC flow, the Eneo session token, local passwords and the settings that control them.
 
 import { Callout, Tabs, Steps } from 'nextra/components'
+
+**In short**
+
+- Sign-in uses the OAuth 2.0 Authorization Code Flow through `/api/v1/auth/initiate` and `/api/v1/auth/callback`. The `state` is a JWT that the server signs (HS256) and that expires after 600 seconds (`oidc_state_ttl_seconds`).
+- An Eneo session needs `token_version` `2`, and Eneo finds the account by both `user_id` and `tenant_id`. Upgrade all API instances and workers together. A 2.3 token without a browser session retains its original lifetime.
+- A password set for another account normally has to be replaced at the account's next password sign-in ([exceptions](#local-password-lifecycle)). Password expiry (`max_age_days`) is off by default.
+- No account is created at sign-in by default (`tenant.provisioning: false`). When it is on, the tenant needs a domain allowlist, the email domain must match and the provider must verify the address using a [configured claim](#claims-validated). The defaults are `email_verified` followed by `xms_edov` for the standard email claim.
+- `ENCRYPTION_KEY` is required when `FEDERATION_ENABLED=true`. Back it up: without it, every tenant's identity provider must be registered again.
 
 <Callout type="info">
   Looking to set up authentication? See the [OIDC Federation](/guides/oidc-federation) guides
   ([single-tenant](/guides/oidc-federation/single-tenant) or
   [multi-tenant](/guides/oidc-federation/multi-tenant)).
   For how optional module applications reuse the Eneo session through one-time
-  tickets, see [Module Authentication](/docs/module-authentication).
+  tickets, see [Module Authentication](/docs/module-authentication). For how
+  sign-in fits with Eneo's other security controls, see [Security at
+  Eneo](/docs/security).
 </Callout>
 
 ---
@@ -158,7 +168,13 @@ that binding. Resuming a hidden or cached page checks the session before more
 authenticated work. A changed session aborts active work, clears cached data
 and requests a new document; if the user cancels navigation, a blocking screen
 offers an explicit reload. A temporary network failure preserves the binding
-and unsaved form state, blocking new requests until a session check succeeds.
+and unsaved form state. A session check or renewal with no answer within 15
+seconds counts as a temporary failure, and the requests waiting for it fail with
+it. A failed session check blocks new requests until a session check or renewal
+succeeds. A renewal with no answer leaves the binding as it was, so a later
+request can use it. After a check fails on the network, at that limit or with a
+server error, the next request checks the session again before it is sent,
+unless the browser reports that it is offline.
 Signed downloads use their resource token instead of adopting the current cookie.
 
 The session check also answers `Eneo-Session-Expires-In`, the whole seconds the
@@ -188,14 +204,13 @@ must still be completed before enabling the backend-served app in production.
 
 #### Deploying the identity contract
 
-The transition requires users to sign in again. Pre-upgrade Eneo and module
-tokens, and pending module login tickets, are rejected; there is no fallback to
-username or email authentication. Module applications must restart the login
+Eneo 2.3 already uses token version 2. The following sign-in requirement applies to installations moving from the older username-based contract.
+
+During that transition, everyone must sign in again. Eneo rejects tokens and pending module login tickets from the old contract. Module applications must restart the login
 handoff on an authentication failure.
 
 Update all API instances and workers together, draining old instances before
-serving traffic with the new deployment. Old instances still resolve sessions
-by username and must not remain in a rolling deployment. No account rename,
+serving traffic with the new deployment. Instances using the old contract still resolve sessions by username and must be drained before the switch. No account rename,
 account merge or database migration is needed for this change. A recovery build
 must retain the identity validation; rolling back to username-based
 authentication reintroduces the vulnerability.
@@ -486,8 +501,7 @@ uv run python -m eneo.cli.generate_encryption_key
 | `iat` | **Yes** | Required; a token issued more than the clock leeway in the future is rejected as not yet valid |
 | `sub` | **Yes** | Required; a configured subject claim (`claims_mapping.subject`) is required as well |
 | `nonce` | **Yes** | Must equal the transaction's nonce |
-| `auth_time` | Conditional | When present, a number not in the future |
-| `acr`, `amr` | Conditional | When present, text and a list of text |
+| `auth_time`, `acr`, `amr` | No | Eneo does not ask for them and decides nothing on them; a value in an unexpected form is ignored |
 | `at_hash` | Conditional | If present, must match access token hash |
 | `email_verified` | Conditional | For the standard `email`, explicit `false` rejects login before account lookup when this claim decides; omission is allowed for existing active members, while JIT requires `true` |
 | `xms_edov` | Conditional | Entra ID's "email domain owner verified" claim; a positive value verifies the standard `email` for JIT when `email_verified` is absent |
@@ -626,7 +640,7 @@ Enable debug logging via the observability API (`POST /api/v1/sysadmin/observabi
 
 The address appears only once the sign-in is admitted (`callback.jit_provisioning`, `callback.success`): no event of a refused sign-in carries it.
 
-A refused or failed sign-in is logged whether or not debug logging is on: `oidc_transaction_refused` and `oidc_response_refused` name the check that refused it, and `oidc_transaction_store_failed` means Redis is missing or failing.
+A refused or failed sign-in is logged whether or not debug logging is on: `oidc_transaction_refused` and `oidc_response_refused` name the check that refused it, and `oidc_transaction_store_failed` means Redis is missing or failing. `oidc_claims_ignored` names optional claims that came in an unexpected form; it does not stop the sign-in.
 
 ---
 
@@ -712,3 +726,11 @@ Other refusals are plain `400` answers without a code: `Invalid state parameter`
 3. Send the verifier as `binding_verifier` to `/callback`.
 
 A bound sign-in is redeemed only with its verifier. An unbound one works as before and refuses a `binding_verifier`. Binding adds only the verifier: the callback's other requirements stay, including forwarding the provider's `iss` when it sends one. A malformed value is refused with `422`. `code_verifier` is still accepted and ignored.
+
+## Related pages
+
+- [Authentication & OIDC](/guides/oidc-federation) for the setup steps
+- [SCIM Provisioning](/guides/scim-provisioning) for provisioning users and groups from the identity provider
+- [Module Authentication](/docs/module-authentication) for how modules reuse the Eneo session
+- [API Key Management](/docs/api-key-management) for service keys and unattended access
+- [Audit Logging](/docs/audit-logging) for the events sign-in and federation changes record

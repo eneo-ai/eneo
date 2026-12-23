@@ -14,12 +14,14 @@ import { makeMember, makeSpace } from "../testing/space-fixture";
 
 const state = vi.hoisted(() => ({
   segments: [] as string[],
+  search: "",
   space: null as unknown,
   routeId: "space-1"
 }));
 
 vi.mock("@/lib/navigation", () => ({
   useSpaceSegments: () => state.segments,
+  useSearchParams: () => new URLSearchParams(state.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => "/spaces/space-1"
 }));
@@ -41,7 +43,10 @@ vi.mock("@/lib/api/browser", () => ({
 
 import { SpaceFrame } from "./space-frame";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  state.search = "";
+});
 
 function show(space: Space, segments: string[], routeId = "space-1") {
   state.space = space;
@@ -374,6 +379,15 @@ describe("SpaceFrame on a phone (decision 24)", () => {
     expect(screen.queryByRole("navigation", { name: /brödsmulor|breadcrumb/i })).toBeNull();
     expect(screen.queryByRole("group", { name: /medlemmar/ })).toBeNull();
     await expectNoAxeViolations(container);
+  });
+
+  it("returns from the phone creation form to the originating personal chat", () => {
+    setViewport("phone");
+    state.search = "from=chat&session_id=conversation-1";
+    show(makeSpace({ overrides: { personal: true } }), ["skills", "new"], "personal");
+    expect(screen.getByRole("link", { name: "Tillbaka till Chatt" }).getAttribute("href")).toBe(
+      "/spaces/personal/chat?session_id=conversation-1"
+    );
   });
 
   it("keeps the menu for the personal space, which the menu leads to", () => {

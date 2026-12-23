@@ -1,3 +1,4 @@
+import { reviewedWidget } from "./widgetReviewFixture";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import type { Eneo, Widget } from "@eneo/eneo-js";
@@ -18,12 +19,9 @@ vi.mock("$lib/paraglide/messages", () => ({
 
 import WidgetLiveTest from "./WidgetLiveTest.svelte";
 
-const widget = {
-  id: "11111111-1111-4111-8111-111111111111",
-  public_id: "wgt_test",
-  language: "sv",
+const widget = reviewedWidget({
   theme: { position: "bottom-right", radius: 12, color_scheme: "auto" }
-} as unknown as Widget;
+});
 
 const eneo = {
   widgets: { previewToken: async () => ({ token: "preview-token" }) }
@@ -43,6 +41,15 @@ function captureScripts(): HTMLScriptElement[] {
 }
 
 const start = () => page.getByRole("button", { name: "widget_admin_live_test_start" });
+
+describe("WidgetLiveTest of a paused widget", () => {
+  test("cannot start and says why", async () => {
+    state.page.data.release = { version: "1.0.0", channel: "v1", integrity: "sha384-x" };
+    render(WidgetLiveTest, { widget: { ...widget, status: "paused" }, eneo });
+    await expect.element(start()).toBeDisabled();
+    await expect.element(start()).toHaveAccessibleDescription("widget_admin_live_test_paused");
+  });
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -86,6 +93,25 @@ describe("WidgetLiveTest", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(document.querySelectorAll("eneo-widget")).toHaveLength(0);
+  });
+
+  test("a running test ends when the widget is paused", async () => {
+    state.page.data.release = { version: "2.0.0", channel: "v7", integrity: "sha384-abc" };
+    captureScripts();
+    for (const stale of document.querySelectorAll("eneo-widget")) stale.remove();
+    const live: Widget = { ...widget, status: "active" };
+    const screen = render(WidgetLiveTest, { widget: live, eneo });
+    await start().click();
+    await expect
+      .element(page.getByRole("button", { name: "widget_admin_live_test_stop" }))
+      .toBeVisible();
+    expect(document.querySelectorAll("eneo-widget")).toHaveLength(1);
+
+    // The pause invalidated the token the mounted widget was given.
+    await screen.rerender({ widget: { ...live, status: "paused" }, eneo });
+
+    expect(document.querySelectorAll("eneo-widget")).toHaveLength(0);
+    await expect.element(start()).toHaveAccessibleDescription("widget_admin_live_test_paused");
   });
 
   test("says why it cannot start when the installation has no loader", async () => {

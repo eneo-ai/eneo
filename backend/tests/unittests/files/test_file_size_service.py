@@ -11,6 +11,9 @@ from eneo.main import process_scratch
 
 @pytest.fixture
 def mock_settings(monkeypatch, tmp_path):
+    # The scratch directory is made once per process: one an earlier test in
+    # this process left in use would be returned instead of one under tmp_path.
+    process_scratch.stop()
     settings = SimpleNamespace(upload_tmp_dir=tmp_path)
     monkeypatch.setattr(process_scratch, "get_settings", lambda: settings)
     yield settings

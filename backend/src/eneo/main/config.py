@@ -4,10 +4,12 @@ import logging
 import os
 import re
 import sys
+from importlib.resources import files
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, urlsplit
 
+import tzdata
 from pydantic import (
     Field,
     ValidationError,
@@ -35,6 +37,11 @@ _LOCAL_MANIFEST = (
     / ".release-please-manifest.json"
 )
 
+
+# The IANA catalog includes aliases and excludes host-specific TZif files such as posixrules.
+_IANA_TIME_ZONES = frozenset(
+    files(tzdata).joinpath("zones").read_text(encoding="utf-8").splitlines()
+)
 
 URL_SIGNING_KEY_MINIMUM_BYTES = 32
 # Absolute upper bound for a login session; a longer-lived captured token
@@ -383,6 +390,21 @@ class Settings(BaseSettings):
     mcp_client_connect_timeout_seconds: int = 30
     mcp_client_list_tools_timeout_seconds: int = 30
     mcp_client_call_timeout_seconds: int = 60
+    # Shared execution budget of one orchestrated group-chat question. The
+    # orchestrator and its serial specialists spend the same counters; the
+    # reserves are kept for the orchestrator's own final synthesis so an
+    # exhausted budget still ends in an answer that names its gaps. Time
+    # spent waiting for a user's tool approval does not count.
+    orchestration_max_consultations: int = 6
+    orchestration_max_model_requests: int = 24
+    orchestration_max_tool_calls: int = 48
+    orchestration_max_request_bytes: int = 4 * 1024 * 1024
+    orchestration_max_output_characters: int = 100_000
+    orchestration_timeout_seconds: float = 180
+    orchestration_consultation_timeout_seconds: float = 60
+    orchestration_reserved_model_requests: int = 2
+    orchestration_reserved_output_characters: int = 8_000
+    orchestration_reserved_seconds: float = 20
     # Tool-call budget for the built-in image generation provider. Image
     # models routinely take longer than a general MCP tool call.
     image_generation_timeout_seconds: int = 240
@@ -397,6 +419,11 @@ class Settings(BaseSettings):
     # response, and in a stream each next chunk. A slow model that keeps
     # streaming is never cut off; a provider that stops answering is.
     completion_request_timeout_seconds: float = Field(default=600, gt=0)
+    # The deployment's time zone, as an IANA name. No user, tenant or client
+    # supplies a zone, so every completion is told today's date in this one,
+    # and the bundled tool runtime is sent it to date the document templates
+    # it fills.
+    default_timezone: str = "Europe/Stockholm"
     mcp_tool_output_max_chars: int = 32768
     # Decoded size cap for a single MCP image content block; larger images
     # are dropped before they can be persisted as generated files.
@@ -753,7 +780,10 @@ class Settings(BaseSettings):
     # TTL, after which the visitor's stored key re-mints with a fresh proof.
     widget_visitor_token_ttl_seconds: int = Field(default=900, gt=0)
     widget_visitor_token_grace_seconds: int = Field(default=900, ge=0)
-    widget_preview_token_ttl_seconds: int = Field(default=3600, gt=0)
+    # The preview token is a bearer in the admin page's DOM and iframe URL;
+    # the preview re-mints it before it expires, so it lives no longer than
+    # a visitor token.
+    widget_preview_token_ttl_seconds: int = Field(default=900, gt=0)
     # ALTCHA v2 proof of work: each attempt derives a key with `cost` hash
     # iterations and must land on `key_prefix`, so the expected work is
     # 16**len(key_prefix) * cost iterations and the attempt count is
@@ -770,6 +800,7 @@ class Settings(BaseSettings):
     # also skips the ALTCHA replay check, so one solved proof of work can be
     # reused while Redis is down.
     widget_rate_limit_fail_open: bool = False
+    widget_question_token_limit: int = Field(default=64000, ge=4)
     widget_budget_timezone: str = "Europe/Stockholm"
     # Tokens reserved against the daily budget before a widget answer starts;
     # settled to the real usage afterwards. Sized for a RAG prompt plus a
@@ -983,6 +1014,17 @@ class Settings(BaseSettings):
                 f"{JWT_EXPIRY_TIME_MAXIMUM_MINUTES} minutes (30 days)"
             )
         return v
+
+    @field_validator("default_timezone")
+    @classmethod
+    def validate_default_timezone(cls, v: str) -> str:
+        zone = v.strip()
+        if zone not in _IANA_TIME_ZONES:
+            raise ValueError(
+                "DEFAULT_TIMEZONE must be an IANA time zone name "
+                "(for example: Europe/Stockholm)"
+            )
+        return zone
 
     @field_validator("url_signing_key")
     @classmethod
@@ -1271,6 +1313,53 @@ class Settings(BaseSettings):
                 self.mcp_tool_approval_timeout_seconds,
             )
             sys.exit(1)
+
+        orchestration_limits = {
+            "ORCHESTRATION_MAX_CONSULTATIONS": self.orchestration_max_consultations,
+            "ORCHESTRATION_MAX_MODEL_REQUESTS": self.orchestration_max_model_requests,
+            "ORCHESTRATION_MAX_TOOL_CALLS": self.orchestration_max_tool_calls,
+            "ORCHESTRATION_MAX_REQUEST_BYTES": self.orchestration_max_request_bytes,
+            "ORCHESTRATION_MAX_OUTPUT_CHARACTERS": (
+                self.orchestration_max_output_characters
+            ),
+            "ORCHESTRATION_TIMEOUT_SECONDS": self.orchestration_timeout_seconds,
+            "ORCHESTRATION_CONSULTATION_TIMEOUT_SECONDS": (
+                self.orchestration_consultation_timeout_seconds
+            ),
+        }
+        for name, value in orchestration_limits.items():
+            if value <= 0:
+                logging.error(
+                    "%s must be greater than zero. Current value: %s", name, value
+                )
+                sys.exit(1)
+        orchestration_reserves = {
+            "ORCHESTRATION_RESERVED_MODEL_REQUESTS": (
+                self.orchestration_reserved_model_requests,
+                "ORCHESTRATION_MAX_MODEL_REQUESTS",
+                self.orchestration_max_model_requests,
+            ),
+            "ORCHESTRATION_RESERVED_OUTPUT_CHARACTERS": (
+                self.orchestration_reserved_output_characters,
+                "ORCHESTRATION_MAX_OUTPUT_CHARACTERS",
+                self.orchestration_max_output_characters,
+            ),
+            "ORCHESTRATION_RESERVED_SECONDS": (
+                self.orchestration_reserved_seconds,
+                "ORCHESTRATION_TIMEOUT_SECONDS",
+                self.orchestration_timeout_seconds,
+            ),
+        }
+        for name, (reserve, limit_name, limit) in orchestration_reserves.items():
+            if reserve < 0 or reserve >= limit:
+                logging.error(
+                    "%s (%s) must be between 0 and %s (%s).",
+                    name,
+                    reserve,
+                    limit_name,
+                    limit,
+                )
+                sys.exit(1)
 
         if self.mcp_tool_approval_denial_reason_max_length <= 0:
             logging.error(

@@ -11,6 +11,12 @@ export function blockerLabel(code: string): string {
       return m.widget_admin_blocker_legal_texts_lock_subtitle();
     case "target_not_published":
       return m.widget_admin_blocker_target_not_published();
+    case "package_not_checked":
+      return m.widget_admin_blocker_package_not_checked();
+    case "package_unavailable":
+      return m.widget_admin_blocker_package_unavailable();
+    case "no_available_specialists":
+      return m.widget_admin_blocker_no_specialists();
     case "target_cannot_answer":
       return m.widget_admin_blocker_target_cannot_answer();
     case "organization_space_unsupported":
@@ -27,6 +33,8 @@ export function blockerLabel(code: string): string {
       return m.widget_admin_blocker_retention_max();
     case "bot_protection_none_not_allowed":
       return m.widget_admin_blocker_bot_protection();
+    case "external_tools_not_allowed":
+      return m.widget_admin_blocker_external_tools_not_allowed();
     default:
       return code;
   }

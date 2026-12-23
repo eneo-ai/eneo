@@ -8,7 +8,7 @@ export type Rendered = { buffer: Buffer; pages?: number };
 export async function renderDocument(
   format: ExportFormat,
   document: DocumentSpec,
-  options: { organisationName?: string; template?: Buffer } = {},
+  options: { organisationName?: string; template?: Buffer; timeZone?: string } = {},
 ): Promise<Rendered> {
   if (document.kind === "fill") {
     if (!options.template) throw new RenderError("Filling needs a template.");
@@ -46,6 +46,7 @@ export async function renderDocument(
         buffer: await renderIntoTemplate(template, document, {
           images,
           organisationName: options.organisationName,
+          timeZone: options.timeZone,
         }),
       };
     });
@@ -61,6 +62,7 @@ export async function renderDocument(
       template,
       images,
       organisationName: options.organisationName,
+      timeZone: options.timeZone,
     });
   });
 }

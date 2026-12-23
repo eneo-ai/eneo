@@ -1,0 +1,75 @@
+diff --git a/dist/CommandPalette/CommandPaletteItem.js b/dist/CommandPalette/CommandPaletteItem.js
+index 861bd9aba0826b5dfc86f8e6a32bb2ced3fd69b2..b0b92c78a40ddc1bd7292ab630946370f68cc546 100644
+--- a/dist/CommandPalette/CommandPaletteItem.js
++++ b/dist/CommandPalette/CommandPaletteItem.js
+@@ -145,7 +145,10 @@ export function CommandPaletteItem({
+     ...props,
+     id: ctx && itemIndex >= 0 ? ctx.getItemId(itemIndex) : idProp,
+     role: "option",
+-    "aria-selected": isSelected,
++    // Eneo patch: selection follows the highlight (APG combobox pattern). Astryx
++    // marks only the picked value, so every highlighted option was exposed as
++    // "not selected" (NVDA says so on each arrow key).
++    "aria-selected": controlledSelected ?? isHighlighted,
+     "aria-disabled": isDisabled || undefined,
+     "data-value": value,
+     ...pressable,
+diff --git a/dist/Layer/layerSlideRules.js b/dist/Layer/layerSlideRules.js
+index ccb45e75c47e9b754f151f026c792b830db64a82..0d7e5229c3edd37285a6ee2933f4a624656203d8 100644
+--- a/dist/Layer/layerSlideRules.js
++++ b/dist/Layer/layerSlideRules.js
+@@ -213,6 +213,15 @@ export function ensureSlideRules(doc) {
+   }
+   const style = doc.createElement('style');
+   style.id = SLIDE_RULES_ID;
++  // Eneo patch: a CSP that allows <style> only with a nonce blocks the sheet
++  // without one, and then no layer can slide or flip. Take the nonce of a
++  // script or style this document was served with (the app may set the
++  // bundler global only after the first layer mounts, and an iframe has its
++  // own), else the bundler global.
++  const nonce = doc.querySelector('script[nonce],style[nonce]')?.nonce || globalThis.__webpack_nonce__;
++  if (nonce) {
++    style.nonce = nonce;
++  }
+   style.textContent = slideRulesCss();
+   doc.head.appendChild(style);
+ }
+\ No newline at end of file
+diff --git a/src/CommandPalette/CommandPaletteItem.tsx b/src/CommandPalette/CommandPaletteItem.tsx
+index 7afe8def723f6658ca52701e20ccf5dd8ab184df..aab710eb4c69c209099ab745c83e1c49876655f4 100644
+--- a/src/CommandPalette/CommandPaletteItem.tsx
++++ b/src/CommandPalette/CommandPaletteItem.tsx
+@@ -196,7 +196,10 @@ export function CommandPaletteItem({
+       {...props}
+       id={ctx && itemIndex >= 0 ? ctx.getItemId(itemIndex) : idProp}
+       role="option"
+-      aria-selected={isSelected}
++      // Eneo patch: selection follows the highlight (APG combobox pattern). Astryx
++      // marks only the picked value, so every highlighted option was exposed as
++      // "not selected" (NVDA says so on each arrow key).
++      aria-selected={controlledSelected ?? isHighlighted}
+       aria-disabled={isDisabled || undefined}
+       data-value={value}
+       {...pressable}
+diff --git a/src/Layer/layerSlideRules.ts b/src/Layer/layerSlideRules.ts
+index 017dd4d1892de175dc7e29c518e7da8242c37f18..6895b519d48f05e7a869efdd8fb1ad8d831abfa2 100644
+--- a/src/Layer/layerSlideRules.ts
++++ b/src/Layer/layerSlideRules.ts
+@@ -254,6 +254,17 @@ export function ensureSlideRules(doc: Document): void {
+   }
+   const style = doc.createElement('style');
+   style.id = SLIDE_RULES_ID;
++  // Eneo patch: a CSP that allows <style> only with a nonce blocks the sheet
++  // without one, and then no layer can slide or flip. Take the nonce of a
++  // script or style this document was served with (the app may set the
++  // bundler global only after the first layer mounts, and an iframe has its
++  // own), else the bundler global.
++  const nonce =
++    doc.querySelector<HTMLElement>('script[nonce],style[nonce]')?.nonce ||
++    (globalThis as {__webpack_nonce__?: string}).__webpack_nonce__;
++  if (nonce) {
++    style.nonce = nonce;
++  }
+   style.textContent = slideRulesCss();
+   doc.head.appendChild(style);
+ }

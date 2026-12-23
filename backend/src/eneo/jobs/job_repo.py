@@ -15,12 +15,29 @@ from eneo.jobs.job_models import (
     JobFailureCode,
     JobInDb,
     JobUpdate,
+    Task,
 )
-from eneo.jobs.task_models import DispatchEnvelope
+from eneo.jobs.task_models import (
+    AppDispatchEnvelope,
+    DispatchEnvelope,
+    SharePointImport,
+    SharePointImportDispatchEnvelope,
+    validate_dispatch_envelope,
+)
+from eneo.main.logging import get_logger
+from eneo.main.models import Status
+
+logger = get_logger(__name__)
 
 KNOWLEDGE_REAPER_PAGE_SIZE = 50
 KNOWLEDGE_JOB_STALE_AFTER = timedelta(minutes=5)
 _IN_PROGRESS_SQL = sa.literal_column("'in progress'", type_=sa.String())
+ACTIVE_JOB_STATUSES = (Status.QUEUED, Status.IN_PROGRESS)
+# Keep the fixed partial-index predicate visible in prepared plans.
+_ACTIVE_JOB_STATUSES_SQL = tuple(
+    sa.literal_column(f"'{status.value}'", type_=sa.String())
+    for status in ACTIVE_JOB_STATUSES
+)
 _KNOWLEDGE_TASK_VALUES = tuple(task.value for task in KNOWLEDGE_TASKS)
 _KNOWLEDGE_TASKS_SQL = tuple(
     sa.literal_column(f"'{task}'", type_=sa.String()) for task in _KNOWLEDGE_TASK_VALUES
@@ -53,6 +70,30 @@ def stale_in_progress_jobs_statement(stale_before: datetime):
     )
 
 
+# SharePoint imports have no staged files. While their dispatch is pending,
+# they belong to the same partial index as other uncleaned terminal jobs.
+# Keep the constant status visible to PostgreSQL's generic prepared plans.
+_PENDING_IMPORT_TIMEOUT = (
+    Jobs.dispatch_envelope.is_not(None),
+    Jobs.staging_cleaned_at.is_(None),
+    Jobs.status == sa.literal_column("'failed'", type_=sa.String()),
+    Jobs.task == Task.PULL_SHAREPOINT_CONTENT,
+    Jobs.failure_code == JobFailureCode.TIMED_OUT,
+)
+
+
+def timed_out_sharepoint_imports_statement(
+    *, before: datetime, limit: int
+) -> sa.Select[tuple[UUID]]:
+    return (
+        sa.select(Jobs.id)
+        .where(*_PENDING_IMPORT_TIMEOUT, Jobs.updated_at < before)
+        .order_by(Jobs.updated_at, Jobs.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+
+
 class JobRepository:
     def __init__(self, session: AsyncSession) -> None:
         super().__init__()
@@ -66,12 +107,12 @@ class JobRepository:
     async def add_job(self, job: Job):
         return await self.delegate.add(job)
 
-    async def add_durable_knowledge_job(
+    async def add_durable_job(
         self,
         job: Job,
         *,
         job_id: UUID,
-        dispatch_envelope: DispatchEnvelope,
+        dispatch_envelope: DispatchEnvelope | AppDispatchEnvelope,
     ) -> JobInDb:
         return await self.delegate.add(
             job,
@@ -79,18 +120,59 @@ class JobRepository:
             dispatch_envelope=dispatch_envelope.model_dump(mode="json"),
         )
 
-    async def update_job(self, id: UUID, job: JobUpdate):
+    async def update_job(
+        self,
+        id: UUID,
+        job: JobUpdate,
+        *,
+        from_statuses: tuple[Status, ...] = (),
+    ):
         stmt = (
             sa.update(Jobs)
             .values(job.model_dump(exclude_unset=True))
             .where(Jobs.id == id)
             .returning(Jobs)
         )
+        if job.status in (Status.COMPLETE, Status.FAILED):
+            # Knowledge jobs retain their envelope until staging cleanup.
+            stmt = stmt.values(
+                dispatch_envelope=sa.case(
+                    (
+                        Jobs.task.in_((Task.RUN_APP, Task.PULL_SHAREPOINT_CONTENT)),
+                        sa.null(),
+                    ),
+                    else_=Jobs.dispatch_envelope,
+                )
+            )
+        if from_statuses:
+            stmt = stmt.where(Jobs.status.in_(from_statuses))
 
         updated = await self.delegate.get_model_from_query(stmt)
         if updated is not None:
             publish_job_update_after_commit(self.delegate.session, updated)
         return updated
+
+    async def fail_job(
+        self,
+        job_id: UUID,
+        *,
+        failure_code: JobFailureCode,
+        only_if_queued: bool = False,
+    ):
+        """Fail an active job. Store only the code since an error can quote
+        the job's input. Use only_if_queued when the caller cannot confirm that
+        it owns an in-progress job."""
+        job_update = JobUpdate(
+            status=Status.FAILED,
+            finished_at=datetime.now(timezone.utc),
+            result_location=None,
+            failure_code=failure_code,
+        )
+        return await self.update_job(
+            job_id,
+            job_update,
+            from_statuses=(Status.QUEUED,) if only_if_queued else ACTIVE_JOB_STATUSES,
+        )
 
     async def announce(self, *ids: UUID) -> None:
         """Publish the current state of these jobs once the transaction commits.
@@ -111,7 +193,8 @@ class JobRepository:
         """Update an in-progress job's timestamp to signal 'still alive'.
 
         Upload processing uses this as a heartbeat and stops if the job has
-        already become terminal.
+        already become terminal. The update holds the row lock until commit,
+        so app runs can keep maintenance from reaping a live worker.
 
         Args:
             id: Job UUID to touch
@@ -122,12 +205,14 @@ class JobRepository:
             sa.update(Jobs)
             .where(Jobs.id == id)
             .where(Jobs.status == Status.IN_PROGRESS)
-            .values(updated_at=sa.func.now())
+            .values(updated_at=sa.func.clock_timestamp())
         )
         result = await self.delegate.session.execute(stmt)
         return affected_row_count(result) > 0
 
-    async def mark_job_started(self, id: UUID) -> bool:
+    async def mark_job_started(
+        self, id: UUID, *, durable_queue_age: timedelta | None = None
+    ) -> bool:
         """Atomically transition job from QUEUED to IN_PROGRESS.
 
         Uses Compare-and-Swap (CAS) to prevent a worker from resurrecting a job
@@ -143,22 +228,22 @@ class JobRepository:
             True if job was successfully transitioned to IN_PROGRESS
             False if job status had already changed
         """
-        from eneo.main.models import Status
-
-        stmt = (
-            sa.update(Jobs)
-            .where(Jobs.id == id)
-            .where(Jobs.status == Status.QUEUED)  # KEY: Only if still QUEUED
-            .values(
-                status=Status.IN_PROGRESS,
-                updated_at=sa.func.now(),
-            )
+        stmt = sa.update(Jobs).where(Jobs.id == id, Jobs.status == Status.QUEUED)
+        if durable_queue_age is not None:
+            # A Redis retry can hold this row across the cutoff. Judge the
+            # claim when its UPDATE starts, including on a PostgreSQL recheck.
+            stmt = stmt.where(
+                sa.or_(
+                    Jobs.dispatch_envelope.is_(None),
+                    Jobs.created_at > sa.func.statement_timestamp() - durable_queue_age,
+                )
+            ).values(dispatch_envelope=sa.null(), updated_at=sa.func.clock_timestamp())
+        started = await self.delegate.get_model_from_query(
+            stmt.values(status=Status.IN_PROGRESS).returning(Jobs)
         )
-        result = await self.delegate.session.execute(stmt)
-        started = affected_row_count(result) > 0
-        if started:
-            await self.announce(id)
-        return started
+        if started is not None:
+            publish_job_update_after_commit(self.delegate.session, started)
+        return started is not None
 
     async def mark_job_completed(self, id: UUID, result_location: str) -> bool:
         from eneo.main.models import Status
@@ -211,6 +296,9 @@ class JobRepository:
         self,
         tasks: list[str],
         stale_before: datetime,
+        *,
+        limit: int | None = None,
+        failure_code: JobFailureCode | None = None,
     ) -> list[UUID]:
         """Mark long-stuck QUEUED/IN_PROGRESS jobs as FAILED.
 
@@ -228,34 +316,89 @@ class JobRepository:
         write until it commits, so a locked row is a job that is still running,
         and waiting for it would hold this worker slot for the rest of that run.
 
-        Returns the ids of the jobs that were failed.
+        Keep the dispatch until the task's cleanup has finished. Failed jobs
+        cannot be claimed by either redelivery or a late worker.
         """
-        from eneo.main.models import Status
-
-        active = (Status.IN_PROGRESS.value, Status.QUEUED.value)
         candidates = (
             sa.select(Jobs.id)
             .where(Jobs.task.in_(tasks))
-            .where(Jobs.status.in_(active))
+            .where(Jobs.status.in_(_ACTIVE_JOB_STATUSES_SQL))
             .where(Jobs.updated_at < stale_before)
+            .order_by(Jobs.updated_at, Jobs.id)
+            .limit(limit)
             .with_for_update(skip_locked=True)
             .cte("stale_jobs")
         )
         stmt = (
             sa.update(Jobs)
-            .where(Jobs.id.in_(sa.select(candidates.c.id)))
-            .where(Jobs.status.in_(active))
+            .where(Jobs.id == candidates.c.id)
+            .where(Jobs.status.in_(_ACTIVE_JOB_STATUSES_SQL))
             .values(
                 status=Status.FAILED.value,
                 finished_at=sa.func.now(),
                 updated_at=sa.func.now(),
             )
-            .returning(Jobs.id)
+            .returning(Jobs)
         )
+        if failure_code is not None:
+            stmt = stmt.values(failure_code=failure_code.value, result_location=None)
         result = await self.delegate.session.execute(stmt)
-        failed_ids = [row[0] for row in result.all()]
-        await self.announce(*failed_ids)
-        return failed_ids
+        failed: list[UUID] = []
+        for job in result.scalars():
+            failed.append(job.id)
+            publish_job_update_after_commit(
+                self.delegate.session, JobInDb.model_validate(job)
+            )
+        return failed
+
+    async def claim_timed_out_sharepoint_imports(
+        self, *, before: datetime, limit: int
+    ) -> dict[UUID, SharePointImport | None]:
+        """Claim a page of terminal imports still awaiting a source outcome.
+
+        Move claimed rows past this sweep's cutoff. A locked source cannot
+        starve later pages, even if it stays locked across multiple sweeps.
+        An invalid envelope can only be discarded, never used to find a source.
+        """
+        candidates = timed_out_sharepoint_imports_statement(before=before, limit=limit)
+        stmt = (
+            sa.update(Jobs)
+            .where(Jobs.id.in_(candidates))
+            .values(updated_at=sa.func.clock_timestamp())
+            .returning(Jobs.id, Jobs.user_id, Jobs.dispatch_envelope)
+        )
+        page: dict[UUID, SharePointImport | None] = {}
+        for job_id, user_id, payload in (
+            await self.delegate.session.execute(stmt)
+        ).tuples():
+            page[job_id] = None
+            try:
+                envelope = validate_dispatch_envelope(
+                    payload, task=Task.PULL_SHAREPOINT_CONTENT, user_id=user_id
+                )
+            except ValueError:
+                logger.warning("Invalid dispatch on expired job %s", job_id)
+                continue
+            if isinstance(envelope, SharePointImportDispatchEnvelope):
+                page[job_id] = envelope.params
+        return page
+
+    async def clear_timed_out_sharepoint_imports(self, ids: list[UUID]) -> None:
+        """Acknowledge checked sources in the same transaction as the claim."""
+        if ids:
+            await self.delegate.session.execute(
+                sa.update(Jobs)
+                .where(Jobs.id.in_(ids), *_PENDING_IMPORT_TIMEOUT)
+                .values(dispatch_envelope=None)
+            )
+
+    async def pending_sharepoint_import_timeouts(self) -> tuple[int, datetime | None]:
+        """Include jobs beyond the page budget and jobs locked by other workers."""
+        stmt = sa.select(sa.func.count(Jobs.id), sa.func.min(Jobs.finished_at)).where(
+            *_PENDING_IMPORT_TIMEOUT
+        )
+        count, oldest = (await self.delegate.session.execute(stmt)).one()
+        return count, oldest
 
     async def mark_stale_in_progress_jobs_failed(
         self,

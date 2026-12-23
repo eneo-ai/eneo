@@ -1,12 +1,25 @@
+# Project skills
+
+For Swedish and English requests, read the project skill that matches the
+requested outcome before answering, even for brief advice. Prefer it over a
+personal equivalent. Use a second project skill only for a separate
+requested outcome. Leave these skills unused for unrelated requests.
+
+- [Review a fix, assess quality or find a root cause](.agents/skills/eneo-engineering-quality/SKILL.md).
+- [Design boundaries or assign responsibility](.agents/skills/eneo-architecture/SKILL.md).
+- [Propose test cases or verify behaviour](.agents/skills/eneo-testing/SKILL.md).
+- [Plan or deliver a PR, stack or backport](.agents/skills/eneo-pr-workflow/SKILL.md).
+
 # Frontend development
 
-SvelteKit in `frontend/apps/web` is the primary frontend and the default for
-frontend development. Implement ordinary frontend fixes and new features there.
-React/Vite with Astryx in `frontend/apps/web-next` is an optional beta;
-work there must be explicitly intended for the beta.
+React/Vite with Astryx in `frontend/apps/web-next` is Eneo's primary frontend.
+Implement all new frontend features and improvements there. Follow
+[the web-next rules](frontend/apps/web-next/AGENTS.md) for UI and accessibility.
 
-The web-next UI and component rules apply within that app. Follow the existing
-Svelte components and patterns when working in `frontend/apps/web`.
+SvelteKit in `frontend/apps/web` is in maintenance mode and is being phased
+out. Limit changes to critical bug fixes, security updates and compatibility
+requirements. Follow existing Svelte patterns for those changes. Preserve both
+apps when changing shared packages or backend contracts.
 
 # Documentation and release changes
 

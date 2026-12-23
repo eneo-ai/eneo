@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 
 class Sessions(BasePublic):
+    test_draft_specialists: Mapped[bool] = mapped_column(server_default=sa.false())
+
     # user_id is nullable so service-key sessions (which authenticate via an
     # API key, not a real user) can be persisted. api_key_id carries the
     # owning principal in that case. Exactly one of the two is set per row.
@@ -34,6 +36,7 @@ class Sessions(BasePublic):
         ForeignKey(Widgets.id, ondelete="CASCADE"), nullable=True
     )
     visitor_id: Mapped[Optional[UUID]] = mapped_column(nullable=True)
+    widget_retention_days: Mapped[Optional[int]] = mapped_column(nullable=True)
     name: Mapped[str] = mapped_column()
     feedback_value: Mapped[Optional[int]] = mapped_column()
     feedback_text: Mapped[Optional[str]] = mapped_column()

@@ -91,6 +91,7 @@ class ConversationService:
         tool_assistant_id: Optional["UUID"] = None,
         version: int = 1,
         require_tool_approval: bool = False,
+        test_draft_specialists: bool = False,
         disabled_mcp_server_ids: "list[UUID] | None" = None,
         disabled_capabilities: list[CapabilityPurpose] | None = None,
     ) -> "AssistantResponse":
@@ -113,11 +114,10 @@ class ConversationService:
         Raises:
             ValueError: If neither session_id, assistant_id, nor group_chat_id is provided
         """
-        if not file_ids:
+        if file_ids:
+            await self.file_service.require_upload_read()
+        else:
             file_ids = []
-
-        if require_tool_approval and group_chat_id is not None:
-            raise BadRequestException("Tool approval is not supported for group chats.")
 
         # case 1: continuing a conversation (session_id is provided)
         if session_id:
@@ -126,14 +126,13 @@ class ConversationService:
             assert session is not None
 
             if session.group_chat_id:
-                if require_tool_approval:
-                    raise BadRequestException(
-                        "Tool approval is not supported for group chats."
-                    )
                 # this is a group chat conversation
                 return await self.group_chat_service.ask_group_chat(  # type: ignore[return-value]
                     question=question,
                     group_chat_id=session.group_chat_id,
+                    require_tool_approval=require_tool_approval,
+                    disabled_mcp_server_ids=disabled_mcp_server_ids,
+                    disabled_capabilities=disabled_capabilities,
                     file_ids=file_ids,
                     stream=stream,
                     session_id=session_id,
@@ -163,6 +162,9 @@ class ConversationService:
                 return await self.group_chat_service.ask_group_chat(  # type: ignore[return-value]
                     question=question,
                     group_chat_id=group_chat_id,
+                    require_tool_approval=require_tool_approval,
+                    disabled_mcp_server_ids=disabled_mcp_server_ids,
+                    disabled_capabilities=disabled_capabilities,
                     file_ids=file_ids,
                     stream=stream,
                     session_id=None,  # explicitly None for new conversation
@@ -174,6 +176,7 @@ class ConversationService:
                 return await self.assistant_service.ask(  # type: ignore[return-value]
                     question=question,
                     assistant_id=assistant_id,
+                    test_draft_specialists=test_draft_specialists,
                     file_ids=file_ids,
                     stream=stream,
                     session_id=None,  # explicitly None for new conversation
@@ -488,11 +491,13 @@ class ConversationService:
         if len(group_chat.assistants) <= 1:
             return models[0], 0
 
+        # Sending routes with the group chat's own model (the first member's
+        # model that is set), so the selector prompt is counted with it.
         selector_model = await self.group_chat_service.find_suitable_completion_model(
             group_chat.assistants
         )
         if selector_model is None:
-            return min(models, key=lambda model: model.token_limit), 0
+            return None, 0
 
         selection_prompt = self.group_chat_service.create_assistant_selection_prompt(
             question, group_chat.assistants
@@ -507,18 +512,35 @@ class ConversationService:
     ) -> "SessionInDB | None":
         session = await self.session_service.get_session_by_uuid(session_id)
         assert session is not None
-        assert session.assistant is not None
-        space = await self.space_service.get_space_by_assistant(
-            assistant_id=session.assistant.id
-        )
-        assistant = space.get_assistant(assistant_id=session.assistant.id)
-        assert assistant.completion_model is not None
+        if session.group_chat_id is not None:
+            # A group chat names its conversations with its own model, the one
+            # that also routes its questions.
+            group_chat = await self.group_chat_service.get_group_chat(
+                session.group_chat_id
+            )
+            completion_model = (
+                await self.group_chat_service.find_suitable_completion_model(
+                    group_chat.assistants
+                )
+            )
+        else:
+            assert session.assistant is not None
+            space = await self.space_service.get_space_by_assistant(
+                assistant_id=session.assistant.id
+            )
+            assistant = space.get_assistant(assistant_id=session.assistant.id)
+            completion_model = assistant.completion_model
+        if completion_model is None:
+            # Nothing can write a title; the conversation keeps its name.
+            return session
 
         response = await self.completion_service.get_response(
             text_input="Please set the title of the conversation",
-            model=assistant.completion_model,  # pyright: ignore[reportArgumentType]  # domain CompletionModel aliases ai_models one
+            model=completion_model,  # pyright: ignore[reportArgumentType]  # domain CompletionModel aliases ai_models one
             prompt=SET_TITLE_OF_CONVERSATION_PROMPT,
             session=session,
+            # A title summarises what was said; today's date adds nothing.
+            state_date=False,
         )
 
         return await self.session_service.update_session(

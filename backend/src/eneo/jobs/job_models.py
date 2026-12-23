@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum, StrEnum
 from typing import Optional, Self
 from uuid import UUID
@@ -40,6 +40,7 @@ class Task(str, Enum):
 
 
 KNOWLEDGE_TASKS = (Task.UPLOAD_FILE, Task.TRANSCRIPTION)
+SHAREPOINT_SYNC_QUEUE_TIMEOUT = timedelta(hours=2)
 # A failure records only its code. A record from before keeps its text, shown
 # to the person who started the sync once cleaned of URLs and SQL.
 INTEGRATION_SYNC_TASKS = (

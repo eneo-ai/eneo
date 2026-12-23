@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Button } from "@astryxdesign/core/Button";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import type { WidgetClient, WidgetPublicConfig } from "@eneo/eneo-js";
 import { Maximize2, MessageSquarePlus, Minimize2, X } from "lucide-react";
@@ -16,18 +16,14 @@ import {
 } from "@eneo/eneo-js/widgets/embed-bridge";
 import type { PersonaView } from "../persona";
 import { isHttpUrl, linkHost } from "../urls";
-import {
-  VisitorSession,
-  isTokenRejected,
-  isWidgetUnavailable
-} from "@eneo/eneo-js/widgets/visitor-session";
+import { VisitorSession, isTokenRejected } from "@eneo/eneo-js/widgets/visitor-session";
 import {
   MAX_COOLDOWN_SECONDS,
   describeWidgetError,
-  isSessionError,
   retryAfterSeconds,
   widgetErrorCode
 } from "../widget-errors";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import { cn } from "@/lib/utils";
 import { TypingIndicator } from "./typing-indicator";
 import { useWidgetConversation } from "./use-widget-conversation";
@@ -135,8 +131,9 @@ export function WidgetChat({
   // The whole restoration of a remembered conversation, token renewal
   // included: a question sent meanwhile would start a conversation of its own.
   const [restoringSession, setRestoringSession] = useState(
-    () => !config.single_turn && !!session.sessionId && session.hasIdentity
+    () => !config.single_turn && session.sessionId !== null
   );
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const restoring = loadingConversation || restoringSession;
 
   // The loader's messages arrive on a bridge created once; the handlers read
@@ -225,26 +222,17 @@ export function WidgetChat({
     }
   }, []);
 
-  const restore = useCallback(
-    async (sessionId: string, retried = false): Promise<void> => {
-      try {
-        await session.ensureToken();
-        await load(sessionId);
-        setRateableSession(sessionId);
-      } catch (error) {
-        if (isTokenRejected(error) && !retried) {
-          // Stale after a pause or a settings change: a fresh token for the
-          // same visitor still owns the conversation.
-          session.invalidate();
-          return restore(sessionId, true);
-        }
-        // A gone session (retention, a new visitor identity) is not worth showing.
-        session.rememberSession(null);
-        if (isWidgetUnavailable(error) && !isSessionError(error)) setUnavailable(true);
-      }
-    },
-    [session, load]
-  );
+  const restore = useCallback(async () => {
+    setRestoringSession(true);
+    const result = await session.restoreConversation(load);
+    setRestoringSession(false);
+    setRestoreFailed(result === "retry");
+    setUnavailable(result === "unavailable");
+    if (result === "restored") setRateableSession(session.sessionId);
+    if (restoreFailed && (result === "restored" || result === "gone")) {
+      requestAnimationFrame(() => composer.current?.focus());
+    }
+  }, [session, load, restoreFailed]);
 
   useEffect(() => {
     onSession(session);
@@ -272,13 +260,20 @@ export function WidgetChat({
           }
         : undefined
     );
+    let disposed = false;
     if (config.single_turn) {
       session.rememberSession(null);
-    } else if (session.sessionId && session.hasIdentity) {
-      // Restore the visitor's last conversation on this site, if any.
-      void restore(session.sessionId).finally(() => setRestoringSession(false));
+    } else if (restoringSession) {
+      // Always finish the restoration that blocked sending during render.
+      // The SDK handles expiry between render and this effect.
+      // A remount (including Strict Mode's setup/cleanup cycle) must not
+      // start a second request or cancel the live mount's token renewal.
+      queueMicrotask(() => {
+        if (!disposed) void restore();
+      });
     }
     return () => {
+      disposed = true;
       activeSend.current = null;
       verification.current?.abort();
       verification.current = null;
@@ -390,7 +385,7 @@ export function WidgetChat({
   async function send(question: string): Promise<void> {
     // One request at a time. The guard is synchronous, so a second click while
     // the token is minted or before the first chunk never starts another ask.
-    if (restoring || activeSend.current !== null || verifying || asking) return;
+    if (restoreFailed || restoring || activeSend.current !== null || verifying || asking) return;
     // A suggested question leaves the page with the question; focus must not
     // go with it. The composer takes it, or on a touch screen the heading,
     // so the keyboard does not open over the answer.
@@ -422,6 +417,7 @@ export function WidgetChat({
     activeSend.current = null;
     setPendingQuestion(null);
     setConfirmStartOver(false);
+    setRestoreFailed(false);
     reset();
     session.rememberSession(null);
     setErrorMessage(null);
@@ -568,6 +564,30 @@ export function WidgetChat({
             <p className="text-ax-text-secondary text-center text-sm">
               {t("widget_not_available_body")}
             </p>
+          ) : restoreFailed ? (
+            <>
+              <p role="alert" className="text-sm">
+                {t("widget_restore_failed")}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  label={t("retry")}
+                  variant="primary"
+                  isLoading={restoring}
+                  isInterruptible
+                  onClick={() => {
+                    if (!restoring) void restore();
+                  }}
+                />
+                <Button
+                  label={t("widget_new_conversation_confirm_action")}
+                  aria-disabled={restoring || undefined}
+                  onClick={() => {
+                    if (!restoring) setConfirmStartOver(true);
+                  }}
+                />
+              </div>
+            </>
           ) : (
             <>
               {(opening || messages.length > 0 || showPending) && (
@@ -593,8 +613,9 @@ export function WidgetChat({
                         index={index}
                         isLast={index === messages.length - 1}
                         isLoading={asking}
-                        showSources={config.show_sources ?? true}
-                        showActivity={config.show_tool_activity ?? true}
+                        showSources={config.show_sources}
+                        showActivity={config.show_tool_activity}
+                        showSpecialists={config.show_specialist_answers}
                         persona={persona}
                       />
                     ))}
@@ -682,7 +703,7 @@ export function WidgetChat({
             ref={composer}
             placeholder={config.texts.placeholder || t("widget_input_placeholder")}
             maxLength={config.max_question_chars}
-            disabled={unavailable || answered || coolingDown}
+            disabled={unavailable || restoreFailed || answered || coolingDown}
             busy={busy}
             value={draft}
             onChange={setDraft}

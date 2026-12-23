@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
-import { useMutation } from "@tanstack/react-query";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
 import type { App } from "../apps";
 
 const update = vi.hoisted(() => vi.fn().mockResolvedValue({}));
-vi.mock("./use-app", () => ({
-  useUpdateApp: () => useMutation({ mutationFn: (body: unknown) => update(body) })
-}));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
     routeId: "space-1",
@@ -26,10 +24,6 @@ vi.mock("@/features/spaces/use-space", () => ({
       ]
     }
   })
-}));
-// The autosave contract: the save itself, its result passed through.
-vi.mock("@/components/composites/use-autosave", () => ({
-  useAutosave: () => (operation: () => Promise<unknown>) => operation()
 }));
 
 import { AiSection } from "./ai-section";
@@ -64,24 +58,40 @@ const savedKwargs = () =>
   );
 
 describe("the app editor's model behaviour", () => {
-  it("saves a preset as soon as it is chosen", async () => {
-    renderInApp(<AiSection app={app} />);
+  it("saves a preset only after confirmation", async () => {
+    renderInApp(
+      <ResourceEditor save={update}>
+        <AiSection app={app} />
+        <EditorSaveBar />
+      </ResourceEditor>
+    );
     await chooseBehaviour("Kreativ");
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() => expect(savedKwargs()).toEqual([{ temperature: 1.25 }]));
   });
 
-  it("saves a typed custom temperature once, when its field is left", async () => {
-    renderInApp(<AiSection app={app} />);
+  it("saves a typed custom temperature once, on Save", async () => {
+    renderInApp(
+      <ResourceEditor save={update}>
+        <AiSection app={app} />
+        <EditorSaveBar />
+      </ResourceEditor>
+    );
     await chooseBehaviour("Anpassad");
-    // Choosing custom saves its starting temperature at once.
-    await waitFor(() => expect(savedKwargs()).toEqual([{ temperature: 1 }]));
-
+    expect(update).not.toHaveBeenCalled();
     const temperature = screen.getByLabelText("Temperatur");
+    fireEvent.change(temperature, { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    expect(update).not.toHaveBeenCalled();
+    expect(temperature.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(temperature, { target: { value: "0.7" } });
     fireEvent.change(temperature, { target: { value: "0.75" } });
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).not.toHaveBeenCalled();
 
     fireEvent.blur(temperature);
-    await waitFor(() => expect(savedKwargs()).toEqual([{ temperature: 1 }, { temperature: 0.75 }]));
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+    await waitFor(() => expect(savedKwargs()).toEqual([{ temperature: 0.75 }]));
   });
 });

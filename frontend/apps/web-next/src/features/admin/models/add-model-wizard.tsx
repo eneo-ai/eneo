@@ -1,9 +1,9 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { TextInput } from "@/components/astryx/text-input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
@@ -12,7 +12,6 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ProviderLogo } from "@/components/ai-elements/provider-logo";
 import { LoadingState } from "@/components/composites/loading-state";
-import { useReturnFocus } from "@/components/ui/dialog-focus";
 import { browserApi } from "@/lib/api/browser";
 import { toastApiError } from "@/lib/api/toast";
 import { OutboundHeadersEditor } from "./outbound-headers-editor";
@@ -52,7 +51,7 @@ import { ProviderPicker } from "./provider-picker";
  */
 const STEP_FOCUS = [
   'input:not([disabled]):not([type="hidden"]), [role="combobox"]:not([aria-disabled="true"]), textarea:not([disabled])',
-  'button:not([disabled]), a[href], [tabindex="0"]'
+  'button:not([disabled], [aria-disabled="true"]), a[href], [tabindex="0"]'
 ];
 
 type Step = "provider" | "credentials" | "models";
@@ -161,9 +160,6 @@ export function AddModelWizard({
   const [takenName, setTakenName] = useState<string | null>(null);
   const focus = useFieldFocus();
   const credentialsFormId = useId();
-  // Also where Safari never focused the button that opened the wizard.
-  const noTrigger = useRef<HTMLElement>(null);
-  useReturnFocus(open, noTrigger);
 
   function reset() {
     const preselect = initialProviderId ?? eligibleProviders[0]?.id ?? "";

@@ -10,12 +10,14 @@ from eneo.files.file_models import FilePublic
 from eneo.info_blobs.info_blob import InfoBlobAskAssistantPublic
 from eneo.main.models import DateTimeModelMixin, InDB
 from eneo.questions.question import (
+    ConsultationInfo,
     McpToolReferencePublic,
     Message,
     Question,
     ToolCallInfo,
     UseTools,
 )
+from eneo.widgets.domain.specialist_answer import WidgetSpecialistAnswer
 
 if TYPE_CHECKING:
     from eneo.assistants.api.assistant_models import AssistantSparse
@@ -31,10 +33,13 @@ class SessionBase(BaseModel):
 
 
 class SessionAdd(SessionBase):
+    test_draft_specialists: bool = False
     # Exactly one of user_id (real user) or api_key_id (service-key principal)
     # is set per session. The session_service write paths enforce this invariant.
     user_id: Optional[UUID] = None
     api_key_id: Optional[UUID] = None
+    # Capture the original retention limit when creating a widget conversation.
+    widget_retention_days: Optional[int] = None
     # Widget visitors own sessions by widget + pseudonymous visitor id.
     widget_id: Optional[UUID] = None
     visitor_id: Optional[UUID] = None
@@ -47,6 +52,7 @@ class SessionUpdate(SessionBase):
 
 
 class SessionInDB(SessionBase, InDB):
+    test_draft_specialists: bool = False
     user_id: Optional[UUID] = None
     api_key_id: Optional[UUID] = None
     widget_id: Optional[UUID] = None
@@ -70,6 +76,7 @@ class SessionMetadataPublic(SessionUpdateRequest, DateTimeModelMixin):
 
 
 class SessionPublic(SessionMetadataPublic):
+    test_draft_specialists: bool = False
     messages: list[Message]
     feedback: Optional[SessionFeedback] = None
 
@@ -102,6 +109,12 @@ class AskChatResponse(BaseModel):
     generated_files: list[FilePublic]
     references: list[InfoBlobAskAssistantPublic]
     tools: UseTools
+    consultations: list[ConsultationInfo] = Field(
+        default_factory=list[ConsultationInfo]
+    )
+    widget_specialist_answers: list[WidgetSpecialistAnswer] = Field(
+        default_factory=list[WidgetSpecialistAnswer]
+    )
     mcp_tool_references: list[McpToolReferencePublic] = []
 
 
@@ -121,6 +134,7 @@ class EneoEventType(str, Enum):
     TOOL_APPROVAL_REQUIRED = "tool_approval_required"
     TOOL_APPROVAL_TIMEOUT = "tool_approval_timeout"
     TOKEN_USAGE = "token_usage"
+    CONSULTATION = "consultation"
 
 
 class SSEBase(BaseModel):
@@ -143,6 +157,16 @@ class SSEFiles(SSEBase):
     # The tool call that produced the file, when one did; history carries the
     # same link as `generated_file_ids` on the tool call.
     tool_call_id: Optional[str] = None
+
+
+class SSEWidgetSpecialistAnswer(SSEBase):
+    eneo_event_type: Literal["widget_specialist_answer"] = "widget_specialist_answer"
+    widget_specialist_answers: list[WidgetSpecialistAnswer]
+
+
+class SSEConsultation(SSEBase):
+    eneo_event_type: EneoEventType = EneoEventType.CONSULTATION
+    consultations: list[ConsultationInfo]
 
 
 class SSEToolCall(SSEBase):
@@ -300,6 +324,8 @@ class ToolApprovalResponse(BaseModel):
 
 # Add the SSE models here in order to include them in the openapi schema
 SSE_MODELS = [
+    SSEConsultation,
+    SSEWidgetSpecialistAnswer,
     SSEText,
     SSEReasoning,
     SSEToolCall,

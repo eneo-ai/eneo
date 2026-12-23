@@ -24,6 +24,7 @@ const app = {
   id: "fixture-app",
   tenant_id: "tenant",
   client_id: "fixture-client",
+  configuration_revision: "11111111-2222-4333-8444-555555555555",
   client_secret_masked: "****1234",
   tenant_domain: "example.onmicrosoft.com",
   is_active: true,
@@ -103,7 +104,7 @@ test("manages saved SharePoint credentials and subscriptions, then shows the ser
     return reply(route, current);
   });
   await page.goto("/admin/integrations");
-  const section = page.getByRole("region", { name: m.sharepoint_health_row_title });
+  const section = page.getByRole("region", { name: m.integration_vendor_sharepoint, exact: true });
   await expect(section.getByRole("button", { name: /Försök igen/ })).toBeVisible();
   await expect(
     section.getByRole("button", { name: m.configure_sharepoint_app, exact: true })
@@ -133,8 +134,11 @@ test("manages saved SharePoint credentials and subscriptions, then shows the ser
   const dialog = page.getByRole("dialog", { name: m.configure_sharepoint_app_title });
   await expect(dialog.getByText(m.auth_method, { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: m.sharepoint_health_test_title, exact: true }).click();
+  // The guidance is also what the dialog's live region announces; this is the one on screen.
   await expect(
-    dialog.locator("p").filter({ hasText: m.sharepoint_auth_guidance_invalid_client })
+    dialog
+      .getByText(m.sharepoint_auth_guidance_invalid_client, { exact: true })
+      .and(dialog.locator(":not([role='status'])"))
   ).toBeVisible();
   expect(testBodies).toEqual([null]);
   await page.setViewportSize({ width: 390, height: 844 });

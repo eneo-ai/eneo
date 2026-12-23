@@ -75,21 +75,23 @@ export function initWidgets(client) {
     },
 
     /**
-     * Tenant admins only; fails with the blockers when configuration is incomplete.
-     * @param {{id: string}} widget
+     * Publish the reviewed revision. Organisation policy can reserve publication for admins.
+     * @param {{id: string, revision: number, access_fingerprint: string}} widget
      * @returns {Promise<Widget>}
      * @throws {EneoError}
      */
-    activate: async ({ id }) => {
+    activate: async ({ id, revision, access_fingerprint }) => {
       const res = await client.fetch("/api/v1/widgets/{id}/activate/", {
         method: "post",
+        requestBody: { "application/json": { revision, access_fingerprint } },
         params: { path: { id } }
       });
       return res;
     },
 
     /**
-     * The kill switch: takes effect immediately for every visitor.
+     * Pause immediately or, as an admin, lock an existing pause.
+     * Only admins can lift an admin pause.
      * @param {{id: string}} widget
      * @returns {Promise<Widget>}
      * @throws {EneoError}
@@ -130,7 +132,7 @@ export function initWidgets(client) {
     },
 
     /**
-     * Token that lets the admin page frame the real embed page of a draft or paused widget.
+     * Preview token for a draft or active widget. Both kinds of pause block preview.
      * @param {{id: string}} widget
      * @returns {Promise<WidgetPreviewToken>}
      * @throws {EneoError}
@@ -240,14 +242,15 @@ export function initWidgets(client) {
       /**
        * Publish the draft: it becomes the release widgets link to, and the
        * locked parts are written onto every widget that follows the template.
-       * @param {{id: string}} template
+       * @param {Pick<WidgetTemplate, "id" | "publication_fingerprint">} template
        * @returns {Promise<WidgetTemplate>}
        * @throws {EneoError}
        */
-      publish: async ({ id }) => {
+      publish: async ({ id, publication_fingerprint }) => {
         const res = await client.fetch("/api/v1/admin/widget-templates/{id}/publish/", {
           method: "post",
-          params: { path: { id } }
+          params: { path: { id } },
+          requestBody: { "application/json": { publication_fingerprint } }
         });
         return res;
       },
@@ -268,7 +271,7 @@ export function initWidgets(client) {
 
     policy: {
       /**
-       * Tenant-wide limits for widgets (admins only).
+       * Organisation policy, readable by widget editors and administrators.
        * @returns {Promise<WidgetPolicy>}
        * @throws {EneoError}
        */

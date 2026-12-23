@@ -51,7 +51,7 @@ for (const event of ["pull_request"]) {
 test("shared frontend inputs validate both apps and all application images", () => {
   for (const file of ["frontend/bun.lock", "frontend/package.json", "frontend/patches/x.patch", "frontend/packages/ui/src/styles/main.css"]) {
     const plan = planCi([file], "pull_request");
-    for (const name of ["frontend", "frontend_e2e", "web_next", "web_next_e2e"]) assert.equal(plan[name], true, `${file}: ${name}`);
+    for (const name of ["frontend_shared", "frontend", "frontend_e2e", "web_next", "web_next_e2e"]) assert.equal(plan[name], true, `${file}: ${name}`);
     assert.deepEqual(plan.docker_matrix.include.map(({ image }) => image), ["backend", "frontend"]);
   }
 });
@@ -247,7 +247,7 @@ test("web-next runs all browser cases on FastAPI and has no Next runtime job", (
   const parsed = cells.map((cell) => cell.match(/^(@[a-z0-9-]+)(?: @([a-z]+))?$/));
   assert.ok(parsed.every(Boolean), cells.join("|"));
   const tags = [...new Set(parsed.map(([, tag]) => tag))];
-  const unit = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-e2e:\n")[0];
+  const unit = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-web-next-tests:\n")[0];
   assert.match(unit, /^        run: node \.\.\/\.github\/scripts\/ci-web-next-e2e-legs\.mjs$/m);
   const testsDir = path.join(root, "frontend/apps/web-next/tests");
   const specs = fs.readdirSync(testsDir).filter((file) => file.endsWith(".spec.ts"))
@@ -297,9 +297,22 @@ test("web-next runs all browser cases on FastAPI and has no Next runtime job", (
   assert.match(compose("docker-compose.e2e.web-app.yml"), /^ {8}WEB_APP_STAGE: web-build$/m);
 });
 
+test("web-next needs both static checks and Vitest before the gate can pass", () => {
+  const plan = planCi(["frontend/apps/web-next/src/main.tsx"], "pull_request");
+  for (const job of ["frontend-web-next", "frontend-web-next-tests"]) {
+    assert.equal(plan.expected_jobs[job], true, job);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      const needs = resultsFor(plan);
+      needs[job].result = result;
+      assert.ok(evaluateCi(plan.expected_jobs, needs).length, job + ": " + result);
+    }
+    assert.equal(planCi([appFile], "pull_request").expected_jobs[job], false, job);
+  }
+});
+
 test("web-next rejects route drift before type checking", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const job = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-e2e:\n")[0];
+  const job = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-web-next-tests:\n")[0];
   const step = (name) => job.split(`- name: ${name}\n`)[1]?.split(/\n      - name: /)[0];
   assert.match(job, /working-directory: frontend\n/);
   assert.match(step("Check route tree drift") ?? "", /routes:generate && git diff --exit-code -- apps\/web-next\/src\/routeTree\.gen\.ts/);
@@ -314,7 +327,7 @@ test("publications running side by side never cancel or replace each other's wor
     "  group: ${{ github.workflow == 'CI' && format('CI-{0}', github.event.pull_request.number || github.ref) || format('{0}-checks-{1}', github.workflow, github.run_id) }}",
     "  cancel-in-progress: ${{ github.workflow == 'CI' }}",
   ].join("\n"));
-  // The user-facing check ci.yml calls cancels only an older run of the same pull request.
+  // The user-facing check cancels only an older run of the same pull request.
   const userFacing = read("user-facing.yml").split("\nconcurrency:\n")[1].split("\n\n")[0];
   assert.equal(userFacing, [
     "  group: ${{ github.event_name == 'pull_request' && format('user-facing-{0}-{1}', github.workflow, github.event.pull_request.number) || format('user-facing-{0}-{1}', github.workflow, github.run_id) }}",
@@ -553,7 +566,6 @@ test("push, tag and manual callers keep full validation even with only docs chan
     const plan = planCi([docsFile], event);
     assert.equal(plan.full, true);
     assert.equal(plan.docker_matrix.include.length, 3);
-    assert.equal(plan.expected_jobs["user-facing"], false);
   }
 });
 
@@ -587,6 +599,15 @@ test("the release-notes check runs on every change, in the scope job", () => {
   assert.doesNotMatch(step, /\n        if:/);
 });
 
+test("project skills and their links run tooling checks without application builds", () => {
+  for (const file of [".agents/skills/eneo-testing/SKILL.md", ".claude/skills/eneo-testing"]) {
+    const plan = planCi([file], "pull_request");
+    assert.equal(plan.scripts, true, file);
+    assert.equal(plan.docker, false, file);
+  }
+  assert.equal(planCi([".agents/skills/eneo-testing/run.sh"], "pull_request").full, true);
+});
+
 test("contract inputs select their consumers and developer tooling", () => {
   const cases = [
     ["backend/src/eneo/roles/permissions.py", ["backend", "scripts", "route_metadata"]],
@@ -605,6 +626,93 @@ test("contract inputs select their consumers and developer tooling", () => {
     for (const name of required) assert.equal(plan[name], true, `${file}: ${name}`);
   }
   assert.equal(planCi([backendFile], "pull_request").scripts, false);
+});
+
+test("shared tooling runs independently of Svelte and failure still blocks the PR", () => {
+  for (const file of ["frontend/scripts/frontend-dev.mjs", "frontend/TESTING.md", "frontend/packages/whats-new/PLAYBOOK.md"]) {
+    const plan = planCi([file], "pull_request");
+    assert.equal(plan.expected_jobs["frontend-shared"], true, file);
+    assert.equal(plan.frontend, false, file);
+    assert.equal(plan.frontend_e2e, false, file);
+    assert.equal(plan.docker_frontend, false, file);
+    assert.equal(plan.web_next, true, file);
+    const needs = resultsFor(plan);
+    needs["frontend-shared"].result = "skipped";
+    assert.ok(evaluateCi(plan.expected_jobs, needs).length, file);
+  }
+});
+
+test("React features with release notes keep Svelte component coverage without its image or stack", () => {
+  const files = ["frontend/apps/web-next/src/main.tsx", "frontend/packages/whats-new/releases.json"];
+  const plan = planCi(files, "pull_request");
+  assert.equal(plan.frontend_shared, true);
+  assert.equal(plan.frontend, true);
+  assert.equal(plan.frontend_e2e, false);
+  assert.equal(plan.web_next_e2e, true);
+  assert.deepEqual(plan.docker_matrix.include.map(({ image }) => image), ["backend"]);
+  for (const extra of [appFile, "frontend/packages/whats-new/src/index.js", "frontend/new-config.ts", "frontend/bun.lock"]) {
+    const mixed = planCi([...files, extra], "pull_request");
+    assert.equal(mixed.frontend_e2e, true, extra);
+    assert.equal(mixed.docker_frontend, true, extra);
+  }
+  for (const event of ["merge_group", "push", "workflow_dispatch", "workflow_call"]) {
+    const full = planCi(files, event);
+    assert.equal(full.frontend_e2e, true, event);
+    assert.equal(full.docker_frontend, true, event);
+    assert.equal(full.frontend_shared, true, event);
+  }
+});
+
+test("test-only backend inputs keep Python and React checks without starting Svelte", () => {
+  for (const file of ["backend/tests/test_routes.py", "frontend/apps/web-next/src/lib/auth/safe-next.cases.json", "scripts/backend_test_shard.py"]) {
+    const plan = planCi([file], "pull_request");
+    assert.equal(plan.backend, true, file);
+    assert.equal(plan.web_next_e2e, true, file);
+    assert.equal(plan.frontend_e2e, false, file);
+    for (const input of [backendFile, "e2e/mock_model_server.py"]) {
+      assert.equal(planCi([file, input], "pull_request").frontend_e2e, true, input);
+    }
+  }
+});
+
+const reactUnit = "frontend/apps/web-next/src/features/widget/admin/widget-admin-page.test.tsx";
+const pythonUnit = "backend/tests/unit/conversations/test_history.py";
+
+test("isolated unit tests keep their owning suites and omit browser and image jobs only on PRs", () => {
+  for (const files of [[pythonUnit], ["backend/tests/unittests/apps/test_run.py"], [reactUnit],
+    ["frontend/apps/web-next/src/lib/auth/session.test.ts"], [pythonUnit, reactUnit]]) {
+    const plan = planCi(files, "pull_request");
+    const backend = files.some((file) => file.startsWith("backend/"));
+    const react = files.some((file) => file.startsWith("frontend/"));
+    assert.equal(plan.expected_jobs["backend-tests"], backend);
+    assert.equal(plan.expected_jobs["backend-quality"], backend);
+    assert.equal(plan.expected_jobs["frontend-web-next"], react);
+    assert.equal(plan.expected_jobs.security, true);
+    assert.equal(plan.web_next_e2e, false);
+    assert.equal(plan.frontend_e2e, false);
+    assert.deepEqual(plan.docker_matrix.include, []);
+    assert.deepEqual(evaluateCi(plan.expected_jobs, resultsFor(plan)), []);
+    for (const event of ["merge_group", "push", "workflow_dispatch", "workflow_call"]) {
+      assert.deepEqual(planCi(files, event), planCi([], event));
+    }
+  }
+});
+
+test("production changes, fixtures, configuration and unknown inputs prevent the unit-only shortcut", () => {
+  for (const extra of [
+    backendFile, "backend/tests/unit/conftest.py", "backend/tests/integration/test_api.py",
+    "backend/tests/unit/test_data.json", "backend/tests/unit/fixtures.py",
+    "backend/tests/unit/fixtures/test_input.py", "frontend/apps/web-next/src/lib/testing/fixture.test.ts",
+    "frontend/apps/web-next/src/features/widget/admin/widget-admin-page.tsx",
+    "frontend/apps/web-next/src/test/setup-dom.ts", "frontend/apps/web-next/src/routes/a.test.tsx",
+    "frontend/apps/web-next/tests/skills-parity.spec.ts", "frontend/apps/web-next/vitest.config.mts",
+    "frontend/bun.lock", "frontend/packages/ui/button.test.ts", "unknown/input",
+  ]) {
+    const plan = planCi([reactUnit, pythonUnit, extra], "pull_request");
+    assert.equal(plan.web_next_e2e, true, extra);
+    assert.ok(plan.docker_matrix.include.some(({ image }) => image === "backend"), extra);
+  }
+  assert.equal(planCi([], "pull_request").full, true);
 });
 
 test("web-next-only changes do not build the Svelte app", () => {
@@ -649,6 +757,39 @@ test("optional jobs cannot hide a failure and unknown jobs cannot bypass the gat
   assert.throws(() => evaluateCi(null, needs));
 });
 
+test("both browser suites need a successful audit before they can allocate runners", () => {
+  const workflow = (name) => fs.readFileSync(path.join(root, ".github/workflows", name + ".yml"), "utf8");
+  const ci = workflow("ci");
+  for (const job of ["frontend-e2e", "frontend-web-next-e2e"]) {
+    const block = ci.split("\n  " + job + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
+    assert.match(block, /^    needs: \[changes, dependencies\]$/m);
+    assert.match(block, /^    if: needs\.changes\.outputs\.(frontend_e2e|web_next_e2e) == 'true'$/m);
+  }
+  for (const caller of [ci, workflow("security")]) {
+    assert.match(caller, /^  dependencies:\n    uses: \.\/\.github\/workflows\/dependency-audit\.yml$/m);
+    assert.match(caller, /uses: \.\/\.github\/workflows\/source-scan\.yml\n    with:\n      base_sha:/);
+  }
+});
+
+test("a failed audit stays red even when browser jobs never start", () => {
+  for (const event of ["pull_request", "merge_group", "workflow_dispatch", "push"]) {
+    const plan = planCi(["frontend/bun.lock"], event);
+    const needs = resultsFor(plan);
+    needs["frontend-e2e"].result = "skipped";
+    needs["frontend-web-next-e2e"].result = "skipped";
+    needs.dependencies.result = "failure";
+    const errors = evaluateCi(plan.expected_jobs, needs);
+    assert.ok(errors.some((error) => error.startsWith("dependencies: failure")), event);
+    assert.ok(errors.some((error) => error.startsWith("frontend-web-next-e2e: skipped")), event);
+  }
+  const plan = planCi([docsFile], "pull_request");
+  const needs = resultsFor(plan);
+  assert.equal(needs.dependencies.result, "success");
+  delete needs.dependencies;
+  delete plan.expected_jobs.dependencies;
+  assert.ok(evaluateCi(plan.expected_jobs, needs).includes("dependencies must always be required"));
+});
+
 test("a broken scope job cannot turn the aggregate green", () => {
   const plan = planCi([docsFile], "pull_request");
   const needs = resultsFor(plan);
@@ -673,10 +814,10 @@ test("every worker in ci.yml is included in the scope plan and aggregate needs",
 test("workflow selection matches the required-job plan for each kind of change", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   for (const event of ["pull_request", "merge_group", "push", "workflow_dispatch"]) {
-    for (const files of [[appFile], [backendFile], [docsFile], ["frontend/bun.lock"], [appFile, backendFile], []]) {
+    for (const files of [[appFile], [backendFile], [docsFile], [pythonUnit], [reactUnit], [reactUnit, backendFile], ["frontend/bun.lock"], ["frontend/scripts/frontend-dev.mjs"], ["frontend/packages/whats-new/releases.json"], [appFile, backendFile], []]) {
       const plan = planCi(files, event);
       for (const [job, required] of Object.entries(plan.expected_jobs)) {
-        if (["changes", "security", "user-facing"].includes(job)) continue;
+        if (["changes", "security", "dependencies"].includes(job)) continue;
         const block = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0];
         const condition = block?.match(/^    if: needs\.changes\.outputs\.([a-z0-9_]+) == 'true'$/m);
         assert.ok(condition, `${job} must use the canonical scope output`);

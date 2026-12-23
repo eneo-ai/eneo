@@ -1,11 +1,11 @@
 import { useChat } from "@ai-sdk/react";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { ChatMessageList, ChatSystemMessage } from "@astryxdesign/core/Chat";
+import { ChatMessageList } from "@astryxdesign/core/Chat";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import {
   memo,
@@ -58,8 +58,9 @@ import type { PreviewQuote } from "./side-panel/side-panel-store";
 import { composeQuotedQuestion } from "./side-panel/question-quote";
 import { SidePanel, type SidePanelLayout } from "./side-panel/side-panel";
 import { SidePanelProvider, useSidePanel } from "./side-panel/use-side-panel";
+import { GroupChatDeprecationLine } from "@/features/group-chats/deprecation-notice";
 import { appViewSubject, appViewTitle, messageAppViewCalls } from "@/features/mcp-apps/mcp-apps";
-import type { PreviewFile } from "@/features/workspace/preview/preview-kind";
+import { previewKindOf, type PreviewFile } from "@/features/workspace/preview/preview-kind";
 import { useAnswerFeedback } from "./answer-feedback";
 import { disabledCapabilitiesForRequest } from "./chat-capabilities";
 import { matchesUpload } from "./chat-attachment-plan";
@@ -67,6 +68,7 @@ import { ChatMessage, PendingAnswer, PendingQuestion, type ActivityRequest } fro
 import { Composer } from "./composer";
 import { ComposerDock, ConversationLayout } from "./conversation-layout";
 import {
+  approvalForPart,
   pendingTools,
   ToolApprovalsContext,
   ToolDecisionBar,
@@ -204,6 +206,7 @@ type ChatViewProps = {
   onDebugReadyChange?: (ready: boolean) => void;
   partner: ChatPartner;
   initialSessionId?: string | null;
+  testDraftSpecialists?: boolean;
   initialMessages?: EneoUIMessage[];
   /**
    * Replaces a conversation that was just deleted: the control that deleted it
@@ -224,8 +227,6 @@ type ChatViewProps = {
   modelSelector?: ReactNode;
   /** The personal chat: its Skills share the composer's Verktyg control. */
   withSkills?: boolean;
-  /** Start state for the personal assistant: the assistant selector inside the composer. */
-  partnerToken?: ReactNode;
   activity: ActivityState | null;
   onActivityChange: (next: ActivityState | null) => void;
   /** The row the side panel measures, and whether the conversation is on screen. */
@@ -253,6 +254,7 @@ function ConversationView({
   onDebugReadyChange,
   partner,
   initialSessionId = null,
+  testDraftSpecialists = false,
   initialMessages = [],
   focusComposerIfLost = false,
   onSessionCreated,
@@ -261,7 +263,6 @@ function ConversationView({
   onStartedChange,
   modelSelector,
   withSkills = false,
-  partnerToken,
   activity,
   onActivityChange,
   layout
@@ -279,6 +280,12 @@ function ConversationView({
   const panel = useSidePanel()!;
   // The Felsök tab reads a saved turn's diagnostics; group chats have none.
   const debugAvailable = can("assistant_debug") && partner.type !== "group-chat";
+  // Only people who can edit a group chat can act on the newer way (the same
+  // permission gives the header its editor link). It scrolls with the conversation.
+  const groupChatNotice =
+    partner.type === "group-chat" && partner.permissions?.includes("edit") ? (
+      <GroupChatDeprecationLine className="mx-auto w-full max-w-[712px] shrink-0 px-4 pt-4" />
+    ) : null;
   // Astryx's shared polite live region (mounted empty, cleared after a moment):
   // only "Svaret är klart", errors and tool approvals go there, never tokens.
   const announce = useAnnounce();
@@ -286,7 +293,7 @@ function ConversationView({
   const approvals = useToolApprovalState();
   const [timings] = useState(() => new ActivityTimings());
   useSyncExternalStore(timings.subscribe, timings.getVersion);
-  const toolChoices = useToolChoices(partner);
+  const toolChoices = useToolChoices(partner, testDraftSpecialists);
 
   const [input, setInput] = useChatDraft(
     chatDraftOwner(tenant.id, user.id),
@@ -415,12 +422,9 @@ function ConversationView({
           streamErrorRef.current = part.data;
           setStreamError(part.data);
         }
-        if (
-          part.type === "data-tool-approval" &&
-          part.data.status === "pending" &&
-          mounted.current
-        ) {
-          const names = part.data.tools.map((tool) => tool.title || tool.tool_name).join(", ");
+        const approval = approvalForPart(part);
+        if (approval?.status === "pending" && mounted.current) {
+          const names = approval.tools.map((tool) => tool.title || tool.tool_name).join(", ");
           announce(t("chat_announce_tool_approval", { tools: names }));
         }
         if (part.type === "data-token-usage") {
@@ -628,6 +632,15 @@ function ConversationView({
       arrivedFiles.current.add(file.id);
       const call = liveCalls.find((candidate) => candidate.toolCallId === file.toolCallId);
       if (call?.purpose !== "file_creation" || !panel.canPreview(file)) continue;
+      // A call for a Word or PDF file leaves its text as a Markdown document
+      // too. That document is what the panel shows; the file is its download.
+      const text = liveFiles.find(
+        (candidate) =>
+          candidate.id &&
+          candidate.toolCallId === file.toolCallId &&
+          previewKindOf(candidate) === "markdown"
+      );
+      if (text && text.id !== file.id) continue;
       const changed = editedPassage(call.input);
       panel.arrive(file, changed ? { text: changed, locator: null } : null, call.toolCallId);
     }
@@ -675,19 +688,16 @@ function ConversationView({
   const lastMessage = messages.at(-1);
   const waitingApproval =
     lastMessage?.role === "assistant"
-      ? lastMessage.parts.findLast(
-          (part) => part.type === "data-tool-approval" && part.data.status === "pending"
-        )
+      ? lastMessage.parts
+          .map(approvalForPart)
+          .findLast(
+            (approval) =>
+              approval?.status === "pending" &&
+              pendingTools(approval, approvals.decisions).length > 0
+          )
       : undefined;
-  const decisionBar =
-    phone === true &&
-    // A pending call only waits while its stream is open: a broken stream
-    // gives the composer back (and its retry).
-    busy &&
-    waitingApproval?.type === "data-tool-approval" &&
-    pendingTools(waitingApproval.data, approvals.decisions).length > 0
-      ? waitingApproval.data
-      : null;
+  // A broken stream gives the composer back with its retry action.
+  const decisionBar = phone === true && busy ? (waitingApproval ?? null) : null;
   // The decision is made: the composer is back where the bar was, and the
   // focus goes with it if it had none left.
   const barApprovalId = decisionBar?.approval_id ?? null;
@@ -735,7 +745,6 @@ function ConversationView({
         : undefined;
     const mcpOptions = mcpConversationOptions({
       servers: toolChoices.mcpServers,
-      capabilities: toolChoices.capabilities,
       disabledServerIds: toolChoices.disabledMcpServerIds,
       autoAcceptTools: toolChoices.autoAcceptTools,
       supportsToolApproval: partner.type !== "group-chat"
@@ -755,7 +764,8 @@ function ConversationView({
    * the server (`awaitUploads`), or is withdrawn if they never are.
    */
   function sendQuestion(question: string, resendFiles?: SentFiles, fromComposer = false) {
-    if (!question || sending || usage.willExceedContext) return;
+    // The composer validates new drafts. A retry already has the original text and files.
+    if (sending || usage.willExceedContext) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -1055,6 +1065,7 @@ function ConversationView({
     disabledServerIds: toolChoices.disabledMcpServerIds,
     autoAcceptTools: toolChoices.autoAcceptTools,
     modelSupportsTools: toolChoices.modelSupportsTools,
+    hasSpecialists: toolChoices.hasSpecialists,
     onDisabledCapabilitiesChange: toolChoices.setDisabledCapabilities,
     onDisabledServerIdsChange: toolChoices.setDisabledMcpServerIds,
     onAutoAcceptToolsChange: toolChoices.setAutoAcceptTools
@@ -1108,34 +1119,19 @@ function ConversationView({
       />
     ) : null;
 
-  // Generation failed: one sentence (also announced), a retry of the same
-  // question and, for support, the technical facts behind "Visa detaljer".
-  // Shown in both layouts: a first question that fails before streaming
-  // starts puts the view back in the start state.
+  // Generation failed: one sentence, a retry of the same question and, for
+  // support, the technical facts behind "Visa detaljer". `onError` announces
+  // the sentence, so the banner has no live region. Shown in both layouts: a
+  // first question that fails before streaming starts puts the view back in the
+  // start state.
   const errorNotice = failure ? (
-    <ChatSystemMessage icon={<CircleAlert aria-hidden="true" className="text-ax-error size-4" />}>
-      <span className="flex flex-col items-center gap-2">
-        <span className="flex flex-wrap items-center justify-center gap-2">
-          <span className="text-ax-error">{failure.message}</span>
-          {failure.context && onNewConversation && !sending && (
-            <Button
-              label={t("new_conversation")}
-              size="sm"
-              variant="secondary"
-              onClick={onNewConversation}
-            />
-          )}
-          {lastQuestion && !sending && (
-            <Button
-              label={t("chat_retry")}
-              size="sm"
-              variant="secondary"
-              onClick={() => sendQuestion(lastQuestion.text, lastQuestion.files)}
-            />
-          )}
-        </span>
-        {failure.context && (
-          <span className="text-ax-text-secondary text-sm">
+    <Banner
+      status="error"
+      title={failure.message}
+      collapsible={false}
+      description={
+        failure.context ? (
+          <>
             {failure.context.used !== undefined && failure.context.limit !== undefined && (
               <>
                 {t("chat_context_rejection_counts", {
@@ -1148,26 +1144,46 @@ function ConversationView({
               </>
             )}
             {t("chat_context_draft_preserved")}
-          </span>
-        )}
-        {failure.details.length > 0 && (
-          <Collapsible
-            trigger={t("chat_error_show_details")}
-            defaultIsOpen={false}
-            className="w-full max-w-prose"
+          </>
+        ) : undefined
+      }
+      endContent={
+        sending ? undefined : (
+          <>
+            {failure.context && onNewConversation && (
+              <Button label={t("new_conversation")} size="sm" onClick={onNewConversation} />
+            )}
+            {lastQuestion && (
+              <Button
+                label={t("chat_retry")}
+                size="sm"
+                onClick={() => sendQuestion(lastQuestion.text, lastQuestion.files)}
+              />
+            )}
+          </>
+        )
+      }
+    >
+      {failure.details.length > 0 ? (
+        <Collapsible
+          trigger={
+            <span className="text-ax-text-secondary text-sm font-normal">
+              {t("chat_error_show_details")}
+            </span>
+          }
+          defaultIsOpen={false}
+        >
+          <ul
+            aria-label={t("chat_error_details_label")}
+            className="text-ax-text-secondary flex flex-col gap-1 pt-1 font-mono text-xs break-words"
           >
-            <ul
-              aria-label={t("chat_error_details_label")}
-              className="text-ax-text-secondary flex flex-col gap-0.5 text-start font-mono text-xs break-words"
-            >
-              {failure.details.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </Collapsible>
-        )}
-      </span>
-    </ChatSystemMessage>
+            {failure.details.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Collapsible>
+      ) : undefined}
+    </Banner>
   ) : null;
 
   // A closed tab loses the draft; a reload also loses unsent attachments.
@@ -1187,6 +1203,7 @@ function ConversationView({
       <>
         {leaveConfirmation}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+          {groupChatNotice}
           <StartState
             partner={partner}
             composer={
@@ -1198,12 +1215,7 @@ function ConversationView({
                   className="flex w-full flex-col gap-3"
                 >
                   {errorNotice}
-                  <Composer
-                    {...composerProps}
-                    variant="start"
-                    partnerToken={partnerToken}
-                    textareaRef={startTextareaRef}
-                  />
+                  <Composer {...composerProps} variant="start" textareaRef={startTextareaRef} />
                 </div>
               )
             }
@@ -1219,12 +1231,7 @@ function ConversationView({
               className="mx-auto flex w-full max-w-[680px] flex-col gap-3"
             >
               {errorNotice}
-              <Composer
-                {...composerProps}
-                beforeAnswer
-                partnerToken={partnerToken}
-                textareaRef={startDockTextareaRef}
-              />
+              <Composer {...composerProps} beforeAnswer textareaRef={startDockTextareaRef} />
             </div>
           </ComposerDock>
         )}
@@ -1311,6 +1318,7 @@ function ConversationView({
               </div>
             }
           >
+            {groupChatNotice}
             {/* The conversation is a section of the page under its h1: the headings in an answer start
                 at h3 (markdown-components.tsx), so this is the h2 between them (1.3.1, 2.4.6). */}
             <h2 className="sr-only">{t("chat_conversation_label")}</h2>
@@ -1330,7 +1338,11 @@ function ConversationView({
                     message={message}
                     assistant={assistantIdentity}
                     isStreaming={streaming}
-                    showResponseLabel={partner.showResponseLabel ?? false}
+                    showResponseLabel={
+                      partner.type === "group-chat"
+                        ? (partner.showResponseLabel ?? false)
+                        : undefined
+                    }
                     // Only the answer being written shows who is answering.
                     liveAnswering={streaming ? liveAnswering : null}
                     knowledge={partner.knowledge}

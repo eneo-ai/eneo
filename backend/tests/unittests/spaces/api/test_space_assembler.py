@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
-from eneo.actors.actors.space_actor import SpaceAccessFacts
+from eneo.actors import ActorFactory, ActorManager
+from eneo.actors.actors.space_actor import SpaceAccessFacts, SpaceRoleFact
 from eneo.ai_models.completion_models.completion_model import ModelKwargs
 from eneo.assistants.api.assistant_models import AssistantType, DefaultAssistant
 from eneo.files.file_models import FileRestrictions, Limit
@@ -423,3 +424,90 @@ def test_from_applications_projection_maps_authorized_sparse_items(
     space_assembler.actor_manager.get_space_actor.assert_called_once_with(
         projection.access
     )
+
+
+@pytest.mark.parametrize("reader", ["viewer", "editor", "admin", "api_key", "widget"])
+def test_specialist_configuration_is_only_visible_to_interactive_editors(
+    space_assembler: SpaceAssembler,
+    reader: str,
+):
+    user_id, tenant_id, space_id = uuid4(), uuid4(), uuid4()
+    role = reader if reader in {"viewer", "admin"} else "editor"
+    user = MagicMock(
+        id=user_id,
+        tenant_id=tenant_id,
+        permissions=set(Permission),
+        user_groups_ids=set(),
+        active_widget=MagicMock(space_id=space_id) if reader == "widget" else None,
+        active_api_key=None,
+    )
+    if reader == "api_key":
+        user.active_api_key = MagicMock(
+            tenant_id=tenant_id,
+            scope_type="space",
+            scope_id=space_id,
+            permission="write",
+            ownership="user",
+            resource_permissions=None,
+        )
+    space_assembler.user = user
+    space_assembler.actor_manager = ActorManager(user, ActorFactory())
+    lead_id, shown_id, draft_id, withheld_id = uuid4(), uuid4(), uuid4(), uuid4()
+    now = datetime.now(UTC)
+
+    def assistant(
+        id: UUID, specialist_ids: tuple[UUID, ...] = (), *, published: bool = True
+    ):
+        return AssistantApplicationsProjection(
+            id=id,
+            created_at=now,
+            updated_at=now,
+            name=str(id),
+            completion_model_kwargs=ModelKwargs(),
+            logging_enabled=True,
+            user_id=uuid4(),
+            published=published,
+            description=None,
+            metadata_json=None,
+            icon_id=None,
+            completion_model_id=None,
+            insight_enabled=False,
+            specialist_ids=specialist_ids,
+        )
+
+    projection = SpaceApplicationsProjection(
+        access=SpaceAccessFacts(
+            id=space_id,
+            tenant_id=tenant_id,
+            user_id=None,
+            tenant_space_id=uuid4(),
+            members={user_id: SpaceRoleFact(id=user_id, role=role)},
+            group_members={},
+            default_assistant_id=None,
+            assistant_ids=frozenset({lead_id, shown_id, draft_id, withheld_id}),
+            app_ids=frozenset(),
+        ),
+        assistants=(
+            # A link whose target is absent from the listing must be omitted too.
+            assistant(lead_id, (shown_id, draft_id, withheld_id)),
+            assistant(shown_id),
+            assistant(draft_id, (shown_id,), published=False),
+        ),
+        group_chats=(),
+        apps=(),
+        services=(),
+    )
+    items = space_assembler.from_applications_projection(projection).assistants.items
+    by_id = {assistant.id: assistant for assistant in items}
+    assert by_id[lead_id].specialist_ids == [shown_id]
+    assert by_id[shown_id].specialist_ids == []
+    if reader in {"editor", "admin"}:
+        assert by_id[lead_id].configured_specialist_ids == [shown_id, draft_id]
+        assert by_id[shown_id].configured_specialist_ids == []
+        assert by_id[draft_id].configured_specialist_ids == [shown_id]
+    else:
+        assert all(item.configured_specialist_ids is None for item in items)
+    if reader in {"viewer", "widget"}:
+        assert draft_id not in by_id
+    else:
+        assert draft_id in by_id

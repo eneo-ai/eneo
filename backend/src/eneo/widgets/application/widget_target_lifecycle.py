@@ -3,7 +3,7 @@
 # Licensed under the MIT License.
 
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import UUID
 
 from eneo.audit.application.audit_config_service import AuditConfigService
@@ -15,7 +15,8 @@ from eneo.audit.infrastructure.audit_config_repository import AuditConfigReposit
 from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
 from eneo.feature_flag.feature_flag_repo import FeatureFlagRepository
 from eneo.feature_flag.feature_flag_service import FeatureFlagService
-from eneo.widgets.domain.widget import LIFECYCLE_FIELDS, Widget
+from eneo.widgets.domain.widget import ARCHIVE_FIELDS, Widget
+from eneo.widgets.domain.widget_access import WidgetAccessReview
 from eneo.widgets.infrastructure.widget_repo_impl import WidgetRepoImpl
 
 if TYPE_CHECKING:
@@ -23,15 +24,70 @@ if TYPE_CHECKING:
     from eneo.users.user import UserInDB
 
 
+class _AuditedTool(TypedDict):
+    id: str
+    name: str
+
+
+class _AuditedServer(TypedDict):
+    id: str
+    name: str
+    tools: list[_AuditedTool]
+
+
+def audit_external_tools(review: WidgetAccessReview) -> list[_AuditedServer]:
+    """Record each callable tool once even when several assistants share it."""
+    servers: dict[UUID, _AuditedServer] = {}
+    seen: set[tuple[UUID, UUID]] = set()
+    for assistant in review.assistants:
+        for resource in assistant.resources:
+            grant = resource.grant
+            if (
+                resource.kind != "tool"
+                or resource.state != "allowed"
+                or grant is None
+                or grant.server_id is None
+                or resource.server_name is None
+            ):
+                continue
+            key = (grant.server_id, grant.resource_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            server = servers.setdefault(
+                grant.server_id,
+                {
+                    "id": str(grant.server_id),
+                    "name": resource.server_name,
+                    "tools": [],
+                },
+            )
+            server["tools"].append(
+                {"id": str(grant.resource_id), "name": resource.name}
+            )
+    for server in servers.values():
+        server["tools"].sort(key=lambda tool: tool["name"].casefold())
+    return sorted(servers.values(), key=lambda server: server["name"].casefold())
+
+
 def audit_snapshot(widget: Widget) -> dict[str, Any]:
-    """The settings every widget audit entry records."""
+    """The settings every widget audit entry records: what governs where the
+    widget runs and what visitors are told and shown. Texts other than the
+    AI disclosure, the theme and the persona are presentation and stay out."""
     return {
+        "name": widget.name,
         "status": widget.status.value,
         "token_generation": widget.token_generation,
+        "language": widget.language.value,
         "allowed_origins": list(widget.allowed_origins),
         "limits": widget.limits.model_dump(mode="json"),
         "privacy": widget.privacy.model_dump(mode="json"),
         "bot_protection": widget.bot_protection.value,
+        "subtitle": widget.texts.subtitle,
+        "show_sources": widget.show_sources,
+        "show_tool_activity": widget.show_tool_activity,
+        "show_specialist_answers": widget.show_specialist_answers,
+        "template_id": str(widget.template_id) if widget.template_id else None,
     }
 
 
@@ -92,7 +148,7 @@ async def _archive(
     for widget in widgets:
         widget.archive()
         archived.append(
-            await repo.update(widget, check_revision=False, only=LIFECYCLE_FIELDS)
+            await repo.update(widget, check_revision=False, only=ARCHIVE_FIELDS)
         )
     if not archived:
         return archived

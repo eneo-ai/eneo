@@ -58,6 +58,8 @@ class Widgets(BasePublic):
     bot_protection: Mapped[str] = mapped_column(server_default="altcha")
     show_sources: Mapped[bool] = mapped_column(server_default=sa.true())
     show_tool_activity: Mapped[bool] = mapped_column(server_default=sa.true())
+    show_specialist_answers: Mapped[bool] = mapped_column(server_default=sa.false())
+    approved_access: Mapped[list[dict[str, str | None]] | None] = mapped_column(JSONB)
 
     # The template the widget follows. The service refuses to delete a
     # template that is still followed; SET NULL is the safety net.

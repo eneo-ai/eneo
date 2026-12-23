@@ -268,6 +268,7 @@ def test_create_applications_projection_preserves_sparse_response_contract(facto
             missing_model_assistant,
             invalid_assistant,
         ],
+        specialist_ids_by_assistant={assistant_id: [missing_model_assistant_id]},
         group_chats_in_db=group_chats,
         apps_in_db=[app],
         services_in_db=services,
@@ -282,6 +283,8 @@ def test_create_applications_projection_preserves_sparse_response_contract(facto
     assert projection.assistants[0].completion_model_kwargs.temperature == 0.4
     assert projection.assistants[0].completion_model_kwargs.top_p is None
     assert projection.assistants[1].completion_model_id is None
+    assert projection.assistants[0].specialist_ids == (missing_model_assistant_id,)
+    assert projection.assistants[1].specialist_ids == ()
     assert (
         projection.assistants[1].completion_model_kwargs.model_dump(exclude_none=True)
         == {}

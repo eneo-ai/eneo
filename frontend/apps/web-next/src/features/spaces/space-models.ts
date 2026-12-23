@@ -7,10 +7,18 @@ export function modelDisplayName(model: { name: string; nickname?: string | null
 }
 
 /** The chat model an assistant uses, when the space still offers it. */
-export function assistantModelName(space: Space, item: ChatAppItem): string | null {
+export function assistantModel(
+  space: Space,
+  item: ChatAppItem
+): Space["completion_models"][number] | null {
   if (item.type === "group-chat" || !item.completion_model_id) return null;
-  const model = space.completion_models.find(
-    (candidate) => candidate.id === item.completion_model_id
+  return (
+    space.completion_models.find((candidate) => candidate.id === item.completion_model_id) ?? null
   );
+}
+
+/** Its display name. */
+export function assistantModelName(space: Space, item: ChatAppItem): string | null {
+  const model = assistantModel(space, item);
   return model ? modelDisplayName(model) : null;
 }

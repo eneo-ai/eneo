@@ -58,8 +58,13 @@ env:
   OPENAI_API_KEY: test-api-key
 
 jobs:
+  # Start audits alongside scope detection. Browser stacks need the lockfile
+  # verdict, while the independent source scan is required by the final gate.
+  dependencies:
+    uses: ./.github/workflows/dependency-audit.yml
+
   security:
-    uses: ./.github/workflows/security.yml
+    uses: ./.github/workflows/source-scan.yml
     with:
       base_sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
 
@@ -70,6 +75,7 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       backend: ${{ steps.scope.outputs.backend }}
+      frontend_shared: ${{ steps.scope.outputs.frontend_shared }}
       frontend: ${{ steps.scope.outputs.frontend }}
       frontend_e2e: ${{ steps.scope.outputs.frontend_e2e }}
       schema: ${{ steps.scope.outputs.schema }}
@@ -164,7 +170,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.8.22"
+          version: "0.13.7"
           enable-cache: true
 
       - name: Set up Python
@@ -237,7 +243,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.8.22"
+          version: "0.13.7"
           enable-cache: true
 
       - name: Set up Python
@@ -339,15 +345,52 @@ jobs:
           TESTCONTAINERS_RYUK_DISABLED: "true"
           DOCKER_HOST: unix:///var/run/docker.sock
 
-  # Preserve the existing required CI gate during rollout. Remove this caller
-  # and its aggregate references once the standalone User-facing section check
-  # is required in GitHub (see the What's new PLAYBOOK).
-  user-facing:
-    name: User-facing section (CI transition)
-    uses: ./.github/workflows/user-facing.yml
+  frontend-shared:
+    name: Shared frontend packages and tooling
+    needs: changes
+    if: needs.changes.outputs.frontend_shared == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
+      - name: Build the widget loader
+        run: bun run --filter @eneo/widget-loader build
+
+      - name: Check shared packages
+        run: |
+          FORCE_COLOR=1 bun run --filter './packages/*' --filter '!@eneo/ui' check
+          FORCE_COLOR=1 bun run --filter './packages/*' --filter '!@eneo/ui' lint
+
+      - name: Run package tests
+        run: |
+          FORCE_COLOR=1 bun run --filter '@eneo/eslint-plugin' test
+          FORCE_COLOR=1 bun run --filter '@eneo/eneo-js' test
+          FORCE_COLOR=1 bun run --filter '@eneo/whats-new' test
+          FORCE_COLOR=1 bun run --filter '@eneo/markdown-math' test
+
+      # Use the installed runner so browser revisions track the lockfile.
+      - name: Install Playwright Chromium
+        uses: ./.github/actions/setup-playwright
+
+      - name: Run frontend dev lifecycle tests
+        run: FORCE_COLOR=1 bun run test:dev-lifecycle
+
+      # Reuse the loader built above; that build enforces size and pinned bytes.
+      # Its browser and release contracts still run here.
+      - name: Run widget loader tests
+        run: FORCE_COLOR=1 bun run --filter '@eneo/widget-loader' test:built
 
   frontend:
-    name: Frontend checks
+    name: Svelte maintenance checks
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
@@ -378,26 +421,14 @@ jobs:
           bun run --filter @eneo/ui build
           bun run --filter @eneo/widget-loader build
 
-      - name: Run type checks
-        run: FORCE_COLOR=1 bun run --filter '@eneo/*' --filter '!@eneo/web-next' check
-
-      # The docs workflow owns docs-site lint/build; this gate stays focused on shipped frontend packages.
-      - name: Run package lint
-        run: FORCE_COLOR=1 bun run --filter '@eneo/*' --filter '!@eneo/web-next' lint
-
-      - name: Run package tests
+      - name: Check the Svelte app and UI library
         run: |
-          FORCE_COLOR=1 bun run --filter '@eneo/eslint-plugin' test
-          FORCE_COLOR=1 bun run --filter '@eneo/eneo-js' test
-          FORCE_COLOR=1 bun run --filter '@eneo/whats-new' test
-          FORCE_COLOR=1 bun run --filter '@eneo/markdown-math' test
+          FORCE_COLOR=1 bun run --filter '@eneo/ui' --filter '@eneo/web' check
+          FORCE_COLOR=1 bun run --filter '@eneo/ui' --filter '@eneo/web' lint
 
       # Use the installed runner so browser revisions track the lockfile.
       - name: Install Playwright Chromium
         uses: ./.github/actions/setup-playwright
-
-      - name: Run frontend dev lifecycle tests
-        run: FORCE_COLOR=1 bun run test:dev-lifecycle
 
       - name: Run web unit & component tests
         # Usually ~2 min. Vitest browser mode has no per-file timeout: a test
@@ -406,17 +437,11 @@ jobs:
         timeout-minutes: 10
         run: FORCE_COLOR=1 bun run --filter '@eneo/web' test
 
-      # Reuse the loader built above; that build enforces size and pinned bytes.
-      # Its browser and release contracts still run here.
-      - name: Run widget loader tests
-        run: FORCE_COLOR=1 bun run --filter '@eneo/widget-loader' test:built
-
   frontend-web-next:
     name: Frontend (web-next)
     needs: changes
     if: needs.changes.outputs.web_next == 'true'
     runs-on: ubuntu-24.04
-    # The job takes 12-20 minutes.
     timeout-minutes: 30
     defaults:
       run:
@@ -438,16 +463,31 @@ jobs:
       - name: Type check
         run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' check
 
-      # Before the E2E legs spend their minutes: every case runs in exactly one leg.
       - name: Check the E2E legs' selections
         run: node ../.github/scripts/ci-web-next-e2e-legs.mjs
+
+  frontend-web-next-tests:
+    name: Frontend Vitest (web-next)
+    needs: changes
+    if: needs.changes.outputs.web_next == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
 
       - name: Test
         run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test
 
   frontend-e2e:
-    name: Frontend E2E
-    needs: changes
+    name: Svelte E2E
+    needs: [changes, dependencies]
     if: needs.changes.outputs.frontend_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -515,6 +555,13 @@ jobs:
           BUILD_MEMORY_BUDGET_MB: "7680"
         run: node .github/scripts/ci-build-memory.mjs "$RUNNER_TEMP/frontend-build-resources.txt"
 
+      # The same build also writes adapter-node's build/. Start it with `node build`,
+      # as a deployment does, and check that a path that is not valid
+      # percent-encoding gets 400 while the process keeps answering. No backend.
+      - name: Check the built server's answer to malformed paths
+        working-directory: frontend/apps/web
+        run: node --test scripts/built-server.test.mjs
+
       - name: Wait for the E2E stack
         run: |
           for _ in $(seq 1 300); do
@@ -573,35 +620,33 @@ jobs:
   # when their app, shared frontend inputs, or the backend changes.
   frontend-web-next-e2e:
     name: Frontend E2E (web-next) ${{ matrix.leg }}
-    needs: changes
+    needs: [changes, dependencies]
     if: needs.changes.outputs.web_next_e2e == 'true'
     runs-on: ubuntu-24.04
-    # Legs take 20-24 minutes, but a route walk that hits its 15-minute test limit
-    # and its retry must still finish here: a job that times out also loses its
-    # !cancelled() report upload.
+    # Allow a 15-minute route walk and its retry to finish. A timed-out job
+    # also loses its !cancelled() report upload.
     timeout-minutes: 60
-    # The suite outgrew one 45-minute job (run 41297645205). Each leg runs one worker
-    # on its own stack. Playwright's --shard splits by test count, which leaves the
-    # long route walks unbalanced, so four legs take the walks by tag, the screens
-    # leg takes the admin, space and editor screens' specs (and the forced-colors
-    # walk) by file name, and the rest leg excludes both: every case runs once.
-    # The a11y-routes, keyboard and contract walks also carry their viewport's
-    # device (walkTags in tests/responsive-fixtures.ts), so a leg takes one cell of
-    # them, such as "@a11y-routes @ipad". @a11y-light is in no walk leg and runs in
-    # the rest leg. The split follows the test minutes of the six-leg runs
-    # 41661461275, 41666456119 and 41668050527: about 16-17 for each walk leg and
-    # the rest leg, 11 for screens. A new route walk adds its tag to a walk leg and
-    # to the other legs' exclusions.
+    # Balance by duration. One keyboard walk can take longer than 50
+    # individual screen tests. Keep one worker per isolated backend.
+    # In run 50852765690 the tablet and rest jobs took over 19 minutes.
+    # Split off the iPad mini and move migration and shell specs to screens.
+    # Run 50857327822 then put screens last, including 3m30s for forced
+    # colors. That walk fits alongside the phone contract instead.
+    # Split the slow-phone measurements across two stacks by route parity.
+    # The upload test stays last on its own stack after queued-result cases.
+    # ci-web-next-e2e-legs.mjs checks the disjoint selections against Playwright.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { leg: walks-1, grep: "@a11y-routes @phone|@contract @ipad|@keyboard @desktop|@turn", grep_invert: "@upload-worker" }
+          - { leg: walks-1, grep: "@a11y-routes @phone|@contract @ipad", grep_invert: "@upload-worker" }
           - { leg: walks-2, grep: "@a11y-routes @ipad", grep_invert: "@upload-worker" }
-          - { leg: walks-3, grep: "@layout-shift", grep_invert: "@upload-worker" }
-          - { leg: walks-4, grep: "@contract @phone|@text-size|@a11y-dark", grep_invert: "@upload-worker" }
-          - { leg: screens, grep: " (admin|assistant|document|editor|forced|knowledge|mcp|resource|sharepoint|skills|space)-[^ ]*[.]spec[.]ts ", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@keyboard @desktop|@turn|@a11y-routes @ipad|@layout-shift|@contract @phone|@text-size|@a11y-dark" }
-          - { leg: rest, grep: ".", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@keyboard @desktop|@turn|@a11y-routes @ipad|@layout-shift|@contract @phone|@text-size|@a11y-dark| (admin|assistant|document|editor|forced|knowledge|mcp|resource|sharepoint|skills|space)-[^ ]*[.]spec[.]ts ", upload_worker: true }
+          - { leg: walks-3, grep: "@layout-odd|@a11y-dark", grep_invert: "@upload-worker" }
+          - { leg: walks-4, grep: "@contract @phone|@turn|@forced-colors", grep_invert: "@upload-worker" }
+          - { leg: walks-5, grep: "@layout-even|@a11y-light", grep_invert: "@upload-worker" }
+          - { leg: walks-6, grep: "@keyboard @desktop|@text-size|@a11y-routes @mini", grep_invert: "@upload-worker" }
+          - { leg: screens, grep: " (admin|assistant|document|editor|knowledge|mcp|migration|resource|sharepoint|shell|skills|space)-[^ ]*[.]spec[.]ts ", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@a11y-routes @ipad|@layout-odd|@a11y-dark|@contract @phone|@turn|@forced-colors|@layout-even|@a11y-light|@keyboard @desktop|@text-size|@a11y-routes @mini" }
+          - { leg: rest, grep: ".", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@a11y-routes @ipad|@layout-odd|@a11y-dark|@contract @phone|@turn|@forced-colors|@layout-even|@a11y-light|@keyboard @desktop|@text-size|@a11y-routes @mini| (admin|assistant|document|editor|knowledge|mcp|migration|resource|sharepoint|shell|skills|space)-[^ ]*[.]spec[.]ts ", upload_worker: true }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -742,7 +787,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.8.22"
+          version: "0.13.7"
           enable-cache: true
 
       - name: Set up Python
@@ -879,12 +924,14 @@ jobs:
     needs:
       - changes
       - security
-      - user-facing
+      - dependencies
       - backend-quality
       - backend-tests
+      - frontend-shared
       - frontend
       - frontend-e2e
       - frontend-web-next
+      - frontend-web-next-tests
       - frontend-web-next-e2e
       - schema-drift
       - docker-builds

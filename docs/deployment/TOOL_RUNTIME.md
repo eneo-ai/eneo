@@ -48,7 +48,8 @@ complete bundle only after component checks and a combined smoke test pass.
 
 Download `release.env` and `release.json` from the selected GitHub release, or
 the completed workflow artifact for a development build. The JSON manifest
-records the version, revision and three immutable image digests. Take
+records the version, revision and the immutable digests of the three
+application images (backend, frontend and tool runtime). Take
 deployment templates from that recorded source revision as well. The
 environment file supplies those references to Compose, including the backend
 image used by workers and initialization jobs. After configuring the usual
@@ -160,6 +161,13 @@ need to.
 `BUNDLED_CATALOG_TTL_SECONDS` on the backend (default 300) controls how long a
 backend process caches the runtime's tool catalog; see
 [Upgrading the runtime](#upgrading-the-runtime).
+
+`DEFAULT_TIMEZONE` on the backend and worker (an IANA name, default
+`Europe/Stockholm`, set in `env_backend.env`) is the time zone of the date and
+year the runtime writes into a document template. The backend sends it with
+every call in `X-Eneo-Time-Zone`; the runtime has no time zone setting of its
+own and falls back to UTC when a call carries none, as from a backend older
+than the runtime.
 
 ## Isolation checklist
 

@@ -38,6 +38,9 @@ def _session_service(user) -> SessionService:
         session_repo=SimpleNamespace(session=session, add=AsyncMock()),
         question_repo=AsyncMock(),
         user=user,
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
+        include_user_uploads=True,
     )
 
 
@@ -106,7 +109,14 @@ async def test_ownership_projection_requires_both_widget_and_visitor():
     visitor_id = uuid4()
     user = build_visitor_user(widget, visitor_id, _tenant(widget.tenant_id))
     repo = AsyncMock()
-    service = SessionService(session_repo=repo, question_repo=AsyncMock(), user=user)
+    service = SessionService(
+        session_repo=repo,
+        question_repo=AsyncMock(),
+        user=user,
+        actor_manager=MagicMock(),
+        space_repo=AsyncMock(),
+        include_user_uploads=True,
+    )
     owned = SessionOwnership(
         user_id=None,
         api_key_id=None,
@@ -158,11 +168,11 @@ def _placeholder_harness(monkeypatch):
     manager.session = lambda: _Ctx()
     record = SimpleNamespace(id=uuid4(), created_at=None, questions=[])
 
-    def session_repo(session, loader=None):
+    def session_repo(session, loader=None, **_):
         seen["session_repo"] = session
         return SimpleNamespace(add=AsyncMock(return_value=record))
 
-    def question_repo(session, loader=None):
+    def question_repo(session, loader=None, **_):
         seen["question_repo"] = session
         return SimpleNamespace(add=AsyncMock(return_value=record))
 
@@ -178,7 +188,7 @@ async def test_zero_retention_placeholders_stay_in_the_request_transaction(
     widget = _widget().model_copy(update={"privacy": WidgetPrivacy(retention_days=0)})
     user = build_visitor_user(widget, uuid4(), _tenant(widget.tenant_id))  # type: ignore[arg-type]
     assert user.active_widget is not None
-    assert user.active_widget.never_persist is True
+    assert user.active_widget.retention_days == 0
     service = _session_service(user)
     seen, manager, _ = _placeholder_harness(monkeypatch)
     request_session = service.session_repo.session
@@ -208,7 +218,7 @@ async def test_retained_widget_placeholders_commit_on_their_own(monkeypatch):
     widget = _widget()
     user = build_visitor_user(widget, uuid4(), _tenant(widget.tenant_id))  # type: ignore[arg-type]
     assert user.active_widget is not None
-    assert user.active_widget.never_persist is False
+    assert user.active_widget.retention_days == 30
     service = _session_service(user)
     seen, manager, manager_session = _placeholder_harness(monkeypatch)
 

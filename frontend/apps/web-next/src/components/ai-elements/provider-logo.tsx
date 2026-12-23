@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
  * the Svelte app's `assets/provider-logos`). `provider` accepts either a model
  * vendor/org ("OpenAI", "Anthropic", "Google") or a hosting `provider_type`
  * ("azure", "bedrock_converse"); aliases map vendors without their own asset
- * onto the closest logo. Falls back to a neutral grid glyph.
+ * onto the closest logo. Falls back to a neutral grid glyph, or to nothing
+ * with `fallback={false}` (where the logo is an extra, not a marker).
  */
 const LOGO_FILES: Record<string, string> = {
   ai21: "ai21.svg",
@@ -83,6 +84,34 @@ const ALIASES: Record<string, string> = {
   bedrock_converse: "bedrock"
 };
 
+/** Makers whose models are often served through someone else's endpoint, by a word in the model's name. */
+const MAKER_BY_NAME: [RegExp, string][] = [
+  [/claude/, "anthropic"],
+  [/gemini|gemma/, "gemini"],
+  [/llama/, "meta_llama"],
+  [/mistral|mixtral|codestral|magistral|pixtral|devstral|ministral/, "mistral"],
+  [/qwen/, "qwen"],
+  [/deepseek/, "deepseek"],
+  [/grok/, "xai"],
+  [/(^|\/)(gpt-|chatgpt|o[1-9](-|$))/, "openai"]
+];
+
+/**
+ * Whose logo stands for a model: its maker's. A model served through another
+ * party's endpoint (an OpenAI-compatible server, a cloud host) has that party
+ * as its provider type, so a maker the administrator has not named is read
+ * from the model's own name before the host's logo is shown.
+ */
+export function modelLogoProvider(
+  model:
+    { name?: string | null; org?: string | null; provider_type?: string | null } | null | undefined
+): string | null | undefined {
+  if (!model) return undefined;
+  if (model.org?.trim()) return model.org;
+  const name = model.name?.toLowerCase() ?? "";
+  return MAKER_BY_NAME.find(([pattern]) => pattern.test(name))?.[1] ?? model.provider_type;
+}
+
 function resolveLogo(provider: string | null | undefined): string | undefined {
   if (!provider) return undefined;
   let key = provider.toLowerCase().trim().replace(/\s+/g, "_");
@@ -94,9 +123,11 @@ function resolveLogo(provider: string | null | undefined): string | undefined {
 
 export function ProviderLogo({
   provider,
+  fallback = true,
   className
 }: {
   provider: string | null | undefined;
+  fallback?: boolean;
   className?: string;
 }) {
   const url = resolveLogo(provider);
@@ -111,6 +142,8 @@ export function ProviderLogo({
       />
     );
   }
+
+  if (!fallback) return null;
 
   return (
     <svg

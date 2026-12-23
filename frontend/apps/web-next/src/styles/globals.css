@@ -293,6 +293,10 @@
     @slot;
   }
 }
+/* The composer's footer holds three panel pills or more beside the model's (Kunskap, Verktyg,
+   Skills): with a reasoning level spelled out too, the row broke into two in a 680 px chat.
+   Astryx renders a panel's popover beside its pill, so the popovers are what is counted. */
+@custom-variant composer-crowded (.group\/composer:has([data-composer-tools] > [popover] ~ [popover] ~ [popover]) &);
 /* Not a phone's layout, exactly: a media list cannot be negated, so `not-phone:` emits nothing. */
 @custom-variant wide {
   @media (width >= 64rem),
@@ -930,6 +934,40 @@
 }
 
 /*
+ * 11b. A focused field with a status (error, warning, success). Astryx keeps
+ *    the status colour on the border while such a field has focus, so its
+ *    only sign of focus is the inset ring, drawn in --color-accent-muted:
+ *    1.2:1 on the field, which looks the same as no focus at all (WCAG 2.4.7),
+ *    and a form that is submitted with a problem moves focus to exactly such a
+ *    field. Draw that ring in the accent, 3:1 on the field's own surface in
+ *    both modes; the status border stays.
+ *    Here and not in the theme: a theme override has no focus state, and
+ *    pointing the token at the accent on the frame would also repaint the
+ *    selected row of the list a Typeahead or a Tokenizer holds inside it.
+ *    Forced colours drop the shadow; Astryx turns the focused border to
+ *    Highlight there. field-status-focus.test.tsx renders every field and
+ *    fails when an upgrade renames a frame or stops drawing the muted ring.
+ */
+@layer components {
+  :is(
+      .astryx-text-input,
+      .astryx-text-area,
+      .astryx-number-input,
+      .astryx-date-input,
+      .astryx-time-input,
+      .astryx-date-range-input,
+      .astryx-date-time-input-date-segment,
+      .astryx-date-time-input-time-segment,
+      .astryx-selector,
+      .astryx-multi-selector,
+      .astryx-typeahead,
+      .astryx-tokenizer
+    )[data-status]:focus-within {
+    box-shadow: inset 0 0 0 2px var(--color-accent);
+  }
+}
+
+/*
  * 12. Tab strips narrower than their tabs (the space tabs on a phone, an
  *    editor's section links) scroll inside Astryx's TabList, which fades the
  *    edges and keeps the current tab in view. Snapping lands a swipe on a whole
@@ -995,6 +1033,19 @@
   .astryx-dropdown-menu .astryx-item span {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+}
+
+/*
+ * 12e. A SideNavItem's nested rows end a long label in an ellipsis (the
+ *     personal space's "Senaste chattar"). Astryx folds the rows away in a
+ *     one-row grid whose column took the width of the longest label, so a
+ *     long title pushed its row past the nav instead. The column now shrinks
+ *     to the nav.
+ */
+@layer components {
+  .astryx-side-nav-item + [role="group"] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1230,8 +1281,6 @@
  *    - Pulling down at the top of the page would reload it (Android Chrome) or
  *      drag the whole shell (iOS Safari), losing a draft or a streaming answer.
  *      main#main-content is the one scroller and keeps its own bounce.
- *    - The scrim alone separates the drawer and dialogs from the page: no
- *      blur behind them (Astryx blurs their ::backdrop by 2 px).
  *    - The drawer opens and closes at the theme's open duration (225 ms)
  *      instead of 300 ms. The custom property is set on the whole drawer, the
  *      dialog included, because MobileNav times its close from the dialog's
@@ -1249,10 +1298,6 @@
   }
   #main-content {
     overscroll-behavior-y: contain;
-  }
-  .astryx-mobile-nav::backdrop,
-  .astryx-dialog::backdrop {
-    backdrop-filter: none;
   }
   /* While a text field has the focus on a viewport this short (a phone turned
      sideways with its keyboard up leaves 50 to 150 px), the page's bars would
@@ -1330,12 +1375,14 @@
     padding-inline-start: env(safe-area-inset-left, 0px);
   }
   /* The touch type scale (eneo-theme.ts → adaptations) for hand-built text:
-     Tailwind's text-sm and text-xs grow with Astryx's body and supporting
-     sizes, so the two never sit side by side at different sizes. */
+     Tailwind's text-sm and text-xs take Astryx's body and supporting sizes,
+     the reader's own text size (Dynamic Type, Android's font scale) included,
+     so the two never sit side by side at different sizes. The theme sets
+     both on <html>, which is :root. */
   @media (pointer: coarse) {
     :root {
-      --text-sm: 0.9375rem;
-      --text-xs: 0.8125rem;
+      --text-sm: var(--text-body-size);
+      --text-xs: var(--text-supporting-size);
     }
   }
   /* A pushed screen's PageBar (components/shell/page-bar.tsx) fades its

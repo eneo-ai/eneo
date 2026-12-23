@@ -13,8 +13,8 @@
 	// still forwards a port it sees listening; "silent" keeps that from
 	// raising a notification beside the published port.
 	"portsAttributes": {
-		"3000": { "label": "Frontend", "onAutoForward": "silent" },
-		"3101": { "label": "React beta (apps/web-next, Vite)", "onAutoForward": "silent" },
+		"3000": { "label": "Svelte maintenance", "onAutoForward": "silent" },
+		"3101": { "label": "React (apps/web-next, Vite)", "onAutoForward": "silent" },
 		"8123": { "label": "Backend", "onAutoForward": "silent" }
 	},
 	"features": {

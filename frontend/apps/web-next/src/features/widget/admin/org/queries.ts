@@ -70,9 +70,15 @@ export const widgetTemplateApi = {
       browserApi.PATCH("/api/v1/admin/widget-templates/{id}/", { params: { path: { id } }, body })
     ),
   /** Copies the draft onto every follower's locked parts; the deliberate step after saving. */
-  publish: (id: string): Promise<WidgetTemplate> =>
+  publish: ({
+    id,
+    publication_fingerprint
+  }: Pick<WidgetTemplate, "id" | "publication_fingerprint">): Promise<WidgetTemplate> =>
     unwrap(
-      browserApi.POST("/api/v1/admin/widget-templates/{id}/publish/", { params: { path: { id } } })
+      browserApi.POST("/api/v1/admin/widget-templates/{id}/publish/", {
+        params: { path: { id } },
+        body: { publication_fingerprint }
+      })
     ),
   delete: (id: string): Promise<unknown> =>
     unwrap(browserApi.DELETE("/api/v1/admin/widget-templates/{id}/", { params: { path: { id } } }))

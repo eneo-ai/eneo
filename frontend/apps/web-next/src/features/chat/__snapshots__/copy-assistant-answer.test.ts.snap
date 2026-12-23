@@ -16,24 +16,12 @@ graph LR
 A --> B
 \`\`\` 1`] = `
 {
-  "html": "
-
-
-
-
-
-
-
-
-
-
-
-
-<table><thead><tr><th>År</th><th align="right">Belopp</th></tr></thead><tbody><tr><td>1</td><td align="right">100</td></tr></tbody></table>
+  "html": "<table><thead><tr><th>År</th><th align="right">Belopp</th></tr></thead><tbody><tr><td>1</td><td align="right">100</td></tr></tbody></table>
 <pre><code class="language-mermaid">graph LR
 A --> B
 </code></pre>",
-  "plainText": "År	Belopp1	100
+  "plainText": "År	Belopp
+1	100
 graph LR
 A --> B",
 }

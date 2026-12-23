@@ -2,6 +2,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Check, ChevronRight, Copy, ExternalLink, FileText } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { sanitizeWebHref } from "@/lib/safe-url";
 import type { PersonaView } from "../persona";
 import { linkHost } from "../urls";
 import {
@@ -18,8 +19,6 @@ import { WidgetPersonaByline } from "./widget-persona-byline";
 import { WidgetQuestionBubble } from "./widget-question-bubble";
 import { WidgetToolActivity } from "./widget-tool-activity";
 
-const HTTP_URL = /^https?:\/\//i;
-
 export function WidgetMessage({
   message,
   index,
@@ -27,6 +26,7 @@ export function WidgetMessage({
   isLoading,
   showSources = true,
   showActivity = true,
+  showSpecialists = false,
   persona = null
 }: {
   message: Message;
@@ -37,6 +37,7 @@ export function WidgetMessage({
   showSources?: boolean;
   /** Off when the widget keeps the tools behind an answer out of view. */
   showActivity?: boolean;
+  showSpecialists?: boolean;
   /** Who answers; null when the widget has no persona. */
   persona?: PersonaView | null;
 }) {
@@ -126,6 +127,49 @@ export function WidgetMessage({
             <WidgetToolActivity steps={steps} working={stepsWorking} />
           </div>
         )}
+        {showSpecialists &&
+          message.widget_specialist_answers?.map((specialist) => (
+            <details
+              key={specialist.ordinal}
+              className="border-ax-border rounded-md border p-2 text-sm"
+            >
+              <summary className="min-h-6 cursor-pointer">
+                {t("widget_specialist_answer_by", { name: specialist.name })}
+              </summary>
+              <p className="mt-2 whitespace-pre-wrap">{specialist.answer}</p>
+              {showSources && !!specialist.sources?.length && (
+                <ul aria-label={t("widget_references")} className="list-disc ps-5">
+                  {specialist.sources.map((source, i) => {
+                    const href = sanitizeWebHref(source.url);
+                    return (
+                      <li key={i}>
+                        {href ? (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline"
+                          >
+                            {source.title}
+                            <span className="sr-only"> ({t("widget_open_source")})</span>
+                          </a>
+                        ) : (
+                          source.title
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {showActivity && !!specialist.activity?.length && (
+                <ul aria-label={t("widget_activity")} className="list-disc ps-5">
+                  {specialist.activity.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          ))}
         {waiting && steps.length === 0 ? (
           // The chat announces the wait once; the dots stay silent.
           <div>
@@ -164,7 +208,9 @@ export function WidgetMessage({
                 {expanded && (
                   <ol id={listId} className="mt-2 flex flex-col gap-1.5 text-sm">
                     {sources.map((source, sourceIndex) => {
-                      const href = source.url && HTTP_URL.test(source.url) ? source.url : null;
+                      // A stored source address links out, so only an absolute
+                      // http(s) URL is one.
+                      const href = sanitizeWebHref(source.url);
                       return (
                         <li
                           key={source.id}

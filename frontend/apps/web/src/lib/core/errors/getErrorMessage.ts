@@ -94,6 +94,9 @@ const ERROR_CODE_MESSAGES: Partial<Record<EneoErrorCode, () => string>> = {
   // --- Removed content ---
   9085: () => m.eneo_error_9085(), // DERIVED_SOURCE_REMOVED
 
+  // --- Retention periods ---
+  9086: () => m.eneo_error_9086(), // RETENTION_EXCEEDS_SPACE
+
   // --- Skill lifecycle ---
   9081: () => m.eneo_error_9081(), // SKILL_REFERENCED_BY_REVISION
   9048: () => m.eneo_error_9048(), // SKILL_SLUG_TAKEN
@@ -138,7 +141,10 @@ const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
   provider_model_not_found: () => m.provider_failure_model_not_found(),
   provider_rejected_request: () => m.provider_failure_rejected_request(),
   provider_error: () => m.eneo_error_9010(),
-  stream_error: () => m.chat_answer_failed_internal()
+  stream_error: () => m.chat_answer_failed_internal(),
+  // Refused before anything is saved: every specialist is a draft for this user
+  // or otherwise unusable, so the user needs whoever manages the assistant.
+  no_available_specialists: () => m.chat_answer_failed_no_available_specialists()
 };
 
 /**
@@ -148,7 +154,13 @@ const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
 export function getAnswerFailureMessage(error: unknown): string | undefined {
   if (!(error instanceof EneoError)) return undefined;
   const reason = error.response?.code;
-  return typeof reason === "string" ? ANSWER_FAILURE_MESSAGES[reason]?.() : undefined;
+  if (typeof reason !== "string") return undefined;
+  // An orchestrated turn names the exhausted limit after the prefix
+  // (`execution_limit_duration`, `execution_limit_model_requests`, ...); the
+  // user needs the same instruction whichever limit it was.
+  if (reason.startsWith("execution_limit_")) return m.chat_answer_failed_execution_limit();
+  if (reason === "assistant_access_changed") return m.chat_answer_failed_access_changed();
+  return ANSWER_FAILURE_MESSAGES[reason]?.();
 }
 
 /**

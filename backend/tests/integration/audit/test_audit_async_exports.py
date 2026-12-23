@@ -3,11 +3,12 @@
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.usefixtures("audit_access_session")
 
 
 @pytest.mark.parametrize(
@@ -20,6 +21,7 @@ pytestmark = pytest.mark.integration
 async def test_completed_export_signed_download_is_independent_of_ambient_identity(
     client,
     auth_headers,
+    audit_access_session,
     redis_client,
     db_container,
     tmp_path,
@@ -46,6 +48,7 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
         url = status.json()["signed_download_url"]
         assert url.startswith(f"{base}/signed-download?token=")
         # No cookie, API key or bearer is required for this already-authorized file.
+        client.cookies.delete("audit_session_id")
         response = await client.get(url)
         assert response.status_code == 200
         assert response.content == content
@@ -61,14 +64,24 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
             await client.get(url.replace(str(job_id), str(uuid4()), 1))
         ).status_code == 403
         now = int(time.time())
+        # A token for another tenant cannot lean on this tenant's session.
         other_tenant = signed_urls.generate_audit_export_download_token(
-            job_id, now + 60, uuid4()
+            job_id,
+            now + 60,
+            uuid4(),
+            access_session_id=audit_access_session,
+            actor_id=None,
         )
         assert (
             await client.get(f"{base}/signed-download", params={"token": other_tenant})
-        ).status_code == 404
+        ).status_code == 401
         expired = signed_urls.generate_audit_export_download_token(
-            job_id, now - 1, tenant_id, issued_at=now - 61
+            job_id,
+            now - 1,
+            tenant_id,
+            access_session_id=audit_access_session,
+            actor_id=None,
+            issued_at=now - 61,
         )
         assert (
             await client.get(f"{base}/signed-download", params={"token": expired})
@@ -77,11 +90,43 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
             await client.get(f"{base}/signed-download", params={"token": "invalid"})
         ).status_code == 401
         # The existing credential-authenticated API remains available.
+        cookies = {"audit_session_id": audit_access_session}
         assert (
-            await client.get(f"{base}/download", headers=auth_headers)
+            await client.get(f"{base}/download", headers=auth_headers, cookies=cookies)
         ).content == content
+
+        # Every download above left an entry that says why the log was opened.
+        entries = (
+            await client.get(
+                "/api/v1/audit/logs",
+                params={"actions": "audit_log_exported", "page_size": 1000},
+                headers=auth_headers,
+                cookies=cookies,
+            )
+        ).json()["logs"]
+        downloads = [
+            entry["metadata"]
+            for entry in entries
+            if entry["entity_id"] == str(job_id) and "download" in entry["metadata"]
+        ]
+        assert sorted(d["download"] for d in downloads) == [
+            "session",
+            "signed_link",
+            "signed_link",
+        ]
+        assert all(
+            d["access_justification"]["session_id"] == audit_access_session
+            for d in downloads
+        )
+
         path.unlink()
         assert (await client.get(url)).status_code == 404
+
+        # The link does not outlive the session it was issued under.
+        await redis_client.delete(f"audit_session:{audit_access_session}")
+        ended = await client.get(url)
+        assert ended.status_code == 401
+        assert ended.headers["X-Error-Code"] == "AUDIT_SESSION_EXPIRED"
     finally:
         await redis_client.delete(f"audit_export:{tenant_id}:{job_id}")
 
@@ -150,38 +195,133 @@ class TestAsyncExportJobCreation:
         for key in keys:
             await redis_client.delete(key)
 
-    async def test_request_export_with_filters(
-        self, client, auth_headers, sample_audit_logs, redis_client
+    @pytest.mark.parametrize(
+        ("filters", "stated"),
+        [
+            pytest.param(
+                {"actions": ["user_created", "user_deleted"]},
+                {"action_types": ["user_created", "user_deleted"]},
+                id="actions",
+            ),
+            pytest.param(
+                {"search": "AUDIT log 1"}, {"search": "AUDIT log 1"}, id="search"
+            ),
+            pytest.param(
+                {"actions": ["user_created", "space_created"], "search": "log 1"},
+                {
+                    "action_types": ["user_created", "space_created"],
+                    "search": "log 1",
+                },
+                id="actions-and-search",
+            ),
+            pytest.param(
+                {"action": "file_uploaded"}, {"action_type": "file_uploaded"}, id="one"
+            ),
+        ],
+    )
+    async def test_an_export_holds_what_the_list_shows_for_the_same_filters(
+        self,
+        client,
+        auth_headers,
+        sample_audit_logs,
+        redis_client,
+        db_session,
+        tmp_path,
+        monkeypatch,
+        filters,
+        stated,
     ):
-        """Verify async export accepts filter parameters."""
-        from_date = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        from eneo.audit.application import export_worker_task
+        from eneo.audit.application.audit_task_params import AuditExportTaskParams
+        from eneo.audit.infrastructure.export_job_manager import ExportJobManager
+        from eneo.jobs.job_manager import job_manager
+        from eneo.jobs.job_models import Task
+        from eneo.main.config import get_settings
 
-        response = await client.post(
-            "/api/v1/audit/logs/export/async",
-            json={
-                "format": "json",
-                "from_date": from_date,
-                "action": "user_created",
-            },
+        queued = {}
+
+        async def queue(task, job_id, params):
+            queued[task] = (job_id, params)
+
+        monkeypatch.setattr(job_manager, "enqueue", queue)
+        settings = get_settings().model_copy(update={"export_dir": tmp_path})
+        monkeypatch.setattr(export_worker_task, "get_settings", lambda: settings)
+
+        listed = await client.get(
+            "/api/v1/audit/logs",
+            params={**filters, "page_size": 1000},
             headers=auth_headers,
         )
+        requested = await client.post(
+            "/api/v1/audit/logs/export/async",
+            json={**filters, "format": "jsonl"},
+            headers=auth_headers,
+        )
+        assert requested.status_code == 200, requested.text
 
-        assert response.status_code == 200
-        data = response.json()
-        assert "job_id" in data
+        job_id, params = queued[Task.EXPORT_AUDIT_LOGS]
+        params = AuditExportTaskParams.model_validate(params)
+        try:
+            async with db_session() as session:
+                result = await export_worker_task.export_audit_logs_task(
+                    job_id=job_id, params=params, session=session, redis=redis_client
+                )
+            exported = [
+                json.loads(line)["id"]
+                for line in Path(result["file_path"]).read_text().splitlines()
+            ]
+            job = await ExportJobManager(redis_client).get_job(params.tenant_id, job_id)
+        finally:
+            await redis_client.delete(f"audit_export:{params.tenant_id}:{job_id}")
 
-        # Clean up
-        keys = []
-        cursor = 0
-        while True:
-            cursor, batch = await redis_client.scan(
-                cursor, match="audit_export:*", count=100
+        assert exported == [log["id"] for log in listed.json()["logs"]]
+        assert 0 < len(exported) < len(sample_audit_logs)
+        assert job.total_records == len(exported)
+
+        _, entry = queued[Task.LOG_AUDIT_EVENT]
+        assert entry["metadata"]["filters_applied"] == stated
+
+    @pytest.mark.parametrize("route", ["direct", "async"])
+    async def test_a_persons_export_states_only_the_filters_it_follows(
+        self, client, auth_headers, sample_audit_logs, redis_client, monkeypatch, route
+    ):
+        """An export of one person's data holds every action by or about them."""
+        from eneo.jobs.job_manager import job_manager
+        from eneo.jobs.job_models import Task
+
+        queued = {}
+
+        async def queue(task, job_id, params):
+            queued[task] = params
+
+        monkeypatch.setattr(job_manager, "enqueue", queue)
+        person = str(uuid4())
+        followed = {"user_id": person, "from_date": "2026-01-01T00:00:00+00:00"}
+        asked = {**followed, "actor_id": str(uuid4()), "action": "user_created"}
+        if route == "direct":
+            response = await client.get(
+                "/api/v1/audit/logs/export", params=asked, headers=auth_headers
             )
-            keys.extend(batch)
-            if cursor == 0:
-                break
-        for key in keys:
-            await redis_client.delete(key)
+            listed = await client.get(
+                "/api/v1/audit/logs",
+                params={"action": "audit_log_exported"},
+                headers=auth_headers,
+            )
+            stated = listed.json()["logs"][0]["metadata"]
+        else:
+            response = await client.post(
+                "/api/v1/audit/logs/export/async",
+                json={**asked, "actions": ["user_deleted"], "search": "log 1"},
+                headers=auth_headers,
+            )
+            params = queued[Task.EXPORT_AUDIT_LOGS]
+            job = response.json()["job_id"]
+            await redis_client.delete(f"audit_export:{params['tenant_id']}:{job}")
+            stated = queued[Task.LOG_AUDIT_EVENT]["metadata"]
+
+        assert response.status_code == 200, response.text
+        assert stated["export_type"] == "GDPR_EXPORT"
+        assert stated["filters_applied"] == followed
 
     async def test_request_export_rejects_invalid_format(self, client, auth_headers):
         """Verify invalid format is rejected."""

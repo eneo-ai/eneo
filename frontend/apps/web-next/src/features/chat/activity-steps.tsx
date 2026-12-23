@@ -134,7 +134,7 @@ function StatusCircle({ status }: { status: StepStatus }) {
 }
 
 // Compact Astryx Collapsible for disclosures inside the panel's steps.
-const PANEL_COLLAPSIBLE_CLASS =
+export const PANEL_COLLAPSIBLE_CLASS =
   "[&_.astryx-collapsible-trigger]:text-ax-text-secondary [&_.astryx-collapsible-trigger]:min-h-8 [&_.astryx-collapsible-trigger]:text-[12.5px] [&_.astryx-collapsible-trigger]:font-medium";
 
 function StepDetails({

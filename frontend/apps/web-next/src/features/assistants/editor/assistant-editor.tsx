@@ -6,17 +6,18 @@ import {
   KeyRound,
   MessageSquare,
   MessageSquareCode,
+  Network,
   Paperclip,
   Play,
-  Plug,
   Send,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles
+  Sparkles,
+  Wrench
 } from "lucide-react";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
-import { SaveStatusProvider } from "@/components/composites/save-status";
+import { ResourceEditor, EditorSaveBar, useEditorChanges } from "@/features/spaces/resource-editor";
 import {
   SectionedSettings,
   type SettingsSection
@@ -46,22 +47,16 @@ import { InstructionsSection } from "./instructions-section";
 import { KnowledgeSection } from "./knowledge-section";
 import { McpSection } from "./mcp-section";
 import { PublishingSection } from "./publishing-section";
+import { SpecialistsSection } from "./specialists-section";
 import { SecuritySection } from "./security-section";
 import { assistantQueryOptions, type Assistant, useUpdateAssistant } from "./use-assistant";
 
-/**
- * Assistant settings. Saved per section (web-next pattern; the Svelte app's
- * global draft/diff editor is intentionally not ported). The editor owns the
- * surface: a single full-width column under a sticky header with the
- * breadcrumb back to the space's assistants, the name, the aggregate save
- * state and a shortcut into chat, then the section links. Opened right after
- * "Skapa assistent", it focuses the (default) name and announces the creation.
- */
 export function AssistantEditor({ assistantId }: { assistantId: string }) {
+  const update = useUpdateAssistant(assistantId);
   return (
-    <SaveStatusProvider>
+    <ResourceEditor key={assistantId} save={update.mutateAsync}>
       <AssistantEditorContent assistantId={assistantId} />
-    </SaveStatusProvider>
+    </ResourceEditor>
   );
 }
 
@@ -70,8 +65,9 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
   const { space, routeId } = useSpace();
   const canAttachSkills = useCanAttachSkills();
   const { data: assistant } = useSuspenseQuery(assistantQueryOptions(browserApi, assistantId));
-  const update = useUpdateAssistant(assistantId);
   const ai = useAssistantAiDraft(assistant);
+  const preview = { ...assistant, completion_model: ai.model ?? assistant.completion_model };
+  const changes = useEditorChanges();
   const created = useJustCreated("assistant", assistantId);
   useCreatedAnnouncement(created, t("assistant_created_announcement"));
 
@@ -90,7 +86,7 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
       label: t("general"),
       icon: SlidersHorizontal,
       group: content,
-      summary: summary.description(assistant.description),
+      summary: summary.description(changes.description ?? assistant.description),
       node: <GeneralSection assistant={assistant} focusName={created} />
     },
     {
@@ -98,7 +94,7 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
       label: t("instructions"),
       icon: MessageSquare,
       group: content,
-      summary: summary.instructions(assistant.prompt?.text),
+      summary: summary.instructions(changes.prompt?.text ?? assistant.prompt?.text),
       node: (
         <InstructionsSection
           assistant={assistant}
@@ -113,9 +109,10 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
       icon: BookOpen,
       group: content,
       summary: summary.sources(
-        assistant.groups.length +
-          assistant.websites.length +
-          assistant.integration_knowledge_list.length
+        (changes.groups?.length ?? assistant.groups.length) +
+          (changes.websites?.length ?? assistant.websites.length) +
+          (changes.integration_knowledge_list?.length ??
+            assistant.integration_knowledge_list.length)
       ),
       node: (
         <KnowledgeSection
@@ -136,7 +133,6 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
                 resource="assistant"
                 resourceId={assistant.id}
                 canEdit={permissions.includes("edit")}
-                save={(bindings) => update.mutateAsync({ skill_bindings: bindings })}
               />
             )
           }
@@ -145,17 +141,32 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
     {
       id: "mcp",
       label: t("mcp_servers"),
-      icon: Plug,
+      icon: Wrench,
       group: content,
-      summary: summary.chosen(assistant.mcp_servers?.length ?? 0),
-      node: <McpSection assistant={assistant} />
+      summary: summary.chosen(changes.mcp_servers?.length ?? assistant.mcp_servers?.length ?? 0),
+      node: <McpSection assistant={preview} />
+    },
+    {
+      id: "specialists",
+      label: t("specialists"),
+      icon: Network,
+      group: content,
+      summary: summary.chosen(changes.specialists?.length ?? assistant.specialists?.length ?? 0),
+      node: (
+        <SpecialistsSection
+          key={assistant.id}
+          assistant={assistant}
+          supportsTools={ai.toolModel?.supports_tool_calling === true}
+          savedModelSupportsTools={ai.savedToolModel?.supports_tool_calling === true}
+        />
+      )
     },
     {
       id: "attachments",
       label: t("attachments"),
       icon: Paperclip,
       group: content,
-      summary: summary.files(assistant.attachments.length),
+      summary: summary.files(changes.attachments?.length ?? assistant.attachments.length),
       node: <AttachmentsSection assistant={assistant} model={ai.toolModel} />
     },
     {
@@ -163,7 +174,7 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
       label: t("ai_settings"),
       icon: Sparkles,
       group: model,
-      summary: summary.model(assistant.completion_model),
+      summary: summary.model(preview.completion_model),
       node: <AiSection assistant={assistant} draft={ai} />
     },
     {
@@ -171,15 +182,21 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
       label: t("capabilities"),
       icon: Globe,
       group: model,
-      summary: summary.chosen(selectedCapabilities(assistant).length),
-      node: <CapabilitiesSection assistant={assistant} />
+      summary: summary.chosen(
+        changes.enabled_capabilities?.length ?? selectedCapabilities(assistant).length
+      ),
+      node: <CapabilitiesSection assistant={preview} />
     },
     {
       id: "security",
       label: t("security_and_privacy"),
       icon: ShieldCheck,
       group: access,
-      summary: summary.retention(assistant.data_retention_days),
+      summary: summary.retention(
+        "data_retention_days" in changes
+          ? changes.data_retention_days
+          : assistant.data_retention_days
+      ),
       node: <SecuritySection assistant={assistant} />
     },
     {
@@ -244,6 +261,7 @@ function AssistantEditorContent({ assistantId }: { assistantId: string }) {
 
   return (
     <SectionedSettings
+      footer={<EditorSaveBar />}
       navigationLabel={t("editor_sections_label")}
       sections={sections}
       phone={phone}

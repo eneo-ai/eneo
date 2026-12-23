@@ -43,12 +43,13 @@ export function useTextDraft(
 
 /**
  * Astryx's text input has no focus events of its own; they bubble to this
- * wrapper, which is nothing to assistive technology.
+ * wrapper. Leave the field itself in the parent layout unless the wrapper
+ * needs its own box (the suggested question rows).
  */
 export function DraftWrapper({
   onFocus,
   onBlur,
-  className,
+  className = "contents",
   children
 }: {
   onFocus: () => void;

@@ -75,7 +75,7 @@ test.describe("an answer's sources on a phone (decision 28)", () => {
 });
 
 // A touch screen from an upright iPad's width docks the start composer as a
-// phone does: the greeting and lists above it, and nothing moves on sending.
+// phone does: the greeting above it, and nothing moves on sending.
 // A desktop with a mouse keeps it centred under the greeting.
 for (const tablet of [
   { name: "upright", width: 820, height: 1180 },

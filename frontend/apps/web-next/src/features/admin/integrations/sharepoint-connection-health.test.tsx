@@ -34,6 +34,7 @@ function app(overrides: Partial<App> = {}): App {
     id: "app-1",
     tenant_id: "tenant-1",
     client_id: "11111111-2222-3333-4444-55556666abcd",
+    configuration_revision: "11111111-2222-4333-8444-555555555555",
     client_secret_masked: "********wxyz",
     tenant_domain: "sundsvall.onmicrosoft.com",
     is_active: true,
@@ -128,7 +129,7 @@ describe("SharePointConnectionHealth", () => {
     expect(spies.announce).toHaveBeenCalledWith("Anslutningen fungerar.");
   });
 
-  it("shows why a connection test failed and announces it", async () => {
+  it("leads a failed connection test with what to do, in Swedish, shown and announced", async () => {
     respond({
       "/api/v1/admin/sharepoint/app/test": {
         success: false,
@@ -139,10 +140,25 @@ describe("SharePointConnectionHealth", () => {
 
     fireEvent.click(within(health).getByRole("button", { name: "Kör test" }));
 
-    expect(
-      await within(health).findByText("AADSTS7000215: Invalid client secret provided.")
-    ).toBeTruthy();
-    expect(spies.announce).toHaveBeenCalledWith("AADSTS7000215: Invalid client secret provided.");
+    const guidance = await within(health).findByText(/^Klienthemligheten är fel eller har gått ut/);
+    expect(spies.announce).toHaveBeenCalledWith(guidance.textContent);
+    // Microsoft's own words wait behind the disclosure, marked as English.
+    const raw = within(health).getByText("AADSTS7000215: Invalid client secret provided.");
+    expect(raw.closest("details")).toBeTruthy();
+    expect(raw.getAttribute("lang")).toBe("en");
+  });
+
+  it("shows and announces an unrecognised test failure as it came", async () => {
+    respond({
+      "/api/v1/admin/sharepoint/app/test": { success: false, error_message: "Graph är nere" }
+    });
+    const { health } = show(app());
+
+    fireEvent.click(within(health).getByRole("button", { name: "Kör test" }));
+
+    expect(await within(health).findByText("Graph är nere")).toBeTruthy();
+    expect(spies.announce).toHaveBeenCalledWith("Graph är nere");
+    expect(within(health).queryByText("Tekniska detaljer")).toBeNull();
   });
 
   it("restarts a refused service-account sign-in with Microsoft", async () => {
@@ -180,7 +196,10 @@ describe("SharePointConnectionHealth", () => {
       )
     );
     expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/service-account/auth/reauth", {
-      body: { redirect_uri: `${window.location.origin}/integrations/callback/token/` }
+      body: {
+        expected_revision: "11111111-2222-4333-8444-555555555555",
+        redirect_uri: `${window.location.origin}/integrations/callback/token/`
+      }
     });
     expect(onEdit).not.toHaveBeenCalled();
   });

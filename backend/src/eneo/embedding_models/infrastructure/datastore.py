@@ -3,6 +3,8 @@ import time
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
+from eneo.assistants.delegation import authorize_current_execution
+from eneo.completion_models.domain.execution_budget import current_execution_budget
 from eneo.embedding_models.domain.chunking import (
     build_text_splitter,
     effective_chunk_config,
@@ -23,6 +25,7 @@ from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import error_facts
 from eneo.tokens.token_utils import count_tokens
 from eneo.users.user import UserInDB
 
@@ -296,6 +299,13 @@ class Datastore:
         with vector scores; ``None`` when the reranker failed."""
         if not candidates:
             return []
+        budget = current_execution_budget()
+        if budget is not None:
+            await authorize_current_execution()
+            budget.reserve_model_request(
+                len(spec.query.encode("utf-8"))
+                + sum(len(chunk.text.encode("utf-8")) for chunk in candidates)
+            )
         try:
             scores = await spec.reranker.rerank(
                 spec.query, [chunk.text for chunk in candidates]
@@ -304,9 +314,15 @@ class Datastore:
                 raise ValueError(
                     f"reranker returned {len(scores)} scores for {len(candidates)} candidates"
                 )
-        except Exception:
-            logger.exception(
-                f"Rerank model {spec.model_name} failed; using vector order"
+        except Exception as exc:
+            # A provider's error can quote a header it rejected.
+            facts = error_facts(exc)
+            logger.error(
+                "Rerank model %s failed; using vector order: %s (status %s)",
+                spec.model_name,
+                facts["error_type"],
+                facts["error_status"],
+                extra=facts,
             )
             return None
         rescored = [

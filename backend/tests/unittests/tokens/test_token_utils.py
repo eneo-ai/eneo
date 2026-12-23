@@ -2,6 +2,7 @@ import base64
 import io
 from unittest.mock import patch
 
+import pytest
 from PIL import Image
 
 from eneo.tokens.token_utils import (
@@ -15,6 +16,7 @@ from eneo.tokens.token_utils import (
     measure_message_tokens,
     measure_provider_input_tokens,
 )
+from tests.log_capture import chained_error, emitted, logged_errors
 
 
 def _image_data_url(width: int, height: int) -> str:
@@ -240,6 +242,29 @@ def test_count_image_tokens_from_blob_uses_provider_formula():
 def test_count_image_tokens_from_blob_falls_back_on_unreadable_data():
     assert count_image_tokens_from_blob(b"not an image") == 1105
     assert count_image_tokens_from_blob(None) == 1105
+
+
+@pytest.mark.parametrize(
+    "count",
+    [
+        lambda: count_tokens("text"),
+        lambda: measure_message_tokens([{"role": "user", "content": "text"}]),
+        lambda: measure_message_token_delta([], [{"role": "user", "content": "text"}]),
+        lambda: count_tool_tokens(_TOOLS),
+        lambda: measure_provider_input_tokens(
+            [{"role": "user", "content": "text"}], _TOOLS
+        ),
+    ],
+)
+def test_a_failed_count_is_logged_without_the_counted_text(count):
+    with (
+        patch("eneo.tokens.token_utils.litellm.token_counter") as counter,
+        emitted() as records,
+    ):
+        counter.side_effect = chained_error()
+        count()
+
+    assert logged_errors(records)
 
 
 def test_drift_logging_warns_above_threshold(caplog):

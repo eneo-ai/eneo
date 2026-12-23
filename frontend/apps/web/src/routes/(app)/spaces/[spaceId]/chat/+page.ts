@@ -1,7 +1,8 @@
-import { error } from "@sveltejs/kit";
+import { error, redirect } from "@sveltejs/kit";
 import type { PageLoad } from "./$types";
 import { PAGINATION } from "$lib/core/constants";
 import { isValidChatPartnerType } from "$lib/features/chat/isValidChatPartnerType";
+import { isConvertedGroupChat } from "$lib/features/group-chats/convertedGroupChat";
 import {
   loadInitialConversation,
   NO_INITIAL_CONVERSATION
@@ -40,8 +41,13 @@ export const load: PageLoad = async (event) => {
           id: partnerId
         });
       case "group-chat":
-        return eneo.groupChats.get({
-          id: partnerId
+        return eneo.groupChats.get({ id: partnerId }).catch(async (failure: unknown) => {
+          if (await isConvertedGroupChat(eneo, partnerId, failure)) {
+            const target = new URL(event.url);
+            target.searchParams.set("type", "assistant");
+            redirect(307, `${target.pathname}${target.search}`);
+          }
+          throw failure;
         });
       // instead of case "default-assistant"
       default:
@@ -69,9 +75,14 @@ export const load: PageLoad = async (event) => {
 
   // Keep every request inside SvelteKit's load lifecycle. A rejected nested
   // promise can otherwise terminate the SSR process, even before rendering.
+  const partnerRequest = getPartner();
+  // A group chat's history is listed once the group chat is found: a saved link
+  // to a group chat that became an assistant opens that assistant instead.
+  const historyRequest =
+    partnerType === "group-chat" ? partnerRequest.then(listSessions) : listSessions();
   const [partner, initialHistory, session] = await Promise.all([
-    getPartner(),
-    listSessions(),
+    partnerRequest,
+    historyRequest,
     loadSession()
   ]);
 
@@ -87,6 +98,11 @@ export const load: PageLoad = async (event) => {
 
   return {
     chatPartner: partner,
+    testDraftSpecialists:
+      !selectedSessionId &&
+      partnerType === "assistant" &&
+      partner.permissions?.includes("edit") &&
+      event.url.searchParams.get("test_specialists") === "1",
     accessDenied,
     initialHistory,
     ...session

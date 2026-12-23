@@ -8,6 +8,7 @@ from uuid import UUID
 from eneo.ai_models.completion_models.completion_model import CompletionModel
 from eneo.assistants.assistant_service import AssistantService
 from eneo.authentication.auth_models import is_service_api_key, is_widget_visitor
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.completion_models.infrastructure.context_builder import count_tokens
 from eneo.data_retention.derivations import DerivedSourceRemovedError
 from eneo.database.database import AsyncSession, sessionmanager
@@ -23,7 +24,12 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
-from eneo.questions.question import MessageFeedback, QuestionAdd, ToolCallInfo
+from eneo.questions.question import (
+    ConsultationInfo,
+    MessageFeedback,
+    QuestionAdd,
+    ToolCallInfo,
+)
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions.session import (
     SessionAdd,
@@ -44,7 +50,9 @@ from eneo.skills.domain.skill import (
 from eneo.users.user import UserInDB
 
 if TYPE_CHECKING:
+    from eneo.actors.actor_manager import ActorManager
     from eneo.ai_models.completion_models.completion_model import McpToolReference
+    from eneo.spaces.space_repo import SpaceRepository
 
 logger = get_logger(__name__)
 
@@ -115,12 +123,14 @@ async def persist_partial_question_answer(
     question_id: UUID,
     answer: str,
     num_tokens_answer: int,
+    num_tokens_question: int | None = None,
     completion_model_id: UUID | None = None,
     reasoning: str | None = None,
     skill_provenance: Sequence[SkillExecutionReference] | None = None,
     skill_activation: SkillActivationEvidence | None = None,
     generated_files: Sequence[File] | None = None,
     tool_calls: list[ToolCallInfo] | None = None,
+    consultations: list[ConsultationInfo] | None = None,
 ) -> None:
     """Persist the answer text on a previously-created placeholder question using a fresh
     DB session.
@@ -135,18 +145,21 @@ async def persist_partial_question_answer(
     """
     try:
         async with sessionmanager.session() as session, session.begin():
-            repo = QuestionRepository(session)
+            # Write-only: nothing is read back, so no upload needs to be visible.
+            repo = QuestionRepository(session, include_user_uploads=False)
             await repo.update_with_answer(
                 question_id=question_id,
                 tenant_id=tenant_id,
                 answer=answer,
                 num_tokens_answer=num_tokens_answer,
+                num_tokens_question=num_tokens_question,
                 completion_model_id=completion_model_id,
                 reasoning=reasoning,
                 skill_provenance=skill_provenance,
                 skill_activation=skill_activation,
                 generated_files=list(generated_files) if generated_files else None,
                 tool_calls=tool_calls or None,
+                consultations=consultations,
             )
         logger.info(
             "Persisted partial chat answer on stream abort",
@@ -172,7 +185,7 @@ async def persist_final_skill_runtime_state(
     """Commit final Skill evidence independently of a failing request transaction."""
 
     async with sessionmanager.session() as session, session.begin():
-        repo = QuestionRepository(session)
+        repo = QuestionRepository(session, include_user_uploads=False)
         await repo.update_skill_runtime_state(
             question_id=question_id,
             tenant_id=tenant_id,
@@ -197,8 +210,17 @@ class SessionService:
         file_content_loader_factory: (
             Callable[[AsyncSession], FileContentLoader] | None
         ) = None,
+        *,
+        space_repo: "SpaceRepository",
+        actor_manager: "ActorManager",
+        include_user_uploads: bool,
     ):
         super().__init__()
+        # The principal's ``files`` read grant, as the injected repositories
+        # got it; the repositories built here per transaction follow it.
+        self._include_user_uploads = include_user_uploads
+        self.space_repo = space_repo
+        self.actor_manager = actor_manager
         self.session_repo = session_repo
         self.question_repo = question_repo
         self.user = user
@@ -213,16 +235,18 @@ class SessionService:
         return self._file_content_loader_factory(session)
 
     def _question_repository(self, session: AsyncSession) -> QuestionRepository:
-        loader = self._file_content_loader(session)
-        if loader is None:
-            return QuestionRepository(session)
-        return QuestionRepository(session, loader)
+        return QuestionRepository(
+            session,
+            self._file_content_loader(session),
+            include_user_uploads=self._include_user_uploads,
+        )
 
     def _session_repository(self, session: AsyncSession) -> SessionRepository:
-        loader = self._file_content_loader(session)
-        if loader is None:
-            return SessionRepository(session)
-        return SessionRepository(session, loader)
+        return SessionRepository(
+            session,
+            self._file_content_loader(session),
+            include_user_uploads=self._include_user_uploads,
+        )
 
     @asynccontextmanager
     async def _write_transaction(self) -> AsyncGenerator[None]:
@@ -239,7 +263,7 @@ class SessionService:
         if not is_widget_visitor(self.user):
             return False
         widget = self.user.active_widget
-        return widget is not None and widget.never_persist
+        return widget is not None and widget.retention_days == 0
 
     @asynccontextmanager
     async def _placeholder_transaction(self) -> AsyncGenerator[AsyncSession]:
@@ -296,7 +320,22 @@ class SessionService:
             return session.api_key_id == api_key_id
         return False
 
-    def _check_owned(
+    async def can_read_draft_tests(self, assistant_id: UUID | None) -> bool:
+        if (
+            assistant_id is None
+            or self.user.active_widget is not None
+            or self.user.active_api_key is not None
+        ):
+            return False
+        space_id = await self.space_repo.get_space_id_for_resource(
+            "assistant", assistant_id
+        )
+        if space_id is None:
+            return False
+        facts = await self.space_repo.get_space_access_facts(space_id)
+        return self.actor_manager.get_space_actor(facts).can_test_draft_specialists()
+
+    async def _check_owned(
         self,
         owner: SessionOwnership | None,
         assistant_id: UUID | None = None,
@@ -325,15 +364,19 @@ class SessionService:
         if group_chat_id is not None and owner.group_chat_id != group_chat_id:
             raise NotFoundException("Session belongs to another group chat")
 
+        if owner.test_draft_specialists and not await self.can_read_draft_tests(
+            owner.assistant_id
+        ):
+            raise NotFoundException("Session not found")
         return owner
 
-    def _check_exists_and_belongs_to_user(
+    async def _check_exists_and_belongs_to_user(
         self,
         session: SessionInDB | None,
         assistant_id: UUID | None = None,
         group_chat_id: UUID | None = None,
     ) -> SessionInDB:
-        self._check_owned(
+        await self._check_owned(
             None
             if session is None
             else SessionOwnership(
@@ -343,6 +386,7 @@ class SessionService:
                 visitor_id=session.visitor_id,
                 assistant_id=session.assistant.id if session.assistant else None,
                 group_chat_id=session.group_chat_id,
+                test_draft_specialists=session.test_draft_specialists,
             ),
             assistant_id=assistant_id,
             group_chat_id=group_chat_id,
@@ -358,7 +402,7 @@ class SessionService:
     ) -> SessionInDB:
         session = await self.session_repo.get(id=id)
 
-        return self._check_exists_and_belongs_to_user(
+        return await self._check_exists_and_belongs_to_user(
             session, assistant_id=assistant_id, group_chat_id=group_chat_id
         )
 
@@ -380,7 +424,7 @@ class SessionService:
     ) -> SessionOwnership:
         """``get_session_by_uuid`` for callers that need only the owner and chat
         partner: the same refusals, without reading the turns."""
-        return self._check_owned(
+        return await self._check_owned(
             await self.session_repo.get_ownership(id),
             assistant_id=assistant_id,
             group_chat_id=group_chat_id,
@@ -392,10 +436,25 @@ class SessionService:
         tool_call_id: str,
     ) -> ToolCallInfo | None:
         """The stored record of one visible tool call, with its result."""
+        root_matches: list[ToolCallInfo] = []
         for question in session.questions or []:
-            for tc in question.tool_calls or []:
-                if tc.tool_call_id and tc.tool_call_id == tool_call_id:
-                    return tc
+            for consultation in question.consultations or []:
+                for step in consultation.tool_calls:
+                    if str(step.step_id) == tool_call_id:
+                        return step
+            root_matches.extend(
+                step
+                for step in question.tool_calls or []
+                if step.tool_call_id == tool_call_id
+            )
+        # Repeated provider IDs can identify the same activation. Distinct
+        # records have no unambiguous root result.
+        if root_matches:
+            first, *remaining = root_matches
+            if not remaining or (
+                first.result is not None and all(step == first for step in remaining)
+            ):
+                return first
         return None
 
     async def get_sessions_by_assistant(
@@ -408,6 +467,7 @@ class SessionService:
     ) -> tuple[list[SessionMetadataPublic], int]:
         user_id, api_key_id, widget_id, visitor_id = self._principal_columns()
         return await self.session_repo.get_metadata_by_assistant(
+            include_draft_tests=await self.can_read_draft_tests(assistant_id),
             assistant_id=assistant_id,
             user_id=user_id,
             api_key_id=api_key_id,
@@ -422,6 +482,7 @@ class SessionService:
     async def update_session(
         self, session_update: SessionUpdate, *, title_from_turns_at: int | None = None
     ) -> SessionInDB:
+        await self.get_session_ownership(session_update.id)
         session = await self.session_repo.update(
             session_update, title_from_turns_at=title_from_turns_at
         )
@@ -429,7 +490,7 @@ class SessionService:
             # A turn the title was made from was removed meanwhile: the title
             # is dropped and the conversation keeps the name it has.
             return await self.get_session_by_uuid(session_update.id)
-        return self._check_exists_and_belongs_to_user(session)
+        return await self._check_exists_and_belongs_to_user(session)
 
     async def delete(
         self,
@@ -469,10 +530,15 @@ class SessionService:
         name: str,
         assistant_id: UUID | None,
         group_chat_id: UUID | None,
+        test_draft_specialists: bool = False,
     ) -> SessionAdd:
         user_id, api_key_id, widget_id, visitor_id = self._principal_columns()
         return SessionAdd(
             name=name,
+            test_draft_specialists=test_draft_specialists,
+            widget_retention_days=self.user.active_widget.retention_days
+            if self.user.active_widget is not None
+            else None,
             user_id=user_id,
             api_key_id=api_key_id,
             widget_id=widget_id,
@@ -532,6 +598,7 @@ class SessionService:
         question: str,
         files: Sequence[File] | None = None,
         session_assistant_id: UUID | None = None,
+        test_draft_specialists: bool = False,
         question_assistant_id: UUID | None = None,
         group_chat_id: UUID | None = None,
         completion_model: CompletionModel | None = None,
@@ -543,6 +610,7 @@ class SessionService:
             name=name,
             assistant_id=session_assistant_id,
             group_chat_id=group_chat_id,
+            test_draft_specialists=test_draft_specialists,
         )
         async with self._placeholder_transaction() as db_session:
             session_record = await self._session_repository(db_session).add(session_add)
@@ -600,6 +668,30 @@ class SessionService:
                 self._question_repository(db_session), question_add, files
             )
 
+    async def record_stated_context(
+        self, question_id: UUID, stated_context: StatedContext
+    ) -> None:
+        """Keep what a turn told the model about the present with its question.
+
+        Written where the placeholder was, so it is kept or dropped with it.
+        """
+        async with self._placeholder_transaction() as db_session:
+            await self._question_repository(db_session).set_stated_context(
+                question_id=question_id,
+                tenant_id=self.user.tenant_id,
+                stated_context=stated_context,
+            )
+
+    async def record_consultations(
+        self, question_id: UUID, consultations: Sequence[ConsultationInfo]
+    ) -> None:
+        async with self._write_transaction():
+            await self.question_repo.update_consultations(
+                question_id=question_id,
+                tenant_id=self.user.tenant_id,
+                consultations=consultations,
+            )
+
     async def complete_question_with_answer(
         self,
         *,
@@ -616,6 +708,7 @@ class SessionService:
         logging_details: LoggingDetails | None = None,
         history_revision: int | None = None,
         tool_calls: list[ToolCallInfo] | None = None,
+        consultations: list[ConsultationInfo] | None = None,
         mcp_tool_references: list["McpToolReference"] | None = None,
         reasoning: str | None = None,
         skill_provenance: Sequence[SkillExecutionReference] | None = None,
@@ -640,6 +733,7 @@ class SessionService:
                 skill_context_tokens=skill_context_tokens,
                 completion_model_id=completion_model_id,
                 tool_calls=tool_calls,
+                consultations=consultations,
                 reasoning=reasoning,
                 info_blob_chunks=info_blob_chunks,
                 generated_files=list(generated_files) if generated_files else None,
@@ -687,7 +781,10 @@ class SessionService:
             user_id=user_id,
             api_key_id=api_key_id,
         )
-        if partner is None:
+        if partner is None or (
+            partner.test_draft_specialists
+            and not await self.can_read_draft_tests(partner.assistant_id)
+        ):
             raise NotFoundException("Message not found.")
         return partner
 

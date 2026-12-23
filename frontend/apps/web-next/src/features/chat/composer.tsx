@@ -10,13 +10,13 @@ import {
   CircleAlert,
   Folder,
   Globe,
-  Plus,
-  ShieldCheck,
+  Paperclip,
   Square,
   TextQuote,
   TriangleAlert,
   X
 } from "lucide-react";
+import { clipboardHasFormattedText, clipboardMarkdown } from "@eneo/rich-paste";
 import { useTranslations } from "use-intl";
 import {
   useId,
@@ -48,8 +48,9 @@ const PILL_ACTIVE_CLASS = "bg-ax-accent-muted text-ax-text-accent";
  * (`returnSends`) Return sends and Shift+Return adds a line, as in other
  * chats; on a touch screen Return adds a line, as in any text field. ⌘ or
  * Ctrl+Return sends everywhere; the hint is in its description. Return that
- * commits an input method's word never sends, pasted files become attachments
- * and Backspace in an empty field removes the last attachment.
+ * commits an input method's word never sends, pasted files become attachments,
+ * pasted formatted text becomes Markdown and Backspace in an empty field
+ * removes the last attachment.
  */
 function ComposerTextarea({
   label,
@@ -76,8 +77,12 @@ function ComposerTextarea({
 }) {
   const composer = useChatComposerContext();
   const [composing, setComposing] = useState(false);
+  // Shift held at the paste is the browser's "paste as plain text" shortcut;
+  // Shift+Insert is an ordinary paste.
+  const plainPaste = useRef(false);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    plainPaste.current = event.shiftKey && event.key !== "Insert";
     if (
       event.key === "Enter" &&
       (event.metaKey || event.ctrlKey || (returnSends && !event.shiftKey))
@@ -101,9 +106,22 @@ function ComposerTextarea({
         if (file) files.push(file);
       }
     }
-    if (files.length > 0) {
+    // A word processor adds a picture of the copied text; the text is the paste.
+    if (files.length > 0 && !clipboardHasFormattedText(event.clipboardData)) {
       event.preventDefault();
       onPasteFiles(files);
+      return;
+    }
+    const markdown = plainPaste.current ? null : clipboardMarkdown(event.clipboardData);
+    if (markdown === null) return;
+    event.preventDefault();
+    const field = event.currentTarget;
+    // execCommand is the one way to insert text that the field's own undo
+    // takes back; where an engine lacks it the text is set directly.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- no replacement keeps undo
+    if (!document.execCommand?.("insertText", false, markdown)) {
+      field.setRangeText(markdown, field.selectionStart, field.selectionEnd, "end");
+      composer?.onChange(field.value);
     }
   };
 
@@ -115,6 +133,9 @@ function ComposerTextarea({
       value={composer?.value ?? ""}
       onChange={(event) => composer?.onChange(event.currentTarget.value)}
       onKeyDown={onKeyDown}
+      onKeyUp={(event) => {
+        plainPaste.current = event.shiftKey;
+      }}
       onPaste={onPaste}
       onCompositionStart={() => setComposing(true)}
       onCompositionEnd={() => setComposing(false)}
@@ -202,7 +223,7 @@ function KnowledgePill({
 export type ComposerProps = {
   value: string;
   onChange: (value: string) => void;
-  /** Sends the current value (the caller clears it). Never called with an empty draft. */
+  /** Sends the draft when it has text or attachments. The caller clears it. */
   onSubmit: () => void;
   /**
    * Why the question cannot be sent now, besides an empty draft (the context
@@ -231,18 +252,16 @@ export type ComposerProps = {
   mention?: ReactNode;
   /** Personal assistant: model picker on the right. */
   modelSelector?: ReactNode;
-  /** Start state for the personal assistant: the assistant selector as a token. */
-  partnerToken?: ReactNode;
   /** Context-usage bar, shown under the composer. */
   contextBar?: ReactNode;
   /** A passage quoted from a file or a view, sent as the opening lines of the question. */
   quote?: ComposerQuote | null;
   variant?: "docked" | "start";
   /**
-   * No answer in the conversation yet: the advice to check an answer against its
-   * sources has nothing to apply to, so one line on where the data stays is enough
-   * (the centred start composer says it that way at every width, and a phone's
-   * docked one, which stays where it is, now does the same).
+   * No answer in the conversation yet (a phone's or tablet's docked start composer):
+   * the line under the field, on checking an answer against its sources, has nothing
+   * to apply to and is hidden. It keeps its room, so the field does not move when the
+   * first answer brings it in.
    */
   beforeAnswer?: boolean;
   textareaRef?: Ref<HTMLTextAreaElement>;
@@ -301,7 +320,7 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
  * a textarea, and a row with attach, the knowledge pill (accent tint, clearly
  * lighter than Send), tools, the model picker and send/stop. Files
  * can be dropped anywhere on it; the attach button is the non-drag
- * alternative (WCAG 2.5.7). Footer: data-sovereignty note.
+ * alternative (WCAG 2.5.7). Footer: reminder to check sources.
  */
 export function Composer({
   value,
@@ -320,7 +339,6 @@ export function Composer({
   tools,
   mention,
   modelSelector,
-  partnerToken,
   contextBar,
   quote = null,
   variant = "docked",
@@ -337,16 +355,21 @@ export function Composer({
   const unavailableId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useMergedRefs(field, textareaRef);
-  // What stopped the last send, shown at the field until the draft changes.
-  const [problem, setProblem] = useState<string | null>(null);
+  const [showProblem, setShowProblem] = useState(false);
   const canAttach = attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
     enabled: canAttach && attachments.canAddMore
   });
   const hasAttachments = attachments.attachments.length > 0;
+  // A file can arrive from the picker, a drop or a paste without a text change.
+  const blocked =
+    !hasAttachments && value.trim() === ""
+      ? t(canAttach ? "chat_composer_empty_with_attachments" : "chat_composer_empty")
+      : sendBlocked;
+  const problem = showProblem ? blocked : null;
 
   const change = (next: string) => {
-    setProblem(null);
+    setShowProblem(false);
     onChange(next);
   };
 
@@ -360,21 +383,25 @@ export function Composer({
       announce(unavailable);
       return;
     }
-    const missing = value.trim() === "" ? t("chat_composer_empty") : sendBlocked;
-    if (missing) {
+    if (blocked) {
       // Rendered first, so the field is read with its new description.
-      revealProblems(() => setProblem(missing), field.current);
-      announce(missing);
+      revealProblems(() => setShowProblem(true), field.current);
+      announce(blocked);
       return;
     }
-    setProblem(null);
+    setShowProblem(false);
     onSubmit();
   };
 
   return (
     // Toasts rise above the whole composer while focus is in it (toast-lift.ts),
     // so Send stays in view while the user types.
-    <div className="group/composer phone:gap-3 flex w-full flex-col gap-2" data-clear-of-toasts="">
+    <div
+      // A size container: the pickers in the footer give way by the composer's own
+      // width, which a side panel narrows on a wide screen.
+      className="group/composer phone:gap-3 @container/composer flex w-full flex-col gap-2"
+      data-clear-of-toasts=""
+    >
       <div className="relative" {...handlers}>
         <ChatComposer
           value={value}
@@ -387,7 +414,10 @@ export function Composer({
           elevation="none"
           className={cn(
             "rounded-ax-chat [&>div:has(textarea)]:shadow-ax-med",
-            variant === "start" && "[&>div:has(textarea)]:rounded-[1.375rem]"
+            // On the start page the composer is the only thing on the page: the
+            // faintest edge, and the shadow carries its shape.
+            variant === "start" &&
+              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]"
           )}
           drawer={
             hasAttachments || quote ? (
@@ -419,22 +449,22 @@ export function Composer({
             />
           }
           footerActions={
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              {/* Not on a phone: its header already carries this switcher, and the pill only
-                  took footer width the other controls need. */}
-              {partnerToken && <span className="contents max-md:hidden">{partnerToken}</span>}
+            // Named for `composer-crowded:` (globals.css), which counts the panels in it.
+            <div data-composer-tools="" className="flex min-w-0 flex-wrap items-center gap-1">
               {canAttach && (
                 <button
                   type="button"
                   aria-label={t("chat_attach_files")}
                   disabled={!attachments.canAddMore}
                   onClick={onOpenFileDialog}
+                  // An icon like the pills beside it, with no ring of its own: a ringed plus
+                  // was the largest thing in the footer for what is only attaching a file.
                   className={cn(
                     PILL_CLASS,
-                    "border-ax-border-control text-ax-text-secondary hover:bg-ax-hover hover:text-ax-text size-8 justify-center border px-0 pointer-coarse:size-11"
+                    "text-ax-text-secondary hover:bg-ax-hover hover:text-ax-text size-8 justify-center px-0 pointer-coarse:size-11"
                   )}
                 >
-                  <Plus aria-hidden="true" className="size-4" />
+                  <Paperclip aria-hidden="true" className="size-4" />
                 </button>
               )}
               <KnowledgePill knowledge={knowledge} mode={knowledgeMode} />
@@ -482,7 +512,7 @@ export function Composer({
       {unavailable && (
         <p
           id={unavailableId}
-          className="text-ax-text-secondary flex items-center gap-1.5 px-1 text-xs"
+          className="text-ax-text-secondary flex items-center justify-center gap-1.5 px-1 text-center text-xs"
         >
           <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
           {unavailable}
@@ -492,12 +522,17 @@ export function Composer({
         {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
       </span>
       {contextBar}
-      <p className="text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs">
-        <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-        {variant === "start" || beforeAnswer
-          ? t("chat_sovereignty_hint")
-          : t("chat_sovereignty_hint_full")}
-      </p>
+      {/* Not shown on the start view, which holds the greeting and the field only. Under a
+          docked field (a phone, a tablet) it keeps its room there, so the field stays where
+          it is when the conversation starts and the line appears. */}
+      {variant === "start" ? null : (
+        <p
+          aria-hidden={beforeAnswer || undefined}
+          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
+        >
+          {t("chat_check_sources_hint")}
+        </p>
+      )}
     </div>
   );
 }

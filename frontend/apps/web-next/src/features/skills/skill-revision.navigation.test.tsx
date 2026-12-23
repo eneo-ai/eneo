@@ -12,7 +12,7 @@ const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/browser", () => ({ browserApi: { GET: get, POST: post } }));
 
-it("settles a pending Back when saving replaces the actual revision editor", async () => {
+it("settles a pending Back when the editor accepts the saved revision", async () => {
   const revision: Schema<"SkillRevisionPublic"> = {
     id: "revision-1",
     skill_id: "skill-1",
@@ -97,7 +97,7 @@ it("settles a pending Back when saving replaces the actual revision editor", asy
     await act(() => router.navigate({ href: "/edit" }));
     const input = await screen.findByRole("textbox", { name: "Namn" });
     fireEvent.change(input, { target: { value: "Changed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Spara ändringar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Spara version" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     await act(async () => router.history.back());
     await screen.findByRole("alertdialog");

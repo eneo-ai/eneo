@@ -51,6 +51,7 @@ from eneo.database.database import AsyncSession
 from eneo.document_templates.service import document_template_resolver
 from eneo.files.file_models import FilePublic
 from eneo.files.generated_documents import GeneratedDocumentRejected
+from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import (
@@ -92,6 +93,7 @@ from eneo.sessions.session import (
     SessionMetadataPublic,
     SessionPublic,
     SessionUpdate,
+    SSEConsultation,
     SSEError,
     SSEFiles,
     SSEFirstChunk,
@@ -375,6 +377,7 @@ async def _authorized_session(container: Container, session_id: UUID) -> Session
             SSETokenUsage,
             SSEFirstChunk,
             SSEError,
+            SSEConsultation,
         ],
     ),
 )
@@ -425,15 +428,6 @@ async def chat(
             },
         )
 
-    if request.require_tool_approval and request.group_chat_id is not None:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "not_supported",
-                "message": "Tool approval is not supported for group chats.",
-            },
-        )
-
     session = cast(AsyncSession, container.session())
     async with session.begin():
         # Body-driven scope validation (before service call)
@@ -464,6 +458,7 @@ async def chat(
             tool_assistant_id=tool_assistant_id,
             version=version,
             require_tool_approval=request.require_tool_approval,
+            test_draft_specialists=request.test_draft_specialists,
             disabled_mcp_server_ids=request.disabled_mcp_server_ids,
             disabled_capabilities=request.disabled_capabilities,
         )
@@ -505,7 +500,12 @@ async def get_chat_turn_diagnostics(
     )
     if partner is None or partner.group_chat_id is not None:
         raise NotFoundException("Conversation not found.")
-    if partner.assistant_id is None:
+    if partner.assistant_id is None or (
+        partner.test_draft_specialists
+        and not await container.session_service().can_read_draft_tests(
+            partner.assistant_id
+        )
+    ):
         raise NotFoundException("Conversation not found.")
 
     try:
@@ -626,7 +626,11 @@ async def list_conversations(
         Optional[UUID], Query(description="The UUID of the assistant")
     ] = None,
     group_chat_id: Annotated[
-        Optional[UUID], Query(description="The UUID of the group chat")
+        Optional[UUID],
+        Query(
+            description=deprecated_description("The UUID of the group chat."),
+            deprecated=True,
+        ),
     ] = None,
     limit: Annotated[Optional[int], Query(gt=0)] = None,
     cursor: Optional[datetime] = None,

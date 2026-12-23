@@ -48,15 +48,16 @@ test("missing and unsupported severity cannot be downgraded to warnings", () => 
 
 test("an exception matches only its advisory, package and vulnerable range", () => {
   const accepted = advisory("high", {
-    url: "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm",
-    vulnerable_versions: "<=3.0.3",
+    url: "https://github.com/advisories/GHSA-pfhg-q3qv-9q6r",
+    vulnerable_versions: "<3.0.0",
   });
-  assert.equal(evaluate({ braces: [accepted] }, NOW).accepted.length, 1);
+  const report = { "@sveltejs/kit": [accepted] };
+  assert.equal(evaluate(report, NOW).accepted.length, 1);
   for (const report of [
     { other: [accepted] },
-    { braces: [{ ...accepted, vulnerable_versions: "<=4.0.0" }] },
+    { "@sveltejs/kit": [{ ...accepted, vulnerable_versions: "<4.0.0" }] },
     {
-      braces: [
+      "@sveltejs/kit": [
         {
           ...accepted,
           url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
@@ -68,13 +69,62 @@ test("an exception matches only its advisory, package and vulnerable range", () 
 });
 
 test("expired exceptions still fail when the finding is absent or below high", () => {
-  const expired = new Date("2026-12-15T00:00:00Z");
+  const expired = new Date("2027-02-01T00:00:00Z");
   for (const report of [{}, { example: [advisory("low")] }]) {
     assert.match(
       evaluate(report, expired).errors[0],
-      /Review braces.*before 2026-12-15/,
+      /Review @sveltejs\/kit.*before 2027-02-01/,
     );
   }
+});
+
+test("a low deepmerge advisory stays a visible warning and high still blocks", () => {
+  const after = new Date("2026-11-27T00:00:00Z");
+  const deepmerge = (severity) => ({
+    deepmerge: [
+      advisory(severity, {
+        url: "https://github.com/advisories/GHSA-gcqx-w48m-w2h4",
+        vulnerable_versions: ">=4.2.0 <=4.3.1",
+      }),
+    ],
+  });
+  assert.deepEqual(evaluate(deepmerge("low"), after), {
+    errors: [],
+    warnings: [
+      "deepmerge: low https://github.com/advisories/GHSA-gcqx-w48m-w2h4",
+    ],
+    accepted: [],
+  });
+  assert.equal(evaluate(deepmerge("high"), after).errors.length, 1);
+});
+
+const remoteFormDos = advisory("high", {
+  url: "https://github.com/advisories/GHSA-3r8g-jcqq-3p5j",
+  vulnerable_versions: ">=2.42.0 <=3.1.0",
+});
+const remoteFunctionsCheck = "scripts/remote-functions-off.test.mjs";
+
+test("the remote functions form advisory is accepted only while its check passes", () => {
+  const report = { "@sveltejs/kit": [remoteFormDos] };
+  assert.equal(evaluate(report, NOW).accepted.length, 1);
+  const failed = evaluate(report, NOW, [remoteFunctionsCheck]);
+  assert.equal(failed.accepted.length, 0);
+  assert.match(failed.errors.join("\n"), /@sveltejs\/kit: high .*GHSA-3r8g/);
+  assert.match(
+    failed.errors.join("\n"),
+    /GHSA-3r8g.*remote-functions-off\.test\.mjs failed/,
+  );
+  assert.equal(
+    evaluate(
+      {
+        "@sveltejs/kit": [
+          { ...remoteFormDos, vulnerable_versions: ">=2.42.0 <=3.2.0" },
+        ],
+      },
+      NOW,
+    ).errors.length,
+    1,
+  );
 });
 
 test("malformed reports fail instead of reporting a clean audit", () => {

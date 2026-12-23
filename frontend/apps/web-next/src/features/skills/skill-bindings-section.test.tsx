@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const get = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/api/browser", () => ({ browserApi: { GET: get } }));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({ space: { id: "space", organization: false }, can: () => false })
@@ -31,22 +33,153 @@ const summary = (id: string, position: number) => ({
   content_digest: "digest"
 });
 
-beforeEach(() => get.mockReset());
+beforeEach(() => {
+  get.mockReset();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 function show(resource: "assistant" | "app", save: (bindings: unknown) => Promise<unknown>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <SkillBindingsSection resource={resource} resourceId="resource" canEdit save={save} />
+      <ResourceEditor save={(changes) => save(changes.skill_bindings)}>
+        <SkillBindingsSection resource={resource} resourceId="resource" canEdit />
+        <EditorSaveBar />
+      </ResourceEditor>
     </QueryClientProvider>
   );
 }
 
+function published(id: string, version = 1) {
+  const skill = {
+    id,
+    revision_id: `${id}-v${version}`,
+    revision_number: version,
+    display_name: `Skill ${id}`,
+    description: `Description ${id}`,
+    execution_blocked: false
+  };
+  return {
+    ...skill,
+    revision: {
+      ...skill,
+      skill_id: id,
+      id: skill.revision_id,
+      instructions: `Instructions for ${skill.revision_id}`
+    }
+  };
+}
+
+function mockPicker(read: (id: string) => Promise<unknown>) {
+  get.mockImplementation((path: string, options: { params: { path: { skill_id: string } } }) => {
+    if (path.endsWith("/apps/{app_id}/skills/")) return ok([]);
+    if (path === "/api/v1/skills/catalogue/")
+      return ok({ items: [published("A"), published("B")], next_cursor: null });
+    if (path === "/api/v1/spaces/{space_id}/skills/") return ok({ items: [], next_cursor: null });
+    if (path === "/api/v1/skills/catalogue/{skill_id}/") return read(options.params.path.skill_id);
+    throw new Error(`Unexpected path: ${path}`);
+  });
+}
+
 describe("resource Skill bindings", () => {
+  it("ignores an earlier preview after cancel and saves the skill actually reviewed", async () => {
+    let finish!: () => void;
+    mockPicker((id) => {
+      if (id === "B") return ok(published(id));
+      return new Promise((resolve) => {
+        finish = () => resolve(ok(published(id)));
+      });
+    });
+    const save = vi.fn().mockResolvedValue({});
+    show("app", save);
+    fireEvent.click(await screen.findByRole("button", { name: "skills_add_existing" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Skill A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Skill B/ }));
+    await screen.findByText("Instructions for B-v1");
+    await act(async () => finish());
+    expect(screen.getByText("Instructions for B-v1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "skills_add_to_draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith([{ skill_id: "B", skill_revision_id: "B-v1" }])
+    );
+  });
+
+  it("requires another review when the published version changes, even twice", async () => {
+    let version = 2;
+    mockPicker((id) => ok(published(id, version)));
+    const save = vi.fn().mockResolvedValue({});
+    show("app", save);
+    fireEvent.click(await screen.findByRole("button", { name: "skills_add_existing" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Skill A/ }));
+    await screen.findByText("skills_preview_changed");
+    expect(screen.queryByRole("button", { name: "skills_add_to_draft" })).toBeNull();
+    version = 3;
+    fireEvent.click(screen.getByRole("button", { name: "skills_review_latest" }));
+    fireEvent.click(await screen.findByRole("button", { name: "skills_review_latest" }));
+    await screen.findByText("Instructions for A-v3");
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "skills_preview_title" })
+    );
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "skills_add_to_draft" }));
+    expect(screen.queryByText("skills_newer_revision_available")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith([{ skill_id: "A", skill_revision_id: "A-v3" }])
+    );
+  });
+
+  it.each(["app", "assistant"] as const)(
+    "moves focus after detaching in the %s draft",
+    async (resource) => {
+      const bindings = [summary("a", 1), summary("b", 2)];
+      get.mockImplementation(() => ok(resource === "app" ? bindings : { bindings, runtime: null }));
+      const save = vi.fn();
+      show(resource, save);
+      const [first, second] = await screen.findAllByRole("button", {
+        name: `skills_detach_from_${resource}`
+      });
+      first!.focus();
+      fireEvent.click(first!);
+      await waitFor(() => expect(document.activeElement).toBe(second));
+      fireEvent.click(second!);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "skills_add_existing" })
+        )
+      );
+      expect(save).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "discard" }));
+      expect(screen.getByText("Skill a")).toBeTruthy();
+      expect(screen.getByText("Skill b")).toBeTruthy();
+    }
+  );
+
+  it("keeps keyboard focus and announces the position at both ends of a move", async () => {
+    get.mockImplementation(() => ok([summary("a", 1), summary("b", 2)]));
+    show("app", vi.fn());
+    const down = (await screen.findAllByRole("button", { name: "skills_move_down_aria" }))[0]!;
+    down.focus();
+    fireEvent.click(down);
+    await waitFor(() => expect(document.activeElement).toBe(down));
+    expect(down.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("skills_moved_to_position").getAttribute("role")).toBe("status");
+    fireEvent.click(down);
+    expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Skill a");
+    const up = screen.getAllByRole("button", { name: "skills_move_up_aria" })[1]!;
+    up.focus();
+    fireEvent.click(up);
+    await waitFor(() => expect(document.activeElement).toBe(up));
+    expect(up.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getAllByRole("listitem")[0]?.textContent).toContain("Skill a");
+  });
+
   it("keeps saved order and activation mode until the assistant editor saves", async () => {
     get.mockImplementation(() =>
       ok({
@@ -69,7 +202,7 @@ describe("resource Skill bindings", () => {
     });
     fireEvent.click(screen.getAllByRole("button", { name: "skills_move_down_aria" })[0]!);
     expect(save).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "skills_bindings_save" }));
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith([
         { skill_id: "b", skill_revision_id: "revision-b", activation_mode: "always" },
@@ -98,13 +231,13 @@ describe("resource Skill bindings", () => {
     show("assistant", save);
     const modes = await screen.findAllByLabelText("skills_activation_mode_label");
     fireEvent.change(modes[0]!, { target: { value: "on_demand" } });
-    fireEvent.click(screen.getByRole("button", { name: "skills_bindings_save" }));
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getAllByRole("button", { name: "skills_move_down_aria" })[0]!);
     await act(async () => {
       finish();
     });
-    fireEvent.click(await screen.findByRole("button", { name: "skills_bindings_save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "save" }));
     await waitFor(() =>
       expect(save).toHaveBeenLastCalledWith([
         { skill_id: "b", skill_revision_id: "revision-b", activation_mode: "always" },
@@ -138,6 +271,7 @@ describe("resource Skill bindings", () => {
           id: "skill",
           revision: {
             id: "revision",
+            skill_id: "skill",
             revision_number: 3,
             display_name: "Published Skill",
             description: "Use this skill",
@@ -153,7 +287,7 @@ describe("resource Skill bindings", () => {
     expect(await screen.findByText("Exact instructions")).toBeTruthy();
     expect(save).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "skills_add_to_draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "skills_bindings_save" }));
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith([{ skill_id: "skill", skill_revision_id: "revision" }])
     );
@@ -176,95 +310,120 @@ describe("resource Skill bindings", () => {
     fireEvent.change(await screen.findByLabelText("skills_activation_mode_label"), {
       target: { value: "on_demand" }
     });
-    fireEvent.click(screen.getByRole("button", { name: "skills_bindings_save" }));
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect((screen.getByLabelText("skills_activation_mode_label") as HTMLSelectElement).value).toBe(
       "on_demand"
     );
-    expect(
-      screen.getByRole("button", { name: "skills_bindings_save" }).hasAttribute("disabled")
-    ).toBe(false);
+    expect(screen.getByRole("button", { name: "save" }).hasAttribute("disabled")).toBe(false);
   });
 
-  it("keeps focus on a busy Save, and says when there is nothing to save or discard", async () => {
+  it("keeps the Save button focused and ignores duplicate presses until the request finishes", async () => {
     get.mockImplementation(() =>
-      ok({
-        bindings: [summary("a", 1)],
-        runtime: {
-          fallback_reason: null,
-          effective_mode: "selective",
-          skill_context_tokens: 10,
-          skill_context_token_limit: 100
-        }
-      })
+      ok({ bindings: [summary("a", 1)], runtime: { fallback_reason: null } })
     );
-    let resolve: (value: unknown) => void = () => {};
-    const save = vi.fn(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        })
-    );
+    const request = Promise.withResolvers<void>();
+    const save = vi.fn(() => request.promise);
     show("assistant", save);
-    const saveButton = await screen.findByRole("button", { name: "skills_bindings_save" });
-    const discard = screen.getByRole("button", { name: "discard_changes" });
-
-    fireEvent.click(saveButton);
-    expect(screen.getByText("form_nothing_to_save").getAttribute("role")).toBe("status");
-    fireEvent.click(discard);
-    expect(discard.hasAttribute("disabled")).toBe(false);
-    expect(screen.getByText("form_nothing_to_discard")).toBeTruthy();
-
-    const mode = screen.getByLabelText("skills_activation_mode_label");
+    const mode = await screen.findByLabelText("skills_activation_mode_label");
+    expect(screen.queryByRole("button", { name: "save" })).toBeNull();
     fireEvent.change(mode, { target: { value: "on_demand" } });
-    // What was announced no longer holds once the draft changes.
-    expect(screen.queryByText("form_nothing_to_discard")).toBeNull();
-    saveButton.focus();
-    fireEvent.click(saveButton);
-    const busy = await screen.findByRole("button", { name: "saving" });
-    expect(busy).toBe(saveButton);
-    expect(busy.getAttribute("aria-busy")).toBe("true");
-    expect(busy.hasAttribute("disabled")).toBe(false);
-    expect(document.activeElement).toBe(busy);
-    fireEvent.click(busy);
+    const button = screen.getByRole("button", { name: "save" });
+    button.focus();
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
     expect(save).toHaveBeenCalledTimes(1);
-
-    resolve({});
-    expect(await screen.findByText("skills_bindings_saved")).toBeTruthy();
-    expect(document.activeElement).toBe(saveButton);
+    await act(async () => request.resolve());
+    expect(screen.queryByRole("button", { name: "save" })).toBeNull();
   });
 
-  it("keeps focus on a busy upgrade and loads the newer version once", async () => {
-    let previews = 0;
-    get.mockImplementation((path?: string) => {
-      if (String(path).includes("/revisions/")) {
-        previews += 1;
-        return new Promise(() => {});
-      }
+  it("does not restore a discarded edit when an old upgrade finishes", async () => {
+    let finish!: () => void;
+    get.mockImplementation((path: string) => {
+      if (path.includes("/revisions/"))
+        return new Promise((resolve) => {
+          finish = () =>
+            resolve(
+              ok({
+                id: "revision-a2",
+                skill_id: "a",
+                revision_number: 2,
+                display_name: "Newer",
+                instructions: "New instructions"
+              })
+            );
+        });
       return ok({
-        bindings: [{ ...summary("a", 1), attachable_revision_id: "revision-a2" }],
-        runtime: {
-          fallback_reason: null,
-          effective_mode: "selective",
-          skill_context_tokens: 10,
-          skill_context_token_limit: 100
-        }
+        bindings: [
+          {
+            ...summary("a", 1),
+            attachable_revision_id: "revision-a2",
+            attachable_revision_number: 2
+          }
+        ],
+        runtime: { fallback_reason: null, effective_mode: "selective" }
       });
     });
     show("assistant", vi.fn());
-    const upgrade = await screen.findByRole("button", { name: "skills_use_latest_revision" });
-    upgrade.focus();
-
-    fireEvent.click(upgrade);
-
-    await waitFor(() => expect(upgrade.getAttribute("aria-busy")).toBe("true"));
-    expect(upgrade.hasAttribute("disabled")).toBe(false);
-    expect(document.activeElement).toBe(upgrade);
-    fireEvent.click(upgrade);
-    expect(previews).toBe(1);
+    const mode = await screen.findByLabelText("skills_activation_mode_label");
+    fireEvent.change(mode, { target: { value: "on_demand" } });
+    fireEvent.click(screen.getByRole("button", { name: "skills_review_latest_aria" }));
+    const apply = screen.getByRole("button", { name: "skills_apply_revision_to_draft" });
+    expect(apply.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(apply);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "discard" }));
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Newer")).toBeNull();
+    expect(screen.queryByRole("button", { name: "save" })).toBeNull();
   });
 
-  it("keeps focus on Discard after it discards the draft", async () => {
+  it("reviews a republished upgrade before changing the binding, retaining activation and order", async () => {
+    const saved = [
+      {
+        ...summary("A", 1),
+        source: "organization",
+        activation_mode: "on_demand",
+        attachable_revision_id: "A-v2",
+        attachable_revision_number: 2
+      },
+      summary("B", 2)
+    ];
+    get.mockImplementation((path: string) =>
+      path.includes("/catalogue/")
+        ? ok(published("A", 3))
+        : ok({ bindings: saved, runtime: { fallback_reason: null } })
+    );
+    const save = vi.fn().mockResolvedValue({});
+    show("assistant", save);
+    const start = await screen.findByRole("button", { name: "skills_review_latest_aria" });
+    start.focus();
+    fireEvent.click(start);
+    await screen.findByText("skills_preview_changed");
+    fireEvent.click(screen.getByRole("button", { name: "skills_review_latest" }));
+    await screen.findByText("Instructions for A-v3");
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "skills_apply_revision_to_draft" }));
+    const submit = screen.getByRole("button", { name: "save" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "skills_add_existing" })
+      )
+    );
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith([
+        { skill_id: "A", skill_revision_id: "A-v3", activation_mode: "on_demand" },
+        { skill_id: "B", skill_revision_id: "revision-B", activation_mode: "always" }
+      ])
+    );
+  });
+
+  it("drops the draft and removes the save bar when discarded", async () => {
     get.mockImplementation(() =>
       ok({
         bindings: [summary("a", 1)],
@@ -279,7 +438,7 @@ describe("resource Skill bindings", () => {
     show("assistant", vi.fn());
     const mode = await screen.findByLabelText("skills_activation_mode_label");
     fireEvent.change(mode, { target: { value: "on_demand" } });
-    const discard = screen.getByRole("button", { name: "discard_changes" });
+    const discard = screen.getByRole("button", { name: "discard" });
     discard.focus();
 
     fireEvent.click(discard);
@@ -287,9 +446,7 @@ describe("resource Skill bindings", () => {
     expect((screen.getByLabelText("skills_activation_mode_label") as HTMLSelectElement).value).toBe(
       "always"
     );
-    expect(discard.hasAttribute("disabled")).toBe(false);
-    expect(document.activeElement).toBe(discard);
-    expect(screen.getByText("form_changes_discarded")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "discard" })).toBeNull();
   });
 
   it("edits Personal Chat bindings inside the policy draft without saving separately", async () => {
@@ -316,7 +473,7 @@ describe("resource Skill bindings", () => {
     expect(onChange).toHaveBeenCalledWith([
       { skill_id: "a", skill_revision_id: "revision-a", activation_mode: "on_demand" }
     ]);
-    expect(screen.queryByRole("button", { name: "skills_bindings_save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "save" })).toBeNull();
     expect(get).not.toHaveBeenCalled();
   });
 });

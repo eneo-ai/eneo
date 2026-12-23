@@ -55,6 +55,7 @@ from eneo.users.user_repo import UsersRepository
 
 if TYPE_CHECKING:
     from eneo.actors import ActorManager
+    from eneo.actors.actors.space_actor import SpaceActor
     from eneo.apps import App
     from eneo.assistants.assistant import Assistant
     from eneo.completion_models.domain.completion_model import CompletionModel
@@ -265,10 +266,8 @@ class SpaceService:
 
         return await self.repo.add(space)
 
-    async def get_space(self, id: UUID) -> Space:
-        space = await self.repo.one(id)
-
-        actor = self._get_actor(space)
+    @staticmethod
+    def _require_read_space(actor: "SpaceActor") -> None:
         if not actor.can_read_space():
             raise UnauthorizedException(
                 "You do not have permission to read this space.",
@@ -279,6 +278,18 @@ class SpaceService:
                     "auth_layer": "domain_policy",
                 },
             )
+
+    async def get_actor_for_read(self, space_id: UUID) -> "SpaceActor":
+        facts = await self.repo.get_space_access_facts(space_id)
+        actor = self.actor_manager.get_space_actor(facts)
+        self._require_read_space(actor)
+        return actor
+
+    async def get_space(self, id: UUID) -> Space:
+        space = await self.repo.one(id)
+
+        actor = self._get_actor(space)
+        self._require_read_space(actor)
 
         return space
 
@@ -287,16 +298,7 @@ class SpaceService:
     ) -> SpaceApplicationsProjection:
         projection = await self.repo.get_applications_projection(id)
         actor = self.actor_manager.get_space_actor(projection.access)
-        if not actor.can_read_space():
-            raise UnauthorizedException(
-                "You do not have permission to read this space.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "space",
-                    "action": "read",
-                    "auth_layer": "domain_policy",
-                },
-            )
+        self._require_read_space(actor)
         return projection
 
     async def _validate_capability_markers(
@@ -362,7 +364,7 @@ class SpaceService:
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
     ) -> Space:
-        if is_provided(icon_id):
+        if is_provided(icon_id) or is_provided(security_classification):
             await self.repo.lock(id)
         space = await self.get_space(id)
         actor = self._get_actor(space)
@@ -519,6 +521,9 @@ class SpaceService:
                 else space.security_classification,
             )
 
+        level_changed = is_provided(
+            security_classification
+        ) and space.changes_security_level(space_security_classification)
         space.update(
             name=name,
             description=description,
@@ -555,7 +560,7 @@ class SpaceService:
                 else NOT_PROVIDED,
                 minimum_security_level=(
                     space.security_classification.security_level
-                    if classification_changed
+                    if level_changed
                     and space.security_classification
                     and space.security_classification.security_enabled
                     else None
@@ -587,6 +592,15 @@ class SpaceService:
                 security_classification_id
             )
         )
+        # The same rule as the update: the same level removes nothing.
+        if not space.changes_security_level(security_classification):
+            return SpaceSecurityClassificationImpactAnalysis(
+                space=space,
+                affected_completion_models=[],
+                affected_embedding_models=[],
+                affected_transcription_models=[],
+            )
+
         current_completion_models = space.completion_models
         current_embedding_models = space.embedding_models
         current_transcription_models = space.transcription_models
@@ -1065,16 +1079,7 @@ class SpaceService:
 
         actor = self._get_actor(space)
 
-        if not actor.can_read_space():
-            raise UnauthorizedException(
-                "You do not have permission to read this space.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "space",
-                    "action": "read",
-                    "auth_layer": "domain_policy",
-                },
-            )
+        self._require_read_space(actor)
 
         return space
 

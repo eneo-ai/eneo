@@ -162,6 +162,11 @@ export function isFinalError(error: unknown): boolean {
   return error instanceof EneoApiError && FINAL_STATUSES.has(error.status);
 }
 
+/** The user may not see or do this (403): nothing is broken, so it needs its own words. */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof EneoApiError && error.status === 403;
+}
+
 /**
  * Unwraps an openapi-fetch result, throwing an EneoApiError on failure. Use as
  * the body of every queryFn/mutationFn:
@@ -193,11 +198,9 @@ export async function orOn404<T, F>(read: Promise<T>, fallback: F): Promise<T | 
 }
 
 /**
- * Backend error code → i18n message key. Mirrors the SvelteKit app's
- * getErrorMessage mapping; codes without an entry fall back to the backend's
- * English message. When the backend adds a code, add the `eneo_error_{code}`
- * key to src/lib/i18n/extra/{en,sv}.json (or the Svelte catalogs), run
- * `bun run i18n:convert`, and add the entry below.
+ * Codes without an entry fall back to the backend's English message.
+ * Add new `eneo_error_{code}` keys to src/lib/i18n/messages/{en,sv}.json
+ * and map the code below.
  */
 const ERROR_MESSAGE_KEYS: Record<number, string> = {
   // Authorization & authentication
@@ -248,6 +251,8 @@ const ERROR_MESSAGE_KEYS: Record<number, string> = {
   9069: "eneo_error_9069", // PROMPT_IN_USE_BY_GOVERNANCE
   // Removed content
   9085: "eneo_error_9085", // DERIVED_SOURCE_REMOVED
+  // Retention periods
+  9086: "eneo_error_9086", // RETENTION_EXCEEDS_SPACE
   // Skill lifecycle
   9081: "eneo_error_9081", // SKILL_REFERENCED_BY_REVISION
   9043: "eneo_error_9043", // SKILL_REVISION_CONFLICT
@@ -277,13 +282,19 @@ const ERROR_REASON_MESSAGE_KEYS = new Map<string, string>([
   ["provider_model_not_found", "provider_failure_model_not_found"],
   ["provider_rejected_request", "provider_failure_rejected_request"],
   ["provider_error", "eneo_error_9010"],
-  ["stream_error", "chat_answer_failed_internal"]
+  ["stream_error", "chat_answer_failed_internal"],
+  // Refused before anything is saved: no specialist of the assistant is usable by this user.
+  ["no_available_specialists", "chat_answer_failed_no_available_specialists"],
+  ["assistant_access_changed", "chat_answer_failed_access_changed"]
 ]);
 
 export function getErrorMessageForReason(
   reason: string | null | undefined,
   t: (key: string) => string
 ): string | null {
+  // The rest of the reason names the limit (`execution_limit_duration`, …);
+  // what to do is the same whichever it was.
+  if (reason?.startsWith("execution_limit_")) return t("chat_answer_failed_execution_limit");
   const key = reason ? ERROR_REASON_MESSAGE_KEYS.get(reason) : undefined;
   return key ? t(key) : null;
 }

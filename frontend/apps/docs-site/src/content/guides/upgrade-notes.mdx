@@ -2,27 +2,29 @@ import { Callout } from "nextra/components";
 
 # Upgrade notes
 
-This page is for operators, administrators and API consumers who upgrade from 2.3 to the next release. Work through the checklist first, then scan the table for your area: "Nothing" in the Do column asks nothing of you, and a linked change has a detail section below.
+This page is for operators, administrators and API consumers who upgrade from 2.3 to 2.4. Start with the checklist, then find your area in the tables. Follow the links for details. “Nothing” in the Do column means no action is needed.
 
-The general update procedure is in [Updating Eneo](/guides/deployment#updating-eneo). The changes in 2.3.0 to 2.3.2 are in their [release notes](https://github.com/eneo-ai/eneo/releases); changes up to 2.2 are in [Upgrading to 2.2.0](/guides/upgrade-2-2-0) and [Upgrading to 1.7.0](/guides/upgrade-1-7-0).
+The general update procedure is in [Updating Eneo](/guides/deployment#updating-eneo). For changes in the 2.3 series see the [release notes](https://github.com/eneo-ai/eneo/releases). Changes up to 2.2 are in [Upgrading to 2.2.0](/guides/upgrade-2-2-0) and [Upgrading to 1.7.0](/guides/upgrade-1-7-0).
+
+Before rolling back a deployment that supports specialist draft tests, stop the application and workers. A previous backend may list saved tests as ordinary conversations. The session migration refuses to downgrade while draft tests exist. Restore the matching pre-upgrade backup before starting the previous backend, or use a database verified to contain no draft tests.
 
 ## Do this before you upgrade [#before-you-upgrade]
 
 <Callout type="warning">
-  This release empties the stored content of every existing question log and deletes the logs that no question refers to. That cannot be undone. Take a database backup and stop every backend and worker of the earlier version before running the migrations.
+  This release empties the stored content of every existing question log and deletes the logs that no question refers to. That cannot be undone. Stop all writers, then back up the data and verify the restore before running migrations.
 </Callout>
 
-Each item can stop the backend from starting, stop sign-in or lose data:
+Check these items to prevent startup failures, interrupted sign-ins and data loss.
 
-1. Take a `pg_dump` backup and stop every old backend and worker. See [Question logs are emptied](#question-logs-emptied).
+1. Pause new work, drain the queues and stop all writers. Keep them stopped while you take and verify the backup. See [Question logs are emptied](#question-logs-emptied).
 2. Object storage grants the three bucket permissions, has never had versioning (not even suspended), and Object Lock is off. See [Object storage](#object-storage-versioning).
 3. `UPLOAD_TMP_DIR` is on a local filesystem. See [`UPLOAD_TMP_DIR`](#upload-tmp-dir-local).
 4. `BROWSER_SESSION_MAX_AGE`, if set, is at least `JWT_EXPIRY_TIME`; unset, the React app keeps people signed in for up to 30 days. See [Sessions](#server-side-sessions).
 5. `DEFAULT_USER_PASSWORD`, if set, has at least 12 characters and at most 72 bytes, or db-init fails when it creates the default user. See [Password lifecycle](#password-lifecycle).
 6. Go through the [OIDC checklist](#oidc-checklist).
 7. `TRUSTED_PROXY_COUNT` matches the number of proxies. See [`TRUSTED_PROXY_COUNT`](#trusted-proxy-count).
-8. Edit the reference Compose file's new web-app router. See [The React web app](#react-web-app-main-host).
-9. Tell users that names and feedback comments of conversations older than their retention period are removed on the first night. See [Names and feedback text](#names-and-feedback-follow-retention).
+8. [Choose Svelte, both apps or React](#react-web-app-main-host) before replacing the Compose file. Before routing React traffic to the backend, [check that your public proxy excludes `/internal-mcp` and all its subpaths](/guides/deployment#check-internal-mcp) on the main and beta hosts.
+9. Warn users that the first retention runs can remove even recently edited names and comments on older conversations. See [Names and feedback text](#names-and-feedback-follow-retention).
 10. Plan downtime for `db-init`: migration `202611091200` locks `sessions` while it rewrites every row, and several migrations build indexes concurrently. If `db-init` is interrupted, run it again. See [Migration `202611091200`](#sessions-migration).
 11. Export the audit log first if you need file names: the upgrade removes them for good. See [Exporting audit logs](/guides/audit-logging#exporting-audit-logs).
 12. Run the sessions check against the 2.3 database: a session with both or neither of a user and an API key stops `db-init`. See [Web widgets](#widgets).
@@ -118,7 +120,7 @@ flowchart TB
 | [Sign-out ends the session on the server](#server-side-sessions) | Operators, browser-token API consumers | Check `BROWSER_SESSION_MAX_AGE` |
 | Svelte `GET /logout` shows a sign-out button | Users of `/logout` links | Nothing |
 | [`TRUSTED_PROXY_COUNT` counts proxies exactly](#trusted-proxy-count) | More than one proxy, or nginx | Set it to the proxy count |
-| [The React web app runs on the main host](#react-web-app-main-host) | Reference Compose file users | Choose React or Svelte |
+| [Web app selection](#react-web-app-main-host) | Reference Compose file users | Choose Svelte, both apps or React |
 | [HTTP hardening](#http-hardening) | Proxies that set HSTS or CSP | Decide who owns HSTS and CSP |
 | Password login: a correct password for an inactive account or suspended organisation answers `403` (9019, 9025) instead of `500`; `422` lists only `loc`, `type` and `msg`; an unexpected failure answers `500` with code `login_unavailable` | Password API clients | Handle the two codes; update `422` parsing |
 | [Password lifecycle](#password-lifecycle) | Seeded users, password integrations | Check `DEFAULT_USER_PASSWORD` |
@@ -130,7 +132,11 @@ flowchart TB
 | [One error format](#error-envelope) | API consumers, generated clients | Read `code` and `message` |
 | [Icons](#icons) | Icon API consumers, multi-tenant administrators | Deploy backend and both frontends together |
 | The audit action `user_access_token_issued` records each token the operator takes for a user with the super API key, always and before the token is issued | Clients with a fixed list of audit actions | Accept the new value |
+| Every route under `/api/v1/audit/logs` requires an audit access session. One user's logs, both kinds of export, and an export's status, download and cancellation now answer `401` with `X-Error-Code: AUDIT_SESSION_REQUIRED` without one, as the log list already did | API clients that read one user's audit logs or export the audit log | Create a session with `POST /api/v1/audit/access-session` first and send its `audit_session_id` cookie with each request. See [Access model and justification](/docs/audit-logging#access-model-and-justification) |
 | [API keys that should have expired stop working](#api-keys-expire) | Integrations and modules with API keys; tenants with the unused-key policy | Replace the keys; check the policy's days |
+| Each message in a conversation's history has a new field `stated_context`: the date, local time and time zone the model was told for that turn, or `null`. The session part of the version 3 chat stream carries the same field for a turn that stated a time | API consumers | Nothing; the field is optional |
+| Running a service answers `403` when its space no longer accepts the service's model: the model is not enabled in the space, or its security classification is lower than the space's. 2.3 ran the service anyway | API clients that run services; editors of services | Before the upgrade, check that each service uses a model its space accepts, and choose another where it does not |
+| Group chats are deprecated in favour of assistants with specialists. Their endpoints and the `group_chat_id` inputs keep working and are marked deprecated in the OpenAPI specification, so a generated client can flag them | Group chat API consumers | Nothing; build new integrations on assistants with specialists, see [Group chats](/docs/api#group-chats-deprecated) |
 
 ### Retention, logs and storage [#retention-logs-storage]
 
@@ -139,7 +145,7 @@ flowchart TB
 | [One retention engine](#retention-engine) | Scripts and alerts on the old jobs | Update them |
 | A new Prompt Guide no longer sets 30 days; existing guides keep their period | Administrators who want a period | [Set it](/guides/data-retention#change-the-rules) explicitly |
 | Copies of removed conversations answer `410`. Nothing produces copies yet, so no `410` appears today. On PostgreSQL 13 conversation reads cost more | API consumers; PostgreSQL 13 installations | Treat `410` as gone. Before a downgrade, drain the job queue. On PostgreSQL 13, plan a move to 16 |
-| [Question logs are emptied](#question-logs-emptied) | Everyone | Back up, stop old writers |
+| [Question logs are emptied](#question-logs-emptied) | Everyone | Stop all writers, then back up and verify the restore |
 | [File names leave the audit log](#audit-names-removed) | Audit log kept as evidence | Export first if you need names |
 | [Object storage must not keep old versions](#object-storage-versioning) | Object storage installations | Grant permissions; no versioning |
 | Bundled SeaweedFS image is `4.40-eneo.8` | Bundled SeaweedFS | Set `ENEO_SEAWEEDFS_IMAGE` to the digest in `IMAGE-DIGESTS.txt` ([Pin the release image](/guides/object-content-storage#pin-the-release-image)) |
@@ -161,9 +167,11 @@ flowchart TB
 | Images have no `apt`; the frontend image also has no `npm`, `npx`, `corepack` or `yarn` | Builds on the images | Install in a separate build stage |
 | The backend needs Python 3.11.5 or a later 3.11 release (`>=3.11.5,<3.12`); 2.3 accepted any 3.11 release | Backends run outside the images | Move to Python 3.11.5 or a later 3.11 release; image-based installations need nothing |
 | `MCP_APP_CONTENT_BASE_URL` is validated at startup | Installations that set it | Nothing; typical values pass |
-| [SharePoint](#sharepoint) | SharePoint installations | Let syncs finish; review Problems; re-import personal sources of deactivated owners |
-| [Web widgets](#widgets) | Operators | Run the sessions check before upgrading |
+| The date and year Eneo fills into a Word template are those of the new setting `DEFAULT_TIMEZONE` (an IANA name, default `Europe/Stockholm`) instead of UTC, so a document created just after midnight is no longer dated the day before. The backend refuses to start with a name it cannot resolve | Installations outside Swedish time | Set `DEFAULT_TIMEZONE`; others nothing |
+| [SharePoint](#sharepoint) | SharePoint installations and custom admin clients | Upgrade workers and clients with the backend, then review Problems and re-import personal sources of deactivated owners |
+| [Web widgets](#widgets) | Operators | Check session ownership before upgrading |
 | New permission Own Skills (`personal_skills`) for Owner roles | Administrators | Nothing; grant it to other roles if wanted |
+| [Every model request states today's date](#date-and-time-stated), and a chat message also the time | Everyone; installations with an MCP server for date and time | Set `DEFAULT_TIMEZONE` outside Swedish time; remove a time server used only for date and time |
 
 ### Maintainers [#maintainers]
 
@@ -296,29 +304,41 @@ The client address is the `N`-th `X-Forwarded-For` entry from the right. One Tra
 
 **Do:** set `N` to the number of proxies that append to the header. Never higher.
 
-### The React web app runs on the main host [#react-web-app-main-host]
+### Choose Svelte, both apps or React [#react-web-app-main-host]
 
-The React app is now inside the backend image. The reference Compose file adds a router for the main host, a placeholder (`your-domain.com`) until you edit it.
+The 2.3 Compose file keeps Svelte on the main host when you change images.
+The new reference file selects React by default. [Prepare the new Compose
+files](/guides/deployment#prepare-web-app) before starting the release,
+including the steps for retiring the old Next.js beta if you ran it.
 
-**Do:** to keep Svelte, set `WEB_APP_ENABLED=false` and `FRONTEND_ROUTER_PRIORITY=7`. To switch, set the router host, make the proxy pass the public `Host`, register `https://<public host>/login/callback` at the provider, with Zitadel [move to the OIDC settings](/guides/oidc-federation#migrate-from-the-zitadel-settings) first (the React app has no Zitadel sign-in), and announce that everyone signs in again. Custom builds need `--build-context web=./frontend`; operators of the 2.3 beta remove the web-next profile and move its link settings to `env_backend.env`. Then run `docker compose --env-file .env --env-file release.env up -d --remove-orphans`, with your installation's Compose files and profiles between `docker compose` and `up`; with the bundled store that is `--profile object-content -f docker-compose.yml -f docker-compose.object-content.yml` (see [Review network changes](/guides/deployment#review-network-changes)).
+| What should users see? | Follow this guide |
+| --- | --- |
+| Svelte at the usual address, no beta | [Keep Svelte only](/guides/deployment#svelte-only) |
+| Svelte at the usual address, React on a second host | [Offer React alongside Svelte](/guides/deployment#run-the-react-beta-alongside-the-existing-app) |
+| React at the usual address | [Switch to React](/guides/deployment#react-main) |
 
-**Check:** `HEAD /healthz` answers `200`.
+**For parallel operation**, the new beta overlay adds a hostname. It does
+not choose the app on the main host. Set `FRONTEND_ROUTER_PRIORITY=7` in
+`.env` to keep Svelte there. Both apps use the same data and separate sessions.
 
-**Rollback:** `FRONTEND_ROUTER_PRIORITY=7` brings Svelte back. See [Main host and UI rollback](/guides/deployment#main-host-and-ui-rollback).
+Published backend images include React. Custom builds need
+`--build-context web=./frontend`. [Check both routing and sign-in](/guides/deployment#check-web-app)
+before opening access. [Switching back to Svelte](/guides/deployment#main-host-and-ui-rollback)
+changes routing only. It leaves database migrations and user edits in place.
 
 ### HTTP hardening [#http-hardening]
 
-Outside development, every `/api/` response gets HSTS for one year, unless the endpoint sets its own. A `*` in the host of `PUBLIC_ORIGIN` or `MCP_APP_HOST_ORIGINS` is refused at startup. Outside development, `/docs` and `/redoc` answer `404` when a browser-session flag is on, and loopback origins pass CORS only in development.
+Outside development, every `/api/` response gets HSTS for one year, unless the endpoint sets its own. A `*` in the host of `PUBLIC_ORIGIN` or `MCP_APP_HOST_ORIGINS` is refused at startup. Outside development, `/docs` and `/redoc` answer `404` when a browser-session flag is on, and loopback origins pass CORS only in development. An allowed origin now has to be `http` or `https`: a browser extension or an app that calls the API from an address such as `chrome-extension://…` or `capacitor://localhost` is refused, also when that address is among the allowed origins.
 
-**Do:** use concrete hosts, serve every host over HTTPS, and decide whether the proxy or Eneo owns HSTS and CSP. Use `/openapi.json` instead of `/docs`; add `http://localhost:*` to the allowed origins if you need it.
+**Do:** use concrete hosts, serve every host over HTTPS, and decide whether the proxy or Eneo owns HSTS and CSP. Use `/openapi.json` instead of `/docs`; add `http://localhost:*` to the allowed origins if you need it. Let an extension or an app with an address of its own call the API through your server.
 
 **Rollback:** browsers keep HSTS.
 
 ### Password lifecycle [#password-lifecycle]
 
-Passwords set by an administrator must be changed at first sign-in (`403` code 9070 until then). When db-init creates the default user, it fails if `DEFAULT_USER_PASSWORD` is shorter than 12 characters or longer than 72 bytes.
+By default, users must replace an administrator-set password at their next password sign-in (`403`, code 9070 until then). See the [exceptions for service and seed accounts](/docs/authentication-architecture#local-password-lifecycle). When db-init creates the default user, it fails if `DEFAULT_USER_PASSWORD` is shorter than 12 characters or longer than 72 bytes.
 
-**Do:** check `DEFAULT_USER_PASSWORD`; integrations handle 9070 or use API keys.
+Check `DEFAULT_USER_PASSWORD`. Integrations that use passwords must handle code 9070 or switch to API keys.
 
 ## Details: API contract [#details-api-contract]
 
@@ -363,7 +383,7 @@ One run takes at most 500 keys from each selection: keys past their end date, ke
 
 Migration `202611090600` empties every question log. This cannot be undone.
 
-**Do:** take a `pg_dump` backup. Stop every old backend and worker on every host: `docker compose --env-file .env --env-file release.env stop backend worker`, then check that `docker compose --env-file .env --env-file release.env ps --status running backend worker` lists nothing. On large tables, plan room for the write-ahead log: the migration rewrites every stored log in batches of 5000.
+**Before migration**, follow [Drain work and stop old writers](/guides/deployment#drain-work-and-stop-old-writers) on every host. Check that `backend`, `worker` and `crawler-worker` have all stopped. With writes still paused, [take a backup and test the restore](/guides/deployment#take-the-stopped-writer-recovery-point). Include a matching snapshot if you use object storage. Only run `db-init` once the restore has been verified. Allow space for the write-ahead log. The migration rewrites stored logs in batches of 5,000.
 
 **Rollback:** restore the backup. See [Drain work and stop old writers](/guides/deployment#drain-work-and-stop-old-writers).
 
@@ -411,7 +431,7 @@ Upload limits are set in **Admin > File storage**. A file stored in PostgreSQL c
 
 ### Names and feedback text follow the retention period [#names-and-feedback-follow-retention]
 
-The first nightly run empties the name and feedback text of every conversation older than its period, including long-running ones whose name someone chose recently. The conversation and session endpoints then return `name: ""` and feedback `text: null`. See [Names and feedback text](/docs/audit-logging#names-and-feedback-text).
+For existing conversations the migration uses the conversation’s creation time for both fields. Even a recently edited name or comment can therefore disappear when retention first runs. After the upgrade, a new name or comment you enter has its own timestamp. A generated title uses the time of the oldest question it could quote. The conversation and session endpoints then return `name: ""` and feedback `text: null`. See [Names and feedback text](/docs/audit-logging#names-and-feedback-text).
 
 **Do:** tell users before the upgrade.
 
@@ -427,12 +447,55 @@ The first nightly run empties the name and feedback text of every conversation o
 
 ### SharePoint [#sharepoint]
 
-**Do:** before, let syncs finish or stop workers. After, recreate subscriptions if the public address changed, review the Problems tab and convert legacy files. Personal connections stop syncing when their owner is deactivated; re-import those sources with an active account.
+**Before the upgrade**, pause new work, let syncs finish and stop the old workers and schedulers. Apply the database migrations through `202612201200` as part of the full upgrade. Start compatible consumers of the general queue before enabling the updated API and scheduled jobs. Older workers cannot read the new SharePoint import and retry jobs.
 
-**Rollback:** downgrading loses the health history.
+**After the upgrade**, recreate subscriptions if the public address changed, review the Problems tab and convert legacy files. Re-import personal sources of deactivated owners with an active account. Choose **Full Sync** for an old source still waiting without a recoverable job or already in error without a change token or a scheduled retry. If an old worker rejected a new first import, allow the next redelivery cycle to run before intervening.
+
+**API clients.** Read `configuration_revision` from `GET /api/v1/admin/sharepoint/app` and keep that value with the form. Pass it as `expected_revision` in the JSON body when updating the app or starting a service account sign-in for an existing app, including reauthentication. Omit it only for a new app. For `DELETE /api/v1/admin/sharepoint/app`, supply it as a query parameter. A missing deletion precondition returns HTTP 428. On HTTP 409 or 428, reload the settings and ask the administrator to confirm the new version before retrying. Update custom clients together with the backend.
+
+**Before rolling back**, pause new work and let compatible workers finish queued SharePoint imports and retries before starting older workers. Downgrading loses the health history.
 
 ### Web widgets [#widgets]
 
-**Do:** set `TRUSTED_PROXY_COUNT`. Before the upgrade, run `SELECT count(*) FROM sessions WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1` against the 2.3 database; it must return 0. A session it counts stops `db-init`: the new schema allows exactly one of a user, an API key or a widget per session. After the upgrade the query also counts widget conversations, so it no longer applies.
+Check [the trusted proxy count](#trusted-proxy-count). Run this query on the
+2.3 database before upgrading.
 
-**Rollback:** downgrades delete widget sessions and tables.
+```sql
+SELECT count(*) FROM sessions
+WHERE (user_id IS NOT NULL)::int + (api_key_id IS NOT NULL)::int <> 1
+```
+
+The result must be zero. A session with both owners or neither stops `db-init`.
+The 2.3 database refuses such sessions itself, so any other result means that
+its constraint `ck_sessions_user_xor_api_key` has been removed. Take the backup
+and list the sessions with `SELECT id, user_id, api_key_id, created_at` in place
+of `SELECT count(*)`. Where both owners are set, clear the wrong one. Where
+neither is set, look for the owner in an older backup and put it back if that
+user or API key still exists. Delete a session only when no owner can be found
+and its content may go: the conversation is then lost for good. Run the first
+query again before `db-init`.
+The new schema allows exactly one owner per session, a user, an API key or a
+widget. After the upgrade this query would also count valid widget sessions.
+
+If you tested widgets on `develop` before release, back up the database before
+upgrading. The upgrade removes wildcard origins that cover a whole top-level
+domain, such as `https://*.se`. It pauses active widgets that lose their last
+origin or would gain access to linked specialists for the first time.
+Review the paused widgets, add valid origins where needed and reactivate them.
+A downgrade cannot restore the removed origins.
+
+Downgrading to 2.3 removes widget tables and widget conversations. Back up
+the database first. See [Web widgets](/guides/embed-widget) for setup.
+
+### Every model request states today's date [#date-and-time-stated]
+
+Eneo now ends the instructions of every model request with one line that gives the weekday, the date, the ISO week and the time zone. A message in a chat or a web widget also carries the local time, and an earlier message from another day carries its date. Assistants therefore answer questions about the date and the time without a tool. Apps, services and a specialist consulted by another assistant get the date line alone.
+
+**Do:**
+
+- Set `DEFAULT_TIMEZONE` to an IANA zone name, such as `Europe/Helsinki`, when the installation's users are not on Swedish time. The default is `Europe/Stockholm`. One zone applies to the whole installation, and an unknown name stops the backend at startup.
+- An MCP server that assistants use only for the date and the time is no longer needed. Switch it off in the spaces that have it, or remove it, and take the sentence that tells the assistant to call it out of the assistant's instructions. Keep the server if assistants use its other tools, such as converting between time zones. See [Date and time need no server](/guides/mcp-servers#date-and-time).
+
+**Cost:** a chat request grows by roughly 200 tokens and other requests by a few dozen. The date line changes once a day, so a provider's prompt cache keeps working within the day.
+
+**Rollback:** migration `202611271000` adds the nullable column `questions.stated_context`. A downgrade drops the column and the values stored in it.

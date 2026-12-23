@@ -150,7 +150,7 @@ async def test_a_source_without_a_recent_sync_gets_a_delta_sync(service, redis):
 
     assert _queued_ids(queue) == [stale.id]
     assert queue.await_args.kwargs["full"] is False
-    assert summary == {"queued": 1, "markers": 0, "stale": 1}
+    assert summary == {"queued": 1, "markers": 0, "stale": 1, "retries": 0}
     assert redis.ttls[sync_catch_up_key(str(stale.id))] == WINDOW
 
 
@@ -203,7 +203,7 @@ async def test_an_unread_marker_gets_its_sync_however_recent_the_last_one(
 
     assert _queued_ids(queue) == [recent.id]
     assert queue.await_args.kwargs["full"] is full
-    assert summary == {"queued": 1, "markers": 1, "stale": 0}
+    assert summary == {"queued": 1, "markers": 1, "stale": 0, "retries": 0}
     assert sync_catch_up_key(str(recent.id)) not in redis.store
     assert redis.ttls[sync_catch_up_marker_key(str(recent.id))] == 3600
 
@@ -239,8 +239,8 @@ async def test_a_source_that_fails_to_queue_holds_up_neither_others_nor_later_ru
     first = await _catch_up(service)
     second = await _catch_up(service)
 
-    assert first == {"queued": 1, "markers": 0, "stale": 1}
-    assert second == {"queued": 0, "markers": 0, "stale": 0}
+    assert first == {"queued": 1, "markers": 0, "stale": 1, "retries": 0}
+    assert second == {"queued": 0, "markers": 0, "stale": 0, "retries": 0}
     assert _queued_ids(queue) == [broken.id, stale.id]
     # Each run's listing, and one transaction per source attempted.
     assert service.session.transactions == (1 + 2) + 1  # pyright: ignore[reportAttributeAccessIssue]
@@ -257,7 +257,7 @@ async def test_a_run_is_bounded_markers_first_then_the_longest_unsynced(service,
     summary = await _catch_up(service, limit=3)
 
     assert _queued_ids(queue) == [marked.id, oldest.id, older.id]
-    assert summary == {"queued": 3, "markers": 1, "stale": 2}
+    assert summary == {"queued": 3, "markers": 1, "stale": 2, "retries": 0}
 
 
 async def test_a_source_that_could_not_be_queued_is_not_counted(service):
@@ -267,7 +267,7 @@ async def test_a_source_that_could_not_be_queued_is_not_counted(service):
 
     summary = await _catch_up(service)
 
-    assert summary == {"queued": 0, "markers": 0, "stale": 0}
+    assert summary == {"queued": 0, "markers": 0, "stale": 0, "retries": 0}
 
 
 async def test_the_cron_uses_the_configured_window(monkeypatch):
@@ -280,7 +280,9 @@ async def test_the_cron_uses_the_configured_window(monkeypatch):
         ),
     )
     container = MagicMock()
-    queue = AsyncMock(return_value={"queued": 2, "markers": 1, "stale": 1})
+    queue = AsyncMock(
+        return_value={"queued": 2, "markers": 1, "stale": 1, "retries": 0}
+    )
     container.sharepoint_webhook_service.return_value.queue_catch_up_syncs = queue
 
     summary = await catch_up_sharepoint_syncs.__wrapped__(container=container)

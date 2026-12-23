@@ -167,6 +167,23 @@ async def _collect(response: AssistantResponse) -> list[dict]:
     ]
 
 
+async def test_session_data_carries_what_the_turn_told_the_model_about_the_present():
+    stated = {
+        "at": "2026-11-27T14:32:00+01:00",
+        "date": "2026-11-27",
+        "time": "14:32",
+        "iso_week": 48,
+        "time_zone": "Europe/Stockholm",
+        "utc_offset": "UTC+01:00",
+    }
+    told = _response([Completion(response_type=ResponseType.TEXT, text="Hej")])
+    told.stated_context = stated
+    untold = _response([Completion(response_type=ResponseType.TEXT, text="Hej")])
+
+    assert (await _collect(told))[1]["data"]["stated_context"] == stated
+    assert "stated_context" not in (await _collect(untold))[1]["data"]
+
+
 @pytest.mark.asyncio
 async def test_golden_transcript():
     completions = [

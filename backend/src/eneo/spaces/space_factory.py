@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from eneo.actors.actors.space_actor import SpaceAccessFacts, SpaceRoleFact
 from eneo.ai_models.completion_models.completion_model import ModelKwargs
 from eneo.apps.apps.app_factory import AppFactory
+from eneo.assistants.assistant import AssistantSpecialist
 from eneo.collections.domain.collection import Collection
 from eneo.database.tables.app_table import Apps
 from eneo.database.tables.assistant_table import Assistants
@@ -14,7 +15,7 @@ from eneo.database.tables.collections_table import CollectionsTable
 from eneo.database.tables.group_chats_table import GroupChatsTable
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import Spaces
-from eneo.files.file_models import File
+from eneo.files.file_models import File, FileMetadata
 from eneo.group_chat.domain.factories.group_chat_factory import GroupChatFactory
 from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
@@ -151,6 +152,7 @@ class SpaceFactory:
         member_roles: Mapping[UUID, str],
         group_member_roles: Mapping[UUID, str],
         assistants_in_db: Sequence[Assistants],
+        specialist_ids_by_assistant: Mapping[UUID, Sequence[UUID]],
         group_chats_in_db: Sequence[GroupChatsTable],
         apps_in_db: Sequence[Apps],
         services_in_db: Sequence[Services],
@@ -191,6 +193,7 @@ class SpaceFactory:
                     completion_model.id if completion_model is not None else None
                 ),
                 insight_enabled=assistant.insight_enabled,
+                specialist_ids=tuple(specialist_ids_by_assistant.get(assistant.id, ())),
             )
 
         all_assistants = _build_or_skip(
@@ -296,7 +299,7 @@ class SpaceFactory:
         transcription_models: Sequence["TranscriptionModel"] | None = None,
         mcp_servers: Sequence["MCPServer"] | None = None,
         assistants_in_db: Sequence["Assistants"] | None = None,
-        assistant_attachments: Mapping[UUID, Sequence[File]] | None = None,
+        assistant_attachments: Mapping[UUID, Sequence[File] | None] | None = None,
         group_chats_in_db: Sequence["GroupChatsTable"] | None = None,
         apps_in_db: Sequence["Apps"] | None = None,
         app_attachments: Mapping[UUID, Sequence[File]] | None = None,
@@ -518,7 +521,7 @@ class SpaceFactory:
             item_kind="assistant",
             build_fn=lambda assistant: self.assistant_factory.create_space_assistant_from_db(
                 assistant_in_db=assistant,
-                attachments=assistant_attachments.get(assistant.id, ()),
+                attachments=assistant_attachments.get(assistant.id) or (),
                 completion_models=completion_models,
                 collections=space_collections,
                 websites=space_websites,
@@ -526,6 +529,32 @@ class SpaceFactory:
                 user=user,
             ),
         )
+        # Specialists are assistants of this same space, so their names come
+        # from the rows already loaded rather than a second load that would
+        # re-populate the shared identities.
+        records_by_id = {record.id: record for record in assistants_in_db}
+        for assistant in all_assistants:
+            record = records_by_id.get(assistant.id)
+            if record is None:
+                continue
+            if record.attachments and assistant_attachments[record.id] is None:
+                # Preserve the complete link set until a caller needs the files.
+                assistant.deferred_attachment_metadata = tuple(
+                    FileMetadata.model_validate(link.file)
+                    for link in record.attachments
+                )
+            assistant.specialists = [
+                AssistantSpecialist(
+                    id=row.specialist_id,
+                    name=records_by_id[row.specialist_id].name,
+                    default_description=records_by_id[row.specialist_id].description,
+                    user_description=row.description,
+                    available_in_chat=space_in_db.user_id is not None
+                    or records_by_id[row.specialist_id].published,
+                )
+                for row in record.assistant_specialists
+                if row.specialist_id in records_by_id
+            ]
         default_assistant = next(
             (assistant for assistant in all_assistants if assistant.is_default), None
         )

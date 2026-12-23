@@ -34,6 +34,10 @@ class LiteLLMReranker:
             **self.provider_kwargs,
         }
         apply_outbound_headers(params, self.outbound_headers)
+        # LiteLLM's rerank route sends `headers` and drops `extra_headers`
+        # (transport-capture tests pin this).
+        if "extra_headers" in params:
+            params["headers"] = params.pop("extra_headers")
 
         response: Any = await litellm_transport.arerank(**params)
 

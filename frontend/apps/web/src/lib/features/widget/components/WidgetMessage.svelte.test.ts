@@ -57,6 +57,42 @@ function renderMessage(answer = "Svaret.", showSources = true) {
   });
 }
 
+describe("WidgetMessage source links", () => {
+  test("a knowledge source links out only to an absolute web address", async () => {
+    render(WidgetMessage, {
+      message: {
+        ...message("Svaret."),
+        references: [
+          reference(WEB_ID, "Webbsida", "https://sundsvall.se/bygglov"),
+          reference("cccccccc-0000-4000-8000-000000000003", "Skript", "javascript:alert(1)"),
+          reference("dddddddd-0000-4000-8000-000000000004", "E-post", "mailto:x@example.com"),
+          reference("eeeeeeee-0000-4000-8000-000000000005", "Relativ", "/intern/sida"),
+          reference("ffffffff-0000-4000-8000-000000000006", "Protokollrelativ", "//evil.example")
+        ]
+      },
+      index: 0,
+      isLast: true,
+      isLoading: false,
+      showSources: true
+    });
+    await userEvent.click(page.getByRole("button", { name: /widget_sources_count/ }));
+    const links = page.getByRole("link").elements() as HTMLAnchorElement[];
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "https://sundsvall.se/bygglov"
+    ]);
+    // The other sources are listed, as documents without a link.
+    for (const title of ["Skript", "E-post", "Relativ", "Protokollrelativ"]) {
+      await expect.element(page.getByText(title, { exact: true })).toBeVisible();
+    }
+  });
+
+  test("raw HTML in an answer is shown as text, never rendered", async () => {
+    renderMessage('Se <img src=x onerror="alert(1)"> här.');
+    await expect.element(page.getByText(/onerror/)).toBeVisible();
+    expect(document.querySelectorAll("img")).toHaveLength(0);
+  });
+});
+
 describe("WidgetMessage sources", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -157,8 +193,9 @@ describe("WidgetMessage sources", () => {
 
     await summary.click();
 
-    await expect.element(page.getByText("Europe/Stockholm")).toBeVisible();
-    await expect.element(page.getByText("Asia/Tokyo")).toBeVisible();
+    expect(page.getByText("Europe/Stockholm").query()).toBeNull();
+    expect(page.getByText("Asia/Tokyo").query()).toBeNull();
+    await expect.element(page.getByText("Get current time", { exact: true })).toBeVisible();
     await expect.element(page.getByText(/widget_activity_via/)).toHaveTextContent("TimeMCP");
   });
 
@@ -338,7 +375,7 @@ describe("WidgetMessage sources", () => {
       isLoading: true
     });
 
-    await expect.element(page.getByText("Convert time: Asia/Tokyo…")).toBeVisible();
+    await expect.element(page.getByText("Convert time…")).toBeVisible();
     expect(page.getByText("UTC").elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: /internal_tool_steps_count/ }).elements()).toHaveLength(
       0
@@ -372,7 +409,8 @@ describe("WidgetMessage sources", () => {
     });
     await page.getByRole("button", { name: /widget_sources_count_other/ }).click();
     await page.getByRole("button", { name: /Get current time/ }).click();
-    await expect.element(page.getByText("Asia/Tokyo")).toBeVisible();
+    expect(page.getByText("Asia/Tokyo").query()).toBeNull();
+    await expect.element(page.getByText("Get current time", { exact: true })).toBeVisible();
 
     // A lone list item outside a page: the page-level rules (landmarks, h1,
     // list parent) are covered by the chat's axe test; this checks the
@@ -522,4 +560,32 @@ describe("WidgetMessage sources", () => {
     await expect.element(entry).toBeVisible();
     expect(document.activeElement?.id).toBe("widget-source-0-1");
   });
+});
+
+test("visitors can expand a published specialist answer with independent source and activity settings", async () => {
+  const turn = message("Samlat svar");
+  turn.widget_specialist_answers = [
+    {
+      ordinal: 1,
+      name: "Bibliotek",
+      answer: "Öppet till 18.",
+      sources: [{ title: "Öppettider", url: "https://example.org/hours" }],
+      activity: ["Katalogsökning"]
+    }
+  ];
+  render(WidgetMessage, {
+    message: turn,
+    index: 0,
+    isLast: true,
+    isLoading: true,
+    showSpecialists: true,
+    showSources: false,
+    showActivity: true
+  });
+  const control = page.getByText(/widget_specialist_answer_by/);
+  await expect.element(control).toBeVisible();
+  await userEvent.click(control);
+  await expect.element(page.getByText("Öppet till 18.")).toBeVisible();
+  await expect.element(page.getByText("Katalogsökning")).toBeVisible();
+  await expect.element(page.getByText("Öppettider")).not.toBeInTheDocument();
 });

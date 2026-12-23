@@ -7,6 +7,8 @@ The holder runs the pending delta passes before releasing and, once the lease
 is released, queues a job for any marker still left. Whoever leaves a marker
 checks the lease again afterwards and syncs itself if it was released in
 between, so a marker is never left without a reader (``marker_then_recheck``).
+When a notification can deliver a due retry, ``sync_pending_retry_key``
+identifies that one attempt alongside the normal change marker.
 
 The marker helpers never raise on a Redis failure; they log it and answer
 False, and the caller serves the change itself (queues or runs a sync). As
@@ -25,7 +27,9 @@ same stale source, or the same unread marker, again before its window has
 passed, whatever became of the sync it queued.
 """
 
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from redis.exceptions import RedisError
 
@@ -53,6 +57,13 @@ def sync_pending_key(knowledge_id: str) -> str:
 
 def sync_pending_full_key(knowledge_id: str) -> str:
     return f"sharepoint_sync_pending_full:{knowledge_id}"
+
+
+def sync_pending_retry_key(
+    knowledge_id: UUID, connection_id: UUID, retry_at: datetime
+) -> str:
+    deadline = retry_at.astimezone(timezone.utc).isoformat()
+    return f"sharepoint_sync_pending_retry:{knowledge_id}:{connection_id}:{deadline}"
 
 
 def sync_queued_key(knowledge_id: str) -> str:
@@ -127,30 +138,32 @@ async def leave_marker(
 
 
 async def marker_then_recheck(
-    redis_client: "aioredis.Redis", knowledge_id: str, *, full: bool = False
+    redis_client: "aioredis.Redis",
+    knowledge_id: str,
+    *,
+    full: bool = False,
+    retry_key: str | None = None,
 ) -> bool:
     """Leave the pending marker for the lease holder; True when it will read it.
 
     The lease is checked after the marker is set. The holder reads the
     markers after releasing, so a marker set before the release is served by
-    the holder. False (the lease was released in between, or Redis failed)
-    leaves the change to the caller.
+    the holder. If the lease is free or Redis fails, the caller queues it.
     """
-    if not await leave_marker(redis_client, knowledge_id, full=full):
-        return False
     try:
-        held = bool(await redis_client.exists(sync_lock_key(knowledge_id)))
+        # Publish the exact attempt before the marker that wakes the holder.
+        # The ordinary marker still covers changes if the holder gains a cursor.
+        if retry_key is not None:
+            await redis_client.set(
+                retry_key, "1", ex=SHAREPOINT_SYNC_PENDING_TTL_SECONDS
+            )
+        if not await leave_marker(redis_client, knowledge_id, full=full):
+            return False
+        return bool(await redis_client.exists(sync_lock_key(knowledge_id)))
     except (RedisError, OSError) as exc:
         logger.warning(
-            "Could not check the sync lease for knowledge %s (%s)",
+            "Could not defer the notification for knowledge %s (%s)",
             knowledge_id,
             type(exc).__name__,
         )
         return False
-    if not held:
-        logger.info(
-            "Sync lease for knowledge %s was released while the pending marker "
-            "was left",
-            knowledge_id,
-        )
-    return held

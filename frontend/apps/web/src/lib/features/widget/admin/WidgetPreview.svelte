@@ -1,9 +1,11 @@
 <!--
   The real embed page in an iframe, driven by a preview token so drafts work
   too. Reloads after every saved change; re-mints the token when a change
-  bumps the widget's token generation and shortly before it expires.
+  bumps the widget's token generation and shortly before it expires, or once
+  the page is shown again if it was hidden then.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Eneo, Widget } from "@eneo/eneo-js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { toastError } from "$lib/core/errors";
@@ -29,6 +31,12 @@
   const appScheme = watchAppScheme();
 
   const lang = $derived(widget.language === "en" ? "en" : "sv");
+  // A pause is the kill switch: the API mints no preview token for a paused
+  // widget, so nothing is asked for and the frame says why it is empty.
+  const paused = $derived(isWidgetPaused(widget.status));
+  const externalToolsWithheld = $derived(
+    widget.activation_blockers.includes("external_tools_not_allowed")
+  );
   // A widget pinned to light or dark previews that way whatever the toggle says.
   const pinnedScheme = $derived(
     widget.theme.color_scheme === "light" || widget.theme.color_scheme === "dark"
@@ -40,6 +48,18 @@
   const MAX_TIMEOUT = 2_147_483_647;
   let renewal: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
+  // Every mint is audited, so a page nobody looks at mints nothing: a
+  // renewal that falls due while it is hidden waits until it is shown.
+  let renewalDue = false;
+
+  function renew() {
+    if (widget.status === "archived" || isWidgetPaused(widget.status)) return;
+    if (document.visibilityState === "hidden") {
+      renewalDue = true;
+      return;
+    }
+    void mint();
+  }
 
   async function mint(): Promise<void> {
     // A token is minted for the generation current when it was requested. A
@@ -51,6 +71,7 @@
     const current = () =>
       requested.id === widget.id && requested.generation === widget.token_generation;
     clearTimeout(renewal);
+    renewalDue = false;
     failed = false;
     try {
       const minted = await eneo.widgets.previewToken({ id: requested.id });
@@ -62,12 +83,7 @@
       clearTimeout(renewal);
       if (destroyed) return;
       const renewIn = Math.max(minted.expires_in - 60, minted.expires_in / 2);
-      renewal = setTimeout(
-        () => {
-          if (widget.status !== "archived") void mint();
-        },
-        Math.min(renewIn * 1000, MAX_TIMEOUT)
-      );
+      renewal = setTimeout(renew, Math.min(renewIn * 1000, MAX_TIMEOUT));
     } catch (error) {
       if (!current()) return;
       failed = true;
@@ -80,7 +96,7 @@
   // keystroke.
   let attempted: number | null = null;
   $effect(() => {
-    if (widget.status === "archived") return;
+    if (widget.status === "archived" || isWidgetPaused(widget.status)) return;
     const generation = widget.token_generation;
     if (tokenGeneration === generation || attempted === generation) return;
     attempted = generation;
@@ -92,7 +108,9 @@
   });
 
   const src = $derived.by(() => {
-    if (!token) return null;
+    // A save that advanced the generation revoked the token; the frame waits
+    // for the new one instead of loading a chat that is refused.
+    if (!token || tokenGeneration !== widget.token_generation) return null;
     const path = previewEmbedPath(widget.public_id, token, lang);
     const effective = pinnedScheme ?? (scheme === "auto" ? appScheme.current : scheme);
     const query = `&scheme=${effective}`;
@@ -106,6 +124,12 @@
     { value: "dark", label: () => m.widget_admin_scheme_dark() }
   ];
 </script>
+
+<svelte:document
+  onvisibilitychange={() => {
+    if (renewalDue && document.visibilityState === "visible") renew();
+  }}
+/>
 
 <section
   aria-labelledby="widget-preview-title"
@@ -129,7 +153,9 @@
         aria-pressed={mobile}
         onclick={() => (mobile = !mobile)}>{m.widget_admin_preview_mobile()}</Button
       >
-      <Button variant="outline" onclick={mint}>{m.widget_admin_preview_reload()}</Button>
+      <Button variant="outline" disabled={paused} onclick={mint}
+        >{m.widget_admin_preview_reload()}</Button
+      >
     </div>
   </div>
   <p class="text-secondary text-sm">
@@ -139,11 +165,17 @@
             pinnedScheme === "dark" ? m.widget_admin_scheme_dark() : m.widget_admin_scheme_light()
         })
       : m.widget_admin_preview_description()}
+    {m.widget_admin_preview_cost()}
   </p>
+  {#if externalToolsWithheld}
+    <p class="text-secondary text-sm">{m.widget_admin_preview_external_tools_withheld()}</p>
+  {/if}
 
   <div class="bg-secondary flex justify-center rounded-lg p-3">
-    {#if failed}
-      <p role="alert" class="text-negative-default py-10 text-sm">
+    {#if paused}
+      <p class="text-secondary py-10 text-sm">{m.widget_admin_preview_paused()}</p>
+    {:else if failed}
+      <p role="alert" class="text-negative-stronger py-10 text-sm">
         {m.widget_admin_preview_failed()}
       </p>
     {:else if src}

@@ -18,14 +18,16 @@
   } from "$lib/features/file-preview/FilePreview.svelte";
   import { previewKindOf, type PreviewFile } from "$lib/features/file-preview/previewKind";
   import FilePreviewLayout from "$lib/features/file-preview/components/FilePreviewLayout.svelte";
+  import GroupChatDeprecationNotice from "$lib/features/group-chats/components/GroupChatDeprecationNotice.svelte";
   import { IconArrowDownToLine } from "@eneo/icons/arrow-down-to-line";
   import { Markdown } from "$lib/components/markdown/index.js";
   import Message from "./Message.svelte";
   import ChatComposer from "./ChatComposer.svelte";
   import { fade } from "svelte/transition";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { getChatService } from "../../ChatService.svelte";
-  import { editedPassage } from "../../documentVersions";
+  import { documentOf, editedPassage } from "../../documentVersions";
   import { chatCapabilityAvailable } from "../../chatCapabilities";
   import { initMcpAppPane } from "../../mcp-apps/McpAppPane.svelte";
   import McpAppPanel from "../../mcp-apps/McpAppPanel.svelte";
@@ -54,6 +56,11 @@
   const uploadGroups = $derived(conversationUploadGroups(chat.currentConversation.messages ?? []));
   const uploads = $derived(uploadGroups.flatMap((group) => group.files));
   const { user } = getAppContext();
+  // Only the people who can edit a group chat can act on the newer way;
+  // the same permission shows the page's Edit button.
+  const showGroupChatNotice = $derived(
+    chat.partner.type === "group-chat" && (chat.partner.permissions?.includes("edit") ?? false)
+  );
 
   // Validate uploads client-side against the backend's per-format size limits
   // (and the partner model's vision support) so oversized or unsupported files
@@ -104,7 +111,14 @@
           message.files?.some((file) => file.id === fileId) ||
           message.generated_files?.some((file) => file.id === fileId)
       );
-    if (previewedId && !present(previewedId)) untrack(() => filePreview.close());
+    // Edits to a file that has left the conversation have nowhere to be
+    // saved; whoever opened the other conversation asked about them first.
+    if (previewedId && !present(previewedId)) {
+      untrack(() => {
+        filePreview.dropEdits();
+        filePreview.close();
+      });
+    }
     if (quotedId && !present(quotedId)) filePreview.quote = null;
   });
 
@@ -154,8 +168,29 @@
       }
     };
   }
-  // Leaving the conversation would lose unsaved edits to a document. On a
-  // reload or a closed tab the browser asks with its own dialog.
+  // Leaving the conversation would lose unsaved edits to a document. Another
+  // conversation opened on this page waits for the reader's answer in the
+  // panel; on a reload or a closed tab the browser asks with its own dialog.
+  // A document still being written is cut off by it, and nothing of a
+  // half-written document is kept, so the reader is asked about that first.
+  let pendingLeave = $state<(() => void) | null>(null);
+  chat.leaveGuard = (leave) => {
+    const proceed = () => filePreview.beforeLeaving(leave);
+    if (chat.writingDocument) pendingLeave = proceed;
+    else proceed();
+  };
+  // The document was finished while the question stood: nothing to ask about.
+  $effect(() => {
+    if (!chat.writingDocument) pendingLeave = null;
+  });
+  function stopWritingAndLeave() {
+    const proceed = pendingLeave;
+    pendingLeave = null;
+    proceed?.();
+  }
+  onDestroy(() => {
+    chat.leaveGuard = null;
+  });
   beforeNavigate((navigation) => {
     if (!filePreview.unsaved) return;
     if (navigation.type === "leave" || !confirm(m.unsaved_changes_warning())) {
@@ -189,10 +224,19 @@
     if (!call) return;
     newestFileId = newest.id;
     if (!opensFilePanel(call)) return;
+    // A call for a Word or PDF file leaves its text as a Markdown document
+    // too. That document is what the panel shows; the file is its download.
+    const made = chat.generatedFileIdsOf(call);
+    const document =
+      documentOf(
+        (chat.currentConversation.messages?.at(-1)?.generated_files ?? []).filter(
+          (file) => made.includes(file.id) && filePreview.canPreview(file)
+        )
+      ) ?? newest;
     untrack(() => {
       const changed = editedPassage(call?.arguments);
       filePreview.arrive(
-        newest,
+        document,
         changed ? { text: changed, locator: null } : null,
         call.tool_call_id
       );
@@ -322,6 +366,11 @@
           {m.conversation_missing()}
         </p>
       {/if}
+      {#if showGroupChatNotice}
+        <div class="shrink-0 px-4 pt-4 md:px-8 md:pt-8">
+          <GroupChatDeprecationNotice variant="line" class="mx-auto w-full max-w-[71ch]" />
+        </div>
+      {/if}
       {#if chat.currentConversation.messages && chat.currentConversation.messages.length > 0}
         <div
           class="flex flex-grow flex-col gap-2 p-4 md:p-8"
@@ -386,6 +435,27 @@
     </div>
   </div>
 </FilePreviewLayout>
+<AlertDialog.Root
+  open={pendingLeave !== null}
+  onOpenChange={(open) => {
+    if (!open) pendingLeave = null;
+  }}
+>
+  <AlertDialog.Content>
+    <AlertDialog.Header>
+      <AlertDialog.Title>{m.chat_leave_while_writing_title()}</AlertDialog.Title>
+      <AlertDialog.Description>{m.chat_leave_while_writing_description()}</AlertDialog.Description>
+    </AlertDialog.Header>
+    <AlertDialog.Footer>
+      <AlertDialog.Cancel onclick={() => (pendingLeave = null)}
+        >{m.chat_leave_while_writing_stay()}</AlertDialog.Cancel
+      >
+      <AlertDialog.Action onclick={stopWritingAndLeave}
+        >{m.chat_leave_while_writing_confirm()}</AlertDialog.Action
+      >
+    </AlertDialog.Footer>
+  </AlertDialog.Content>
+</AlertDialog.Root>
 {#if isDragging}
   <AttachmentDropArea bind:isDragging label={m.drop_files_here_conversation()} inlineErrors />
 {/if}

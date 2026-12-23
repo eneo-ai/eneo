@@ -16,7 +16,7 @@ from eneo.widgets.domain.exceptions import (
     WidgetNotActiveError,
     WidgetPublicError,
 )
-from eneo.widgets.domain.visitor import WidgetVisitorContext
+from eneo.widgets.domain.visitor import WidgetVisitorScope
 from eneo.widgets.domain.widget import Widget, WidgetStatus, is_public_id
 from eneo.widgets.domain.widget_repo import WidgetRepo
 
@@ -43,7 +43,9 @@ class WidgetAuthenticationService:
         if widget.status == WidgetStatus.ACTIVE:
             if await self.widget_repo.is_target_published(widget):
                 return
-        elif widget.status != WidgetStatus.ARCHIVED and preview:
+        elif widget.status == WidgetStatus.DRAFT and preview:
+            # Only a draft is previewed. A pause is the kill switch: nothing,
+            # a preview token included, admits the embed page behind it.
             return
         raise WidgetNotActiveError()
 
@@ -81,14 +83,14 @@ class WidgetAuthenticationService:
             raise WidgetNotActiveError() from exc
         return user
 
-    async def authenticate_internal(
-        self, scope: WidgetVisitorContext, *, assistant_id: UUID
+    async def revalidate_execution_scope(
+        self, scope: WidgetVisitorScope, *, assistant_id: UUID
     ) -> "UserInDB":
-        """Revalidate a signed delegation; never resolve it as an account.
+        """Resolve the live authority for a visitor's model or internal tool call.
 
-        The caller must verify the internal MCP signature/audience/expiry
-        first. Live scope and generation checks keep a running completion
-        from using an old grant after the widget is changed or revoked.
+        The public ask pipeline supplies its authenticated request scope. The
+        MCP receiver verifies the signed token before passing its claims here.
+        Both paths use the same current widget, tenant and published link.
         """
         widget = await self.widget_repo.get(scope.widget_id)
         if widget is None:
@@ -97,10 +99,22 @@ class WidgetAuthenticationService:
             widget.tenant_id != scope.tenant_id
             or widget.space_id != scope.space_id
             or widget.target_id != scope.target_id
-            or assistant_id != widget.target_id
         ):
             raise VisitorTokenInvalidError("Internal tool scope does not match widget.")
         if widget.token_generation != scope.token_generation:
             raise VisitorTokenStaleError()
         await self._require_available(widget, preview=scope.preview)
-        return await self.resolve_user(widget, scope.visitor_id, preview=scope.preview)
+        if (
+            assistant_id != widget.target_id
+            and not await self.widget_repo.is_published_specialist(widget, assistant_id)
+        ):
+            raise VisitorTokenInvalidError("Specialist is unavailable.")
+        user = await self.resolve_user(widget, scope.visitor_id, preview=scope.preview)
+        if assistant_id != widget.target_id and (
+            user.active_widget is None
+            or not user.active_widget.access.permits(
+                assistant_id, "specialist", assistant_id
+            )
+        ):
+            raise VisitorTokenInvalidError("Specialist is unavailable.")
+        return user

@@ -2,7 +2,9 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeQueryClient } from "@/lib/api/query";
+import { router } from "@/test/navigation";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
+import { setViewport } from "@/test/setup-dom";
 import { awaitPartnerUpdates, hasPendingPartnerUpdates } from "@/features/chat/partner-updates";
 import { SpaceChat } from "@/features/spaces/chat/space-chat.client";
 
@@ -14,7 +16,8 @@ const route = vi.hoisted(() => ({
     organization: false,
     security_classification: null,
     default_assistant: null as unknown,
-    completion_models: []
+    completion_models: [],
+    applications: null as unknown
   }
 }));
 const api = vi.hoisted(() => ({
@@ -91,6 +94,7 @@ afterEach(async () => {
   route.space.personal = false;
   route.space.completion_models = [];
   route.space.default_assistant = null;
+  route.space.applications = null;
 });
 
 function renderRoute(url = "/spaces/space-1/chat", permissions: string[] = []) {
@@ -135,6 +139,42 @@ describe("SpaceChat", () => {
       }
     }
   );
+
+  it("opens a saved group-chat link as the space's assistant with that id once the group chat is gone", async () => {
+    // A group chat converted to an assistant keeps its id.
+    route.space.applications = {
+      assistants: { items: [{ id: "assistant-9", type: "assistant", name: "Avtal" }] }
+    };
+    api.GET.mockImplementation(async (path: string) => ({
+      data: undefined,
+      error: { message: "Failed" },
+      response: new Response(null, { status: path === "/api/v1/group-chats/{id}/" ? 404 : 403 })
+    }));
+    renderRoute("/spaces/space-1/chat?type=group-chat&id=assistant-9&session_id=s-1");
+    await waitFor(() =>
+      expect(api.GET).toHaveBeenCalledWith("/api/v1/assistants/{id}/", {
+        params: { path: { id: "assistant-9" } }
+      })
+    );
+    expect(api.GET).toHaveBeenCalledWith("/api/v1/group-chats/{id}/", {
+      params: { path: { id: "assistant-9" } }
+    });
+    expect(router.replace).toHaveBeenCalledWith(
+      "/spaces/space-1/chat?type=assistant&id=assistant-9&session_id=s-1"
+    );
+  });
+
+  it("keeps a group-chat link whose group chat is gone on the error when no assistant has its id", async () => {
+    api.GET.mockImplementation(async () => ({
+      data: undefined,
+      error: { message: "Failed" },
+      response: new Response(null, { status: 404 })
+    }));
+    renderRoute("/spaces/space-1/chat?type=group-chat&id=group-9");
+    expect(await screen.findByText("Det gick inte att öppna chatten")).toBeTruthy();
+    expect(api.GET).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
 
   it("says so without a retry when the space has no assistant to chat with", () => {
     renderRoute();
@@ -187,8 +227,6 @@ describe("SpaceChat", () => {
     let configurationReads = 0;
     const requests: { signal: AbortSignal; resolve: (data: unknown) => void }[] = [];
     api.GET.mockImplementation(async (path: string) => {
-      if (path === "/api/v1/dashboard/")
-        return { data: { spaces: { items: [] } }, response: new Response() };
       if (path.endsWith("/skills/configuration/")) {
         configurationReads++;
         return {
@@ -270,9 +308,10 @@ describe("SpaceChat", () => {
     Object.assign(route.space, personalSpace);
     renderRoute("/spaces/personal/chat");
 
-    // One control for both: the level has no button of its own.
-    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
-    const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+    // The level has a pill and a menu of its own, beside the model's.
+    await screen.findByRole("button", { name: "Chattmodell: GPT-5" });
+    fireEvent.click(screen.getByRole("button", { name: /^Resonemangsnivå: / }));
+    const panel = await screen.findByRole("dialog", { name: "Resonemangsnivå" });
     const levels = within(panel).getByRole("radiogroup", { name: "Resonemangsnivå" });
     fireEvent.click(within(levels).getByRole("radio", { name: "Hög" }));
 
@@ -291,27 +330,34 @@ describe("SpaceChat", () => {
         { ...reasoningModel, id: "model-2", name: "o4", nickname: "O4" }
       ]
     });
-    renderRoute("/spaces/personal/chat");
+    // A phone's sheet holds the models and the levels, and stays open between choices.
+    setViewport("phone");
+    try {
+      renderRoute("/spaces/personal/chat");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
-    const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
-    fireEvent.click(within(panel).getByRole("radio", { name: /O4/ }));
-    fireEvent.click(within(panel).getByRole("radio", { name: "Hög" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
+      const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+      fireEvent.click(within(panel).getByRole("radio", { name: /O4/ }));
+      fireEvent.click(within(panel).getByRole("radio", { name: "Hög" }));
 
-    const saves = () => api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/");
-    await waitFor(() => expect(saves()).toHaveLength(1));
-    expect(saves()).toEqual([
-      [
-        "/api/v1/assistants/{id}/",
-        {
-          params: { path: { id: "assistant-1" } },
-          body: {
-            completion_model: { id: "model-2" },
-            completion_model_kwargs: { reasoning_effort: "high" }
+      const saves = () =>
+        api.POST.mock.calls.filter(([path]) => path === "/api/v1/assistants/{id}/");
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      expect(saves()).toEqual([
+        [
+          "/api/v1/assistants/{id}/",
+          {
+            params: { path: { id: "assistant-1" } },
+            body: {
+              completion_model: { id: "model-2" },
+              completion_model_kwargs: { reasoning_effort: "high" }
+            }
           }
-        }
-      ]
-    ]);
+        ]
+      ]);
+    } finally {
+      setViewport("desktop");
+    }
   });
 
   it("holds the save queue, and so a question sent meanwhile, until a picked model is saved", async () => {
@@ -357,7 +403,7 @@ describe("SpaceChat", () => {
     expect(within(composer).getByRole("button", { name: /^Skills/ })).toBe(skills);
   });
 
-  it("shows no reasoning picker when the policy keeps the level fixed", async () => {
+  it("offers no reasoning level when the policy keeps the level fixed", async () => {
     Object.assign(route.space, personalSpace, {
       default_assistant: {
         ...personalSpace.default_assistant,
@@ -368,8 +414,100 @@ describe("SpaceChat", () => {
       }
     });
     renderRoute("/spaces/personal/chat");
-    fireEvent.click(await screen.findByRole("button", { name: /^Chattmodell: GPT-5/ }));
-    await screen.findByRole("option", { name: /GPT-5/ });
+    fireEvent.click(await screen.findByRole("button", { name: "Chattmodell: GPT-5" }));
+    const panel = await screen.findByRole("dialog", { name: "Chattmodell" });
+    expect(within(panel).getByRole("radio", { name: /GPT-5/, checked: true })).toBeTruthy();
+    // Neither a pill nor a list for the level.
+    expect(screen.queryByRole("button", { name: /^Resonemangsnivå/ })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Resonemangsnivå" })).toBeNull();
+  });
+
+  describe("the specialists on the start view", () => {
+    const toolModel = { ...reasoningModel, supports_tool_calling: true };
+    const listed = (
+      ...items: { id: string; name: string; published?: boolean; specialist_ids?: string[] }[]
+    ) => ({
+      assistants: { items, count: items.length, permissions: ["read"] },
+      group_chats: { items: [], count: 0, permissions: ["read"] }
+    });
+
+    it("links an ordinary specialist and leaves out a Help Assistant, whose chat does not open", async () => {
+      Object.assign(route.space, {
+        organization: true,
+        completion_models: [toolModel],
+        applications: listed(
+          {
+            id: "lead",
+            name: "Företagslotsen",
+            published: true,
+            specialist_ids: ["guide", "bygg"]
+          },
+          { id: "guide", name: "Promptguide", published: true },
+          { id: "bygg", name: "Bygglov", published: true },
+          { id: "draft", name: "Utkast", published: false }
+        )
+      });
+      const queryClient = testQueryClient();
+      queryClient.setQueryData(["assistants", "lead"], {
+        ...personalSpace.default_assistant,
+        id: "lead",
+        name: "Företagslotsen",
+        groups: [],
+        websites: [],
+        integration_knowledge_list: [],
+        specialists: [
+          { id: "guide", handle: "Promptguide", is_help_assistant: true },
+          { id: "bygg", handle: "Bygglov", is_help_assistant: false },
+          { id: "draft", handle: "Utkast", is_help_assistant: false }
+        ]
+      });
+      try {
+        renderInApp(<SpaceChat />, {
+          route: "/spaces/space-1/chat?type=assistant&id=lead",
+          queryClient
+        });
+        const list = await screen.findByRole("list", { name: "Rådfrågar vid behov" });
+        const links = within(list).getAllByRole("link");
+        expect(links.map((link) => link.textContent)).toEqual(["Bygglov"]);
+        expect(links[0]!.getAttribute("href")).toBe("/spaces/space-1/chat?type=assistant&id=bygg");
+      } finally {
+        route.space.organization = false;
+      }
+    });
+
+    it("names the specialists of a space's own assistant, those the space lists for the reader", async () => {
+      Object.assign(route.space, personalSpace, {
+        completion_models: [toolModel],
+        applications: listed({ id: "bygg", name: "Bygglov" }),
+        default_assistant: {
+          ...personalSpace.default_assistant,
+          specialists: [
+            { id: "bygg", handle: "Bygglov" },
+            { id: "utkast", handle: "Utkast" }
+          ]
+        }
+      });
+      renderRoute("/spaces/personal/chat", ["personal_chat"]);
+      const list = await screen.findByRole("list", { name: "Rådfrågar vid behov" });
+      expect(
+        within(list)
+          .getAllByRole("link")
+          .map((link) => link.textContent)
+      ).toEqual(["Bygglov"]);
+    });
+
+    it("names none while the space's own assistant runs a model that cannot call tools", async () => {
+      Object.assign(route.space, personalSpace, {
+        completion_models: [{ ...reasoningModel, supports_tool_calling: false }],
+        applications: listed({ id: "bygg", name: "Bygglov" }),
+        default_assistant: {
+          ...personalSpace.default_assistant,
+          specialists: [{ id: "bygg", handle: "Bygglov" }]
+        }
+      });
+      renderRoute("/spaces/personal/chat", ["personal_chat"]);
+      await screen.findByRole("textbox", { name: "Fråga Personlig assistent" });
+      expect(screen.queryByText("Rådfrågar vid behov")).toBeNull();
+    });
   });
 });

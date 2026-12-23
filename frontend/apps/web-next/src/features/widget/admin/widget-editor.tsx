@@ -1,11 +1,13 @@
 "use client";
 
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { canPublishWidget } from "@eneo/eneo-js/widgets/publication";
+
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { ExternalLink, FileText, Palette, Rocket, SlidersHorizontal } from "lucide-react";
+import { AlertDialog } from "@/components/astryx/alert-dialog";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
 import { useEffect, useId, useRef, useState } from "react";
@@ -24,11 +26,13 @@ import { collapseWhitespace } from "./text";
 import { DraftWrapper, useTextDraft } from "./use-text-draft";
 import { useUrlTab } from "./use-url-tab";
 import { useWidgetAutosave } from "./use-widget-autosave";
+import { WidgetFieldGrid } from "./widget-field-grid";
 import { WidgetLiveTest } from "./widget-live-test";
 import { WidgetPersonaFields } from "./widget-persona-fields";
 import { WidgetPreview } from "./widget-preview";
 import { WidgetRulesFields } from "./widget-rules-fields";
 import { WidgetSnippet } from "./widget-snippet";
+import { WidgetAccessReview } from "./widget-access-review";
 import { WidgetStatusBar } from "./widget-status-bar";
 import { WidgetTextsFields } from "./widget-texts-fields";
 import { WidgetThemeFields } from "./widget-theme-fields";
@@ -38,9 +42,6 @@ type Assistant = Schema<"AssistantPublic">;
 
 const TABS = ["content", "appearance", "rules", "publish"] as const;
 type TabId = (typeof TABS)[number];
-
-/** What an active widget exposes besides knowledge, as the backend serves visitors. */
-const VISITOR_CAPABILITIES: ReadonlySet<string> = new Set(["web_search"]);
 
 /** What linking copies from the template's release onto the widget. */
 const RELEASE_GROUPS = ["texts", "theme", "language", "persona"];
@@ -122,9 +123,16 @@ export function WidgetEditor({
   const lifecycle = (action: (id: string) => Promise<Widget>) => async () => {
     const result: { widget: Widget | null } = { widget: null };
     await autosave.exclusive(async () => (result.widget = await action(widget.id)));
-    // The saved-state effect below runs only while mounted; a page left during
-    // the request still needs its list to follow the answer.
+    // Keep the cache in sync even if the page was left during the request.
     if (result.widget) onSaved?.(result.widget);
+    if (result.widget?.activation_blockers.includes("package_not_checked")) {
+      // The saved pause remains visible even when diagnostics cannot be read.
+      await autosave.exclusive(async () => {
+        const checked = await widgetApi.get(widget.id).catch(() => null);
+        if (checked) onSaved?.(checked);
+        return checked;
+      });
+    }
   };
 
   // Linking a template overwrites texts and appearance, so it asks first;
@@ -213,17 +221,11 @@ export function WidgetEditor({
     { value: "en", label: t("widget_admin_language_en") }
   ];
 
-  const blockers = current.activation_blockers ?? [];
-  // The assistant's general MCP servers as configured, and web search only
-  // through an external provider (VISITOR_CAPABILITY_PURPOSES in
-  // assistant_service.py). Image generation never.
-  const visitorServers = (assistant.mcp_servers ?? []).filter(
-    (server) => server.purpose === "general" && server.is_enabled
-  );
-  const visitorCapabilities = (assistant.enabled_capabilities ?? [])
-    .filter((purpose) => VISITOR_CAPABILITIES.has(purpose))
-    // The one visitor capability has the same name everywhere in the app.
-    .map((purpose) => (purpose === "web_search" ? t("web_search") : purpose));
+  const blockers = current.activation_blockers;
+  // The template's locks hold only while the widget follows it, so on an
+  // active widget detaching is an admin's call (the API refuses editors too).
+  const canPublish = canPublishWidget(current.status, policy, isAdmin);
+  const detachLocked = current.status === "active" && !canPublish;
   const showPreview = tab === "content" || tab === "appearance";
 
   const tabId = (value: TabId) => `${ids}-tab-${value}`;
@@ -271,13 +273,27 @@ export function WidgetEditor({
         autosave={autosave}
         state={state}
         isAdmin={isAdmin}
+        canPublish={canPublish}
         onReload={async () => {
           const saved = await widgetApi.get(widget.id);
           if (!mounted.current) return;
           autosave.reload(saved);
           onReloaded(saved);
         }}
-        onActivate={lifecycle(widgetApi.activate)}
+        onActivate={async (reviewed) => {
+          const review = reviewed.access_review;
+          if (!review) return;
+          await autosave.exclusive(async () => {
+            if (autosave.unsaved) return null;
+            const saved = await widgetApi.activate(
+              reviewed.id,
+              reviewed.revision,
+              review.fingerprint
+            );
+            onSaved?.(saved);
+            return saved;
+          });
+        }}
         onPause={lifecycle(widgetApi.pause)}
         onArchive={async () => {
           await lifecycle(widgetApi.archive)();
@@ -349,7 +365,7 @@ export function WidgetEditor({
                 title={t("general")}
                 description={t("widget_admin_content_description")}
               >
-                <div className="grid gap-6 sm:grid-cols-2">
+                <WidgetFieldGrid>
                   <DraftWrapper onFocus={name.onFocus} onBlur={name.onBlur}>
                     <TextInput
                       label={t("name")}
@@ -369,7 +385,7 @@ export function WidgetEditor({
                     label={t("widget_admin_language")}
                     description={t("widget_admin_language_description")}
                     options={languageOptions}
-                    value={current.language ?? "auto"}
+                    value={current.language}
                     isDisabled={languageLocked}
                     disabledMessage={languageLocked ? lockHint : undefined}
                     onChange={(value) =>
@@ -377,11 +393,11 @@ export function WidgetEditor({
                     }
                     width="100%"
                   />
-                </div>
+                </WidgetFieldGrid>
                 <Switch
                   label={t("widget_admin_show_sources")}
                   description={t("widget_admin_show_sources_description")}
-                  value={current.show_sources ?? true}
+                  value={current.show_sources}
                   labelPosition="start"
                   labelSpacing="spread"
                   width="100%"
@@ -390,11 +406,20 @@ export function WidgetEditor({
                 <Switch
                   label={t("widget_admin_show_tool_activity")}
                   description={t("widget_admin_show_tool_activity_description")}
-                  value={current.show_tool_activity ?? true}
+                  value={current.show_tool_activity}
                   labelPosition="start"
                   labelSpacing="spread"
                   width="100%"
                   onChange={(checked) => autosave.patch({ show_tool_activity: checked })}
+                />
+                <Switch
+                  label={t("widget_admin_show_specialist_answers")}
+                  description={t("widget_admin_show_specialist_answers_description")}
+                  value={current.show_specialist_answers}
+                  labelPosition="start"
+                  labelSpacing="spread"
+                  width="100%"
+                  onChange={(checked) => autosave.patch({ show_specialist_answers: checked })}
                 />
               </SettingsGroup>
 
@@ -432,7 +457,7 @@ export function WidgetEditor({
                   <p className="text-ax-red text-sm">{state.refusals["persona"]}</p>
                 )}
                 <WidgetPersonaFields
-                  persona={current.persona ?? {}}
+                  persona={current.persona}
                   chatTitle={current.texts.title ?? ""}
                   assistantIconId={assistant.icon_id ?? null}
                   locked={personaLocked}
@@ -476,11 +501,18 @@ export function WidgetEditor({
                         />
                         <Button
                           label={t("widget_admin_template_detach")}
+                          isDisabled={detachLocked}
+                          aria-describedby={detachLocked ? `${ids}-detach-locked` : undefined}
                           onClick={() => setConfirm("detach")}
                         />
                       </>
                     )}
                   </div>
+                  {detachLocked && (
+                    <p id={`${ids}-detach-locked`} className="text-ax-text-secondary text-sm">
+                      {t("widget_admin_template_detach_admin_only")}
+                    </p>
+                  )}
                 </SettingsGroup>
               ) : templates.length > 0 && current.status !== "archived" ? (
                 <SettingsGroup
@@ -529,7 +561,15 @@ export function WidgetEditor({
             </>
           )}
 
-          {panel("rules", <WidgetRulesFields autosave={autosave} state={state} policy={policy} />)}
+          {panel(
+            "rules",
+            <WidgetRulesFields
+              autosave={autosave}
+              state={state}
+              policy={policy}
+              canPublish={canPublish}
+            />
+          )}
 
           {panel(
             "publish",
@@ -537,12 +577,16 @@ export function WidgetEditor({
               <SettingsGroup
                 title={t("widget_admin_publish_checklist")}
                 description={
-                  assistant.published
-                    ? t("widget_admin_publish_checklist_description")
-                    : t("widget_admin_assistant_unpublished_description")
+                  !assistant.published
+                    ? t("widget_admin_assistant_unpublished_description")
+                    : blockers.length > 0
+                      ? t("widget_admin_publish_checklist_description")
+                      : undefined
                 }
               >
-                {blockers.length === 0 ? (
+                {state.unsaved && current.status !== "active" ? (
+                  <p className="text-ax-text-secondary text-sm">{t("widget_admin_finish_edits")}</p>
+                ) : blockers.length === 0 ? (
                   <p className="text-ax-green text-sm">
                     {current.status === "active"
                       ? t("widget_admin_publish_live")
@@ -562,26 +606,18 @@ export function WidgetEditor({
                   <p className="text-ax-text-secondary text-sm">
                     {t("widget_admin_visitor_access_description")}
                   </p>
-                  <ul className="mt-1 list-disc pl-5 text-sm">
-                    <li>{t("widget_admin_visitor_access_knowledge")}</li>
-                    {visitorServers.map((server) => (
-                      <li key={server.id}>{server.name}</li>
-                    ))}
-                    {visitorCapabilities.map((capability) => (
-                      <li key={capability}>
-                        {t("widget_admin_visitor_access_capability", { name: capability })}
-                      </li>
-                    ))}
-                    {visitorServers.length + visitorCapabilities.length > 0 &&
-                      !(current.show_tool_activity ?? true) && (
-                        <li className="text-ax-text-secondary">
-                          {t("widget_admin_visitor_access_hidden")}
-                        </li>
-                      )}
-                  </ul>
-                  <p className="text-ax-text-secondary text-sm">
-                    {t("widget_admin_visitor_access_never")}
-                  </p>
+                  <WidgetAccessReview widget={current} heading="h4" />
+                  <details className="text-ax-text-secondary mt-2 text-sm">
+                    <summary className="focus-visible:outline-ring cursor-pointer py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
+                      {t("widget_admin_visitor_access_never")}
+                    </summary>
+                    <ul className="list-disc space-y-1 pl-5">
+                      <li>{t("widget_admin_never_images")}</li>
+                      <li>{t("widget_admin_never_files")}</li>
+                      <li>{t("widget_admin_never_outputs")}</li>
+                      <li>{t("widget_admin_never_providers")}</li>
+                    </ul>
+                  </details>
                 </section>
               </SettingsGroup>
               <WidgetSnippet widget={current} release={release} origin={appOrigin} />

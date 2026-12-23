@@ -8,6 +8,7 @@
   import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
   import { initGroupChatEditor } from "$lib/features/group-chats/GroupChatEditor.js";
   import GroupChatAssistantList from "$lib/features/group-chats/components/GroupChatAssistantList.svelte";
+  import GroupChatDeprecationNotice from "$lib/features/group-chats/components/GroupChatDeprecationNotice.svelte";
   import PublishingSetting from "$lib/features/publishing/components/PublishingSetting.svelte";
   import { getChatQueryParams } from "$lib/features/chat/getChatQueryParams.js";
   import { m } from "$lib/paraglide/messages";
@@ -70,6 +71,10 @@
 
   <Page.Main>
     <Settings.Page>
+      <div class="px-4 pb-8 lg:pr-6 lg:pl-0.5">
+        <GroupChatDeprecationNotice />
+      </div>
+
       <Settings.Group title={m.general()}>
         <Settings.Row
           title={m.name()}

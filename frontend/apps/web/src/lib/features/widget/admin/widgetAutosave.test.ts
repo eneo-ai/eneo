@@ -1,24 +1,20 @@
-/* eslint-disable eneo/no-raw-color -- fixtures use literal widget colours */
+import { reviewedWidget } from "./widgetReviewFixture";
 import { EneoError, type Widget, type WidgetPolicy, type WidgetPolicyUpdate } from "@eneo/eneo-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Autosave, WidgetAutosave } from "./widgetAutosave.svelte";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
+  return reviewedWidget({
     id: "w1",
     name: "Chatt",
-    texts: { title: "", welcome: "" },
-    theme: { primary_color: "#1F4E79", radius: 12 },
-    limits: { daily_token_budget: 1000 },
-    privacy: { retention_days: 30 },
     status: "draft",
-    token_generation: 0,
-    show_sources: true,
-    show_tool_activity: true,
+    texts: { title: "", welcome: "" },
+    limits: { daily_token_budget: 1000 },
     revision: 0,
+    token_generation: 0,
     allowed_origins: [],
     ...overrides
-  } as unknown as Widget;
+  });
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -266,7 +262,7 @@ describe("WidgetAutosave refusals", () => {
     expect(autosave.hasPending).toBe(true);
     expect(Object.keys(autosave.refusals)).toEqual(["limits.daily_token_budget"]);
 
-    autosave.patch({ limits: { daily_token_budget: 900 } as Widget["limits"] });
+    autosave.patch({ limits: { daily_token_budget: 900 } });
     expect(autosave.refusals).toEqual({});
     await vi.runAllTimersAsync();
     expect(save).toHaveBeenLastCalledWith({
@@ -388,7 +384,11 @@ describe("policy autosave", () => {
     max_daily_token_budget: 1000,
     min_retention_days: 0,
     max_retention_days: 365,
-    allow_bot_protection_none: false
+    allow_bot_protection_none: false,
+    allow_external_tools: true,
+    allow_web_search: true,
+    require_admin_approval: false,
+    require_access_approval: false
   };
 
   it("serialises saves and keeps an edit made while the first save is in flight", async () => {

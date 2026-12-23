@@ -22,6 +22,7 @@ from eneo.analysis.analysis_service import (
     NO_QUESTIONS_ANSWER,
     AnalysisService,
 )
+from eneo.data_retention.derivations import DerivedSourceRemovedError
 from eneo.main.exceptions import (
     BadRequestException,
     NotFoundException,
@@ -29,6 +30,7 @@ from eneo.main.exceptions import (
 )
 from eneo.questions.questions_repo import QuestionSessionPartner
 from eneo.roles.permissions import Permission
+from eneo.sessions.sessions_repo import SessionOwnership
 from tests.fixtures import TEST_UUID
 from tests.log_capture import chained_error, emitted, logged_errors
 
@@ -118,6 +120,52 @@ def analysis_service(user, mock_space_service):
         group_chat_service=group_chat_service,
         completion_service=AsyncMock(),
     )
+
+
+@pytest.mark.parametrize("target", ["assistant", "group_chat"])
+@pytest.mark.parametrize("has_access", [True, False])
+@pytest.mark.parametrize("removed_copy", [True, False])
+async def test_unreadable_insight_session_is_explained_only_after_authorization(
+    service: AnalysisService,
+    mock_actor: SpaceActor,
+    target: str,
+    has_access: bool,
+    removed_copy: bool,
+):
+    target_id = uuid4()
+    service.session_repo.get_ownership.return_value = SessionOwnership(
+        user_id=TEST_UUID,
+        api_key_id=None,
+        widget_id=None,
+        visitor_id=None,
+        assistant_id=target_id if target == "assistant" else None,
+        group_chat_id=target_id if target == "group_chat" else None,
+    )
+    service.session_repo.get.return_value = None
+    service.session_repo.is_removed_copy.return_value = removed_copy
+    mock_actor.can_access_insight_assistant.return_value = has_access
+    mock_actor.can_access_insight_group_chat.return_value = has_access
+
+    expected_error = (
+        UnauthorizedException
+        if not has_access
+        else DerivedSourceRemovedError
+        if removed_copy
+        else NotFoundException
+    )
+    with pytest.raises(expected_error):
+        await service.get_insight_session(uuid4())
+
+
+async def test_draft_tests_are_excluded_from_insight_session_reads(
+    service: AnalysisService,
+):
+    service.session_repo.get_ownership.return_value = SessionOwnership(
+        TEST_UUID, None, None, None, uuid4(), None, test_draft_specialists=True
+    )
+    with pytest.raises(NotFoundException):
+        await service.get_insight_session(uuid4())
+    service.session_repo.get.assert_not_awaited()
 
 
 @pytest.mark.parametrize("target", ["assistant", "group_chat"])

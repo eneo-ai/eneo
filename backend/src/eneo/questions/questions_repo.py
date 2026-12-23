@@ -7,10 +7,10 @@ import sqlalchemy as sa
 from pydantic import TypeAdapter
 from sqlalchemy.orm import selectinload, undefer
 
+from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.data_retention.derivations import copy_session_valid, readable_sessions
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
-from eneo.database.tables.help_assistant_runs_table import HelpAssistantRuns
 from eneo.database.tables.info_blobs_table import InfoBlobs
 from eneo.database.tables.logging_table import logging_table
 from eneo.database.tables.mcp_tool_references_table import (
@@ -28,8 +28,9 @@ from eneo.files.file_models import File
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
 from eneo.logging.logging import LoggingDetails
-from eneo.questions.question import Question, QuestionAdd
+from eneo.questions.question import ConsultationInfo, Question, QuestionAdd
 from eneo.questions.question_file_projection import attach_question_files
+from eneo.sessions.sessions_repo import reportable_session
 from eneo.skills.domain.skill import (
     SkillActivationEvidence,
     SkillExecutionReference,
@@ -60,6 +61,8 @@ class QuestionRepository:
         self,
         session: AsyncSession,
         file_content_loader: FileContentLoader | None = None,
+        *,
+        include_user_uploads: bool,
     ) -> None:
         super().__init__()
         self.delegate: BaseRepositoryDelegate[Question] = BaseRepositoryDelegate(
@@ -70,6 +73,36 @@ class QuestionRepository:
         )
         self.session = session
         self.file_content_loader = file_content_loader
+        # The principal's ``files`` read grant; see ``attach_question_files``.
+        self.include_user_uploads = include_user_uploads
+
+    async def update_consultations(
+        self,
+        *,
+        question_id: UUID,
+        tenant_id: UUID,
+        consultations: Sequence[ConsultationInfo],
+    ) -> None:
+        """Record specialist progress without replacing the parent answer."""
+        await self.session.execute(
+            sa.update(Questions)
+            .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
+            .values(consultations=[item.storage_record() for item in consultations])
+        )
+
+    async def set_stated_context(
+        self,
+        *,
+        question_id: UUID,
+        tenant_id: UUID,
+        stated_context: StatedContext,
+    ) -> None:
+        """Keep what the turn told the model about the present."""
+        await self.session.execute(
+            sa.update(Questions)
+            .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
+            .values(stated_context=dict(stated_context))
+        )
 
     async def _hydrate_questions(
         self,
@@ -79,13 +112,10 @@ class QuestionRepository:
             info_blob for question in questions for info_blob in question.info_blobs
         ]
         await InfoBlobRepository(self.session).hydrate_original_availability(info_blobs)
-        if self.file_content_loader is None:
-            if any(question.questions_files for question in questions):
-                raise RuntimeError("Question files require FileContentLoader")
-            return questions
         await attach_question_files(
             questions,
             loader=self.file_content_loader,
+            include_user_uploads=self.include_user_uploads,
         )
         return questions
 
@@ -262,6 +292,7 @@ class QuestionRepository:
             .where(
                 Questions.id == id,
                 Questions.tenant_id == tenant_id,
+                Sessions.test_draft_specialists.is_(False),
             )
         )
         row = result.one_or_none()
@@ -333,6 +364,7 @@ class QuestionRepository:
         skill_context_tokens: int | None = None,
         completion_model_id: UUID | None = None,
         tool_calls: list["ToolCallInfo"] | None = None,
+        consultations: list[ConsultationInfo] | None = None,
         reasoning: str | None = None,
         info_blob_chunks: list[InfoBlobChunkInDBWithScore] | None = None,
         generated_files: list[File] | None = None,
@@ -391,8 +423,10 @@ class QuestionRepository:
             update_values["completion_model_id"] = completion_model_id
         if tool_calls is not None:
             # JSON mode: the column is JSONB and the records carry UUIDs.
-            update_values["tool_calls"] = [
-                tc.model_dump(mode="json") for tc in tool_calls
+            update_values["tool_calls"] = [tc.storage_record() for tc in tool_calls]
+        if consultations is not None:
+            update_values["consultations"] = [
+                item.storage_record() for item in consultations
             ]
         if reasoning is not None:
             update_values["reasoning"] = reasoning
@@ -512,9 +546,13 @@ class QuestionRepository:
             question_values["skill_provenance"] = None
         if question.tool_calls is not None:
             # JSONB column; the records carry UUIDs.
-            question_values["tool_calls"] = question.model_dump(
-                mode="json", include={"tool_calls"}
-            )["tool_calls"]
+            question_values["tool_calls"] = [
+                tc.storage_record() for tc in question.tool_calls
+            ]
+        if question.consultations is not None:
+            question_values["consultations"] = [
+                item.storage_record() for item in question.consultations
+            ]
         question_values["skill_activation_data"] = (
             question.skill_activation.model_dump(mode="json")
             if question.skill_activation is not None
@@ -564,15 +602,7 @@ class QuestionRepository:
         stmt = (
             sa.select(Questions)
             .where(Questions.service_id == service_id)
-            # Helper-assistant questions must never surface in exports/analysis
-            # (PRD §4) — same exclusion as sessions_repo / analysis_repo.
-            .where(
-                ~sa.exists(
-                    sa.select(HelpAssistantRuns.id).where(
-                        HelpAssistantRuns.session_id == Questions.session_id
-                    )
-                )
-            )
+            .where(reportable_session(Questions.session_id))
             .order_by(Questions.created_at)
         )
 
@@ -588,14 +618,7 @@ class QuestionRepository:
             .join(Sessions)
             .join(Users)
             .where(Users.tenant_id == tenant_id)
-            # Exclude helper-assistant questions from tenant-wide exports.
-            .where(
-                ~sa.exists(
-                    sa.select(HelpAssistantRuns.id).where(
-                        HelpAssistantRuns.session_id == Sessions.id
-                    )
-                )
-            )
+            .where(reportable_session(Sessions.id))
             .where(copy_session_valid(Sessions.id.expression))
             .filter(Questions.created_at >= start_date)
             .filter(Questions.created_at <= end_date)

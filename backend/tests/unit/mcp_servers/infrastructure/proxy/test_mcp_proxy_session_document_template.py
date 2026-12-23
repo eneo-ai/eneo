@@ -1,6 +1,6 @@
-"""The proxy hands the organisation's document template to the file-creation
-provider's create_document, and only where a template belongs: a Word or PDF
-rendering that names no template of its own and revises nothing."""
+"""The proxy hands the document template from the organisation's library to the
+file-creation provider's create_document wherever a Word or PDF file is
+rendered. A Word file attached in the conversation does not take its place."""
 
 from types import SimpleNamespace
 from uuid import uuid4
@@ -54,68 +54,149 @@ def _proxy(monkeypatch, server: MCPServer) -> MCPProxySession:
     return MCPProxySession([server], identity_headers={})
 
 
+ATTACHED = uuid4()
+OWN = uuid4()
+
+
+def _link(file_id) -> str:
+    return f"https://eneo.example/api/v1/files/{file_id}/original/download/?token=t"
+
+
+def _file(file_id, filename: str) -> dict[str, str]:
+    return {"url": _link(file_id), "filename": filename}
+
+
 @pytest.mark.parametrize(
-    "arguments,injected",
+    "arguments,rendered_as",
     [
-        ({"content": "x", "format": "docx"}, True),
-        ({"content": "x", "format": "pdf"}, True),
-        ({"content": "x"}, False),
-        ({"content": "x", "format": "md"}, False),
+        ({"content": "x", "format": "docx"}, "docx"),
+        ({"content": "x", "format": "pdf"}, "pdf"),
+        ({"content": "x"}, None),
+        ({"content": "x", "format": "md"}, None),
+        # A Markdown document made into a Word file takes the template too.
         (
-            {
-                "content": "x",
-                "format": "docx",
-                "template": {"url": "u", "filename": "a.docx"},
-            },
-            False,
+            {"content": "x", "format": "docx", "revises": _file(OWN, "a.md")},
+            "docx",
         ),
-        (
-            {
-                "content": "x",
-                "format": "docx",
-                "revises": {"url": "u", "filename": "a.docx"},
-            },
-            False,
-        ),
+        # A revised PDF stays a PDF, in the template.
+        ({"content": "x", "revises": _file(OWN, "a.pdf")}, "pdf"),
+        ({"content": "x", "revises": _file(OWN, "a.md")}, None),
+        # A Word file the assistant made keeps the layout it was made with.
+        ({"content": "x", "revises": _file(OWN, "a.docx")}, None),
     ],
 )
-def test_template_is_added_only_to_word_and_pdf_renders_without_one(
-    monkeypatch, arguments, injected
+def test_word_and_pdf_renders_take_the_template_from_the_library(
+    monkeypatch, arguments, rendered_as
 ):
     server = _server()
     proxy = _proxy(monkeypatch, server)
     proxy.set_document_template(REFERENCE)
-    result = proxy._with_document_template(server, "create_document", dict(arguments))
-    if injected:
-        assert result == {**arguments, "template": REFERENCE.argument}
+    proxy.note_conversation_documents([OWN])
+    result, notice = proxy._with_document_template(
+        server, "create_document", dict(arguments)
+    )
+    assert notice is None
+    if rendered_as:
+        assert result == {
+            **arguments,
+            "template": REFERENCE.argument,
+            "format": rendered_as,
+        }
     else:
         assert result == arguments
+
+
+@pytest.mark.parametrize(
+    "arguments,says",
+    [
+        (
+            {"content": "x", "template": _file(ATTACHED, "Mall.docx")},
+            "not in the attached Word file",
+        ),
+        (
+            {
+                "content": "x",
+                "format": "pdf",
+                "template": _file(ATTACHED, "Mall.docx"),
+            },
+            "not in the attached Word file",
+        ),
+        (
+            {"content": "x", "revises": _file(ATTACHED, "Underlag.docx")},
+            "layout of an attached Word file is not carried over",
+        ),
+    ],
+)
+def test_a_word_file_attached_in_the_conversation_does_not_replace_the_template(
+    monkeypatch, arguments, says
+):
+    server = _server()
+    proxy = _proxy(monkeypatch, server)
+    proxy.set_document_template(REFERENCE)
+    proxy.note_conversation_documents([OWN])
+    result, notice = proxy._with_document_template(
+        server, "create_document", dict(arguments)
+    )
+    assert result == {
+        **arguments,
+        "template": REFERENCE.argument,
+        "format": arguments.get("format", "docx"),
+    }
+    assert notice is not None and says in notice
+
+
+def test_a_template_attached_to_the_assistant_itself_is_used(monkeypatch):
+    arguments = {
+        "content": "x",
+        "format": "docx",
+        "template": _file(ATTACHED, "Mall.docx"),
+    }
+    server = _server()
+    proxy = _proxy(monkeypatch, server)
+    proxy.set_document_template(REFERENCE)
+    proxy.note_assistant_attachments([ATTACHED])
+    assert proxy._with_document_template(server, "create_document", arguments) == (
+        arguments,
+        None,
+    )
+
+
+def test_an_attached_template_is_used_where_the_library_has_none(monkeypatch):
+    arguments = {"content": "x", "template": _file(ATTACHED, "Mall.docx")}
+    server = _server()
+    proxy = _proxy(monkeypatch, server)
+    proxy.set_document_template(BUILTIN_REFERENCE)
+    assert proxy._with_document_template(server, "create_document", arguments) == (
+        arguments,
+        None,
+    )
 
 
 def test_other_tools_servers_schemas_and_the_builtin_template_change_nothing(
     monkeypatch,
 ):
     arguments = {"content": "x", "format": "docx"}
+    unchanged = (arguments, None)
     server = _server()
     proxy = _proxy(monkeypatch, server)
     assert (
-        proxy._with_document_template(server, "create_document", arguments) == arguments
+        proxy._with_document_template(server, "create_document", arguments) == unchanged
     )
     proxy.set_document_template(BUILTIN_REFERENCE)
     assert (
-        proxy._with_document_template(server, "create_document", arguments) == arguments
+        proxy._with_document_template(server, "create_document", arguments) == unchanged
     )
     proxy.set_document_template(REFERENCE)
     assert (
-        proxy._with_document_template(server, "fill_template", arguments) == arguments
+        proxy._with_document_template(server, "fill_template", arguments) == unchanged
     )
     general = _server(purpose="general")
     assert (
         proxy._with_document_template(general, "create_document", arguments)
-        == arguments
+        == unchanged
     )
     without = _server(schema={"type": "object", "properties": {"content": {}}})
     assert (
         proxy._with_document_template(without, "create_document", arguments)
-        == arguments
+        == unchanged
     )

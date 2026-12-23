@@ -24,10 +24,14 @@ from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
 from eneo.widgets.application.widget_service import WidgetView
-from eneo.widgets.application.widget_target_lifecycle import audit_snapshot
+from eneo.widgets.application.widget_target_lifecycle import (
+    audit_external_tools,
+    audit_snapshot,
+)
 from eneo.widgets.domain.widget import WidgetStatus
 from eneo.widgets.domain.widget_template import WidgetTemplate
 from eneo.widgets.presentation.widget_models import (
+    WidgetActivation,
     WidgetConflictResponse,
     WidgetCreate,
     WidgetDetachTemplate,
@@ -39,9 +43,11 @@ from eneo.widgets.presentation.widget_models import (
     WidgetPolicyUpdate,
     WidgetPreviewToken,
     WidgetPublic,
+    WidgetTemplateConflictResponse,
     WidgetTemplateCreate,
     WidgetTemplateInUseResponse,
     WidgetTemplatePublic,
+    WidgetTemplatePublication,
     WidgetTemplateReleasePublic,
     WidgetTemplateUpdate,
     WidgetUpdate,
@@ -58,13 +64,22 @@ templates_router = APIRouter()
 admin_templates_router = APIRouter()
 overview_router = APIRouter()
 
+# Every widget admin endpoint is session-only: a widget is what the public
+# internet sees, and the policy, the templates (published onto every live
+# widget) and the overview decide or describe it. No API key, however scoped,
+# reaches any of it.
 _EDITOR_REASON = (
     "WidgetService enforces Permission.WIDGETS or ADMIN and space membership;"
     " session-only so a scoped API key cannot reach what the public internet sees."
 )
 _ADMIN_TEMPLATES_REASON = (
     "WidgetTemplateService enforces the widgets permission on reads and tenant-admin"
-    " rights on changes; followers are updated in the same transaction."
+    " rights on changes; followers are updated in the same transaction. Session-only:"
+    " a publication writes onto every live widget."
+)
+_POLICY_REASON = (
+    "WidgetService enforces the widgets permission on reads and tenant-admin rights"
+    " on changes. Session-only: the policy governs what every live widget serves."
 )
 
 _CONFLICT_RESPONSE = {
@@ -88,6 +103,7 @@ async def _audit(
     view: WidgetView,
     description: str,
     changes: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     user = container.user()
     widget = view.widget
@@ -103,9 +119,20 @@ async def _audit(
             actor=user,
             target=widget,
             changes=changes,
-            extra={"public_id": widget.public_id, "space_id": str(widget.space_id)},
+            extra={
+                "public_id": widget.public_id,
+                "space_id": str(widget.space_id),
+                **(extra or {}),
+            },
         ),
     )
+
+
+def _old_and_new(view: WidgetView) -> dict[str, Any]:
+    """Both snapshots of a change, the old one read under the change's own
+    row lock (WidgetView.previous), so it is what the change replaced."""
+    assert view.previous is not None
+    return {"old": audit_snapshot(view.previous), "new": _widget_snapshot(view)}
 
 
 @space_widgets_router.get(
@@ -132,8 +159,8 @@ async def list_space_widgets(space_id: UUID, container: _ContainerWithUser):
     status_code=201,
     description=(
         "Create a widget draft for an assistant in the space. Requires the"
-        " `widgets` permission and edit rights in the space; activation is a"
-        " separate tenant-admin step."
+        " `widgets` permission and edit rights in the space. Activation"
+        " is a separate step subject to the organisation's policy."
     ),
     responses=responses.get_responses([400, 403, 404]),
 )
@@ -172,7 +199,9 @@ async def create_space_widget(
         " and language are copied now; the release's locked groups are then"
         " written onto the widget with every publication and cannot be edited"
         " on the widget. Refused with `widget_serving_blocked` when the"
-        " release would leave an active widget unable to serve."
+        " release would leave an active widget unable to serve. Switching an"
+        " active widget to another template requires publication rights"
+        " (`admin_required_while_active`)."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -195,7 +224,7 @@ async def link_widget_template(
         description=(
             f"Linked widget '{view.widget.name}' to template '{view.template.name}'"
         ),
-        changes={"new": _widget_snapshot(view)},
+        changes=_old_and_new(view),
     )
     return assembler.from_view(view)
 
@@ -205,7 +234,9 @@ async def link_widget_template(
     response_model=WidgetPublic,
     description=(
         "Stop following the template. The widget keeps its current texts,"
-        " appearance and language and every part becomes editable again."
+        " appearance and language and every part becomes editable again. On"
+        " an active widget this requires publication rights"
+        " (`admin_required_while_active`)."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -225,7 +256,7 @@ async def detach_widget_template(
         action=ActionType.WIDGET_UPDATED,
         view=view,
         description=f"Detached widget '{view.widget.name}' from its template",
-        changes={"new": _widget_snapshot(view)},
+        changes=_old_and_new(view),
     )
     return assembler.from_view(view)
 
@@ -256,7 +287,9 @@ async def get_widget(id: UUID, container: _ContainerWithUser):
         " value outside the tenant's widget policy is refused with"
         " `widget_policy_violation` (listing `violations`); an edit that would"
         " leave an active widget unable to serve is refused with"
-        " `widget_serving_blocked` (listing `blockers`)."
+        " `widget_serving_blocked` (listing `blockers`). On an active widget,"
+        " changes to allowed origins, privacy or bot protection require publication"
+        " rights (`admin_required_while_active`, listing `fields`)."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -268,7 +301,6 @@ async def get_widget(id: UUID, container: _ContainerWithUser):
 async def update_widget(id: UUID, body: WidgetUpdate, container: _ContainerWithUser):
     service = container.widget_service()
     assembler = container.widget_assembler()
-    before = await service.get_widget(id)
     changes = body.model_dump(exclude_unset=True)
     view = await service.update_widget(id, body)
     await _audit(
@@ -276,11 +308,7 @@ async def update_widget(id: UUID, body: WidgetUpdate, container: _ContainerWithU
         action=ActionType.WIDGET_UPDATED,
         view=view,
         description=f"Updated widget '{view.widget.name}'",
-        changes={
-            "fields": sorted(changes),
-            "old": _widget_snapshot(before),
-            "new": _widget_snapshot(view),
-        },
+        changes={"fields": sorted(changes), **_old_and_new(view)},
     )
     return assembler.from_view(view)
 
@@ -304,15 +332,29 @@ async def get_widget_usage(
     service = container.widget_service()
     view = await service.get_widget(id)
     assert view.widget.id is not None
+    budget = container.widget_budget()
+    today = budget.today()
     rows = await container.widget_usage_repo().list_days(
-        view.widget.id, days=days, today=container.widget_budget().today()
+        view.widget.id, days=days, today=today
     )
-    used_today = await container.widget_budget().used_today(view.widget)
+    # Use one snapshot for both the meter and the next admission estimate.
+    current = next((row for row in rows if row.day == today), None)
+    reserved = current.reserved_tokens if current else 0
+    used_today = (
+        current.input_tokens + current.output_tokens + reserved if current else 0
+    )
+    limit = service.get_policy().daily_token_budget_for(view.widget)
+    estimate = budget.reservation_size(limit)
     return WidgetUsagePublic(
+        reserved_today=reserved,
+        next_reservation=estimate,
+        budget_allows_question=budget.allows_question(limit, used_today),
         days=[
             WidgetUsageDayPublic(
                 day=row.day,
                 questions=row.questions,
+                preview_questions=row.preview_questions,
+                preview_tokens=row.preview_tokens,
                 input_tokens=row.input_tokens,
                 output_tokens=row.output_tokens,
                 blocked_budget=row.blocked_budget,
@@ -323,7 +365,7 @@ async def get_widget_usage(
             for row in rows
         ],
         budget_used_today=used_today,
-        daily_token_budget=service.get_policy().daily_token_budget_for(view.widget),
+        daily_token_budget=limit,
     )
 
 
@@ -332,8 +374,9 @@ async def get_widget_usage(
     response_model=WidgetPreviewToken,
     description=(
         "Mint a visitor token for the live preview on the admin page. Admits"
-        " the embed page for draft and paused widgets; each call is a fresh"
-        " pseudonymous visitor."
+        " the embed page for a draft widget; refused for a paused one with"
+        " `preview_unavailable_while_paused`. Each call is a fresh pseudonymous"
+        " visitor and is recorded in the audit log."
     ),
     responses=responses.get_responses([400, 403, 404]),
 )
@@ -346,6 +389,15 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
     service = container.widget_service()
     view = await service.get_widget(id)
     token, expires_in = await service.preview_token(id)
+    # The token itself stays out of the trail; who minted one for which
+    # widget, in which status and for how long, is what an investigation needs.
+    await _audit(
+        container,
+        action=ActionType.WIDGET_PREVIEW_TOKEN_MINTED,
+        view=view,
+        description=f"Minted a preview token for widget '{view.widget.name}'",
+        extra={"status": view.widget.status.value, "expires_in": expires_in},
+    )
     return WidgetPreviewToken(
         token=token, expires_in=expires_in, public_id=view.widget.public_id
     )
@@ -355,9 +407,13 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
     "/{id}/activate/",
     response_model=WidgetPublic,
     description=(
-        "Activate a widget so it serves visitors. Tenant admins only. Fails"
+        "Activate or resume the reviewed revision. Space editors with the"
+        " widgets permission may publish unless the organisation requires"
+        " admin approval or an administrator paused this widget."
+        " Send the access fingerprint from the review. A stale revision or"
+        " fingerprint returns 409. Fails"
         " with `widget_policy_violation` (listing `violations`) when settings"
-        " are outside the tenant's widget policy and with"
+        " are outside the tenant's widget policy, with"
         " `widget_serving_blocked` (listing `blockers`) when the configuration"
         " is incomplete."
     ),
@@ -365,19 +421,31 @@ async def create_widget_preview_token(id: UUID, container: _ContainerWithUser):
 )
 @endpoint_access(
     authentication=Authentication.SESSION,
-    authorization=Permission.ADMIN,
+    authorization=Authorization.AUTHENTICATED,
     reason=_EDITOR_REASON,
 )
-async def activate_widget(id: UUID, container: _ContainerWithUser):
+async def activate_widget(
+    id: UUID, reviewed: WidgetActivation, container: _ContainerWithUser
+):
     service = container.widget_service()
     assembler = container.widget_assembler()
-    view = await service.activate_widget(id)
+    view = await service.activate_widget(
+        id, revision=reviewed.revision, access_fingerprint=reviewed.access_fingerprint
+    )
+    assert view.access_review is not None
     await _audit(
         container,
         action=ActionType.WIDGET_ACTIVATED,
         view=view,
         description=f"Activated widget '{view.widget.name}'",
         changes={"new": _widget_snapshot(view)},
+        # What the publisher took online: the tools outside Eneo a visitor can
+        # make the assistant call.
+        extra={
+            "external_tools": audit_external_tools(view.access_review),
+            "access_fingerprint": reviewed.access_fingerprint,
+            "approval_required": view.access_review.approval_required,
+        },
     )
     return assembler.from_view(view)
 
@@ -387,7 +455,9 @@ async def activate_widget(id: UUID, container: _ContainerWithUser):
     response_model=WidgetPublic,
     description=(
         "Pause a widget immediately. Visitors get a paused notice and existing"
-        " visitor tokens stop validating."
+        " visitor tokens stop validating. An administrator can also lock an"
+        " existing editor pause without reactivating the widget. Only administrators"
+        " can resume a widget paused or locked by an administrator."
     ),
     responses={**responses.get_responses([400, 403, 404]), 409: _CONFLICT_RESPONSE},
 )
@@ -446,9 +516,9 @@ async def archive_widget(id: UUID, container: _ContainerWithUser):
     responses=responses.get_responses([403]),
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Authorization.AUTHENTICATED,
-    reason="Readable by everyone with the widgets permission so editors can check their settings; WidgetService enforces it.",
+    reason=_POLICY_REASON,
 )
 async def get_widget_policy(container: _ContainerWithUser):
     service = container.widget_service()
@@ -463,9 +533,9 @@ async def get_widget_policy(container: _ContainerWithUser):
     responses=responses.get_responses([400, 403]),
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
-    reason="Tenant admins set the policy guardrails every widget is held to.",
+    reason=_POLICY_REASON,
 )
 async def update_widget_policy(body: WidgetPolicyUpdate, container: _ContainerWithUser):
     service = container.widget_service()
@@ -507,34 +577,43 @@ async def update_widget_policy(body: WidgetPolicyUpdate, container: _ContainerWi
     responses=responses.get_responses([403]),
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
-    reason="Tenant admins see every widget in the organisation with its usage.",
+    reason=(
+        "Tenant admins see every widget in the organisation with its usage."
+        " Session-only like the rest of the widget admin API."
+    ),
 )
 async def get_widget_overview(container: _ContainerWithUser):
     user = container.user()
     service = container.widget_service()
     policy = service.get_policy()
+    budget = container.widget_budget()
     rows = await container.widget_overview_repo().list_tenant(
-        user.tenant_id, today=container.widget_budget().today()
+        user.tenant_id, today=budget.today()
     )
-    blockers = await service.activation_blockers_of([row.widget for row in rows])
+    details = await service.overview_details_of([row.widget for row in rows])
     items: list[WidgetOverviewItem] = []
     for row in rows:
+        widget = row.widget
+        assert widget.id is not None and widget.updated_at is not None
+        detail = details[widget.id]
+        limit = policy.daily_token_budget_for(widget)
         items.append(
             WidgetOverviewItem(
-                id=row.id,
-                public_id=row.public_id,
-                name=row.name,
-                status=WidgetStatus(row.status),
-                space_id=row.space_id,
+                id=widget.id,
+                revision=widget.revision,
+                public_id=widget.public_id,
+                name=widget.name,
+                status=widget.status,
+                space_id=widget.space_id,
                 space_name=row.space_name,
-                target_id=row.target_id,
+                target_id=widget.target_id,
                 assistant_name=row.assistant_name,
-                allowed_origins=row.allowed_origins,
-                activated_at=row.activated_at,
-                paused_at=row.paused_at,
-                updated_at=row.updated_at,
+                allowed_origins=widget.allowed_origins,
+                activated_at=widget.activated_at,
+                paused_at=widget.paused_at,
+                updated_at=widget.updated_at,
                 questions_7d=row.questions_7d,
                 questions_30d=row.questions_30d,
                 input_tokens_30d=row.input_tokens_30d,
@@ -543,9 +622,13 @@ async def get_widget_overview(container: _ContainerWithUser):
                 helpful_30d=row.helpful_30d,
                 unhelpful_30d=row.unhelpful_30d,
                 last_activity=row.last_activity,
-                daily_token_budget=policy.daily_token_budget_for(row.widget),
+                daily_token_budget=limit,
+                budget_allows_question=budget.allows_question(
+                    limit, row.budget_used_today
+                ),
                 budget_used_today=row.budget_used_today,
-                activation_blockers=blockers[row.id],
+                activation_blockers=detail.activation_blockers,
+                access_review=detail.access_review,
             )
         )
     totals = WidgetOverviewTotals(
@@ -565,11 +648,11 @@ async def get_widget_overview(container: _ContainerWithUser):
 
 
 def _template_public(
-    template: WidgetTemplate, linked: Mapping[UUID, int] | None = None
+    template: WidgetTemplate, linked: Mapping[UUID, list[UUID]] | None = None
 ) -> WidgetTemplatePublic:
     assert template.id is not None
     assert template.created_at is not None and template.updated_at is not None
-    linked_widgets = (linked or {}).get(template.id, 0)
+    followers = (linked or {}).get(template.id, [])
     return WidgetTemplatePublic(
         id=template.id,
         name=template.name,
@@ -580,7 +663,8 @@ def _template_public(
         language=template.language,
         is_default=template.is_default,
         locked_groups=list(template.locked_groups),
-        linked_widgets=linked_widgets,
+        linked_widgets=len(followers),
+        publication_fingerprint=template.publication_fingerprint(followers),
         published_at=template.published_at,
         published_by_user_id=template.published_by_user_id,
         published=(
@@ -654,7 +738,7 @@ async def _audit_template(
 async def list_widget_templates(container: _ContainerWithUser):
     service = container.widget_template_service()
     templates = await service.list_templates()
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids()
     return protocol.to_paginated_response(
         [_template_public(t, linked) for t in templates]
     )
@@ -668,7 +752,7 @@ async def list_widget_templates(container: _ContainerWithUser):
     responses=responses.get_responses([400, 403]),
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
     reason=_ADMIN_TEMPLATES_REASON,
 )
@@ -691,18 +775,21 @@ async def create_widget_template(
 @admin_templates_router.get(
     "/{id}/",
     response_model=WidgetTemplatePublic,
-    description="A widget template. Tenant admins only.",
+    description=(
+        "A widget template. Readable by everyone with the widgets permission,"
+        " like the template list; only tenant admins change it."
+    ),
     responses=responses.get_responses([403, 404]),
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Authorization.AUTHENTICATED,
     reason=_ADMIN_TEMPLATES_REASON,
 )
 async def get_widget_template(id: UUID, container: _ContainerWithUser):
     service = container.widget_template_service()
     template = await service.get_template(id)
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids(id)
     return _template_public(template, linked)
 
 
@@ -717,7 +804,7 @@ async def get_widget_template(id: UUID, container: _ContainerWithUser):
     responses=responses.get_responses([400, 403, 404]),
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
     reason=_ADMIN_TEMPLATES_REASON,
 )
@@ -737,7 +824,7 @@ async def update_widget_template(
             "new": _template_snapshot(template),
         },
     )
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids(id)
     return _template_public(template, linked)
 
 
@@ -745,20 +832,29 @@ async def update_widget_template(
     "/{id}/publish/",
     response_model=WidgetTemplatePublic,
     description=(
-        "Publish the draft. The release is what widgets link to; its locked"
-        " groups are written onto every widget that follows the template, in"
-        " the same transaction."
+        "Publish the reviewed draft and write its locked groups onto the reviewed"
+        " followers in the same transaction. Reload and review again on conflict."
     ),
-    responses=responses.get_responses([400, 403, 404]),
+    responses={
+        **responses.get_responses([400, 403, 404]),
+        409: {
+            "model": WidgetTemplateConflictResponse,
+            "description": "The template or its followers changed since review.",
+        },
+    },
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
     reason=_ADMIN_TEMPLATES_REASON,
 )
-async def publish_widget_template(id: UUID, container: _ContainerWithUser):
+async def publish_widget_template(
+    id: UUID, reviewed: WidgetTemplatePublication, container: _ContainerWithUser
+):
     service = container.widget_template_service()
-    result = await service.publish_template(id)
+    result = await service.publish_template(
+        id, publication_fingerprint=reviewed.publication_fingerprint
+    )
     template = result.template
     await _audit_template(
         container,
@@ -776,13 +872,17 @@ async def publish_widget_template(id: UUID, container: _ContainerWithUser):
         await _audit(
             container,
             action=ActionType.WIDGET_UPDATED,
-            view=WidgetView(widget=widget, activation_blockers=[], template=template),
+            view=WidgetView(
+                widget=widget,
+                activation_blockers=[],
+                template=template,
+            ),
             description=(
                 f"Template '{template.name}' was published onto widget '{widget.name}'"
             ),
             changes={"template_id": str(template.id)},
         )
-    linked = await service.linked_widget_counts()
+    linked = await service.linked_widget_ids(id)
     return _template_public(template, linked)
 
 
@@ -803,7 +903,7 @@ async def publish_widget_template(id: UUID, container: _ContainerWithUser):
     },
 )
 @endpoint_access(
-    authentication=Authentication.USER,
+    authentication=Authentication.SESSION,
     authorization=Permission.ADMIN,
     reason=_ADMIN_TEMPLATES_REASON,
 )

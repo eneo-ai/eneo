@@ -26,6 +26,34 @@ export type AttentionRow = {
 };
 
 /**
+ * The models page's own attention (`modelsAttention`) from the queries that
+ * page reads: providers that need a look, deprecated models still in use and
+ * models about to be retired. `isReady` once all three have answered; until
+ * then the lists are empty, which is not the same as nothing to report.
+ */
+export function useModelsAttention() {
+  const notices = useProviderNotices();
+  const models = useQuery(adminModelsQueryOptions(browserApi));
+  const providers = useQuery(modelProvidersQueryOptions(browserApi));
+  const capabilities = useQuery(providerCapabilitiesQueryOptions(browserApi));
+
+  const attention = useMemo(() => {
+    const sections =
+      models.data && providers.data && capabilities.data
+        ? buildProviderSections(models.data, providers.data, capabilities.data)
+        : [];
+    return modelsAttention(sections, { viewerToday: notices.today });
+  }, [models.data, providers.data, capabilities.data, notices.today]);
+
+  return {
+    attention,
+    notices,
+    queries: [models, providers, capabilities] as const,
+    isReady: Boolean(models.data && providers.data && capabilities.data)
+  };
+}
+
+/**
  * What needs an admin now, from signals the product already reads (decision
  * 30): a provider whose connection test failed or whose key is missing or
  * expires within 30 days, deprecated models still in use (the models page's
@@ -36,19 +64,8 @@ export type AttentionRow = {
 export function useAdminAttention(): AttentionRow[] {
   const t = useTranslations();
   const format = useFormatter();
-  const notices = useProviderNotices();
-  const models = useQuery(adminModelsQueryOptions(browserApi));
-  const providers = useQuery(modelProvidersQueryOptions(browserApi));
-  const capabilities = useQuery(providerCapabilitiesQueryOptions(browserApi));
+  const { attention, notices } = useModelsAttention();
   const crawler = useQuery(overviewCrawlerQueryOptions(browserApi));
-
-  const attention = useMemo(() => {
-    const sections =
-      models.data && providers.data && capabilities.data
-        ? buildProviderSections(models.data, providers.data, capabilities.data)
-        : [];
-    return modelsAttention(sections, { viewerToday: notices.today });
-  }, [models.data, providers.data, capabilities.data, notices.today]);
 
   const rows: AttentionRow[] = attention.providers.map(
     ({ section, connectionFailed, keyExpiry }) => {

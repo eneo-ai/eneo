@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { reviewedWidget } from "./org/fixtures";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderInApp } from "@/test/render";
+import type { Widget } from "./autosave";
+
+const api = vi.hoisted(() => ({ POST: vi.fn() }));
+vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
+
+import { WidgetPreview } from "./widget-preview";
+
+const PREVIEW_TOKEN_PATH = "/api/v1/widgets/{id}/preview-token/";
+const WITHHELD =
+  "Organisationen blockerar assistentens externa MCP-verktyg i widgeten. Webbsökning styrs separat.";
+
+function widget(overrides: Partial<Widget> = {}): Widget {
+  return reviewedWidget({
+    token_generation: 1,
+    language: "sv",
+    updated_at: "2026-09-21T10:00:00Z",
+    ...overrides
+  });
+}
+
+/** Every mint stays pending until the test answers it. */
+function mintOnRequest() {
+  const answers: Array<(minted: { token: string; expires_in: number }) => void> = [];
+  api.POST.mockImplementation(
+    () =>
+      new Promise((resolve) =>
+        answers.push((minted) => resolve({ data: minted, response: new Response("{}") }))
+      )
+  );
+  return answers;
+}
+
+const mints = () => api.POST.mock.calls.filter(([path]) => path === PREVIEW_TOKEN_PATH).length;
+
+afterEach(() => {
+  api.POST.mockReset();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("WidgetPreview", () => {
+  it("of a paused widget asks for no token and says why there is nothing to show", () => {
+    mintOnRequest();
+    renderInApp(<WidgetPreview widget={widget({ status: "paused" })} />);
+    expect(
+      screen.getByText(
+        "En pausad widget förhandsgranskas inte: pausen stänger alla vägar in till chattsidan. Återuppta widgeten för att förhandsgranska den."
+      )
+    ).toBeTruthy();
+    const reload = screen.getByRole("button", { name: "Ladda om" });
+    expect(reload.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(reload);
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("a save that rotates the tokens loads no frame on the revoked one", async () => {
+    const answers = mintOnRequest();
+    const view = renderInApp(<WidgetPreview widget={widget()} />);
+    expect(mints()).toBe(1);
+    await act(async () => answers[0]!({ token: "first", expires_in: 3600 }));
+    expect(document.querySelector("iframe")?.getAttribute("src")).toContain("#preview=first");
+
+    // The save's new updated_at would reload the frame on the old token.
+    view.rerender(
+      <WidgetPreview widget={widget({ token_generation: 2, updated_at: "2026-09-21T10:05:00Z" })} />
+    );
+    await waitFor(() => expect(mints()).toBe(2));
+    expect(document.querySelector("iframe")).toBeNull();
+
+    await act(async () => answers[1]!({ token: "second", expires_in: 3600 }));
+    expect(document.querySelector("iframe")?.getAttribute("src")).toContain("#preview=second");
+  });
+
+  it("a renewal that falls due on a hidden page waits until it is shown", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const answers = mintOnRequest();
+    renderInApp(<WidgetPreview widget={widget()} />);
+    expect(mints()).toBe(1);
+    await act(async () => answers[0]!({ token: "first", expires_in: 3600 }));
+    expect(document.querySelector("iframe")?.getAttribute("src")).toContain("#preview=first");
+
+    // Every mint is audited: a page nobody looks at mints no more.
+    await act(async () => vi.advanceTimersByTimeAsync(7_200_000));
+    expect(mints()).toBe(1);
+
+    visibility.mockReturnValue("visible");
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(mints()).toBe(2);
+  });
+
+  it.each([
+    {
+      case: "tools the policy forbids",
+      overrides: { activation_blockers: ["external_tools_not_allowed"] },
+      note: true
+    },
+    { case: "allowed tools", overrides: {}, note: false }
+  ])("says whether it runs without $case", ({ overrides, note }) => {
+    mintOnRequest();
+    renderInApp(<WidgetPreview widget={widget(overrides)} />);
+    expect(screen.queryByText(WITHHELD) !== null).toBe(note);
+  });
+});

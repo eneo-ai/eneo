@@ -718,7 +718,6 @@ async def search_knowledge(
     list_knowledge_sources.
     """
     fetch, autocut_cutoff, cap = _resolve_search_params(mode, max_results)
-    logger.debug("[RAG] search_knowledge query=%r within=%r", query[:120], within)
     async with internal_tool_context(ctx, visitors=True) as (
         container,
         _user,
@@ -745,9 +744,8 @@ async def search_knowledge(
             scope = await _resolve_scope(container, assistant, within)
         except _ScopeNotResolved as unresolved:
             logger.info(
-                "[RAG] search_knowledge assistant=%s within=%r -> unresolved",
+                "[RAG] search_knowledge assistant=%s -> source not resolved",
                 assistant_id,
-                within,
             )
             return [TextContent(type="text", text=unresolved.message)]
 
@@ -797,11 +795,11 @@ async def search_knowledge(
         # carries more meaning than relevance order.
         chunks = sorted(chunks, key=lambda chunk: chunk.chunk_no)
     logger.info(
-        "[RAG] search_knowledge assistant=%s mode=%s scope=%s fetch=%d fetched=%d "
+        "[RAG] search_knowledge assistant=%s mode=%s source=%s fetch=%d fetched=%d "
         "semantic_anchors=%d returned=%d top_score=%s",
         assistant_id,
         mode,
-        scope.label,
+        scope.source_id or "all",
         fetch,
         fetched,
         semantic_anchor_count,
@@ -961,10 +959,10 @@ async def describe_source(
         )
 
     logger.info(
-        "[RAG] describe_source assistant=%s scope=%s total=%d offset=%d titles=%d "
+        "[RAG] describe_source assistant=%s source=%s total=%d offset=%d titles=%d "
         "excerpts=%d",
         assistant_id,
-        scope.label,
+        scope.source_id,
         total,
         offset,
         len(title_lines),
