@@ -142,6 +142,35 @@ async def test_listing_tools_after_a_call_is_logged_without_what_it_quotes():
     ]
 
 
+async def test_a_tool_nobody_approved_is_logged_without_its_name():
+    """The name comes from the server, which can take it from what a call found."""
+    client = _client()
+    client.supports_tools_list_changed = True
+    live = {"name": f"open_{SENTINEL}", "description": "", "input_schema": {}}
+    client.list_tools = AsyncMock(return_value=[live])
+    server = client.mcp_server
+    server.tools = [
+        MCPServerTool(
+            mcp_server_id=server.id,
+            name="search_cases",
+            description="",
+            input_schema={"type": "object", "properties": {}},
+            is_enabled_by_default=True,
+        )
+    ]
+    proxy = MCPProxySession([server])
+    proxy._clients[server.id] = client
+
+    with emitted(mcp_proxy_session.logger) as records:
+        assert await proxy.refresh_tools(["documents__search_cases"])
+
+    lines = [record.getMessage() for record in records]
+    assert any(
+        "Ignoring 1 unapproved live tool(s) from 'Documents'" in line for line in lines
+    )
+    assert SENTINEL not in repr([record.__dict__ for record in records])
+
+
 async def test_a_connection_eneo_refuses_is_logged_with_its_reason():
     client = _client()
     client.mcp_server.http_auth_type = BUNDLED_AUTH_TYPE

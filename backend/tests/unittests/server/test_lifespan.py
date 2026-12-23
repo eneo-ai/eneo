@@ -129,7 +129,7 @@ async def test_a_failed_cleanup_neither_hides_the_refusal_nor_stops_the_rest(
     refusal = ObjectContentConfigurationError(REFUSAL)
     services.object_storage.side_effect = refusal
     runtime = lifespan_module.object_content_runtime
-    runtime.stop.side_effect = chained_error()
+    runtime.stop.side_effect = RuntimeError(SENTINEL)
 
     with (
         emitted(lifespan_module.logger) as records,
@@ -141,8 +141,9 @@ async def test_a_failed_cleanup_neither_hides_the_refusal_nor_stops_the_rest(
     lifespan_module.sessionmanager.close.assert_awaited_once()
     lifespan_module.aiohttp_client.stop.assert_awaited_once()
     lines = [record.getMessage() for record in logged_errors(records, chain="")]
+    # Two failures: neither line blames the other.
     assert [line.partition(" at ")[0] for line in lines] == [
-        "Closing object storage failed: RuntimeError <- ValueError",
+        "Closing object storage failed: RuntimeError",
         f"Startup failed: {REFUSAL}: ObjectContentConfigurationError",
     ]
 

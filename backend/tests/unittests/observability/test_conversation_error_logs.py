@@ -64,27 +64,58 @@ def _quotes(node: ast.AST, texts: set[str]) -> bool:
             return node.id in texts
         case ast.Call(func=ast.Name(id="type" | "isinstance" | "error_facts")):
             return False
-        case ast.Attribute(attr="code" | "status_code"):
+        case ast.Attribute(attr="code" | "status_code") | ast.Compare():
             return False
     return any(_quotes(child, texts) for child in ast.iter_child_nodes(node))
 
 
-def _texts(handler: ast.ExceptHandler) -> set[str]:
-    """The caught error's name and every name assigned from its text."""
-    caught = handler.type
-    kinds = caught.elts if isinstance(caught, ast.Tuple) else [caught]
-    if not handler.name or {ast.unparse(kind) for kind in kinds if kind} <= (
-        OWN_SENTENCES
-    ):
-        return set()
-    texts = {handler.name}
-    assigned = [node for node in ast.walk(handler) if isinstance(node, ast.Assign)]
+def _names_an_error(node: ast.expr | None) -> bool:
+    return node is not None and any(
+        isinstance(part, ast.Name | ast.Attribute)
+        and ast.unparse(part).endswith(("Exception", "ExceptionGroup", "Error"))
+        for part in ast.walk(node)
+    )
+
+
+def _errors(node: ast.AST) -> set[str]:
+    """The names that hold an error in a handler or a function: the one caught,
+    a parameter, and what the code itself asks whether it is an error, as it must
+    with the results of `gather(..., return_exceptions=True)`."""
+    match node:
+        case ast.ExceptHandler(type=caught, name=str(name)):
+            kinds = caught.elts if isinstance(caught, ast.Tuple) else [caught]
+            own = {ast.unparse(kind) for kind in kinds if kind} <= OWN_SENTENCES
+            return set() if own else {name}
+        case ast.FunctionDef() | ast.AsyncFunctionDef():
+            parameters = [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            ]
+            asked = {
+                part.args[0].id
+                for part in ast.walk(node)
+                if isinstance(part, ast.Call)
+                and ast.unparse(part.func) == "isinstance"
+                and isinstance(part.args[0], ast.Name)
+                and _names_an_error(part.args[1])
+            }
+            return asked | {
+                each.arg for each in parameters if _names_an_error(each.annotation)
+            }
+    return set()
+
+
+def _texts(node: ast.AST) -> set[str]:
+    """The errors held in `node` and every name assigned from their text."""
+    texts = _errors(node)
+    assigned = [each for each in ast.walk(node) if isinstance(each, ast.Assign)]
     while (
         added := {
             target.id
-            for node in assigned
-            if _quotes(node.value, texts)
-            for target in node.targets
+            for each in assigned
+            if _quotes(each.value, texts)
+            for target in each.targets
             if isinstance(target, ast.Name)
         }
         - texts
@@ -95,7 +126,7 @@ def _texts(handler: ast.ExceptHandler) -> set[str]:
 
 def _logged_texts(node: ast.AST, texts: set[str]) -> Iterator[str]:
     """Each log call in `node` that can carry an error's text or traceback."""
-    if isinstance(node, ast.ExceptHandler):
+    if isinstance(node, ast.ExceptHandler | ast.FunctionDef | ast.AsyncFunctionDef):
         texts = texts | _texts(node)
     if isinstance(node, ast.Call):
         helper = isinstance(node.func, ast.Name) and node.func.id == "log_error"
@@ -196,6 +227,18 @@ except (GeneratedDocumentRejected, binascii.Error) as own:
     logger.warning("Eneo's sentence: %s", own)
 except (GeneratedDocumentRejected, ValueError) as mixed:
     logger.warning("anyone's sentence: %s", mixed)
+
+def report(server: str, failure: BaseException | None) -> None:
+    logger.warning("a parameter: %s of %s", failure, server)
+    log_error(logger, logging.ERROR, "its facts of %s", server, error=failure)
+    logger.info("whether there is one: %s", failure is not None)
+
+async def close(clients):
+    results = await asyncio.gather(*clients, return_exceptions=True)
+    for server, result in zip(clients, results):
+        if isinstance(result, BaseException):
+            logger.warning("a result: %s of %s", result, server)
+            log_error(logger, logging.ERROR, "its facts of %s", server, error=result)
 """
     )
 
@@ -209,4 +252,6 @@ except (GeneratedDocumentRejected, ValueError) as mixed:
         "logger.error(message)",
         "log_error(logger, logging.ERROR, 'beside the facts: %s', e, error=e)",
         'logger.warning("anyone\'s sentence: %s", mixed)',
+        "logger.warning('a parameter: %s of %s', failure, server)",
+        "logger.warning('a result: %s of %s', result, server)",
     ]

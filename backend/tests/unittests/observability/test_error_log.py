@@ -98,6 +98,16 @@ def test_a_status_and_a_place_are_those_of_the_same_failure(status_first: bool) 
     assert "private input" not in repr(facts)
 
 
+def test_failures_of_the_same_kind_are_each_described() -> None:
+    timeouts = [_raised(TimeoutError("private input")) for _ in range(2)]
+
+    facts = error_facts(_raised(ExceptionGroup("in a TaskGroup", timeouts)))
+
+    assert facts["error_type"] == (
+        "ExceptionGroup <- TimeoutError | ExceptionGroup <- TimeoutError"
+    )
+
+
 def test_a_failure_taken_out_of_its_group_is_described_once() -> None:
     """Raising a group's member while handling the group links the two in a ring."""
     group = _raised(ExceptionGroup("in a TaskGroup", [KeyError("private input")]))
