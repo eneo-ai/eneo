@@ -1,4 +1,6 @@
+<!-- Says that something could not be loaded, and loads it again. -->
 <script lang="ts">
+  import { tick } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import * as Alert from "$lib/components/ui/alert/index.js";
@@ -13,22 +15,35 @@
   }: {
     message: string;
     loading?: boolean;
+    /** Resolves when it has been loaded, or has failed again. */
     onretry: () => void | Promise<void>;
   } = $props();
+
+  let box = $state<HTMLElement | null>(null);
+
+  async function retry() {
+    if (loading) return;
+    const surroundings = box?.parentElement?.closest<HTMLElement>("[tabindex]");
+    await onretry();
+    await tick();
+    // The button goes away once it has loaded, and the focus with it.
+    if (document.activeElement === document.body) surroundings?.focus({ preventScroll: true });
+  }
 </script>
 
-<Alert.Root class="border-default">
+<Alert.Root bind:ref={box} class="border-default">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     <div class="flex min-w-0 items-start gap-2">
       <CircleAlert class="text-negative-default mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <Alert.Description>{message}</Alert.Description>
     </div>
+    <!-- Not disabled while it loads: that would take the keyboard's place in the page. -->
     <Button
       variant="outline"
-      class="self-start sm:self-auto"
-      disabled={loading}
+      class="self-start aria-busy:cursor-wait aria-disabled:opacity-50 sm:self-auto"
+      aria-disabled={loading}
       aria-busy={loading}
-      onclick={onretry}
+      onclick={retry}
     >
       <RefreshCw data-icon="inline-start" class={cn(loading && "motion-safe:animate-spin")} />
       {m.retry()}
