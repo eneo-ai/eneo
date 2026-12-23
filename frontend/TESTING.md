@@ -430,7 +430,7 @@ The dependency audit must pass before any browser job starts.
 
 ### Web-next browser checks
 
-The two PR schedules below apply to changes targeting `develop`. The merge queue
+The selection rules below apply to PRs targeting `develop`. The merge queue
 always runs the full suite on the candidate. A release PR keeps its normal
 path-based checks. Push, manual and publication runs retain full validation.
 Use **Run workflow** on the branch to request the full suite before queueing.
@@ -441,16 +441,29 @@ Use **Run workflow** on the branch to request the full suite before queueing.
 | Only Python files under `backend/tests/integration/` | No browser stacks or Docker builds. Backend quality, tests, migrations and schema checks still run. |
 | Only `ui-probes.spec.ts` and/or `responsive-measure.spec.ts` | Chromium renders the test HTML without a login or backend. Web-next checks still run. No image build. |
 | One mapped area and its permitted supporting files | Four parallel stacks. All functional specs and page-level axe scans run. Only the seven route walks use a smaller list. Other language, Svelte and image checks keep their usual scope. |
-| Other scoped changes requiring web-next E2E, including multiple areas, auth, shared components and styles | Eight parallel stacks with the complete suite. The PR schedule balances the groups by duration. |
-| Full CI required, including changes to CI itself, unknown paths and missing diff information | The regular eight-stack matrix from the merge queue. |
+| Other scoped changes requiring web-next E2E, including multiple areas, auth, shared components and styles | Eight parallel stacks with the complete suite. |
+| Full CI required, including changes to CI itself, unknown paths and missing diff information | The same eight stacks and checks as the merge queue. |
 
-The [PR schedules](../.github/scripts/ci-web-next-pr-matrix.mjs) use the same
-stack, single worker, retry policy and reports as the merge queue. On a
-full-suite PR, slow-phone layout measurements run separately from the page-level
-axe scans. All routes, viewport and theme combinations keep their usual checks.
-Splitting the work more evenly can reduce the wait for the last group without
-adding runners. Queue delays and stack startup can still determine the finish
-time. The job summary shows the stack count and any route restriction.
+The [matrix](../.github/scripts/ci-web-next-matrix.mjs) assigns each test to a
+single group. Every group builds its own backend while installing frontend
+dependencies and Chromium. Each stack has one Playwright worker, one retry in
+CI and its own report. The upload worker starts on the last group only, after
+the pending-result tests have finished there.
+
+All full runs use the same groups. The two halves of the cold layout-shift
+measurement run alongside the iPad mini scan and the rotation checks,
+respectively. The keyboard group also checks text and runs the dark page-level
+axe scans. To rebalance, compare the slowest groups in several runs, including
+the time spent waiting for a runner and starting the stack. The jobs run in
+parallel, so adding their durations measures runner usage.
+
+The text checks share a phone visit for each route. They measure 200% text
+and WCAG 1.4.12 spacing in separate Playwright steps. Between steps the test
+restores the original font setting and compares the page content, dimensions
+and measurements. If they differ, it reopens the route and takes a fresh
+baseline. Editor tests share a signed-in page for API setup only. Each test
+edits fresh records in its own browser context. Space creation flows still
+exercise the UI.
 
 The focused plan keeps every viewport and theme for the chosen routes. Each walk
 includes login, dashboard, spaces list, chat, the assistant editor and admin users
@@ -468,24 +481,21 @@ catalogues require a mapped screen change. Changes to other inputs fall back to
 the usual plan. [The route inventory](apps/web-next/tests/responsive-routes.ts)
 defines the samples. A missing required route or an unknown sample fails the run.
 
-To inspect all three schedules from the repository root with frontend dependencies
+To inspect both schedules from the repository root with frontend dependencies
 installed, run
 
 ```bash
 GITHUB_BASE_REF=develop node .github/scripts/ci-change-scope.mjs frontend/apps/web-next/src/features/chat/composer.tsx
 node --test .github/scripts/ci-contract.test.mjs
 node .github/scripts/ci-web-next-e2e-legs.mjs
-WEB_NEXT_PR_E2E=true node .github/scripts/ci-web-next-e2e-legs.mjs
 E2E_WALK_SCOPE=chat node .github/scripts/ci-web-next-e2e-legs.mjs
 ```
 
-The last three commands check the merge queue, full PR and focused PR
-schedules with Playwright. Each selected case must have exactly one owner.
-The first two listings must cover the same suite. When adding a walk, update
-the workflow matrix, both PR schedules and the route selection tests. The upload worker still starts only after the
-pending-result tests on its stack. For local measurements, run the same command
-twice against the [isolated stack](#react-vite-and-fastapi) with the seeded
-credentials. Leave `E2E_WALK_SCOPE` unset for the first run.
+The last two commands check the full and focused schedules with Playwright.
+Each selected case must have exactly one owner. When adding a walk, update
+both schedules and the route selection tests. For local measurements, run the
+same command twice against the [isolated stack](#react-vite-and-fastapi) with
+the seeded credentials. Leave `E2E_WALK_SCOPE` unset for the first run.
 
 ```bash
 cd frontend/apps/web-next

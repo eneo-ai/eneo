@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { webNextPrMatrix } from "./ci-web-next-pr-matrix.mjs";
+import { webNextMatrix } from "./ci-web-next-matrix.mjs";
 
 const outputNames = [
   "full",
@@ -61,7 +61,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       `## CI scope\n\nEvent: \`${eventName}\`; ${plan.full ? "full validation" : `${files.length} changed paths`}.\n\n`
       + `Required jobs: ${jobs.map((job) => `\`${job}\``).join(", ")}.\n\n`
-      + (plan.web_next_pr_e2e ? `Web-next PR stacks: ${plan.web_next_pr_matrix.include.length}.\n\n` : "")
+      + (plan.web_next_e2e ? `Web-next stacks: ${plan.web_next_matrix.include.length}.\n\n` : "")
       + (plan.web_next_walk_scope ? `Route walks: core + \`${plan.web_next_walk_scope}\`.\n\n` : "")
       + `Docker images: ${plan.docker_matrix.include.map(({ image }) => image).join(", ") || "none"}.\n`);
   }
@@ -90,20 +90,19 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
     && scope.web_next_e2e && !scope.full;
   const probes = eligiblePr && paths.every(isStandaloneProbe);
   const integration = eligiblePr && paths.every(isIntegrationTest);
-  // Scheduling and coverage are independent. An empty scope runs every
-  // route, including on changes spanning several features.
-  const prE2e = eligiblePr && !probes && !integration;
-  const walkScope = prE2e ? focusedArea(paths) : "";
-  if (eligiblePr) scope.web_next_e2e = false;
-  if (probes || integration) scope.docker_backend = false;
+  if (probes || integration) {
+    scope.web_next_e2e = false;
+    scope.docker_backend = false;
+  }
+  // An empty scope runs every route, including on full CI and in the queue.
+  const walkScope = eligiblePr && scope.web_next_e2e ? focusedArea(paths) : "";
 
   // Publication builds and checks the backend and frontend images it publishes.
   const images = dockerImages.filter(({ image }) => scope[`docker_${image.replaceAll("-", "_")}`]
     && !(publication && ["backend", "frontend"].includes(image)));
   return {
     ...scope,
-    web_next_pr_e2e: prE2e,
-    web_next_pr_matrix: prE2e ? webNextPrMatrix(walkScope) : { include: [] },
+    web_next_matrix: scope.web_next_e2e ? webNextMatrix(walkScope) : { include: [] },
     web_next_walk_scope: walkScope,
     web_next_probes: probes,
     docker: images.length > 0,
@@ -120,7 +119,6 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
       "frontend-web-next": scope.web_next,
       "frontend-web-next-tests": scope.web_next,
       "frontend-web-next-e2e": scope.web_next_e2e,
-      "frontend-web-next-pr-e2e": prE2e,
       "frontend-web-next-probes": probes,
       "schema-drift": scope.schema,
       "docker-builds": images.length > 0,
@@ -310,8 +308,7 @@ function writeOutputs(scope) {
   for (const name of outputNames) {
     console.log(`${name}=${scope[name] ? "true" : "false"}`);
   }
-  console.log(`web_next_pr_e2e=${scope.web_next_pr_e2e}`);
-  console.log(`web_next_pr_matrix=${JSON.stringify(scope.web_next_pr_matrix)}`);
+  console.log(`web_next_matrix=${JSON.stringify(scope.web_next_matrix)}`);
   console.log(`web_next_walk_scope=${scope.web_next_walk_scope}`);
   console.log(`web_next_probes=${scope.web_next_probes}`);
   console.log(`docker=${scope.docker}`);
