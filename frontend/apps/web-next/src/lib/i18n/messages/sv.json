@@ -7941,6 +7941,8 @@
   "skills_apply_revision_to_draft": "Byt version i utkastet",
   "skills_back_to_chat": "Tillbaka till chatten",
   "skills_create_and_return": "Skapa och återgå till chatten",
+  "api_keys_resource_administration": "Administration",
+  "api_keys_resource_administration_desc": "Organisationens administration: användare, roller och inställningar. Läs visar, Skriv skapar och ändrar, Admin tar också bort.",
   "editor_mcp_save": "När du sparar gäller ändringarna av MCP-servrar och verktyg från besökarens nästa fråga, inom organisationens widgetpolicy. Kontrollera vad ett verktyg kan läsa eller ändra innan du slår på det.",
   "editor_unsaved": "Osparade ändringar",
   "editor_save_hint": "Ändringarna börjar gälla när du sparar.",
