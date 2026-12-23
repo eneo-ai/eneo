@@ -37,15 +37,19 @@ export function usePaginatedQuery<TItem>({
   });
 
   const nextCursor = query.data?.next_cursor ?? undefined;
+  // While a page loads, the page before it is still shown, and its cursor leads
+  // to the page that is loading, not to the one after.
+  const canContinue = nextCursor !== undefined && !query.isPlaceholderData;
 
   return {
     ...query,
     items: query.data?.items ?? [],
     totalCount: query.data?.total_count,
-    hasNextPage: nextCursor !== undefined && nextCursor !== null,
+    page: cursorStack.length + 1,
+    hasNextPage: nextCursor !== undefined,
     hasPreviousPage: cursorStack.length > 0,
     nextPage: () => {
-      if (nextCursor) setPages({ key: keyHash, stack: [...cursorStack, nextCursor] });
+      if (canContinue) setPages({ key: keyHash, stack: [...cursorStack, nextCursor] });
     },
     previousPage: () => setPages({ key: keyHash, stack: cursorStack.slice(0, -1) }),
     resetPages: () => setPages({ key: keyHash, stack: [] })

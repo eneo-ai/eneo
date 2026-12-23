@@ -88,6 +88,9 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   can be scrolled from the keyboard.
 - When the focused element disappears (row deleted, dialog closed), move focus
   somewhere logical: the next row, the list heading or the trigger.
+- A button that its own press turns off ("Next" on the last page, "Stop") stays
+  focusable: `aria-disabled`, never `disabled`, which drops focus to the top of
+  the page. Astryx's buttons do this; turn a list's pages with its `Pagination`.
 - Focus never moves by itself on page load or on input (no `autoFocus`; lint).
   Receiving focus or changing a value never navigates or submits.
 
