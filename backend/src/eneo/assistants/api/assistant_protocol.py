@@ -417,7 +417,8 @@ async def _drain_answer(
 
     Such a turn always answers as a stream. Its text, files and MCP references
     end up on `response`; the cited knowledge and the consultations are returned.
-    A failed turn raises, but not before the end: it is saved after its last event.
+    A failure that the turn reports is raised once the stream has ended: the turn is
+    saved after its last event.
     """
     if isinstance(response.answer, str):
         return [], []
