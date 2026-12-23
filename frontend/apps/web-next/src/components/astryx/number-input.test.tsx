@@ -137,6 +137,25 @@ describe("NumberInput", () => {
     }
   );
 
+  it("speaks of the number in the field, not of the one it refused before", () => {
+    const { field, onEntryErrorChange, write, leave, setRange } = renderField({
+      min: 1000,
+      max: 500_000
+    });
+    write("700000");
+    leave();
+    setRange({ min: 1000, max: 800_000 });
+    expect(problem(field)).toMatch(/Talet är tillåtet nu/);
+
+    write("900000");
+    expect(problem(field)).toMatch(/från 1\s000 till 800\s000\./);
+    expect(onEntryErrorChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "outOfRange", value: 900_000 })
+    );
+    setRange({ min: 1000, max: 1_000_000 });
+    expect(problem(field)).toMatch(/Talet är tillåtet nu/);
+  });
+
   it("does not commit while the number is still being typed", () => {
     const { field, onChange, write, leave, setRange } = renderField();
     write("5");
