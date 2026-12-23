@@ -1361,7 +1361,14 @@ async def test_iterate_stream_no_pending_event_for_disallowed_tool():
     )
 
     assert not _tool_call_events(completions)
-    assert any(c.response_type == ResponseType.ERROR for c in completions)
+    (error,) = [c for c in completions if c.response_type == ResponseType.ERROR]
+    # The chat has a translated text for this code.
+    assert (error.error_code, error.error_reason) == (503, "provider_error")
+    # A client that does not stream gets Eneo's own refusal, as from a turn
+    # without specialists, and no advice to try again.
+    assert isinstance(error.error_cause, OpenAIException)
+    assert error.error_cause.code == "unauthorized_tool"
+    assert error.error_cause.details is None
 
 
 @pytest.mark.asyncio

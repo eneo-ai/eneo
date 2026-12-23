@@ -25,7 +25,10 @@ import { EneoError } from "../client/client.js";
  * The backend reports a failed answer as its own `error` event and then ends
  * the stream normally. Throw this for it, so the caller does not treat a
  * truncated answer as a completed one.
- * @param {{ error?: unknown, code?: unknown }} data
+ *
+ * The conversation keeps what the answer held, and `response.session_id` names
+ * it: a new conversation that fails before any text has not told its id yet.
+ * @param {{ error?: unknown, code?: unknown, error_code?: unknown, session_id?: unknown }} data
  */
 export function failedAnswer(data) {
   return new EneoError(
@@ -34,6 +37,8 @@ export function failedAnswer(data) {
     200,
     0,
     {
+      session_id: data.session_id,
+      error_code: data.error_code,
       code: typeof data.code === "string" && data.code ? data.code : "stream_error",
       message: data.error
     }

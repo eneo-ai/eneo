@@ -65,3 +65,18 @@ for (const { session, path } of [
     assert.deepEqual(received, ["An exit ", "strategy"]);
   });
 }
+
+test("a conversation that fails before any text can still be opened", async () => {
+  const { assistants } = answering([failure]);
+
+  await assert.rejects(
+    assistants.ask({ assistant: { id: "a" }, question: "Hello", files: [] }),
+    (error) => {
+      assert.ok(error instanceof EneoError);
+      assert.equal(error.status, 200);
+      assert.equal(error.response.session_id, "s");
+      assert.equal(error.response.error_code, 503);
+      return true;
+    }
+  );
+});
