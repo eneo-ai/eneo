@@ -74,9 +74,7 @@ export function ExportDialog({
   const request = filters && auditExportRequest(filters, format);
   const start = useMutation({
     mutationFn: (body: ExportJobRequest) =>
-      unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body })),
-    onSuccess: (job) => setJobId(job.job_id),
-    onError: onRefusal
+      unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body }))
   });
 
   const {
@@ -177,19 +175,16 @@ export function ExportDialog({
     lastStep.current = step;
   }, [open, step, rescueFocus]);
 
-  function reset() {
+  function dismiss() {
     setJobId(null);
+    // An export still starting is let go too. It would otherwise be shown the
+    // next time, when the list can have other filters.
+    start.reset();
     onOpenChange(false);
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setJobId(null);
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={(next) => !next && dismiss()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle ref={titleRef}>{t("export")}</DialogTitle>
@@ -226,6 +221,7 @@ export function ExportDialog({
               <Select
                 value={format}
                 onValueChange={(value) => setFormat(value as AuditExportFormat)}
+                disabled={start.isPending}
               >
                 <SelectTrigger id="audit-export-format" className="w-full">
                   <SelectValue />
@@ -243,7 +239,7 @@ export function ExportDialog({
         <DialogFooter>
           {complete ? (
             <>
-              <Button variant="outline" onClick={reset}>
+              <Button variant="outline" onClick={dismiss}>
                 {t("close")}
               </Button>
               <Button aria-busy={download.isPending || undefined} onClick={() => download.mutate()}>
@@ -261,21 +257,27 @@ export function ExportDialog({
             </Button>
           ) : terminal && jobId ? (
             <>
-              <Button variant="outline" onClick={reset}>
+              <Button variant="outline" onClick={dismiss}>
                 {t("close")}
               </Button>
               <Button onClick={() => setJobId(null)}>{t("try_again")}</Button>
             </>
           ) : !request ? (
-            <Button onClick={reset}>{t("close")}</Button>
+            <Button onClick={dismiss}>{t("close")}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={reset}>
+              <Button variant="outline" onClick={dismiss}>
                 {t("cancel")}
               </Button>
               <Button
                 aria-busy={start.isPending || isListLoading || undefined}
-                onClick={() => start.mutate(request)}
+                // Here, so that a start that is let go is neither shown nor reported.
+                onClick={() =>
+                  start.mutate(request, {
+                    onSuccess: (job) => setJobId(job.job_id),
+                    onError: onRefusal
+                  })
+                }
               >
                 {t("export")}
               </Button>

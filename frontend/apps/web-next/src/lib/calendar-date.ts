@@ -5,9 +5,10 @@ export type IsoDate = DateRange["start"];
 
 /** The local calendar date of `date` (the viewer's day), as YYYY-MM-DD. */
 export function isoDate(date: Date): IsoDate {
+  const year = String(date.getFullYear()).padStart(4, "0");
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}` as IsoDate;
+  return `${year}-${month}-${day}` as IsoDate;
 }
 
 /** The calendar date after `date`. */
@@ -28,7 +29,10 @@ export function dayStart(date: IsoDate): string {
  * precision its times have.
  */
 export function dayEnd(date: IsoDate): string {
-  const next = new Date(`${nextDay(date)}T00:00:00`);
+  const next = new Date(`${date}T00:00:00`);
+  next.setDate(next.getDate() + 1);
+  // Its own start: where the clocks change at midnight, `date` begins at one.
+  next.setHours(0, 0, 0, 0);
   return new Date(next.getTime() - 1).toISOString().replace(".999Z", ".999999Z");
 }
 
