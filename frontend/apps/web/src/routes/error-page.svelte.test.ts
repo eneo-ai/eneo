@@ -134,6 +134,14 @@ describe("error page", () => {
       .toHaveTextContent("error_status_message:400,eneo_error_9033");
   });
 
+  test("says that something went wrong when the answer had no message for a person", async () => {
+    showError({ status: 502, message: "", code: 0 });
+
+    await expect
+      .element(page.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("error_status_message:502,request_failed");
+  });
+
   test("shows the trace id and copies it for a support report", async () => {
     showError({ status: 404, message: "Space not found", code: 0, traceId: TRACE_ID });
 

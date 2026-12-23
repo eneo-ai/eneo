@@ -176,7 +176,8 @@ describe("handleError", () => {
   test("survives a 422 whose body is not FastAPI's validation shape", async () => {
     // getReadableMessage() reads through `detail[0]` for 422s; a gateway or an
     // unparseable body leaves no detail array, and throwing there would again
-    // replace the failure with an error about reporting it.
+    // replace the failure with an error about reporting it. The page says in the
+    // user's language that it failed when there is no message.
     const error = await failingLoadFetch(
       new Response("<html>Bad Gateway</html>", {
         status: 422,
@@ -186,7 +187,7 @@ describe("handleError", () => {
 
     await expect(report(error)).resolves.toEqual({
       status: 422,
-      message: "A validation error occured.",
+      message: "",
       code: 0,
       traceId: TRACE_ID
     });

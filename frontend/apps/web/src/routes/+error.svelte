@@ -20,8 +20,10 @@
     $page.error ?? { code: 0, message: m.unexpected_error(), status: 500 }
   );
   // The backend message is English; the code has a localized message when we
-  // know it. Same resolution the toasts use.
-  const message = $derived(getErrorCodeMessage(appError.code) ?? appError.message);
+  // know it. Same resolution the toasts use. An answer from a proxy has neither.
+  const message = $derived(
+    getErrorCodeMessage(appError.code) ?? (appError.message || m.request_failed())
+  );
   const heading = $derived(m.error_status_message({ status: appError.status, message }));
   const redirectTo = $derived(recoveryRoute(appError));
   const expired = $derived(appError.status === 401 && redirectTo === undefined);

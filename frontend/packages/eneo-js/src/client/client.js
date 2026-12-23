@@ -225,6 +225,12 @@ function parsePayload(requestBody = undefined) {
 }
 
 /**
+ * For an answer that is cut off, or that a proxy in front of the backend gives as an HTML page.
+ * The text of such an answer belongs neither on the user's screen nor in a log.
+ */
+const UNREADABLE_ANSWER = "The answer could not be read as JSON.";
+
+/**
  * Parse the Resposes body
  *  - will return parsed json if body is present
  *  - will return undefined if body is empty
@@ -235,20 +241,16 @@ function parsePayload(requestBody = undefined) {
  */
 async function parseResponse(response) {
   let parsed;
-  let text;
   try {
-    text = await response.text(); // Parse it as text
+    const text = await response.text(); // Parse it as text
     if (text !== "") {
       parsed = JSON.parse(text); //
     }
-  } catch (err) {
+  } catch {
     throw new PartialError(
       "RESPONSE",
       response.status,
-      {
-        message: `Could not parse server response (1).\n${text ? text : "No body received"}`,
-        eneo_error_code: 0
-      },
+      { message: UNREADABLE_ANSWER, eneo_error_code: 0 },
       response.headers
     );
   }
@@ -384,9 +386,11 @@ export class EneoError extends Error {
   }
 
   /**
-   * Get a message that can be presented to users, ie. in an alert
+   * Get a message that can be presented to users, ie. in an alert. Empty when the answer
+   * could not be read: the caller then says in the user's language that it failed.
    */
   getReadableMessage() {
+    if (this.message === UNREADABLE_ANSWER) return "";
     if (this.status === 422) {
       // A 422 does not guarantee FastAPI's `detail` array: an unparseable body
       // or a gateway-generated response leaves it missing, and reading through

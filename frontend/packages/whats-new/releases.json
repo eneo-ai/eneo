@@ -302,6 +302,19 @@
           }
         },
         {
+          "id": "clear-error-when-the-server-is-away",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "Read a clear error when the server does not answer",
+            "sv": "Läs ett tydligt fel när servern inte svarar"
+          },
+          "body": {
+            "en": "When the server could not be reached, such as during an update, an error message could show technical code. It now says that something went wrong, or that an upload was too large.",
+            "sv": "När servern inte gick att nå, till exempel under en uppdatering, kunde ett felmeddelande visa teknisk kod. Nu står det att något gick fel, eller att en uppladdning var för stor."
+          }
+        },
+        {
           "id": "chat-send-files-without-text",
           "type": "fixed",
           "area": "chat",

@@ -1,0 +1,82 @@
+import { RuleTester } from "eslint";
+import tsParser from "@typescript-eslint/parser";
+
+import rule from "./no-unawaited-load-request.js";
+
+const ruleTester = new RuleTester({
+  languageOptions: { parser: tsParser, sourceType: "module" },
+});
+
+/** A `load` with this body, as the routes write it. */
+const load = (body) =>
+  `export const load = async (event) => { const { eneo } = await event.parent(); ${body} };`;
+const errors = [{ messageId: "unawaited" }];
+
+ruleTester.run("no-unawaited-load-request", rule, {
+  valid: [
+    load(`return { app: await eneo.apps.get({ id }) };`),
+    load(
+      `const [app, runs] = await Promise.all([eneo.apps.get({ id }), eneo.apps.runs.list({ app: { id } })]); return { app, runs };`,
+    ),
+    load(
+      `const request = eneo.apps.get({ id }); return { app: await request };`,
+    ),
+    // Handled: the page renders without it, on the server too.
+    load(`return { news: eneo.whatsNew.getState().catch(() => null) };`),
+    load(`return { news: eneo.whatsNew.getState().then(sort, () => null) };`),
+    load(
+      `const adoption = eneo.skills.getAdoption({ id }); adoption.catch(() => {}); return { adoption };`,
+    ),
+    // Not requests.
+    load(`return { eneo, icon: eneo.icons.url({ id }) };`),
+    load(`return { store: createStore(eneo), user };`),
+    // Sent when the page calls it.
+    load(`return { more: () => eneo.apps.runs.list({ app: { id } }) };`),
+    // A function that `load` calls and waits for.
+    load(
+      `const read = async () => { return { app: eneo.apps.get({ id }) }; }; return { read: (await read()).app };`,
+    ),
+    `export const query = (eneo) => ({ apps: eneo.apps.list() });`,
+  ],
+  invalid: [
+    { code: load(`return { results: eneo.apps.runs.list({ id }) };`), errors },
+    {
+      code: load(
+        `const results = eneo.apps.runs.list({ id }); return { results };`,
+      ),
+      errors,
+    },
+    {
+      code: load(`return { spaces: eneo.usage.listSpaces().then(sort) };`),
+      errors,
+    },
+    {
+      code: load(`return { figures: { tokens: eneo.usage.getSummary() } };`),
+      errors,
+    },
+    {
+      code: load(
+        `return { app: isAdmin ? eneo.apps.get({ id }) : null, news: isNew && eneo.whatsNew.getState() };`,
+      ),
+      errors: [...errors, ...errors],
+    },
+    {
+      code: load(
+        `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()]) };`,
+      ),
+      errors,
+    },
+    {
+      code: `export const load = ({ data, eneo }) => ({ ...data, apps: eneo.apps.list() });`,
+      errors,
+    },
+    {
+      code: `export async function load({ parent }) { const { eneo } = await parent(); return { apps: eneo.apps.list() }; }`,
+      errors,
+    },
+    {
+      code: `export const load = (async (event) => { const { eneo } = await event.parent(); return { apps: eneo.apps.list() }; }) satisfies PageLoad;`,
+      errors,
+    },
+  ],
+});
