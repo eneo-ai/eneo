@@ -236,7 +236,11 @@ describe("published Skill binding rollout", () => {
       expected_published_revision_id: "published"
     });
     expect(post.mock.calls[2]![1].body.cursor).toBe("next");
-    expect(updates).toContainEqual({ status: "completed", stage: "done" });
+    expect(updates.at(-1)).toEqual({
+      status: "completed",
+      stage: "done",
+      endedAt: expect.any(Number)
+    });
   });
 
   it("stops between bounded chunks and leaves app bindings untouched", async () => {
@@ -273,7 +277,11 @@ describe("published Skill binding rollout", () => {
       onProgress: (update) => updates.push(update)
     });
     expect(outcome).toBe("failed");
-    expect(updates).toContainEqual({ status: "failed", stage: "done" });
+    expect(updates.at(-1)).toEqual({
+      status: "failed",
+      stage: "done",
+      endedAt: expect.any(Number)
+    });
     expect(
       initialRollout({ assistants: true, apps: true, personalChat: true }, null, "published")
         .personalChat

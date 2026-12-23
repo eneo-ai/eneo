@@ -20,6 +20,8 @@ export type RolloutPhase = {
 export type RolloutProgress = {
   revisionId: string;
   status: "running" | "completed" | "stopped" | "failed";
+  /** When it stopped running, whatever the outcome. Counts read before that are out of date. */
+  endedAt: number | null;
   stage: "assistants" | "apps" | "done";
   assistants: RolloutPhase | null;
   apps: RolloutPhase | null;
@@ -64,6 +66,7 @@ export function initialRollout(
     return {
       ...previous,
       status: "running",
+      endedAt: null,
       stopRequested: false,
       personalChat,
       personalChatError: personalChat === "failed" ? previous.personalChatError : null
@@ -82,6 +85,7 @@ export function initialRollout(
   return {
     revisionId,
     status: "running",
+    endedAt: null,
     stage: scope.assistants ? "assistants" : scope.apps ? "apps" : "done",
     assistants: scope.assistants ? phase(targets?.assistants ?? 0) : null,
     apps: scope.apps ? phase(targets?.apps ?? 0) : null,
@@ -193,6 +197,6 @@ export async function advancePublishedBindings({
     if (outcome !== "completed") break;
   }
   if ((await personalChat) === "failed" && outcome === "completed") outcome = "failed";
-  onProgress({ status: outcome, stage: "done" });
+  onProgress({ status: outcome, stage: "done", endedAt: Date.now() });
   return outcome;
 }
