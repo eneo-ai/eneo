@@ -295,26 +295,40 @@ test("web-next runs all browser cases on FastAPI and has no Next runtime job", (
   assert.match(compose("docker-compose.e2e.web-app.yml"), /^ {8}WEB_APP_STAGE: web-build$/m);
 });
 
-test("web-next needs both static checks and Vitest before the gate can pass", () => {
-  const plan = planCi(["frontend/apps/web-next/src/main.tsx"], "pull_request");
-  for (const job of ["frontend-web-next", "frontend-web-next-tests"]) {
-    assert.equal(plan.expected_jobs[job], true, job);
-    for (const result of ["skipped", "failure", "cancelled"]) {
-      const needs = resultsFor(plan);
-      needs[job].result = result;
-      assert.ok(evaluateCi(plan.expected_jobs, needs).length, job + ": " + result);
+test("web-next requires lint, type checking and Vitest independently", () => {
+  for (const job of ["frontend-web-next-lint", "frontend-web-next", "frontend-web-next-tests"]) {
+    for (const plan of [developPr(skillsFile), planCi([], "merge_group")]) {
+      assert.equal(plan.expected_jobs[job], true, job);
+      for (const result of ["skipped", "failure", "cancelled", "missing"]) {
+        const needs = resultsFor(plan);
+        if (result === "missing") delete needs[job];
+        else needs[job].result = result;
+        assert.ok(evaluateCi(plan.expected_jobs, needs).some((error) => error.startsWith(job + ":")), job + ": " + result);
+      }
     }
-    assert.equal(planCi([appFile], "pull_request").expected_jobs[job], false, job);
+    assert.equal(developPr(appFile).expected_jobs[job], false, job);
   }
 });
 
-test("web-next rejects route drift before type checking", () => {
+test("web-next lint and type checking can start together after scope detection", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const job = workflow.split("\n  frontend-web-next:\n")[1].split("\n  frontend-web-next-tests:\n")[0];
-  const step = (name) => job.split(`- name: ${name}\n`)[1]?.split(/\n      - name: /)[0];
-  assert.match(job, /working-directory: frontend\n/);
-  assert.match(step("Check route tree drift") ?? "", /routes:generate && git diff --exit-code -- apps\/web-next\/src\/routeTree\.gen\.ts/);
-  assert.ok(job.indexOf("- name: Check route tree drift") < job.indexOf("- name: Type check"));
+  const block = (name) => workflow.split(`\n  ${name}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0] ?? "";
+  const lint = block("frontend-web-next-lint");
+  const types = block("frontend-web-next");
+  for (const job of [lint, types]) {
+    assert.match(job, /^    needs: changes$/m);
+    assert.match(job, /working-directory: frontend\n/);
+    assert.ok(job.includes("uses: ./.github/actions/setup-frontend"));
+    assert.doesNotMatch(job, /continue-on-error/);
+  }
+  const command = "bun run --filter '@eneo/web-next' ";
+  assert.ok(lint.includes(command + "lint"));
+  assert.ok(!types.includes(command + "lint"));
+  assert.ok(!lint.includes(command + "check"));
+  const drift = types.indexOf(command + "routes:generate && git diff --exit-code -- apps/web-next/src/routeTree.gen.ts");
+  const check = types.indexOf(command + "check");
+  assert.ok(drift >= 0 && check > drift, "reject route drift before type checking");
+  assert.ok(types.indexOf("node ../.github/scripts/ci-web-next-e2e-legs.mjs") > check);
 });
 
 test("publications running side by side never cancel or replace each other's work", () => {
@@ -685,6 +699,7 @@ test("isolated unit tests keep their owning suites and omit browser and image jo
     assert.equal(plan.expected_jobs["backend-tests"], backend);
     assert.equal(plan.expected_jobs["backend-quality"], backend);
     assert.equal(plan.expected_jobs["frontend-web-next"], react);
+    assert.equal(plan.expected_jobs["frontend-web-next-lint"], react);
     assert.equal(plan.expected_jobs.security, true);
     assert.equal(plan.web_next_e2e, false);
     assert.equal(plan.frontend_e2e, false);

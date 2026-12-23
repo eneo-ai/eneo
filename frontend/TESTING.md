@@ -445,6 +445,13 @@ jobs and route scope. The aggregate `CI` check requires success from every
 selected job. A failed, cancelled or skipped required job blocks the PR.
 The dependency audit must pass before any browser job starts.
 
+When the plan includes web-next checks, lint, type checking and both Vitest
+shards can start in parallel after scope detection. Each job installs its own
+dependencies. The type check job first checks the generated route tree for
+drift, then runs the type checker and verifies the Playwright selections.
+All four jobs must pass. From `frontend/`, run `bun run --filter '@eneo/web-next' lint`
+or `bun run --filter '@eneo/web-next' check` to reproduce either command.
+
 ### Web-next browser checks
 
 The [planner](../.github/scripts/ci-change-scope.mjs) selects the web-next

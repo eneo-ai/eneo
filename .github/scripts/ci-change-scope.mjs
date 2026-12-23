@@ -153,6 +153,7 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
       "frontend-shared": scope.frontend_shared,
       frontend: scope.frontend,
       "frontend-e2e": scope.frontend_e2e,
+      "frontend-web-next-lint": scope.web_next,
       "frontend-web-next": scope.web_next,
       "frontend-web-next-tests": scope.web_next,
       "frontend-web-next-e2e": scope.web_next_e2e,

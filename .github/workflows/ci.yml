@@ -440,8 +440,27 @@ jobs:
         timeout-minutes: 10
         run: FORCE_COLOR=1 bun run --filter '@eneo/web' test
 
+  frontend-web-next-lint:
+    name: Frontend lint (web-next)
+    needs: changes
+    if: needs.changes.outputs.web_next == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
+      - name: Lint
+        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' lint
+
   frontend-web-next:
-    name: Frontend (web-next)
+    name: Frontend type check (web-next)
     needs: changes
     if: needs.changes.outputs.web_next == 'true'
     runs-on: ubuntu-24.04
@@ -459,9 +478,6 @@ jobs:
       # Fail early when generated routes differ from the committed tree.
       - name: Check route tree drift
         run: bun run --filter '@eneo/web-next' routes:generate && git diff --exit-code -- apps/web-next/src/routeTree.gen.ts
-
-      - name: Lint
-        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' lint
 
       - name: Type check
         run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' check
@@ -958,6 +974,7 @@ jobs:
       - frontend-shared
       - frontend
       - frontend-e2e
+      - frontend-web-next-lint
       - frontend-web-next
       - frontend-web-next-tests
       - frontend-web-next-e2e
