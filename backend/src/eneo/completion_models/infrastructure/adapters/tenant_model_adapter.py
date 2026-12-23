@@ -3151,18 +3151,24 @@ class TenantModelAdapter(CompletionModelAdapter):
                 if failure is not None
                 else litellm_transport.STREAM_ERROR_CODE
             ),
-            # What a client that does not stream is answered with: the same as
-            # when `get_response` fails.
-            error_cause=(
-                exc
-                if isinstance(exc, _OWN_FAILURES)
-                else failure.to_exception()
-                if failure is not None
-                else None
-            ),
+            error_cause=self._answer_without_streaming(exc, failure),
             response_type=ResponseType.ERROR,
             stop=True,
         )
+
+    def _answer_without_streaming(
+        self, exc: Exception, failure: litellm_transport.ProviderFailure | None
+    ) -> Exception | None:
+        """What a client that does not stream is answered with when a stream
+        fails: the same as when `get_response` does."""
+        if isinstance(exc, _OWN_FAILURES):
+            return exc
+        refused = litellm_transport.refused_credentials(
+            exc, provider_type=self.provider_type
+        )
+        if refused is not None:
+            return refused
+        return failure.to_exception() if failure is not None else None
 
     @override
     def get_model_route(self) -> str:

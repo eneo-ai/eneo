@@ -66,7 +66,7 @@ for (const { session, path } of [
   });
 }
 
-test("a conversation that fails before any text can still be opened", async () => {
+test("a failure before any text names the conversation it belongs to", async () => {
   const { assistants } = answering([failure]);
 
   await assert.rejects(
