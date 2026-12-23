@@ -7,7 +7,8 @@ import { PAGINATION } from "$lib/core/constants";
 import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
 import { createClassContext } from "$lib/core/helpers/createClassContext";
 import { getEneo } from "$lib/core/Eneo";
-import { CalendarDate } from "@internationalized/date";
+import { lastDays } from "$lib/core/helpers/period";
+import type { CalendarDate } from "@internationalized/date";
 import { SvelteSet } from "svelte/reactivity";
 import type { ChatPartner, Conversation, ConversationSparse, Eneo } from "@eneo/eneo-js";
 
@@ -55,13 +56,7 @@ class InsightsService {
   constructor(eneo = getEneo(), chatPartner: () => ChatPartner) {
     this.#eneo = eneo;
 
-    const now = new Date();
-    const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getUTCDate());
-
-    const defaultDateRange = {
-      start: today.subtract({ days: 30 }),
-      end: today
-    };
+    const defaultDateRange = lastDays(30);
 
     this.dateRange = defaultDateRange;
     this.#activeDateRange = defaultDateRange;

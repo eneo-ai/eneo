@@ -8,7 +8,7 @@
   import { IconQuestionMark } from "@eneo/icons/question-mark";
   import { Page, Settings } from "$lib/components/layout";
   import DateRangePicker from "$lib/components/DateRangePicker.svelte";
-  import { CalendarDate } from "@internationalized/date";
+  import { parseAbsolute, toCalendarDate } from "@internationalized/date";
   import { getEneo } from "$lib/core/Eneo";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
@@ -20,27 +20,28 @@
   import Users from "@lucide/svelte/icons/users";
   import Activity from "@lucide/svelte/icons/activity";
   import { formatNumber } from "$lib/core/formatting/formatNumber";
+  import { countDays, lastDays, type Period } from "$lib/core/helpers/period";
 
   import InteractiveGraph from "./InteractiveGraph.svelte";
   import { writable } from "svelte/store";
   import { m } from "$lib/paraglide/messages";
   import LoadError from "$lib/components/LoadError.svelte";
-  import { PeriodFigures, type Period } from "$lib/features/insights/PeriodFigures.svelte";
+  import { PeriodFigures } from "$lib/features/insights/PeriodFigures.svelte";
 
   const eneo = getEneo();
   let selectedTab = writable<string>();
 
-  const now = new Date();
-  const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
   const STOCKHOLM_TZ = "Europe/Stockholm";
-  const toStockholmIso = (date: CalendarDate, addDays = 0) =>
-    date.add({ days: addDays }).toDate(STOCKHOLM_TZ).toISOString();
+  /** The midnights that a period runs between, where the chart has its days. */
+  const midnights = ({ start, end }: Period) => ({
+    start: start.toDate(STOCKHOLM_TZ).toISOString(),
+    end: end.add({ days: 1 }).toDate(STOCKHOLM_TZ).toISOString()
+  });
 
-  const lastDays = (days: number) => ({ start: today.subtract({ days }), end: today });
   /** As many days, right before the period. */
-  const daysBefore = ({ start, end }: Period) => ({
-    start: start.subtract({ days: end.compare(start) + 1 }),
-    end: start.subtract({ days: 1 })
+  const daysBefore = (period: Period) => ({
+    start: period.start.subtract({ days: countDays(period) }),
+    end: period.start.subtract({ days: 1 })
   });
 
   /** What the date picker holds: also a date that is being typed, or only one of the two. */
@@ -53,18 +54,19 @@
   const SETTLE_DELAY = 300; // ms
   $effect(() => {
     const { start, end } = dateRange;
-    if (!start || !end) return;
+    if (!start || !end || end.compare(start) < 0) return;
     const timer = setTimeout(() => {
       if (start.compare(period.start) || end.compare(period.end)) period = { start, end };
     }, SETTLE_DELAY);
     return () => clearTimeout(timer);
   });
 
-  // The API counts to the start of the end day, so the day after is asked for.
-  const query = ({ start, end }: Period) => ({
-    start: start.toString(),
-    end: end.add({ days: 1 }).toString()
-  });
+  /** The API includes both ends, so the period ends right before its last midnight. */
+  const query = (period: Period) => {
+    const { start, end } = midnights(period);
+    const last = new Date(Date.parse(end) - 1).toISOString();
+    return { start, end: last.replace(".999Z", ".999999Z") };
+  };
   const usage = new PeriodFigures(
     () => period,
     async (period) => ({
@@ -94,26 +96,6 @@
   let comparisonData = $derived(
     showComparison && !usage.loading && !previousUsage.loading ? previousUsage.value : undefined
   );
-
-  // Derived: compute earliest data date - memoized to avoid iterating on every render
-  let earliestDataDate = $derived.by(() => {
-    if (!analyticsData) return null;
-
-    let earliest: string | null = null;
-    for (const session of analyticsData.sessions) {
-      if (session.created_at) {
-        const date = session.created_at.split("T")[0];
-        if (!earliest || date < earliest) earliest = date;
-      }
-    }
-    for (const question of analyticsData.questions) {
-      if (question.created_at) {
-        const date = question.created_at.split("T")[0];
-        if (!earliest || date < earliest) earliest = date;
-      }
-    }
-    return earliest;
-  });
 
   const sumCounts = (rows: { count: number }[]) => {
     let total = 0;
@@ -180,10 +162,13 @@
 
   // Formatted date range for header
   let formattedDateRange = $derived.by(() => {
-    const { start, end } = period;
-    const startStr = `${start.day.toString().padStart(2, "0")}/${start.month.toString().padStart(2, "0")}`;
-    const endStr = `${end.day.toString().padStart(2, "0")}/${end.month.toString().padStart(2, "0")}`;
-    return `${end.compare(start)} dagar: ${startStr}–${endStr}`;
+    const [start, end] = [period.start, period.end].map(
+      ({ day, month }) => `${day}`.padStart(2, "0") + "/" + `${month}`.padStart(2, "0")
+    );
+    const count = countDays(period);
+    return count === 1
+      ? m.insights_period_one({ date: start })
+      : m.insights_period_many({ count, start, end });
   });
 
   // Formatted last updated time
@@ -191,33 +176,24 @@
     usage.value?.updated.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })
   );
 
-  // Derived: check if data range is partial - uses memoized earliestDataDate
+  /** When nothing happened on the first days of the period: how many days are left. */
   let partialDataInfo = $derived.by(() => {
-    if (!earliestDataDate || !usage.value) return null;
+    if (!usage.value) return null;
+    const { period, data } = usage.value;
 
-    const { start, end } = usage.value.period;
-    const requestedStart = start.toString();
-    if (earliestDataDate <= requestedStart) return null;
+    let earliest: string | null = null;
+    for (const { created_at } of [...data.sessions, ...data.questions]) {
+      if (created_at && (!earliest || created_at < earliest)) earliest = created_at;
+    }
+    if (!earliest) return null;
 
-    // Calculate days
-    const endTime = new Date(end.toString()).getTime();
-    const requestedDays = Math.ceil(
-      (endTime - new Date(requestedStart).getTime()) / (1000 * 60 * 60 * 24)
-    );
-    const actualDays =
-      Math.ceil((endTime - new Date(earliestDataDate).getTime()) / (1000 * 60 * 60 * 24)) + 1;
-
+    const start = toCalendarDate(parseAbsolute(earliest, STOCKHOLM_TZ));
+    if (start.compare(period.start) <= 0) return null;
     return {
-      actualStart: earliestDataDate,
-      requestedDays,
-      actualDays
+      actualStart: start.toString(),
+      requestedDays: countDays(period),
+      actualDays: countDays({ start, end: period.end })
     };
-  });
-
-  // Timeframe for the chart (needs full ISO datetime for parseAbsolute)
-  const chartTimeframe = ({ start, end }: Period) => ({
-    start: toStockholmIso(start),
-    end: toStockholmIso(end, 1)
   });
 
   // Preset options
@@ -229,16 +205,13 @@
 
   // Derived: compute active preset once per dateRange change instead of per-button render
   let activePresetDays = $derived.by(() => {
-    if (!dateRange.start || !dateRange.end) return null;
-    if (dateRange.end.compare(today) !== 0) return null;
-
-    for (const preset of presets) {
-      const expectedStart = today.subtract({ days: preset.days });
-      if (dateRange.start.compare(expectedStart) === 0) {
-        return preset.days;
-      }
-    }
-    return null;
+    const { start, end } = dateRange;
+    if (!start || !end) return null;
+    const preset = presets.find(({ days }) => {
+      const last = lastDays(days);
+      return start.compare(last.start) === 0 && end.compare(last.end) === 0;
+    });
+    return preset?.days ?? null;
   });
 
   function setPreset(days: number) {
@@ -251,6 +224,12 @@
     if (!tokens.value || tokens.loading || usage.loading || sessionTotal === 0) return null;
     return Math.round(tokens.value.total_token_usage / sessionTotal);
   });
+
+  /** Asks again for all figures that could not be loaded. */
+  const retry = async () => {
+    const failed = [usage, previousUsage, activity, tokens].filter((figures) => figures.failed);
+    await Promise.all(failed.map((figures) => figures.show()));
+  };
 </script>
 
 <svelte:head>
@@ -312,7 +291,17 @@
                   <LoadError
                     message={m.insights_compare_failed()}
                     loading={previousUsage.loading}
-                    onretry={() => previousUsage.show()}
+                    onretry={retry}
+                  />
+                </div>
+              {/if}
+              {#if !usage.failed && (activity.failed || tokens.failed)}
+                <div class="pb-4">
+                  <LoadError
+                    message={m.insights_some_failed()}
+                    loading={(activity.failed && activity.loading) ||
+                      (tokens.failed && tokens.loading)}
+                    onretry={retry}
                   />
                 </div>
               {/if}
@@ -326,7 +315,7 @@
                       <LoadError
                         message={m.insights_load_failed()}
                         loading={usage.loading}
-                        onretry={() => usage.show()}
+                        onretry={retry}
                       />
                     </div>
                   {:else if !usage.value}
@@ -393,7 +382,7 @@
                   {:else}
                     <InteractiveGraph
                       data={usage.value.data}
-                      timeframe={chartTimeframe(usage.value.period)}
+                      timeframe={midnights(usage.value.period)}
                       {partialDataInfo}
                     ></InteractiveGraph>
                     {#if usage.loading}
@@ -705,17 +694,7 @@
                               class="h-3.5 w-3.5 text-[var(--text-muted)] opacity-0 transition-opacity duration-200 group-hover:opacity-60"
                             />
                           </div>
-                          {#if tokens.failed && !tokens.loading}
-                            <button
-                              class="text-right text-sm text-[var(--text-muted)] transition-colors hover:text-[var(--accent-default)]"
-                              onclick={(e) => {
-                                e.preventDefault();
-                                void tokens.show();
-                              }}
-                            >
-                              {m.retry()}
-                            </button>
-                          {:else if tokens.value}
+                          {#if tokens.value}
                             <!-- Token breakdown tooltip - positioned above since this is last card -->
                             <div
                               class="stat-tooltip pointer-events-none invisible absolute right-0 bottom-full z-50 mb-2 rounded-md border border-[var(--border-default)] bg-[var(--background-primary)] px-3 py-2.5 opacity-0 shadow-lg transition-opacity delay-75 duration-150 group-hover:visible group-hover:opacity-100"

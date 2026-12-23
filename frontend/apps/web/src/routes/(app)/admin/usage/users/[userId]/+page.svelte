@@ -15,7 +15,7 @@
   import { dynamicColour } from "$lib/core/colours";
   import { getChartColour } from "$lib/features/ai-models/components/ModelNameAndVendor.svelte";
   import { getEneo } from "$lib/core/Eneo";
-  import { CalendarDate } from "@internationalized/date";
+  import { lastDays } from "$lib/core/helpers/period";
   import { m } from "$lib/paraglide/messages";
   import {
     EneoError,
@@ -31,12 +31,7 @@
   const userId = $page.params.userId;
 
   // Get date range from URL params or default to last 30 days
-  const now = new Date();
-  const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  let dateRange = $state({
-    start: today.subtract({ days: 30 }),
-    end: today
-  });
+  let dateRange = $state(lastDays(30));
 
   let user = $state<UserTokenUsage | null>(null);
   let modelBreakdown = $state<TokenUsageSummary | null>(null);

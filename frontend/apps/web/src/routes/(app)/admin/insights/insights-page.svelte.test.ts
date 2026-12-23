@@ -1,6 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import "../../../../app.css";
 import { m } from "$lib/paraglide/messages";
 import { expectNoAxeViolations } from "$lib/test/axe";
@@ -39,7 +39,7 @@ import InsightsPage from "./+page.svelte";
 const DAY = 24 * 60 * 60 * 1000;
 /** The figures for a period are its number of days, so that one is told from another. */
 const days = (start: string, end: string) =>
-  Math.round((Date.parse(end) - Date.parse(start)) / DAY) - 1;
+  Math.round((Date.parse(end) - Date.parse(start)) / DAY);
 
 const usage = (count: number) => ({
   assistants: [],
@@ -66,6 +66,7 @@ function openInsights() {
 
 const preset = (name: "7d" | "30d" | "90d") => page.getByRole("button", { name, exact: true });
 const compare = page.getByRole("button", { name: m.compare(), exact: true });
+const header = () => document.querySelector(".stat-card-header")?.textContent?.trim();
 const retry = page.getByRole("button", { name: m.retry(), exact: true });
 const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -80,6 +81,12 @@ const figure = (heading: string) =>
 const figures = () =>
   [m.conversations_started(), m.active_users(), m.active_assistants(), m.tokens()].map(figure);
 
+/** Presses keys in one part of the first day of the period. */
+async function typeStart(part: "year" | "month" | "day", keys: string) {
+  document.querySelector<HTMLElement>(`[role="spinbutton"][data-segment="${part}"]`)!.focus();
+  await userEvent.keyboard(keys);
+}
+
 /** Held back until the test lets the answer come. */
 function hold(request: Mock, answer: unknown) {
   let come!: () => void;
@@ -88,6 +95,7 @@ function hold(request: Mock, answer: unknown) {
 }
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T12:00:00Z") });
   await page.viewport(1400, 900);
   api.getAggregated.mockReset();
   api.getAggregated.mockImplementation(async ({ start, end }) => usage(days(start, end)));
@@ -99,6 +107,8 @@ beforeEach(async () => {
   );
 });
 
+afterEach(() => void vi.useRealTimers());
+
 describe("figures on the insights page", () => {
   it("are those for the period that is chosen", async () => {
     openInsights();
@@ -106,6 +116,32 @@ describe("figures on the insights page", () => {
 
     await preset("7d").click();
     await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+  });
+
+  it("cover the days that the page names, from midnight to midnight as the chart has them", async () => {
+    openInsights();
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+
+    expect(header()).toContain(m.insights_period_many({ count: 7, start: "17/12", end: "23/12" }));
+    // Midnight in Sweden, and the last microsecond before one: the API includes both ends.
+    const start = "2026-12-16T23:00:00.000Z";
+    const end = "2026-12-23T22:59:59.999999Z";
+    expect(api.getAggregated).toHaveBeenLastCalledWith({ start, end });
+    expect(api.getAssistantActivity).toHaveBeenLastCalledWith({ start, end });
+    expect(api.getSummary).toHaveBeenLastCalledWith({ startDate: start, endDate: end });
+  });
+
+  it("are for one day when the period begins and ends on it", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+
+    // From 24 November to 23 December.
+    await typeStart("day", "{ArrowDown}");
+    await typeStart("month", "{ArrowUp}");
+
+    await vi.waitFor(() => expect(figures()).toEqual(["1", "1", "1", "1"]));
+    expect(header()).toContain(m.insights_period_one({ date: "23/12" }));
   });
 
   it("are not replaced by late answers for a period that was chosen before", async () => {
@@ -147,14 +183,24 @@ describe("figures on the insights page", () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
 
-    await page.getByRole("spinbutton").first().click();
-    await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}");
+    await typeStart("day", "{ArrowUp}{ArrowUp}{ArrowUp}");
     await settled();
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledOnce();
 
-    await vi.waitFor(() => expect(api.getSummary).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(figures()).toEqual(["27", "27", "27", "27"]));
     await settled();
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("are not asked for while the period begins after it ends", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+
+    await typeStart("year", "{ArrowUp}");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    for (const request of Object.values(api)) expect(request).toHaveBeenCalledOnce();
+    expect(header()).toContain(m.insights_period_many({ count: 30, start: "24/11", end: "23/12" }));
   });
 });
 
@@ -176,8 +222,12 @@ describe("a comparison with the period before", () => {
 
     await vi.waitFor(() => expect(trend()).toBe("50%"));
     const [[chosen], [before]] = api.getAggregated.mock.calls;
-    expect(before.end).toBe(chosen.start);
-    expect(days(before.start, before.end)).toBe(days(chosen.start, chosen.end));
+    expect(chosen.start).toBe("2026-11-23T23:00:00.000Z");
+    // Nothing is counted in both. The clocks changed between them.
+    expect(before).toEqual({
+      start: "2026-10-24T22:00:00.000Z",
+      end: "2026-11-23T22:59:59.999999Z"
+    });
   });
 
   it("is not made between figures for two different choices", async () => {
@@ -238,6 +288,39 @@ describe("figures that could not be loaded", () => {
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
     await expect.element(retry).not.toBeInTheDocument();
     await expect.element(page.getByRole("tabpanel")).toHaveFocus();
+  });
+
+  it.each([
+    ["users", api.getAssistantActivity, ["30", "—", "—", "30"]],
+    ["tokens", api.getSummary, ["30", "30", "30", "—"]]
+  ])("can be asked for again when only those for %s are missing", async (_, request, shown) => {
+    request.mockRejectedValueOnce(new Error("offline"));
+    const container = openInsights();
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.insights_some_failed());
+    await vi.waitFor(() => expect(figures()).toEqual(shown));
+    await expectNoAxeViolations(container);
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("tabpanel")).toHaveFocus();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(api.getAggregated).toHaveBeenCalledOnce();
+  });
+
+  it("are all asked for again at once when none could be loaded", async () => {
+    for (const request of Object.values(api)) {
+      request.mockRejectedValueOnce(new Error("offline"));
+    }
+    openInsights();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.insights_load_failed());
+
+    await retry.click();
+
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("are not asked for again until the person wants to", async () => {
