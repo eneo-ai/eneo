@@ -198,6 +198,11 @@ export function ModelCatalogStep({
   const loading = liveQuery.isLoading || capsQuery.isLoading || modelsQuery.isLoading;
 
   const [selected, setSelected] = useState<Map<string, CatalogModel>>(new Map());
+  /** The picks as they are once a lookup is done: more can be ticked while it runs. */
+  const latestSelected = useRef(selected);
+  useLayoutEffect(() => {
+    latestSelected.current = selected;
+  }, [selected]);
   /** What was known of each model added by id, before anything was typed in for it. */
   const [manualSources, setManualSources] = useState<Map<string, CatalogModel>>(new Map());
   /** The reasoning levels set by hand, for the models that have any. */
@@ -323,7 +328,7 @@ export function ModelCatalogStep({
       model = source;
       setManualSources((previous) => new Map(previous).set(name, source));
     }
-    const next = new Map(selected).set(name, model);
+    const next = new Map(latestSelected.current).set(name, model);
     setSelected(next);
     setManualName("");
     // Focus stays in the field; the list shows the pick at the top.
@@ -378,8 +383,7 @@ export function ModelCatalogStep({
   }
 
   const create = useMutation({
-    mutationFn: async () => {
-      const models = selectedModels;
+    mutationFn: async (models: CatalogModel[]) => {
       const results = await Promise.allSettled(
         models.map((model) => {
           const displayName = createdName(model);
@@ -478,6 +482,7 @@ export function ModelCatalogStep({
     onError: (error) => toastApiError(error, t)
   });
 
+  // What the provider checks is what is created, so nothing can change until both are done.
   const busy = create.isPending || validating;
   // Closing during validation can still lead to a write; release the parent's
   // close guard when this step leaves, including after a failed operation.
@@ -500,7 +505,8 @@ export function ModelCatalogStep({
   }
 
   async function handleCreate() {
-    if (busy) return;
+    // A model that is being looked up is not among the picks yet.
+    if (busy || manualBusy) return;
     if (selected.size === 0 || limitProblems.length > 0) {
       flushSync(() => setSubmitted(true));
       focusFirstProblem();
@@ -530,13 +536,13 @@ export function ModelCatalogStep({
       }
       setValidating(false);
     }
-    create.mutate();
+    create.mutate(selectedModels);
   }
 
   const noSelection = submitted && selected.size === 0;
 
   const content = (
-    <div className="flex flex-col gap-5">
+    <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
       {modes.length > 1 && onModeChange && (
         <Selector
           label={t("model_type")}
@@ -736,8 +742,6 @@ export function ModelCatalogStep({
                     ref={focus.ref(limitField(model, key))}
                     label={t(key)}
                     value={model[key] ?? null}
-                    // What is checked with the provider is what is created.
-                    isReadOnly={busy}
                     onEntryErrorChange={(error) =>
                       markRejected(limitField(model, key), error !== null)
                     }
@@ -819,7 +823,7 @@ export function ModelCatalogStep({
           />
         </div>
       )}
-    </div>
+    </fieldset>
   );
 
   const footer = (
@@ -833,7 +837,7 @@ export function ModelCatalogStep({
             : t("add_n_models", { count: selected.size })
         }
         // Keeps focus while models are validated and created.
-        isLoading={busy}
+        isLoading={busy || manualBusy}
         isInterruptible
         onClick={() => void handleCreate()}
       />
