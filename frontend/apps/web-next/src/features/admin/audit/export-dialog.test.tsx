@@ -135,6 +135,35 @@ describe("ExportDialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Exportera" }));
   });
 
+  it("lets go of an export that is cancelled while it starts", async () => {
+    let started: (answer: object) => void = () => {};
+    api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
+    const onOpenChange = vi.fn();
+    renderInApp(
+      <ExportDialog
+        open
+        onOpenChange={onOpenChange}
+        filters={{ page: 1, actions: [], search: "" }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+    await flush();
+    // The file gets the format it was asked for with.
+    const format = screen.getByRole("combobox", { name: "Exportformat" });
+    expect(format).toHaveProperty("disabled", true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    started({ data: { job_id: "job-1" }, response: new Response("{}") });
+    await flush();
+
+    // Opened again, the dialog asks for a new one.
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(api.GET).not.toHaveBeenCalled();
+    expect(format).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Exportera" }).getAttribute("aria-busy")).toBeNull();
+  });
+
   it("leaves focus where the user has moved it while the export starts", async () => {
     let started: (answer: object) => void = () => {};
     api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
