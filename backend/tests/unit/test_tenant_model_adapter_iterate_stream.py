@@ -13,6 +13,7 @@ from uuid import uuid4
 import anyio
 import httpx
 import pytest
+from litellm import AuthenticationError
 
 from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
@@ -32,7 +33,11 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.files.model_file_references import file_handle
 from eneo.main import stream_lifecycle
 from eneo.main.config import get_settings
-from eneo.main.exceptions import OpenAIException, UnauthorizedException
+from eneo.main.exceptions import (
+    APIKeyNotConfiguredException,
+    OpenAIException,
+    UnauthorizedException,
+)
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
 from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session
@@ -1015,6 +1020,41 @@ async def test_mid_stream_provider_failure_yields_unreachable_event():
     assert cause.details == {"reason": "provider_unreachable", "retryable": True}
     span.set_attribute.assert_any_call("gen_ai.request.stream", True)
     span.set_attribute.assert_any_call("error.type", "provider_unreachable")
+
+
+@pytest.mark.asyncio
+async def test_credentials_refused_after_a_tool_ran_are_reported_as_such():
+    adapter = _make_adapter()
+    stream = _AsyncChunkStream(
+        [_tool_call_chunk()],
+        eneo_context={
+            "mcp_proxy": _FakeMCPProxy(),
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    refused = AuthenticationError("Key sk-1 has expired", "openai", "model")
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=refused),
+    ):
+        completions = await _collect(
+            adapter,
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+
+    (error,) = [c for c in completions if c.response_type == ResponseType.ERROR]
+    assert error.error_reason == "provider_error"
+    # A client that does not stream is told what the administrator must do, as
+    # when the first call is refused.
+    assert isinstance(error.error_cause, APIKeyNotConfiguredException)
+    assert "sk-1" not in str(error.error_cause)
 
 
 @pytest.mark.asyncio

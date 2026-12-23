@@ -417,16 +417,18 @@ async def _drain_answer(
 
     Such a turn always answers as a stream. Its text, files and MCP references
     end up on `response`; the cited knowledge and the consultations are returned.
+    A failed turn raises, but not before the end: it is saved after its last event.
     """
     if isinstance(response.answer, str):
         return [], []
     consultations: dict["UUID", ConsultationInfo] = {}
     references: dict["UUID", InfoBlobAskAssistantPublic] = {}
     answer_parts: list[str] = []
+    failure: Completion | None = None
     async with closing(response.answer, "answer stream") as answer:
         async for chunk in answer:
-            if chunk.response_type == ResponseType.ERROR:
-                _raise_failed_turn(chunk)
+            if chunk.response_type == ResponseType.ERROR and failure is None:
+                failure = chunk
             if chunk.response_type == ResponseType.TEXT:
                 answer_parts.append(chunk.text or "")
                 for blob in chunk.reference_chunks or []:
@@ -444,6 +446,8 @@ async def _drain_answer(
                 consultations[consultation.id] = ConsultationInfo.from_execution(
                     consultation
                 ).public()
+    if failure is not None:
+        _raise_failed_turn(failure)
     response.answer = "".join(answer_parts)
     return list(references.values()), list(consultations.values())
 

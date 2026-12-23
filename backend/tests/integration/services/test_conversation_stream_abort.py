@@ -24,6 +24,7 @@ from eneo.ai_models.completion_models.completion_model import (
     Completion,
     CompletionModelResponse,
     GeneratedFile,
+    McpToolReference,
     ResponseType,
 )
 from eneo.completion_models.domain.skill_activation import (
@@ -40,7 +41,6 @@ from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
 from eneo.questions.question import ToolCallInfo
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions.session_service import (
-    drain_background_saves,
     persist_final_skill_runtime_state,
     persist_partial_question_answer,
 )
@@ -810,6 +810,27 @@ _FAILURE = Completion(
 )
 
 
+_SOURCE = "https://example.test/opening-hours"
+
+
+def _tool_call_with_a_source() -> Completion:
+    return Completion(
+        response_type=ResponseType.TOOL_CALL,
+        mcp_tool_references=[
+            McpToolReference(
+                id=uuid4(),
+                tool_call_id="call-1",
+                mcp_tool_name="search",
+                uri=_SOURCE,
+                mime_type="text/plain",
+                content="Open 8-16",
+                meta={},
+                order=0,
+            )
+        ],
+    )
+
+
 def _generated_image() -> Completion:
     # A new one for each answer: the turn writes the stored file to it.
     return Completion(
@@ -909,12 +930,11 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
         question["assistant_id"] = assistant_with_specialist
 
     answer[:] = [
-        *([_TEXT] if text else []),
+        *([_tool_call_with_a_source(), _TEXT] if text else []),
         *([_generated_image()] if file else []),
         *([_FAILURE] if failed else []),
     ]
     response = await client.post(asked, json=question, headers=headers)
-    await drain_background_saves(timeout=10)
 
     if stream:
         assert response.status_code == 200, response.text
@@ -937,6 +957,9 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     message = history.json()["messages"][-1]
     assert message["question"] == "Draw the chart."
     assert message["answer"] == (_TEXT.text if text else "")
+    assert [source["uri"] for source in message["mcp_tool_references"]] == (
+        [_SOURCE] if text else []
+    )
     assert len(message["generated_files"]) == file
     for stored in message["generated_files"]:
         link = await client.post(
