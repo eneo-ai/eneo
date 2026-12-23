@@ -1,6 +1,8 @@
 <!-- Where the widget may run and what it may cost: origins, limits, privacy, protection. -->
 <script lang="ts">
   import type { Widget, WidgetPolicy } from "@eneo/eneo-js";
+  import * as Alert from "$lib/components/ui/alert/index.js";
+  import { Button } from "$lib/components/ui/button/index.js";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
@@ -8,10 +10,13 @@
   import { Switch } from "$lib/components/ui/switch/index.js";
   import { Textarea } from "$lib/components/ui/textarea/index.js";
   import { m } from "$lib/paraglide/messages";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { untrack } from "svelte";
   import { blockerLabel } from "./blockers";
   import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
+  import { retentionChange, widgetRetentionDays } from "@eneo/eneo-js/widgets/publication";
   import { MAX_ALLOWED_ORIGINS, parseOrigins } from "@eneo/eneo-js/widgets/origins";
+  import { restoreWidgetFocus } from "./restoreWidgetFocus";
   import { TextDraft } from "./textDraft.svelte";
   import type { WidgetAutosave } from "./widgetAutosave.svelte";
   import { intlLocale } from "$lib/core/formatting/dateTime";
@@ -25,8 +30,9 @@
   let { autosave, policy, canPublish }: Props = $props();
 
   const widget = $derived(autosave.widget);
+  const savedRetention = $derived(widgetRetentionDays(widget));
   const singleTurn = $derived(
-    widget.privacy.retention_days === 0 ||
+    savedRetention === 0 ||
       policy?.max_retention_days === 0 ||
       widget.access_review?.retention_days === 0
   );
@@ -74,12 +80,39 @@
           max: max.toLocaleString(intlLocale())
         })
       };
+      if (key === "retention") releaseRetention();
       return;
     }
     delete pendingNumbers[key];
     const { [key]: _cleared, ...rest } = rangeErrors;
     rangeErrors = rest;
     apply(value);
+  }
+  let shorterRetention = $state<number | null>(null);
+  // Not while another value is typed: leaving the field for Cancel would save that one.
+  const asksRetention = $derived(
+    shorterRetention !== null && pendingNumbers.retention === String(shorterRetention)
+  );
+  function commitRetention(days: number) {
+    const change = retentionChange(widget, days);
+    if (change !== "confirm") {
+      releaseRetention();
+      if (change === "save") privacy({ retention_days: days });
+      return;
+    }
+    shorterRetention = days;
+    pendingNumbers.retention = String(days);
+  }
+  function settleRetention(save: boolean) {
+    if (save && shorterRetention !== null) privacy({ retention_days: shorterRetention });
+    delete pendingNumbers.retention;
+    releaseRetention();
+  }
+  // The question goes, and with it the button that focus may be on or on its way to.
+  function releaseRetention() {
+    if (shorterRetention === null) return;
+    shorterRetention = null;
+    void restoreWidgetFocus(null, () => document.getElementById("widget-retention"));
   }
   const blockers = $derived(widget.activation_blockers);
   // What is wrong with a field: the value just typed, the value the server
@@ -190,7 +223,7 @@
 </script>
 
 <div class="grid gap-6">
-  {#if !autosave.unsaved && review && (review.retention_days !== widget.privacy.retention_days || review.daily_token_budget !== widget.limits.daily_token_budget || review.bot_protection !== widget.bot_protection)}
+  {#if !autosave.unsaved && review && (review.retention_days !== savedRetention || review.daily_token_budget !== widget.limits.daily_token_budget || review.bot_protection !== widget.bot_protection)}
     <p class="bg-secondary rounded-lg px-3 py-2 text-sm">
       {m.widget_admin_effective_values({
         days: String(review.retention_days),
@@ -401,8 +434,8 @@
             disabled={governedLocked}
             min={policy?.min_retention_days ?? 0}
             max={policy?.max_retention_days ?? 3650}
-            value={pendingNumbers["retention"] ?? widget.privacy.retention_days}
-            oninput={typedNumber("retention", widget.privacy.retention_days)}
+            value={pendingNumbers["retention"] ?? savedRetention}
+            oninput={typedNumber("retention", savedRetention)}
             aria-invalid={!!retentionProblem}
             aria-describedby={governed(
               describedBy("retention", "widget-retention-help", retentionProblem)
@@ -413,7 +446,7 @@
                 "retention",
                 policy?.min_retention_days ?? 0,
                 policy?.max_retention_days ?? 3650,
-                (value) => privacy({ retention_days: value })
+                commitRetention
               )}
           />
           {#if retentionProblem}
@@ -427,6 +460,20 @@
                 })
               : m.widget_admin_retention_description()}
           </Field.Description>
+          {#if asksRetention}
+            <Alert.Root>
+              <TriangleAlert aria-hidden="true" />
+              <Alert.Description>{m.widget_admin_retention_shorter_warning()}</Alert.Description>
+              <div class="col-start-2 mt-2 flex flex-wrap gap-2">
+                <Button variant="destructive" onclick={() => settleRetention(true)}
+                  >{m.widget_admin_retention_shorter_save()}</Button
+                >
+                <Button variant="outline" onclick={() => settleRetention(false)}
+                  >{m.cancel()}</Button
+                >
+              </div>
+            </Alert.Root>
+          {/if}
         </Field.Field>
         <Field.Field orientation="horizontal">
           <Field.Content>

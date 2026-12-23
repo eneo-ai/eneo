@@ -15,7 +15,7 @@ from alembic.config import Config
 pytestmark = [pytest.mark.migration_isolation]
 
 REVISION = "202611241000"
-PRE_REVISION = "202612201200"
+PRE_REVISION = "202612211200"
 
 
 @pytest.fixture(scope="session", autouse=True)

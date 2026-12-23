@@ -1,15 +1,19 @@
 "use client";
 
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
 import { SettingsGroup } from "@/components/composites/settings-rows";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
 import { blockerLabel } from "./blockers";
 import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
+import { retentionChange, widgetRetentionDays } from "@eneo/eneo-js/widgets/publication";
 import { MAX_ALLOWED_ORIGINS, parseOrigins } from "@eneo/eneo-js/widgets/origins";
 import type { WidgetPolicy } from "./queries";
 import { useTextDraft } from "./use-text-draft";
@@ -19,6 +23,7 @@ type Status = { type: "error"; message: string } | undefined;
 
 /** A whole number committed when the field is left; out of range stays in the field with an error. */
 function RuleNumber({
+  ref,
   label,
   description,
   value,
@@ -28,8 +33,10 @@ function RuleNumber({
   problem,
   disabledMessage,
   onCommit,
-  onRange
+  onRange,
+  onTyping
 }: {
+  ref?: Ref<HTMLInputElement>;
   label: string;
   description: string;
   value: number;
@@ -43,11 +50,15 @@ function RuleNumber({
   onCommit: (value: number) => void;
   /** Told whether the field holds a value it cannot send. */
   onRange: (held: boolean) => void;
+  /** Told the text as it is typed, and null when the field is left. */
+  onTyping?: (text: string | null) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const held = rangeError !== null;
+  // Text that is no whole number stays in the field, which says so itself.
+  const [isRejected, setIsRejected] = useState(false);
+  const held = rangeError !== null || isRejected;
   // The parent's callback is read through a ref: reporting a held state
   // re-renders the parent, which hands down a new callback, and an effect
   // keyed on it would report again without end.
@@ -63,6 +74,7 @@ function RuleNumber({
   const status: Status = message ? { type: "error", message } : undefined;
   return (
     <NumberInput
+      ref={ref}
       label={label}
       description={description}
       value={value}
@@ -73,6 +85,9 @@ function RuleNumber({
       status={status}
       isDisabled={disabledMessage !== undefined}
       disabledMessage={disabledMessage}
+      onEntryErrorChange={(error) => setIsRejected(error !== null)}
+      onInput={(event) => onTyping?.((event.target as HTMLInputElement).value)}
+      onBlur={() => onTyping?.(null)}
       onChange={(next) => {
         if (next === null || !Number.isInteger(next) || next < min || next > max) {
           setRangeError(
@@ -106,10 +121,9 @@ export function WidgetRulesFields({
   const widget = state.widget;
   const locale = useLocale();
   const review = widget.access_review;
+  const savedRetention = widgetRetentionDays(widget);
   const singleTurn =
-    widget.privacy.retention_days === 0 ||
-    policy?.max_retention_days === 0 ||
-    review?.retention_days === 0;
+    savedRetention === 0 || policy?.max_retention_days === 0 || review?.retention_days === 0;
   const blockers = widget.activation_blockers;
   const governedLocked = widget.status === "active" && !canPublish;
   const governedMessage = governedLocked ? t("widget_admin_governed_while_active") : undefined;
@@ -117,6 +131,38 @@ export function WidgetRulesFields({
     autosave.patch({ limits: { ...widget.limits, ...change } });
   const privacy = (change: Partial<Widget["privacy"]>) =>
     autosave.patch({ privacy: { ...widget.privacy, ...change } });
+
+  const [shorterRetention, setShorterRetention] = useState<number | null>(null);
+  const [retentionHeld, setRetentionHeld] = useState(false);
+  const [typedRetention, setTypedRetention] = useState<string | null>(null);
+  const retentionField = useRef<HTMLInputElement>(null);
+  const rescueFocus = useFocusRescue();
+  function commitRetention(days: number) {
+    const change = retentionChange(widget, days);
+    setShorterRetention(change === "confirm" ? days : null);
+    setTypedRetention(null);
+    if (change === "save") privacy({ retention_days: days });
+  }
+  function settleRetention(save: boolean) {
+    if (save && shorterRetention !== null) privacy({ retention_days: shorterRetention });
+    setShorterRetention(null);
+  }
+  const holdsRetention = shorterRetention !== null;
+  // Going to its buttons leaves the field, which commits another period typed there.
+  const asksRetention =
+    holdsRetention &&
+    !retentionHeld &&
+    (typedRetention === null || typedRetention === String(shorterRetention));
+  // The question can go while focus is on one of its buttons, or on the way there.
+  useEffect(() => {
+    const field = retentionField.current;
+    if (asksRetention) return () => rescueFocus(field);
+  }, [asksRetention, rescueFocus]);
+  useEffect(() => {
+    autosave.markDraft("rule-retention-shorter", holdsRetention);
+    return () => autosave.markDraft("rule-retention-shorter", false);
+  }, [autosave, holdsRetention]);
+
   // What is wrong with a field: the value the server refused, or the saved
   // value breaking the organisation's policy.
   const problem = (path: string, ...codes: string[]): string | undefined => {
@@ -202,7 +248,7 @@ export function WidgetRulesFields({
     <div className="grid gap-6">
       {!state.unsaved &&
         review &&
-        (review.retention_days !== widget.privacy.retention_days ||
+        (review.retention_days !== savedRetention ||
           review.daily_token_budget !== widget.limits.daily_token_budget ||
           review.bot_protection !== widget.bot_protection) && (
           <p className="bg-ax-muted text-ax-text rounded-lg px-3 py-2 text-sm">
@@ -311,6 +357,7 @@ export function WidgetRulesFields({
         description={t("widget_admin_privacy_description")}
       >
         <RuleNumber
+          ref={retentionField}
           label={t("widget_admin_retention")}
           description={
             policy
@@ -320,7 +367,7 @@ export function WidgetRulesFields({
                 })
               : t("widget_admin_retention_description")
           }
-          value={widget.privacy.retention_days ?? 0}
+          value={shorterRetention ?? savedRetention}
           min={policy?.min_retention_days ?? 0}
           max={policy?.max_retention_days ?? 3650}
           problem={problem(
@@ -329,9 +376,31 @@ export function WidgetRulesFields({
             "retention_above_policy_maximum"
           )}
           disabledMessage={governedMessage}
-          onCommit={(value) => privacy({ retention_days: value })}
-          onRange={range("retention")}
+          onCommit={commitRetention}
+          onRange={(held) => {
+            range("retention")(held);
+            setRetentionHeld(held);
+          }}
+          onTyping={setTypedRetention}
         />
+        {asksRetention && (
+          <Banner
+            role="alert"
+            status="warning"
+            title={t("widget_admin_retention_shorter_warning")}
+            endContent={
+              <>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  label={t("widget_admin_retention_shorter_save")}
+                  onClick={() => settleRetention(true)}
+                />
+                <Button size="sm" label={t("cancel")} onClick={() => settleRetention(false)} />
+              </>
+            }
+          />
+        )}
         <Switch
           label={t("widget_admin_store_feedback_text")}
           description={t("widget_admin_store_feedback_text_description")}

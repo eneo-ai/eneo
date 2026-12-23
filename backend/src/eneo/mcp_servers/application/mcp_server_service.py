@@ -56,6 +56,7 @@ from eneo.mcp_servers.infrastructure.identity_headers import build_identity_head
 from eneo.model_providers.infrastructure.litellm_provider import (
     load_active_litellm_provider,
 )
+from eneo.observability.error_log import log_error
 from eneo.roles.permissions import Permission, validate_permissions
 
 _NAME_CONSTRAINT = "uq_mcp_servers_tenant_name_purpose"
@@ -1074,9 +1075,7 @@ class MCPServerService:
             Tuple of (list of tool definitions as dicts, connection result)
         """
         try:
-            logger.info(
-                f"Testing connection to MCP server: {mcp_server.name} at {endpoint_url(mcp_server)}"
-            )
+            logger.info(f"Testing connection to MCP server: {mcp_server.name}")
 
             # Connect with shorter timeout for faster feedback during creation.
             # The acting admin's identity rides along so a forward_identity
@@ -1103,12 +1102,22 @@ class MCPServerService:
                 error_msg = f"Could not connect to {endpoint_url(mcp_server)}. Please verify the URL and that the server is running."
             elif "timed out" in error_msg.lower():
                 error_msg = f"Connection to {endpoint_url(mcp_server)} timed out. The server may be slow or unreachable."
-            logger.warning(f"Connection test failed for {mcp_server.name}: {e}")
+            log_error(
+                logger,
+                logging.WARNING,
+                "Connection test failed for %s",
+                mcp_server.name,
+                error=e,
+            )
             return [], ConnectionResult(success=False, error_message=error_msg)
 
         except Exception as e:
-            logger.error(
-                f"Unexpected error testing connection to {mcp_server.name}: {e}"
+            log_error(
+                logger,
+                logging.ERROR,
+                "Unexpected error testing connection to %s",
+                mcp_server.name,
+                error=e,
             )
             return [], ConnectionResult(
                 success=False, error_message=f"Connection failed: {e}"
@@ -1164,13 +1173,25 @@ class MCPServerService:
                 error_msg = f"Could not connect to {endpoint_url(mcp_server)}. Please verify the URL and that the server is running."
             elif "timed out" in error_msg.lower():
                 error_msg = f"Connection to {endpoint_url(mcp_server)} timed out. The server may be slow or unreachable."
-            logger.warning(f"Failed to discover tools for {mcp_server.name}: {e}")
+            log_error(
+                logger,
+                logging.WARNING,
+                "Failed to discover tools for %s",
+                mcp_server.name,
+                error=e,
+            )
             return ToolSyncResult(
                 connection=ConnectionResult(success=False, error_message=error_msg)
             )
 
         except Exception as e:
-            logger.error(f"Failed to discover tools for {mcp_server.name}: {e}")
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to discover tools for %s",
+                mcp_server.name,
+                error=e,
+            )
             return ToolSyncResult(
                 connection=ConnectionResult(
                     success=False, error_message=f"Failed to connect: {e}"

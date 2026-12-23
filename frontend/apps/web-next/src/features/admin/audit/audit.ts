@@ -14,6 +14,9 @@ export type ExportJobRequest = Schema<"ExportJobRequest">;
 export type AuditExportFormat = NonNullable<ExportJobRequest["format"]>;
 
 export const AUDIT_PAGE_SIZE = 100;
+/** The server refuses a shorter search in the log. */
+export const MIN_LOG_SEARCH_LENGTH = 3;
+export const AUDIT_LOGS_KEY = ["audit-logs"];
 export const AUDIT_CONFIG_KEY = ["audit-config"];
 export const AUDIT_ACTION_CONFIG_KEY = ["audit-action-config"];
 
@@ -37,42 +40,44 @@ export function categoryLabel(t: (key: string) => string, category: CategoryType
   return t(`audit_category_${category}`);
 }
 
-export function auditLogsQueryOptions(api: EneoClient, filters: AuditFilters) {
+export function auditSearchTooShort(value: string) {
+  // Count Unicode code points like the API, including for non-BMP characters.
+  const length = Array.from(value.trim()).length;
+  return length > 0 && length < MIN_LOG_SEARCH_LENGTH;
+}
+
+/** The filters as the server takes them, the same for the list and its export. */
+function serverFilters(filters: AuditFilters) {
   const search = filters.search.trim();
+  return {
+    from_date: filters.from_date || undefined,
+    to_date: filters.to_date || undefined,
+    actor_id: filters.userId || undefined,
+    actions: filters.actions.length > 0 ? filters.actions : undefined,
+    search: auditSearchTooShort(search) ? undefined : search || undefined
+  };
+}
+
+export function auditLogsQueryOptions(api: EneoClient, filters: AuditFilters) {
+  const query = {
+    page: filters.page,
+    page_size: AUDIT_PAGE_SIZE,
+    ...serverFilters(filters)
+  };
   return queryOptions({
-    queryKey: ["audit-logs", { ...filters, search }],
+    queryKey: [...AUDIT_LOGS_KEY, query],
     retry: false, // a 401 here means "needs an access session", not a transient error
-    queryFn: () => {
-      return unwrap(
-        api.GET("/api/v1/audit/logs", {
-          params: {
-            query: {
-              page: filters.page,
-              page_size: AUDIT_PAGE_SIZE,
-              from_date: filters.from_date || undefined,
-              to_date: filters.to_date || undefined,
-              actor_id: filters.userId || undefined,
-              actions: filters.actions.length > 0 ? filters.actions : undefined,
-              search: search || undefined
-            }
-          }
-        })
-      );
-    }
+    queryFn: () => unwrap(api.GET("/api/v1/audit/logs", { params: { query } }))
   });
 }
 
 export function auditExportRequest(
   filters: AuditFilters,
   format: AuditExportFormat
-): ExportJobRequest {
-  return {
-    from_date: filters.from_date || undefined,
-    to_date: filters.to_date || undefined,
-    actor_id: filters.userId || undefined,
-    action: filters.actions.length === 1 ? filters.actions[0] : undefined,
-    format
-  };
+): ExportJobRequest | null {
+  // Dropping a visible search would silently broaden the export.
+  if (auditSearchTooShort(filters.search)) return null;
+  return { ...serverFilters(filters), format };
 }
 
 export function retentionPolicyQueryOptions(api: EneoClient) {
