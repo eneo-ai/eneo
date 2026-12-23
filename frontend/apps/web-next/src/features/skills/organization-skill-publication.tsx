@@ -13,7 +13,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ListError } from "@/components/composites/query-state";
+import { blockingError, ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
@@ -95,6 +95,16 @@ export function OrganizationSkillPublication({
     rescueFocus(() => rolloutHeading.current ?? heading.current);
   }
 
+  /**
+   * What was counted before a change does not say what is left after it. The old
+   * count is dropped, so that it cannot be taken for the new one.
+   */
+  function countAgain() {
+    void queryClient.resetQueries({
+      queryKey: organizationSkillAdoptionSummaryQuery(skill.id).queryKey
+    });
+  }
+
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ORGANIZATION_SKILLS_KEY });
   }
@@ -116,14 +126,17 @@ export function OrganizationSkillPublication({
       scope,
       resume: next,
       stopped: () => stop.current,
-      onProgress: (update) =>
+      onProgress: (update) => {
+        // With the same render that says how it ended.
+        if (update.status) countAgain();
         setRollout(
           (current) =>
             current && {
               ...current,
               ...update
             }
-        )
+        );
+      }
     });
     rescueToHeading();
   }
@@ -209,7 +222,10 @@ export function OrganizationSkillPublication({
       setRunning(null);
       if (action.kind === "publish" && updates.length > 0)
         await beginRollout(action.revisionId, scope, reviewed ?? null);
-      else setRollout(null);
+      else {
+        setRollout(null);
+        countAgain();
+      }
       await refresh();
     } catch (cause) {
       setError(cause);
@@ -276,10 +292,12 @@ export function OrganizationSkillPublication({
     await refresh();
   }
 
-  // What is left is known only once it has been counted after the last update.
-  const counted =
-    !rollout || (rollout.endedAt !== null && adoption.dataUpdatedAt >= rollout.endedAt);
-  const behind = counted ? (adoption.data?.summary?.behind_published_count ?? 0) : 0;
+  const behind = adoption.data?.summary?.behind_published_count ?? 0;
+  const showsWhatIsLeft =
+    skill.published_revision_number !== null &&
+    !skill.execution_blocked &&
+    rollout?.status !== "running" &&
+    (!canRestart || rollout?.personalChat === "changed");
   const status = skill.publication_state;
   const canPublish = status !== "published";
   const canUnpublish = status === "published" || status === "update_pending";
@@ -401,26 +419,34 @@ export function OrganizationSkillPublication({
           ) : null}
         </div>
       )}
-      {skill.published_revision_number !== null &&
-        !skill.execution_blocked &&
-        (!canRestart || rollout?.personalChat === "changed") &&
-        behind > 0 && (
-          <Alert role="note">
-            <AlertTitle>{t("organization_skills_rollout_recovery_title")}</AlertTitle>
-            <AlertDescription>
-              <p>{t("organization_skills_rollout_recovery_description")}</p>
-              <Button
-                className="mt-3"
-                variant="outline"
-                disabled={!publishedRevisionId}
-                aria-busy={running === "recover" || undefined}
-                onClick={() => void retryRollout("recover")}
-              >
-                {t("organization_skills_rollout_recovery_action")}
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
+      {showsWhatIsLeft && blockingError(adoption) && (
+        <ListError
+          error={adoption.error}
+          title={t("organization_skills_rollout_count_error_title")}
+          isRetrying={adoption.isFetching}
+          onRetry={() => {
+            rescueToHeading();
+            void adoption.refetch();
+          }}
+        />
+      )}
+      {showsWhatIsLeft && behind > 0 && (
+        <Alert role="note">
+          <AlertTitle>{t("organization_skills_rollout_recovery_title")}</AlertTitle>
+          <AlertDescription>
+            <p>{t("organization_skills_rollout_recovery_description")}</p>
+            <Button
+              className="mt-3"
+              variant="outline"
+              disabled={!publishedRevisionId}
+              aria-busy={running === "recover" || undefined}
+              onClick={() => void retryRollout("recover")}
+            >
+              {t("organization_skills_rollout_recovery_action")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
       <AlertDialog
         open={action !== null}
         onOpenChange={(open) => {

@@ -548,9 +548,7 @@ describe("organisation skill detail", () => {
     async function updateOnce() {
       let answer: () => unknown = () => ok(usage({ assistants: 1, apps: 1 }));
       get.mockImplementation((path: string) => (path.endsWith("/adoption/") ? answer() : ok({})));
-      post.mockImplementation(async (path: string) => {
-        // A request takes time: what was counted before it is older than its answer.
-        await new Promise((resolve) => setTimeout(resolve, 5));
+      post.mockImplementation((path: string) => {
         const moved = path.includes("/assistants/");
         return ok({
           counts: { advanced: moved ? 1 : 0, concurrent_change: 0, incompatible: moved ? 0 : 1 },
@@ -597,6 +595,56 @@ describe("organisation skill detail", () => {
 
       await act(async () => count());
       expect(await offer()).toBeTruthy();
+    });
+
+    it("says when what is left cannot be counted, and counts again on request", async () => {
+      const { first, answerWith } = await updateOnce();
+      let down = true;
+      answerWith(() => {
+        // The check before the update.
+        if (advanced().length === 0) return ok(usage({ assistants: 1, apps: 1 }));
+        if (down) return Promise.reject(new EneoApiError("Tjänsten svarar inte", { status: 503 }));
+        return ok(usage({ assistants: 0, apps: 1 }));
+      });
+      fireEvent.click(first);
+      const failure = await screen.findByText("organization_skills_rollout_count_error_title");
+      const retry = screen.getByRole("button", { name: "query_error_retry_named" });
+      retry.focus();
+      down = false;
+      fireEvent.click(retry);
+
+      expect(await offer()).toBeTruthy();
+      expect(failure.isConnected).toBe(false);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("heading", { name: "organization_skills_rollout_title" })
+        )
+      );
+      // It was only counted: nothing more was updated, and the receipt stands.
+      expect(advanced()).toEqual(["assistants", "apps"]);
+      expect(updated()).toHaveLength(1);
+    });
+
+    it("says it too when a publication has left bindings behind", async () => {
+      let published = false;
+      get.mockImplementation((path: string) => {
+        if (!path.endsWith("/adoption/")) return ok({});
+        return published
+          ? Promise.reject(new EneoApiError("Tjänsten svarar inte", { status: 503 }))
+          : ok(usage({ assistants: 0, apps: 0 }));
+      });
+      post.mockImplementation(() => {
+        published = true;
+        return ok(publishedSkill);
+      });
+      const updateSkill = showPublication();
+      fireEvent.click(screen.getByRole("button", { name: "organization_skills_publish_action" }));
+      const dialog = within(screen.getByRole("alertdialog"));
+      await waitFor(() => expect(dialog.queryByText("loading")).toBeNull());
+      fireEvent.click(dialog.getByRole("button", { name: "organization_skills_publish_action" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      updateSkill(publishedSkill);
+      expect(await screen.findByText("organization_skills_rollout_count_error_title")).toBeTruthy();
     });
 
     it("updates only the kinds that have something left", async () => {
