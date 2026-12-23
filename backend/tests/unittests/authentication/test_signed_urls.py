@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -205,9 +206,13 @@ def test_tampered_signature_and_shape_are_rejected():
 
 
 @pytest.mark.parametrize("purpose", list(GENERATORS))
-def test_expired_tokens_are_rejected_and_the_boundary_is_accepted(purpose: str):
+def test_expired_tokens_are_rejected_and_the_boundary_is_accepted(
+    purpose: str, monkeypatch: pytest.MonkeyPatch
+):
     _, verify, _, _ = GENERATORS[purpose]
     now = int(time.time())
+    # The verifier must read this second, not the next one, for the boundary to hold.
+    monkeypatch.setattr(signed_urls, "time", SimpleNamespace(time=lambda: now))
 
     assert verify(_mint(purpose, issued_at=now - 120, expires_at=now - 1)) is None
     assert verify(_mint(purpose, issued_at=now - 60, expires_at=now)) is not None

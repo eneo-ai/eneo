@@ -190,7 +190,9 @@ test("preserves remaining edits after a partial save and resets to the effective
     page.getByRole("checkbox", { name: "Användare borttagen", exact: true })
   ).toBeChecked();
   await page.setViewportSize({ width: 320, height: 800 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(320);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const { violations } = await new AxeBuilder({
     page: page as unknown as ConstructorParameters<typeof AxeBuilder>[0]["page"]
