@@ -41,14 +41,15 @@ export const init: ServerInit = () => {
  */
 function surviveFailedRequest(reason: unknown) {
   if (!(reason instanceof EneoError)) throw reason;
-  const details = toAppError(reason, { status: 500, message: "Internal Error" });
-  logFailure("unhandled request failure", reason, details);
-}
-
-/** Log what ties a failure to the backend — never the request payload or response body. */
-function logFailure(label: string, error: unknown, details: App.Error & { route?: string }) {
-  const report = { ...details, stack: error instanceof Error ? error.stack : undefined };
-  console.error(label, dev ? { ...report, error } : report);
+  // The stack opens with the message, which is what the backend, or a proxy, answered.
+  const opening = String(reason);
+  console.error("unhandled request failure", {
+    stage: reason.stage,
+    status: reason.status,
+    code: reason.code,
+    traceId: reason.getTraceId(),
+    stack: reason.stack?.startsWith(opening) ? reason.stack.slice(opening.length) : undefined
+  });
 }
 
 function routeRequiresLogin(route: { id: string | null }): boolean {
@@ -192,8 +193,14 @@ export const handleError: HandleServerError = async ({ error, event, status, mes
   const appError = toAppError(error, { status, message });
 
   // SvelteKit stops logging errors itself once this hook exists, so without
-  // this a production 500 leaves nothing behind on the server.
-  logFailure("server error", error, { route: event.route.id ?? event.url.pathname, ...appError });
+  // this a production 500 leaves nothing behind on the server. Log what ties
+  // the failure to the backend — never the request payload or response body.
+  const report = {
+    route: event.route.id ?? event.url.pathname,
+    ...appError,
+    stack: error instanceof Error ? error.stack : undefined
+  };
+  console.error("server error", dev ? { ...report, error } : report);
 
   return appError;
 };
