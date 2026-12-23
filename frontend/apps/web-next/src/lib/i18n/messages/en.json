@@ -3541,6 +3541,7 @@
   "organization_skills_rollout_recovery_title": "Bindings use an earlier version",
   "organization_skills_rollout_recovery_description": "Personal Chat, Assistants, or Apps still use an earlier published version. Only outdated bindings are included. Each Assistant is validated first, and already queued App runs are not affected.",
   "organization_skills_rollout_recovery_action": "Update all outdated bindings",
+  "organization_skills_rollout_count_error_title": "Outdated bindings could not be counted",
   "organization_skills_rollout_none_left": "All bindings already use the approved version.",
   "organization_skills_rollout_apps_title": "App bindings",
   "organization_skills_rollout_apps_status_pending": "Waiting",

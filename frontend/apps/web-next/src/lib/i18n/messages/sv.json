@@ -3574,6 +3574,7 @@
   "organization_skills_rollout_recovery_title": "Kopplingar använder en tidigare version",
   "organization_skills_rollout_recovery_description": "Personlig chatt, assistenter eller appar använder fortfarande en tidigare godkänd version. Bara inaktuella kopplingar uppdateras. Varje assistent kontrolleras först. Appkörningar som redan står i kö påverkas inte.",
   "organization_skills_rollout_recovery_action": "Uppdatera alla inaktuella kopplingar",
+  "organization_skills_rollout_count_error_title": "Det gick inte att räkna inaktuella kopplingar",
   "organization_skills_rollout_none_left": "Alla kopplingar använder redan den godkända versionen.",
   "organization_skills_rollout_apps_title": "Appkopplingar",
   "organization_skills_rollout_apps_status_pending": "Väntar",
