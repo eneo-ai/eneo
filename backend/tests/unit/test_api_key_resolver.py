@@ -124,17 +124,20 @@ async def test_resolve_rejects_v2_key_outside_expected_tenant(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [TimeoutError, ConnectionRefusedError])
 async def test_a_key_is_accepted_when_its_old_hash_cannot_be_replaced(
-    resolver: ApiKeyAuthResolver, monkeypatch: pytest.MonkeyPatch
+    resolver: ApiKeyAuthResolver,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[Exception],
 ):
     key = _make_v2_key(
         hash_version=ApiKeyHashVersion.SHA256.value,
         key_prefix=ApiKeyType.SK.value,
         key_type=ApiKeyType.SK,
     )
-    resolver.api_key_repo.get_by_hash = AsyncMock(side_effect=[None, key])
+    resolver.api_key_repo.get_by_hash = AsyncMock(return_value=key)
     monkeypatch.setattr(
-        api_key_resolver.sessionmanager, "session", Mock(side_effect=TimeoutError)
+        api_key_resolver.sessionmanager, "session", Mock(side_effect=failure)
     )
 
     with emitted(api_key_resolver.logger) as records:
@@ -164,7 +167,7 @@ async def test_resolve_accepts_migrated_legacy_prefixes(
 
 @pytest.mark.asyncio
 async def test_resolve_raises_for_unknown_key(resolver: ApiKeyAuthResolver):
-    resolver.api_key_repo.get_by_hash = AsyncMock(side_effect=[None, None])
+    resolver.api_key_repo.get_by_hash = AsyncMock(return_value=None)
 
     with pytest.raises(ApiKeyValidationError) as exc:
         await resolver.resolve("sk_unknown")

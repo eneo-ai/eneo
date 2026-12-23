@@ -117,7 +117,8 @@ async def test_user_owned_key_id_is_not_a_principal(
             repo, tenant_id=admin_user.tenant_id, user_id=admin_user.id
         )
         user_owned_key = await repo.get_by_hash(
-            key_hash=hashlib.sha256(minted.key.encode()).hexdigest()
+            {"sha256": hashlib.sha256(minted.key.encode()).hexdigest()},
+            key_prefix="test_",
         )
         assert user_owned_key is not None
         impostor = admin_user.model_copy(update={"id": user_owned_key.id})

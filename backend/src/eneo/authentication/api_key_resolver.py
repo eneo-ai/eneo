@@ -6,7 +6,6 @@ import logging
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy.exc import SQLAlchemyError
 from typing_extensions import TypedDict
 
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
@@ -206,22 +205,17 @@ class ApiKeyAuthResolver:
     ) -> ResolvedApiKey | None:
         hmac_hash = self._hash_hmac(plain_key)
         record = await self.api_key_repo.get_by_hash(
-            key_hash=hmac_hash,
-            hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+            {
+                ApiKeyHashVersion.HMAC_SHA256.value: hmac_hash,
+                ApiKeyHashVersion.SHA256.value: self._hash_sha256(plain_key),
+            },
             key_prefix=prefix,
             tenant_id=expected_tenant_id,
         )
         if record is None:
-            sha_hash = self._hash_sha256(plain_key)
-            record = await self.api_key_repo.get_by_hash(
-                key_hash=sha_hash,
-                hash_version=ApiKeyHashVersion.SHA256.value,
-                key_prefix=prefix,
-                tenant_id=expected_tenant_id,
-            )
-            if record is None:
-                return None
-            await self._replace_sha256(record, hmac_hash)
+            return None
+        if record.hash_version == ApiKeyHashVersion.SHA256.value:
+            record = await self._replace_sha256(record, hmac_hash) or record
 
         if expected_tenant_id is not None and record.tenant_id != expected_tenant_id:
             return None
@@ -243,8 +237,12 @@ class ApiKeyAuthResolver:
 
         return ResolvedApiKey(key=record, plain_key=plain_key, prefix=prefix)
 
-    async def _replace_sha256(self, key: ApiKeyV2InDB, hmac_hash: str) -> None:
+    async def _replace_sha256(
+        self, key: ApiKeyV2InDB, hmac_hash: str
+    ) -> ApiKeyV2InDB | None:
         """Store the HMAC of a key that an older version stored as SHA-256.
+
+        Returns the key as it is stored then, or None when it was left as it is.
 
         Never on the request's own session. A request can sign in on two of them,
         and the first keeps its transaction open until the request ends: with the
@@ -253,12 +251,13 @@ class ApiKeyAuthResolver:
         """
         try:
             async with sessionmanager.session() as session, store_transaction(session):
-                await ApiKeysV2Repository(session).replace_hash(
+                return await ApiKeysV2Repository(session).replace_hash(
                     key=key,
                     key_hash=hmac_hash,
                     hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
                 )
-        except (SQLAlchemyError, TimeoutError) as error:
+        except Exception as error:
+            # Also what the driver itself raises when it cannot connect.
             log_error(
                 logger,
                 logging.WARNING,
@@ -266,6 +265,7 @@ class ApiKeyAuthResolver:
                 key.id,
                 error=error,
             )
+            return None
 
     def _extract_prefix(self, plain_key: str) -> str | None:
         settings = get_settings()

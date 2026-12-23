@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from eneo.authentication import api_key_resolver
+from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
 from eneo.database.database import sessionmanager
 from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.main.config import get_settings
@@ -119,6 +120,39 @@ async def test_the_first_use_of_an_old_key_does_not_wait_for_its_own_request(
 
     assert deleted.status_code == 204, deleted.text
     assert await _hash_version(db_container, admin_user_api_key) == "hmac_sha256"
+
+
+async def test_an_old_key_is_found_while_another_request_replaces_its_hash(
+    client, db_container, admin_user_api_key, monkeypatch
+) -> None:
+    """A script's first requests after an upgrade come at the same time."""
+    look_up = ApiKeysV2Repository.get_by_hash
+
+    async def then_another_request(self, *args, **kwargs):
+        monkeypatch.setattr(ApiKeysV2Repository, "get_by_hash", look_up)
+        found = await look_up(self, *args, **kwargs)
+        async with db_container() as container:
+            await container.api_key_auth_resolver().resolve(admin_user_api_key.key)
+        assert await _hash_version(db_container, admin_user_api_key) == "hmac_sha256"
+        return found
+
+    monkeypatch.setattr(ApiKeysV2Repository, "get_by_hash", then_another_request)
+
+    response = await client.get(
+        "/api/v1/jobs/", headers={"X-API-Key": admin_user_api_key.key}
+    )
+
+    assert response.status_code == 200, response.text
+
+
+async def test_the_first_use_of_an_old_key_goes_on_with_the_key_as_stored(
+    db_container, admin_user_api_key
+) -> None:
+    async with db_container() as container:
+        resolved = await container.api_key_auth_resolver().resolve(
+            admin_user_api_key.key
+        )
+    assert resolved.key.hash_version == "hmac_sha256"
 
 
 async def test_an_old_key_does_not_wait_for_a_row_that_points_to_it(
