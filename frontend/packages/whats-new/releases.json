@@ -442,6 +442,23 @@
           }
         },
         {
+          "id": "insights-figures-follow-the-period",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "permissions": {
+            "allOf": ["insights"]
+          },
+          "title": {
+            "en": "Compare periods of the same length in Insights",
+            "sv": "Jämför lika långa perioder under Insikter"
+          },
+          "body": {
+            "en": "Compare used to count one day less before the period than in it, so even use looked like an increase. Now both have the same number of days. The figures always belong to the period you have chosen, and if they cannot be loaded the page says so and lets you try again.",
+            "sv": "Jämför räknade tidigare en dag mindre före perioden än i den, så att jämn användning såg ut som en ökning. Nu är de lika många dagar. Siffrorna hör alltid till den period du har valt, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
+          }
+        },
+        {
           "id": "audit-log-without-file-and-conversation-names",
           "type": "improved",
           "area": "admin",

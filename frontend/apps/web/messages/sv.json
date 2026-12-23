@@ -3795,6 +3795,8 @@
   "insights_input": "Inmatning",
   "insights_output": "Utmatning",
   "insights_per_conv": "Per konv",
+  "insights_compare_failed": "Föregående period kunde inte hämtas att jämföra med. Försök igen.",
+  "insights_load_failed": "Statistiken kunde inte hämtas. Försök igen.",
   "insights_partial_data": "{start} ({actual}/{requested}d)",
   "insights_details_for_message": "Detaljer för meddelande med id {id}",
   "insights_session_id": "Sessions-ID:",

@@ -3762,6 +3762,8 @@
   "insights_input": "Input",
   "insights_output": "Output",
   "insights_per_conv": "Per conv",
+  "insights_compare_failed": "The period before could not be loaded to compare with. Try again.",
+  "insights_load_failed": "The statistics could not be loaded. Try again.",
   "insights_partial_data": "{start} ({actual}/{requested}d)",
   "insights_details_for_message": "Details for message with id {id}",
   "insights_session_id": "Session ID:",
