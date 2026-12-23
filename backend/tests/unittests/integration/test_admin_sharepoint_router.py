@@ -32,6 +32,7 @@ from eneo.integration.presentation.admin_sharepoint_router import (
     delete_sharepoint_app,
     get_sharepoint_app,
     list_sharepoint_subscriptions,
+    logger,
     recreate_all_subscriptions,
     recreate_subscription,
     renew_expired_subscriptions,
@@ -43,6 +44,7 @@ from eneo.integration.presentation.admin_sharepoint_router import (
     test_sharepoint_app_credentials as app_credentials_endpoint,
 )
 from eneo.settings.encryption_service import EncryptionService
+from tests.log_capture import emitted
 
 _ROUTER = "eneo.integration.presentation.admin_sharepoint_router"
 
@@ -295,9 +297,10 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
             )
         ]
         callback = MagicMock(state=started.state, auth_code="code")
-        result = await service_account_auth_callback(
-            callback=callback, container=container
-        )
+        with emitted(logger) as records:
+            result = await service_account_auth_callback(
+                callback=callback, container=container
+            )
 
     auth_cls.return_value.exchange_token.assert_awaited_once_with(
         auth_code="code",
@@ -309,6 +312,9 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
     configure_kwargs = tenant_app_service.configure_service_account.await_args.kwargs
     assert configure_kwargs["client_secret"] == "stored-client-secret"
     assert configure_kwargs["refresh_token"] == "new-refresh"
+    assert configure_kwargs["service_account_email"] == "svc@contoso.com"
+    assert any("Configured service account" in r.getMessage() for r in records)
+    assert all("svc@contoso.com" not in repr(r.__dict__) for r in records)
     assert configure_kwargs["expected_revision"] == app.credential_revision
     assert result.id == app.id
     assert redis.store == {}

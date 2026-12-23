@@ -5,7 +5,9 @@ Revises: 202611091110
 Conversation history removes each on its own time. An existing conversation gets
 its creation time: never later than its first question, so nothing written before
 the upgrade is kept longer than its period allows. The update rewrites every row
-of `sessions` under the lock the new columns take. Downgrade drops both columns.
+of `sessions` under the lock the new columns take, with the trigger that stamps
+`updated_at` off: a conversation keeps when it last changed. Downgrade drops both
+columns.
 """
 
 from collections.abc import Sequence
@@ -27,9 +29,11 @@ def upgrade() -> None:
         op.add_column(
             "sessions", sa.Column(column, sa.TIMESTAMP(timezone=True), nullable=True)
         )
+    op.execute("ALTER TABLE sessions DISABLE TRIGGER update_session_modtime")
     op.execute(
         "UPDATE sessions SET name_set_at = created_at, feedback_set_at = created_at"
     )
+    op.execute("ALTER TABLE sessions ENABLE TRIGGER update_session_modtime")
     for column in _COLUMNS:
         op.alter_column(
             "sessions", column, nullable=False, server_default=sa.text("now()")

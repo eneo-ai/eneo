@@ -13,7 +13,7 @@ import { RenameSessionDialog } from "./session-actions";
 const now = Date.now();
 const day = 86_400_000;
 
-type Row = { id: string; name: string; updated_at: string };
+type Row = { id: string; name: string; created_at: string; updated_at?: string };
 
 type Recent = {
   id: string;
@@ -64,8 +64,8 @@ beforeAll(() => {
 });
 beforeEach(() => {
   api.rows = [
-    { id: "s1", name: "Upphandlingsanalys", updated_at: new Date(now).toISOString() },
-    { id: "s2", name: "Protokoll KS", updated_at: new Date(now - 40 * day).toISOString() }
+    { id: "s1", name: "Upphandlingsanalys", created_at: new Date(now).toISOString() },
+    { id: "s2", name: "Protokoll KS", created_at: new Date(now - 40 * day).toISOString() }
   ];
   api.cursors.length = 0;
   api.hold = null;
@@ -92,6 +92,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 const partner: ChatPartner = {
@@ -143,6 +144,24 @@ describe("HistoryTab", () => {
     expect(onSelect).toHaveBeenCalledWith("s2");
   });
 
+  it("keeps an old conversation under its own date when it is renamed today", async () => {
+    const daysAgo = (days: number) => new Date(2026, 5, 15 - days, 12).toISOString();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(daysAgo(0)) });
+    api.rows = [
+      { id: "s1", name: "Ny", created_at: daysAgo(0) },
+      { id: "s2", name: "Gårdagens", created_at: daysAgo(1) },
+      { id: "s3", name: "Omdöpt", created_at: daysAgo(40), updated_at: daysAgo(0) }
+    ];
+    renderHistory();
+    fireEvent.click(await screen.findByRole("button", { name: "Visa fler konversationer" }));
+
+    await screen.findByRole("button", { name: "Omdöpt" });
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Idag", "Igår", "Äldre"]);
+    const older = screen.getByRole("region", { name: "Äldre" });
+    expect(within(older).getByRole("button", { name: "Omdöpt" })).toBeTruthy();
+  });
+
   it("has no close button as a tab, and one in the phone's sheet", async () => {
     renderHistory();
     expect(screen.queryByRole("button", { name: "Stäng listan med konversationer" })).toBeNull();
@@ -165,9 +184,9 @@ describe("HistoryTab", () => {
 
   it("adds older conversations below and moves focus to the first one it added", async () => {
     api.rows.push(
-      { id: "s3", name: "Budget 2027", updated_at: new Date(now - 50 * day).toISOString() },
-      { id: "s4", name: "Remissvar", updated_at: new Date(now - 60 * day).toISOString() },
-      { id: "s5", name: "Delegationsordning", updated_at: new Date(now - 70 * day).toISOString() }
+      { id: "s3", name: "Budget 2027", created_at: new Date(now - 50 * day).toISOString() },
+      { id: "s4", name: "Remissvar", created_at: new Date(now - 60 * day).toISOString() },
+      { id: "s5", name: "Delegationsordning", created_at: new Date(now - 70 * day).toISOString() }
     );
     renderHistory();
     await screen.findByRole("button", { name: "Protokoll KS" });
@@ -283,7 +302,7 @@ describe("HistoryTab", () => {
   });
 
   it("filters the loaded conversations by title and keeps older pages reachable", async () => {
-    api.rows.push({ id: "s3", name: "Budget 2027", updated_at: new Date(now).toISOString() });
+    api.rows.push({ id: "s3", name: "Budget 2027", created_at: new Date(now).toISOString() });
     renderHistory();
     await screen.findByRole("button", { name: "Protokoll KS" });
 

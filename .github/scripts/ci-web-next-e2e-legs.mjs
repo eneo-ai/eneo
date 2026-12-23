@@ -68,7 +68,10 @@ for (const [key, tags] of all) {
   const { grep } = legs.find(({ leg }) => leg === owners[0]) ?? {};
   if (walk && grep && !grep.startsWith("@")) problems.push(`${key}: a @${walk} case runs in ${owners[0]}`);
 }
-for (const { leg, cases } of selections) console.log(`${leg}: ${cases.size} cases`);
+for (const { leg, cases } of selections) {
+  console.log(`${leg}: ${cases.size} cases`);
+  if (!cases.size) problems.push(leg + " selects no cases");
+}
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);

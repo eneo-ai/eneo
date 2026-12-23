@@ -52,9 +52,11 @@ class AuditExportTaskParams(BaseModel):
         tenant_id: Tenant ID for multi-tenant isolation
         user_id: For GDPR export (user as actor OR target)
         actor_id: Filter by actor who performed actions
-        action: Filter by action type
+        action: Filter by single action type
+        actions: Filter by several action types
         from_date: Filter from date (inclusive)
         to_date: Filter to date (inclusive)
+        search: Filter by text in the description
         format: Export format (csv or jsonl)
         max_records: Maximum records to export (None for unlimited)
     """
@@ -63,8 +65,10 @@ class AuditExportTaskParams(BaseModel):
     user_id: Optional[UUID] = None  # GDPR export filter
     actor_id: Optional[UUID] = None
     action: Optional[ActionType] = None  # ActionType value
+    actions: Optional[list[ActionType]] = None
     from_date: Optional[datetime] = None
     to_date: Optional[datetime] = None
+    search: Optional[str] = None
     format: ExportFormat = ExportFormat.CSV
     max_records: Optional[int] = Field(default=None, ge=1)
 
@@ -75,8 +79,10 @@ class AuditExportTaskParams(BaseModel):
             "user_id": str(self.user_id) if self.user_id else None,
             "actor_id": str(self.actor_id) if self.actor_id else None,
             "action": self.action.value if self.action else None,
+            "actions": [a.value for a in self.actions] if self.actions else None,
             "from_date": self.from_date.isoformat() if self.from_date else None,
             "to_date": self.to_date.isoformat() if self.to_date else None,
+            "search": self.search,
             "format": self.format.value,
             "max_records": self.max_records,
         }
@@ -93,12 +99,16 @@ class AuditExportTaskParams(BaseModel):
             user_id=UUID(data["user_id"]) if data.get("user_id") else None,
             actor_id=UUID(data["actor_id"]) if data.get("actor_id") else None,
             action=ActionType(data["action"]) if data.get("action") else None,
+            actions=[ActionType(a) for a in data["actions"]]
+            if data.get("actions")
+            else None,
             from_date=datetime.fromisoformat(data["from_date"])
             if data.get("from_date")
             else None,
             to_date=datetime.fromisoformat(data["to_date"])
             if data.get("to_date")
             else None,
+            search=data.get("search"),
             format=ExportFormat(format_value),
             max_records=data.get("max_records"),
         )

@@ -162,6 +162,11 @@ export function isFinalError(error: unknown): boolean {
   return error instanceof EneoApiError && FINAL_STATUSES.has(error.status);
 }
 
+/** The user may not see or do this (403): nothing is broken, so it needs its own words. */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof EneoApiError && error.status === 403;
+}
+
 /**
  * Unwraps an openapi-fetch result, throwing an EneoApiError on failure. Use as
  * the body of every queryFn/mutationFn:
@@ -279,13 +284,17 @@ const ERROR_REASON_MESSAGE_KEYS = new Map<string, string>([
   ["provider_error", "eneo_error_9010"],
   ["stream_error", "chat_answer_failed_internal"],
   // Refused before anything is saved: no specialist of the assistant is usable by this user.
-  ["no_available_specialists", "chat_answer_failed_no_available_specialists"]
+  ["no_available_specialists", "chat_answer_failed_no_available_specialists"],
+  ["assistant_access_changed", "chat_answer_failed_access_changed"]
 ]);
 
 export function getErrorMessageForReason(
   reason: string | null | undefined,
   t: (key: string) => string
 ): string | null {
+  // The rest of the reason names the limit (`execution_limit_duration`, …);
+  // what to do is the same whichever it was.
+  if (reason?.startsWith("execution_limit_")) return t("chat_answer_failed_execution_limit");
   const key = reason ? ERROR_REASON_MESSAGE_KEYS.get(reason) : undefined;
   return key ? t(key) : null;
 }

@@ -158,7 +158,10 @@ function McpServerCard({
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={detailHref} className="font-medium hover:underline">
+            <Link
+              href={detailHref}
+              className="inline-flex min-h-6 items-center font-medium hover:underline pointer-coarse:min-h-11"
+            >
               {server.name}
             </Link>
             {securityEnabled && server.security_classification && (
@@ -196,7 +199,7 @@ function McpServerCard({
           <div className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
             <Link
               href={`${detailHref}?tab=tools`}
-              className="inline-flex items-center gap-1 hover:underline"
+              className="inline-flex min-h-6 items-center gap-1 hover:underline pointer-coarse:min-h-11"
             >
               <Wrench className="size-3.5" aria-hidden="true" />
               {t("mcp_tools_count", { count: server.tools_count })}

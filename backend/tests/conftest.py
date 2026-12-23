@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import faulthandler
 import gc
+import logging
 import sys
 import threading
 import traceback
@@ -92,6 +93,15 @@ pytest_plugins = [
     "tests.integration.fixtures.organization_knowledge",  # Organization knowledge fixtures
     "tests.integration.fixtures.integrations",  # Integration fixtures (SharePoint, etc.)
 ]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _package_logs_reach_caplog() -> None:
+    """caplog listens on the root logger, where the "eneo" logger, configured
+    when eneo.main.logging is imported, does not send its lines."""
+    import eneo.main.logging  # noqa: F401
+
+    logging.getLogger("eneo").propagate = True
 
 
 def pytest_configure(config: pytest.Config) -> None:

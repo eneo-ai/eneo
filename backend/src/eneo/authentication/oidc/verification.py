@@ -3,7 +3,7 @@
 Every check of the response refuses with ``OidcResponseNotVerifiedError``, and
 a sign-in whose provider changed after it started with
 ``OidcTransactionInvalidError``; nothing here falls back to a weaker check
-when a stronger one fails.
+when a stronger one fails. A claim Eneo does not use never refuses a sign-in.
 """
 
 import base64
@@ -49,6 +49,8 @@ class VerifiedAuthentication:
     # The value of the profile's subject claim, ``sub`` by default.
     subject: str
     claims: Mapping[str, object]
+    # How the person signed in, as far as the provider says so in a form that
+    # can be used. Eneo does not ask for it and decides nothing on it.
     acr: str | None
     amr: tuple[str, ...] | None
     auth_time: int | None
@@ -155,13 +157,24 @@ async def _exchange_code(
     return body or {}
 
 
-def _optional_number(claims: Mapping[str, object], name: str) -> int | float | None:
-    value = claims.get(name)
-    if value is None:
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _texts(value: object) -> tuple[str, ...] | None:
+    if not isinstance(value, list):
         return None
+    items = cast(list[object], value)
+    texts = tuple(item for item in items if isinstance(item, str))
+    return texts if len(texts) == len(items) else None
+
+
+def _time_within_leeway(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError(name)
-    return value
+        return None
+    if not 0 <= value <= time.time() + (OIDC_CLOCK_LEEWAY_SECONDS or 0):
+        return None
+    return int(value)
 
 
 async def verify_response(
@@ -269,24 +282,20 @@ async def verify_response(
     if not isinstance(subject, str) or not subject:
         raise _refuse("subject_missing", correlation_id)
 
-    try:
-        auth_time = _optional_number(claims, "auth_time")
-    except ValueError:
-        raise _refuse("auth_time_invalid", correlation_id) from None
-    if auth_time is not None and auth_time > time.time() + (
-        OIDC_CLOCK_LEEWAY_SECONDS or 0
-    ):
-        raise _refuse("auth_time_in_future", correlation_id)
-
-    acr = claims.get("acr")
-    if acr is not None and not isinstance(acr, str):
-        raise _refuse("acr_invalid", correlation_id)
-    amr = claims.get("amr")
-    if amr is not None and not (
-        isinstance(amr, list)
-        and all(isinstance(method, str) for method in cast(list[object], amr))
-    ):
-        raise _refuse("amr_invalid", correlation_id)
+    acr = _text(claims.get("acr"))
+    amr = _texts(claims.get("amr"))
+    auth_time = _time_within_leeway(claims.get("auth_time"))
+    facts = {"acr": acr, "amr": amr, "auth_time": auth_time}
+    ignored = [
+        name
+        for name, fact in facts.items()
+        if fact is None and claims.get(name) is not None
+    ]
+    if ignored:
+        logger.info(
+            "oidc_claims_ignored",
+            extra={"ignored_claims": ignored, "correlation_id": correlation_id},
+        )
 
     return VerifiedAuthentication(
         issuer=transaction.issuer,
@@ -294,8 +303,8 @@ async def verify_response(
         subject=subject,
         claims=claims,
         acr=acr,
-        amr=tuple(cast(list[str], amr)) if amr is not None else None,
-        auth_time=int(auth_time) if auth_time is not None else None,
+        amr=amr,
+        auth_time=auth_time,
         email_claim=profile.email_claim,
         subject_claim=profile.subject_claim,
         email_verified_claims=profile.email_verified_claims,
