@@ -6,7 +6,7 @@ import { pixel, proportional, type TableColumn } from "@astryxdesign/core/Table"
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { Table } from "@/components/astryx/table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useId, useState } from "react";
@@ -16,7 +16,7 @@ import { ListError, QueryStateBoundary } from "@/components/composites/query-sta
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
-import { useCursorPages } from "@/lib/hooks/use-paginated-query";
+import { keepPreviousPage, useCursorPages } from "@/lib/hooks/use-paginated-query";
 import { toastApiError } from "@/lib/api/toast";
 import { CrawlRunDetailsContent } from "@/features/knowledge/crawl-run-details";
 import { canRequestCrawlStop, isActiveCrawlRun } from "@/features/knowledge/crawl-run-state";
@@ -64,7 +64,7 @@ function HistoryTab({
   const { cursor, pager } = useCursorPages(websiteId);
   const history = useQuery({
     ...crawlerWebsiteRunsQueryOptions(browserApi, websiteId, cursor),
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousPage
   });
   const pages = pager(history);
   const runs = history.data?.items ?? [];
@@ -145,7 +145,7 @@ function MatchesTab({
   const { cursor, pager } = useCursorPages(websiteId);
   const matches = useQuery({
     ...crawlerWebsiteMatchesQueryOptions(browserApi, websiteId, cursor),
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousPage
   });
   const pages = pager(matches);
   const items: CrawlerRelatedWebsite[] = matches.data?.items ?? [];

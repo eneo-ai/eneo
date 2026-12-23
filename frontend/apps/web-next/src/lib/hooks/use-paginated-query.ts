@@ -1,6 +1,8 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { CursorPage } from "@/lib/api/pagination";
+
+type Page = { items: unknown[]; next_cursor?: string | null };
 
 type Pages = {
   list: string;
@@ -19,10 +21,19 @@ const firstPage = (list: string): Pages => ({
 });
 
 /**
+ * A paged query's `placeholderData`: the page someone leaves stays in view while
+ * the next one loads. An empty one does not, as it would say that there is nothing
+ * in a list that is still on its way.
+ */
+export function keepPreviousPage<TPage extends { items: unknown[] }>(previous?: TPage) {
+  return previous?.items.length ? previous : undefined;
+}
+
+/**
  * The page someone is on in a cursor-paged list, for Astryx's `Pagination`.
  * Another `list` (its filters changed) starts at its first page. The query that
  * reads the page at `cursor` keeps the one before it in view
- * (`keepPreviousData`); `pager(query)`, called while rendering, is what the
+ * (`keepPreviousPage`); `pager(query)`, called while rendering, is what the
  * pager shows.
  *
  * Nothing but another list takes the pager, and the focus in it, away: not a
@@ -37,22 +48,25 @@ export function useCursorPages(list: unknown) {
 
   return {
     cursor: starts[page - 1],
-    pager(read: { data?: { next_cursor?: string | null }; isPlaceholderData: boolean }) {
-      const next = read.data?.next_cursor ?? undefined;
+    pager(read: { data?: Page; isPlaceholderData: boolean }) {
       // The page someone is on knows where the next one starts. While it loads, the
       // page before it is in view, and what was known stays.
-      if (read.data && !read.isPlaceholderData && next !== starts[page]) {
+      if (read.data && !read.isPlaceholderData) {
+        const { items, next_cursor } = read.data;
         const known = starts.slice(0, page);
-        setKept(
-          next === undefined
-            ? { ...pages, starts: known }
-            : { ...pages, starts: [...known, next], isPaged: true }
-        );
+        if (!next_cursor && items.length === 0 && page > 1) {
+          // Its rows have left the list since it was opened: the page before is the last.
+          setKept({ ...pages, starts: known.slice(0, -1), page: page - 1 });
+        } else if (next_cursor && next_cursor !== starts[page]) {
+          setKept({ ...pages, starts: [...known, next_cursor], isPaged: true });
+        } else if (!next_cursor && starts.length > page) {
+          setKept({ ...pages, starts: known });
+        }
       }
       return {
         page,
         hasNextPage: starts[page] !== undefined,
-        isPaged: pages.isPaged || next !== undefined,
+        isPaged: pages.isPaged,
         /** To a page that is known: the next one, or any before it. */
         turnTo(to: number) {
           if (to <= starts.length) setKept({ ...pages, page: to });
@@ -79,7 +93,7 @@ export function usePaginatedQuery<TItem>({
   const query = useQuery({
     queryKey: [...queryKey, { cursor, limit }],
     queryFn: () => fetchPage({ cursor, limit }),
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage,
     enabled
   });
   return {
