@@ -36,7 +36,7 @@ index ccb45e75c47e9b754f151f026c792b830db64a82..0d7e5229c3edd37285a6ee2933f4a624
  }
 \ No newline at end of file
 diff --git a/dist/NumberInput/NumberInput.d.ts b/dist/NumberInput/NumberInput.d.ts
-index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..ab63bb2206e9288353f59019013b4b4831ae123b 100644
+index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..871e4de57eef94937b8b2faa9ab7f85745be371b 100644
 --- a/dist/NumberInput/NumberInput.d.ts
 +++ b/dist/NumberInput/NumberInput.d.ts
 @@ -46,7 +46,8 @@ export interface NumberInputEntryError {
@@ -59,7 +59,7 @@ index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..ab63bb2206e9288353f59019013b4b48
       *
       * It also runs when an edit makes the text valid or empty, when a new
       * `value`, `min`, `max`, or `isIntegerOnly` changes or ends the rejection,
-@@ -238,14 +240,25 @@ interface NumberInputPropsBase extends Omit<FieldInputBaseProps, 'onChange' | 'd
+@@ -238,14 +240,26 @@ interface NumberInputPropsBase extends Omit<FieldInputBaseProps, 'onChange' | 'd
      autoComplete?: string;
      /**
       * The minimum value allowed.
@@ -79,8 +79,9 @@ index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..ab63bb2206e9288353f59019013b4b48
 +     * Eneo patch: what Enter or blur does with a number outside `min` and `max`.
 +     * - 'clamp': commits the nearest bound in its place
 +     * - 'reject': keeps the text in the field as an entry error of the kind
-+     *   `'outOfRange'`, and commits nothing. The error stays when a new `min` or
-+     *   `max` allows the number: another Enter or blur commits it
++     *   `'outOfRange'`, and commits nothing. The error follows the text while it
++     *   is edited, and stays when a new `min` or `max` allows the number: another
++     *   Enter or blur commits it
 +     * @default 'clamp'
 +     */
 +    outOfRange?: 'clamp' | 'reject';
@@ -88,7 +89,7 @@ index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..ab63bb2206e9288353f59019013b4b48
       * The step increment for the input.
       * @default 1
 diff --git a/dist/NumberInput/NumberInput.js b/dist/NumberInput/NumberInput.js
-index 9f76b144a5f0bf63b09be33b1bc8650acd875609..08b6837c6822c319335f6582b6772af2c84bfa0b 100644
+index 9f76b144a5f0bf63b09be33b1bc8650acd875609..a1bdc0e1a2b37c1c4dc2624831be49888340c9bd 100644
 --- a/dist/NumberInput/NumberInput.js
 +++ b/dist/NumberInput/NumberInput.js
 @@ -278,6 +278,7 @@ export function NumberInput({
@@ -122,6 +123,26 @@ index 9f76b144a5f0bf63b09be33b1bc8650acd875609..08b6837c6822c319335f6582b6772af2
          setShownRejection(rejection);
        }
      }
+@@ -490,11 +494,15 @@ export function NumberInput({
+     setIsDraftKeptAtBlur(false);
+     // A shown rejection stays while the draft stays wrong, and ends once
+     // the draft is valid or empty.
+-    if (shownRejection !== null && getNumberInputRejection(text, rejectionRules) === null) {
+-      setShownRejection(null);
+-      reportEntryError(null);
++    if (shownRejection !== null) {
++      const rejection = toEntryError(text, getNumberInputRejection(text, rejectionRules));
++      // Eneo patch: a refused number stays described as the one in the field.
++      if (rejection === null || outOfRange === 'reject') {
++        setShownRejection(rejection);
++        reportEntryError(rejection);
++      }
+     }
+-  }, [isDisabled, isReadOnly, rejectionRules, reportEntryError, shownRejection]);
++  }, [isDisabled, isReadOnly, outOfRange, rejectionRules, reportEntryError, shownRejection]);
+ 
+   // Handle focus
+   // Tab into the field selects its text so typing replaces it. With
 diff --git a/dist/NumberInput/numberInputCommit.d.ts b/dist/NumberInput/numberInputCommit.d.ts
 index 9a613d4fcd2eccb9961f6028e70ff391e6a1020f..8756c5d648e05643d5ae44195c65ee33b52aba48 100644
 --- a/dist/NumberInput/numberInputCommit.d.ts
@@ -211,7 +232,7 @@ index 017dd4d1892de175dc7e29c518e7da8242c37f18..6895b519d48f05e7a869efdd8fb1ad8d
    doc.head.appendChild(style);
  }
 diff --git a/src/NumberInput/NumberInput.tsx b/src/NumberInput/NumberInput.tsx
-index b4efc7082161077b9c1eba16e1ac4666122be200..8d212afd61a69fbf98974b77aa3d01d0c71be6a7 100644
+index b4efc7082161077b9c1eba16e1ac4666122be200..072a3a5811ae4d34410f50b8dd39de0f3df47aaa 100644
 --- a/src/NumberInput/NumberInput.tsx
 +++ b/src/NumberInput/NumberInput.tsx
 @@ -272,7 +272,8 @@ export interface NumberInputEntryError {
@@ -234,7 +255,7 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..8d212afd61a69fbf98974b77aa3d01d0
     *
     * It also runs when an edit makes the text valid or empty, when a new
     * `value`, `min`, `max`, or `isIntegerOnly` changes or ends the rejection,
-@@ -481,14 +483,25 @@ interface NumberInputPropsBase extends Omit<
+@@ -481,14 +483,26 @@ interface NumberInputPropsBase extends Omit<
    autoComplete?: string;
    /**
     * The minimum value allowed.
@@ -254,15 +275,16 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..8d212afd61a69fbf98974b77aa3d01d0
 +   * Eneo patch: what Enter or blur does with a number outside `min` and `max`.
 +   * - 'clamp': commits the nearest bound in its place
 +   * - 'reject': keeps the text in the field as an entry error of the kind
-+   *   `'outOfRange'`, and commits nothing. The error stays when a new `min` or
-+   *   `max` allows the number: another Enter or blur commits it
++   *   `'outOfRange'`, and commits nothing. The error follows the text while it
++   *   is edited, and stays when a new `min` or `max` allows the number: another
++   *   Enter or blur commits it
 +   * @default 'clamp'
 +   */
 +  outOfRange?: 'clamp' | 'reject';
    /**
     * The step increment for the input.
     * @default 1
-@@ -712,6 +725,7 @@ export function NumberInput({
+@@ -712,6 +726,7 @@ export function NumberInput({
    autoComplete,
    min,
    max,
@@ -270,7 +292,7 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..8d212afd61a69fbf98974b77aa3d01d0
    step,
    formatValue,
    isWheelEnabled = true,
-@@ -778,8 +792,8 @@ export function NumberInput({
+@@ -778,8 +793,8 @@ export function NumberInput({
    // number, so the form value does not change.
    const [isDraftKeptAtBlur, setIsDraftKeptAtBlur] = useState(false);
    const rejectionRules = useMemo(
@@ -281,7 +303,7 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..8d212afd61a69fbf98974b77aa3d01d0
    );
    // A field that turns disabled drops its draft during render, so no
    // rejection shows or returns once it is editable again.
-@@ -812,7 +826,9 @@ export function NumberInput({
+@@ -812,7 +827,9 @@ export function NumberInput({
          pendingInput,
          getNumberInputRejection(pendingInput, rejectionRules),
        );
@@ -292,6 +314,40 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..8d212afd61a69fbf98974b77aa3d01d0
          setShownRejection(rejection);
        }
      }
+@@ -936,15 +953,26 @@ export function NumberInput({
+       setIsDraftKeptAtBlur(false);
+       // A shown rejection stays while the draft stays wrong, and ends once
+       // the draft is valid or empty.
+-      if (
+-        shownRejection !== null &&
+-        getNumberInputRejection(text, rejectionRules) === null
+-      ) {
+-        setShownRejection(null);
+-        reportEntryError(null);
++      if (shownRejection !== null) {
++        const rejection = toEntryError(
++          text,
++          getNumberInputRejection(text, rejectionRules),
++        );
++        // Eneo patch: a refused number stays described as the one in the field.
++        if (rejection === null || outOfRange === 'reject') {
++          setShownRejection(rejection);
++          reportEntryError(rejection);
++        }
+       }
+     },
+-    [isDisabled, isReadOnly, rejectionRules, reportEntryError, shownRejection],
++    [
++      isDisabled,
++      isReadOnly,
++      outOfRange,
++      rejectionRules,
++      reportEntryError,
++      shownRejection,
++    ],
+   );
+ 
+   // Handle focus
 diff --git a/src/NumberInput/numberInputCommit.ts b/src/NumberInput/numberInputCommit.ts
 index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..5c0b7394b0e62872e163f16860129012752d7f88 100644
 --- a/src/NumberInput/numberInputCommit.ts

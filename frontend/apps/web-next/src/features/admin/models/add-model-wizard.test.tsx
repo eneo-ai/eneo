@@ -944,6 +944,45 @@ describe("the add-model wizard's catalog", () => {
     expect(id.getAttribute("aria-invalid")).toBeNull();
   });
 
+  it("leaves out a model that was looked up for another type", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: "p-vllm",
+      caps: {
+        ...capabilities,
+        providers: { openai: { ...capabilities.providers.openai, modes: ["completion", "image"] } }
+      }
+    });
+    await within(dialog).findByRole("checkbox", { name: /gpt-5/ });
+    const found: ((response: unknown) => void)[] = [];
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, options: unknown) =>
+      path.endsWith("/model-defaults/")
+        ? new Promise((resolve) => found.push(resolve))
+        : answer(path, options)
+    );
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    fireEvent.change(id, { target: { value: "kommun-mistral" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.keyDown(within(dialog).getByRole("combobox", { name: /^Modelltyp/ }), {
+      key: "Enter"
+    });
+    fireEvent.click(await screen.findByRole("option", { name: "Bildgenerering" }));
+    await within(dialog).findByRole("checkbox", { name: /GPT Image 1/ });
+
+    // The new type does not wait for it: the id can be asked for again at once.
+    fireEvent.keyDown(id, { key: "Enter" });
+    const settle = (index: number, limit: number) =>
+      act(async () =>
+        found[index]!({ data: { max_input_tokens: limit }, response: new Response("{}") })
+      );
+    await settle(0, 32768);
+    expect(within(dialog).queryByRole("checkbox", { name: /kommun-mistral/ })).toBeNull();
+    await settle(1, 4096);
+    const added = within(dialog).getByRole("checkbox", { name: /kommun-mistral/ });
+    expect(added).toHaveProperty("checked", true);
+    expect(within(dialog).getByRole("button", { name: "Lägg till 1 modell" })).toBeTruthy();
+  });
+
   it("creates an image model with its per-image price and the auto request defaults", async () => {
     const imageCapable = {
       ...capabilities,

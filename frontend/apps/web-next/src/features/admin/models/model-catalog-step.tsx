@@ -210,6 +210,8 @@ export function ModelCatalogStep({
   const [search, setSearch] = useState("");
   const [manualName, setManualName] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
+  /** Counts the lookups by id: only the answer to the latest one is used. */
+  const lookup = useRef(0);
   /** An id typed in that the provider has already. */
   const [manualTaken, setManualTaken] = useState<string | null>(null);
   const [hosting, setHosting] = useState(() => defaultModelHosting(providerType));
@@ -321,8 +323,10 @@ export function ModelCatalogStep({
       return;
     }
     if (!model) {
+      const turn = ++lookup.current;
       setManualBusy(true);
       const defaults = await getModelDefaults(browserApi, name, providerType);
+      if (turn !== lookup.current) return;
       setManualBusy(false);
       const source = { ...(defaults ?? NO_CAPABILITIES), name };
       model = source;
@@ -550,6 +554,9 @@ export function ModelCatalogStep({
           value={mode}
           onChange={(value) => {
             onModeChange(value as ModelKind);
+            // The picks were of the other type, also one that is still looked up.
+            lookup.current += 1;
+            setManualBusy(false);
             setSelected(new Map());
             setSubmitted(false);
             resetOutcome();
