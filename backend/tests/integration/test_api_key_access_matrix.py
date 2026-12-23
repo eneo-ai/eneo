@@ -190,20 +190,18 @@ class ProbeResult:
     endpoint_name: str
     path: str
     status_code: int
-    actual: str  # "allow" or "deny"
+    actual: str  # "allow", "deny" or "error" (neither served nor refused)
     expected: str  # "allow" or "deny"
     description: str = ""
     detail: str = ""  # response body, only kept for mismatches
 
     @property
     def is_error(self) -> bool:
-        """A 5xx on an expected-deny probe may mask a missing guard."""
-        return self.status_code >= 500 and self.expected == "deny"
+        """A 404 or 5xx shows neither that the key got in nor that it was refused."""
+        return self.actual == "error"
 
     @property
     def passed(self) -> bool:
-        if self.is_error:
-            return False
         return self.actual == self.expected
 
 
@@ -807,6 +805,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         # --- Tenant Models (admin) ---
         {
             "name": "create-tenant-completion-model",
+            "admitted_status": 422,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/completion/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -818,6 +817,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "create-tenant-embedding-model",
+            "admitted_status": 404,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/embedding/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -829,6 +829,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "create-tenant-transcription-model",
+            "admitted_status": 404,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/transcription/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -840,6 +841,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "create-tenant-image-model",
+            "admitted_status": 404,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/image/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -893,6 +895,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "get-mcp-server-fake",
+            "admitted_status": 404,
             "method": "GET",
             "path": f"/api/v1/mcp-servers/{fake}/",
             "resource_type": None,
@@ -903,6 +906,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "get-mcp-server-tools-fake",
+            "admitted_status": 404,
             "method": "GET",
             "path": f"/api/v1/mcp-servers/{fake}/tools/",
             "resource_type": None,
@@ -1656,7 +1660,12 @@ async def test_collect_access_matrix(api_client, bearer_token, apps_enabled):
             else:
                 continue
 
-            actual = "deny" if resp.status_code in (401, 403) else "allow"
+            if resp.status_code in (401, 403):
+                actual = "deny"
+            elif resp.is_success or resp.status_code == probe.get("admitted_status"):
+                actual = "allow"
+            else:
+                actual = "error"
 
             collector.add(
                 ProbeResult(

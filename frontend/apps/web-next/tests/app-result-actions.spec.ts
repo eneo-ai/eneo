@@ -160,9 +160,9 @@ for (const routeKind of ["space", "dashboard"] as const) {
 
     await page.setViewportSize({ width: 320, height: 900 });
     await dock.screenshot({ path: testInfo.outputPath("output-actions-320-dark.png") });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      320
-    );
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(320);
     expect(
       (await dock
         .getByRole("button", { name: "Skriv ut / Spara utdata som PDF", exact: true })

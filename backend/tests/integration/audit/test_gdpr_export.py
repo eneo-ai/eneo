@@ -7,6 +7,7 @@ import pytest
 from eneo.audit.application.audit_export_service import AuditExportService
 from eneo.audit.application.audit_service import AuditService
 from eneo.audit.domain.action_types import ActionType
+from eneo.audit.domain.actor_types import ActorType
 from eneo.audit.domain.entity_types import EntityType
 from eneo.audit.domain.removable_names import FILE_DESCRIPTIONS
 from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
@@ -37,16 +38,15 @@ async def test_gdpr_export_includes_actor_and_target(
             },
         )
 
-        # Log where test_user is target
+        # Log where test_user is only the target
         log2 = await service.log(
             tenant_id=test_tenant.id,
-            actor_id=test_user,
+            actor_type=ActorType.SYSTEM,
             action=ActionType.USER_UPDATED,
             entity_type=EntityType.USER,
             entity_id=test_user,
             description="Updated user profile",
             metadata={
-                "actor": {"id": str(test_user), "name": "Test User"},
                 "target": {"id": str(test_user), "name": "Test User"},
             },
         )
