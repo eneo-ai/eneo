@@ -363,6 +363,20 @@
           }
         },
         {
+          "id": "service-key-files",
+          "type": "improved",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Keep files when you rotate a service key",
+            "sv": "Behåll filer när du roterar en tjänstenyckel"
+          },
+          "body": {
+            "en": "You can let a service key upload and delete its own files. When you rotate the key, the new key keeps access to its files and conversations.",
+            "sv": "Du kan låta en tjänstenyckel ladda upp och ta bort egna filer. När du roterar nyckeln har den nya nyckeln kvar åtkomsten till filerna och konversationerna."
+          }
+        },
+        {
           "id": "admin-sign-in-settings",
           "type": "new",
           "area": "admin",

@@ -14,6 +14,8 @@ from sqlalchemy.orm import InstrumentedAttribute, selectinload
 
 from eneo.database.repositories.base import BaseRepositoryDelegate
 from eneo.database.tables.module_table import Modules
+from eneo.database.tables.service_principals_table import ServicePrincipals
+from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.tenant_table import Tenants, tenants_modules_table
 from eneo.main import exceptions
 from eneo.main.logging import get_logger
@@ -284,6 +286,18 @@ class TenantRepository:
         return cast(TenantInDB, model)
 
     async def delete_tenant_by_id(self, id: UUID) -> TenantInDB:
+        # A service principal goes with its organisation, but a conversation
+        # of one refuses to lose its principal, and nothing else removes it
+        # first: its only other tie to the organisation is its assistant.
+        # The principal's keys name the organisation themselves and go with it.
+        tenant_principals = sa.select(ServicePrincipals.id).where(
+            ServicePrincipals.tenant_id == id
+        )
+        await self.session.execute(
+            sa.delete(Sessions).where(
+                Sessions.service_principal_id.in_(tenant_principals)
+            )
+        )
         return cast(TenantInDB, await self.delegate.delete(id))
 
     async def set_privacy_policy(
