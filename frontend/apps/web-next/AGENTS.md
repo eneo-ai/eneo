@@ -615,8 +615,8 @@ Shared behaviour outside `composites`:
 - Turning the pages of a cursor-paged list: Astryx's `Pagination` on
   `usePaginatedQuery`, or on `useCursorPages` where the answer holds more than
   the list (`src/lib/hooks/use-paginated-query.ts`). They keep the pager, and
-  the focus in it, while a page loads and when it cannot be read; don't keep a
-  stack of cursors by hand.
+  the focus in it, while a page loads, when it cannot be read and when a refresh
+  leaves a single page; don't keep a stack of cursors by hand.
 - Settings switches that save on toggle: `useSettingSwitch`
   (`src/features/admin/use-setting-switch.ts`) — optimistic, reverts on error,
   queues a press made during a save.

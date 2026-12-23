@@ -42,6 +42,7 @@ vi.mock("@/lib/api/browser", () => ({
       }
       if (path === "/api/v1/audit/logs") {
         const page = options?.params?.query?.page ?? 1;
+        const totalPages = Math.ceil(state.total / 100);
         state.searches.push(options?.params?.query?.search);
         state.pages.push(page);
         await state.heldList;
@@ -55,26 +56,29 @@ vi.mock("@/lib/api/browser", () => ({
         }
         return Promise.resolve({
           data: {
-            logs: [
-              {
-                id: `log-${page}`,
-                tenant_id: "tenant-1",
-                actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
-                actor_type: "user",
-                action: "user_created",
-                entity_type: "user",
-                entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
-                timestamp: "2026-09-25T08:30:00Z",
-                description: `Användaren anna.lind@kommun.se skapades (sida ${page})`,
-                metadata: {},
-                outcome: "success",
-                created_at: "2026-09-25T08:30:00Z",
-                updated_at: "2026-09-25T08:30:00Z"
-              }
-            ],
+            logs:
+              page > Math.max(1, totalPages)
+                ? []
+                : [
+                    {
+                      id: `log-${page}`,
+                      tenant_id: "tenant-1",
+                      actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
+                      actor_type: "user",
+                      action: "user_created",
+                      entity_type: "user",
+                      entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
+                      timestamp: "2026-09-25T08:30:00Z",
+                      description: `Användaren anna.lind@kommun.se skapades (sida ${page})`,
+                      metadata: {},
+                      outcome: "success",
+                      created_at: "2026-09-25T08:30:00Z",
+                      updated_at: "2026-09-25T08:30:00Z"
+                    }
+                  ],
             page,
             page_size: 100,
-            total_pages: Math.ceil(state.total / 100),
+            total_pages: totalPages,
             total_count: state.total
           },
           response: new Response("{}")
@@ -178,8 +182,15 @@ describe("AuditPage", () => {
     state.total = 150;
     window.history.replaceState(null, "", "/admin/audit?page=9");
     renderInApp(<AuditPage />, { route: "/admin/audit?page=9" });
+    let release = () => {};
+    state.heldList = new Promise((resolve) => (release = resolve));
     await waitFor(() => expect(state.pages).toEqual([9, 2]));
-    expect(await screen.findByText("Sida 2 / 2 · 150")).toBeTruthy();
+    // Page nine has no entries, which says nothing about the log.
+    expect(screen.queryByText("Inga granskningsloggar hittades")).toBeNull();
+    expect(screen.getByText("Laddar...")).toBeTruthy();
+    release();
+    expect(await screen.findByText(/skapades \(sida 2\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 2 / 2 · 150")).toBeTruthy();
     expect(window.location.search).toBe("?page=2");
   });
 

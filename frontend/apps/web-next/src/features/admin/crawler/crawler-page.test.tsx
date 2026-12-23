@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNameToHoldVisibleText, expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
@@ -402,6 +402,19 @@ describe("CrawlerPage", () => {
       release();
       await screen.findByRole("button", { name: "Sida ett" });
       expect(document.activeElement).toBe(previous);
+    });
+
+    it("keeps the keyboard's place when a refresh leaves a single page", async () => {
+      let isLong = true;
+      state.overview = () => ({ ...overview(), next_cursor: isLong ? "2" : null });
+      const { queryClient } = show();
+      await screen.findByRole("button", { name: "Intranätet" });
+      const next = button("nästa");
+      next.focus();
+      isLong = false;
+      await act(() => queryClient.refetchQueries({ type: "active" }));
+      await waitFor(() => expect(next.getAttribute("aria-disabled")).toBe("true"));
+      expect(document.activeElement).toBe(next);
     });
 
     it("keeps a website's history and its pager in view while the next page loads", async () => {
