@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from dataclasses import dataclass
 from uuid import UUID
 
+from sqlalchemy.exc import SQLAlchemyError
 from typing_extensions import TypedDict
 
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
@@ -15,7 +17,13 @@ from eneo.authentication.auth_models import (
     ApiKeyV2InDB,
     ResourcePermissions,
 )
+from eneo.authentication.browser_session_service import store_transaction
+from eneo.database.database import sessionmanager
 from eneo.main.config import get_settings
+from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
+
+logger = get_logger(__name__)
 
 
 class ResourceDenialContext(TypedDict, total=False):
@@ -213,20 +221,7 @@ class ApiKeyAuthResolver:
             )
             if record is None:
                 return None
-
-            if record.hash_version == ApiKeyHashVersion.SHA256.value:
-                await self.api_key_repo.update(
-                    key_id=record.id,
-                    tenant_id=record.tenant_id,
-                    key_hash=hmac_hash,
-                    hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
-                )
-                record = await self.api_key_repo.get(
-                    key_id=record.id, tenant_id=record.tenant_id
-                )
-
-        if record is None:
-            return None
+            await self._replace_sha256(record, hmac_hash)
 
         if expected_tenant_id is not None and record.tenant_id != expected_tenant_id:
             return None
@@ -247,6 +242,30 @@ class ApiKeyAuthResolver:
                 return None
 
         return ResolvedApiKey(key=record, plain_key=plain_key, prefix=prefix)
+
+    async def _replace_sha256(self, key: ApiKeyV2InDB, hmac_hash: str) -> None:
+        """Store the HMAC of a key that an older version stored as SHA-256.
+
+        Never on the request's own session. A request can sign in on two of them,
+        and the first keeps its transaction open until the request ends: with the
+        row locked there, the second would wait for its own request. The key is
+        valid with either hash, so what fails here is left to its next use.
+        """
+        try:
+            async with sessionmanager.session() as session, store_transaction(session):
+                await ApiKeysV2Repository(session).replace_hash(
+                    key=key,
+                    key_hash=hmac_hash,
+                    hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+                )
+        except (SQLAlchemyError, TimeoutError) as error:
+            log_error(
+                logger,
+                logging.WARNING,
+                "Could not replace the SHA-256 of API key %s",
+                key.id,
+                error=error,
+            )
 
     def _extract_prefix(self, plain_key: str) -> str | None:
         settings = get_settings()

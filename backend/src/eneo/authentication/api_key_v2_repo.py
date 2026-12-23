@@ -22,6 +22,9 @@ from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.users_table import Users
 
+# The columns of the table's unique indexes: writing one locks the row FOR UPDATE.
+_KEY_COLUMNS = frozenset({"id", "key_hash", "hash_version"})
+
 
 class ApiKeysV2Repository:
     def __init__(self, session: AsyncSession):
@@ -48,14 +51,13 @@ class ApiKeysV2Repository:
         and then reads the key as this transaction left it.
 
         ``"no_key"`` takes FOR NO KEY UPDATE, for a change that keeps the row
-        and does not write its key columns (``id``, ``key_hash``,
-        ``hash_version``). Rows that point to the key can still be written in
-        the meantime: their foreign key check only takes FOR KEY SHARE.
-        ``True`` takes FOR UPDATE, which also makes such rows wait until the
-        transaction ends; deleting the key needs it, so that no new row points
-        to the key between the read and the delete. Neither lock keeps other
-        transactions from reading the key, so a request that signed in with
-        the key before a change can still finish after it. Recording a use
+        and does not write its ``_KEY_COLUMNS``. Rows that point to the key can
+        still be written in the meantime: their foreign key check only takes FOR
+        KEY SHARE. ``True`` takes FOR UPDATE, which also makes such rows wait
+        until the transaction ends; deleting the key needs it, so that no new
+        row points to the key between the read and the delete. Neither lock keeps
+        other transactions from reading the key, so a request that signed in
+        with the key before a change can still finish after it. Recording a use
         (``last_used_at``) writes the row and waits for either lock.
         """
         query = (
@@ -711,6 +713,19 @@ class ApiKeysV2Repository:
             condition, key=key, state=ApiKeyState.REVOKED.value, **values
         )
 
+    async def replace_hash(
+        self, *, key: ApiKeyV2InDB, key_hash: str, hash_version: str
+    ) -> Optional[ApiKeyV2InDB]:
+        """Replace the hash ``key`` was read with; None when it has another
+        since, or another transaction holds the row."""
+        return await self._update_matching(
+            self.table.key_hash == key.key_hash,
+            self.table.hash_version == key.hash_version,
+            key=key,
+            key_hash=key_hash,
+            hash_version=hash_version,
+        )
+
     async def _update_matching(
         self,
         *conditions: sa.ColumnElement[bool],
@@ -729,6 +744,10 @@ class ApiKeysV2Repository:
         # before rechecking the row.
         # The update keeps the same filter, so Postgres checks it again on the
         # committed row if it changed while the statement ran (READ COMMITTED).
+        # Writing a key column needs the stronger lock (see ``get``): under the
+        # weaker one the update itself would wait for a new row that points to
+        # the key.
+        writes_key_column = not _KEY_COLUMNS.isdisjoint(values)
         matching = (
             self.table.id == key.id,
             self.table.tenant_id == key.tenant_id,
@@ -737,7 +756,7 @@ class ApiKeysV2Repository:
         locked = (
             sa.select(self.table.id)
             .where(*matching)
-            .with_for_update(key_share=True, skip_locked=True)
+            .with_for_update(key_share=not writes_key_column, skip_locked=True)
             .cte("locked_key")
         )
         record = await self.session.scalar(

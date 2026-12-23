@@ -1,5 +1,6 @@
 """Statements that authenticating a request sends, beyond what the route reads."""
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -9,8 +10,11 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from eneo.authentication import api_key_resolver
+from eneo.database.database import sessionmanager
 from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.main.config import get_settings
+from tests.log_capture import emitted
 
 pytestmark = pytest.mark.integration
 
@@ -40,6 +44,12 @@ async def _last_used_at(db_container, key) -> datetime | None:
         return await container.session().scalar(
             sa.select(ApiKeysV2.last_used_at).where(_minted(key))
         )
+
+
+@pytest.fixture
+async def admin_token(db_container, patch_auth_service_jwt, admin_user) -> str:
+    async with db_container(user=admin_user) as container:
+        return container.auth_service().create_access_token_for_user(admin_user)
 
 
 async def test_a_recently_used_api_key_is_not_written_again(
@@ -81,10 +91,57 @@ async def test_a_due_api_key_records_its_use(
     assert recorded > stale + timedelta(seconds=interval)
 
 
-@pytest.fixture
-async def admin_token(db_container, patch_auth_service_jwt, admin_user) -> str:
-    async with db_container(user=admin_user) as container:
-        return container.auth_service().create_access_token_for_user(admin_user)
+async def _hash_version(db_container, key) -> str:
+    async with db_container() as container:
+        return await container.session().scalar(
+            sa.select(ApiKeysV2.hash_version).where(_minted(key))
+        )
+
+
+async def test_the_first_use_of_an_old_key_does_not_wait_for_its_own_request(
+    client, db_container, admin_user_api_key, admin_token: str
+) -> None:
+    """Deleting a space signs in on two database sessions, and the first one's
+    transaction lasts as long as the request."""
+    space = await client.post(
+        "/api/v1/spaces/",
+        json={"name": "Old key"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert space.status_code == 201, space.text
+    assert await _hash_version(db_container, admin_user_api_key) == "sha256"
+
+    async with asyncio.timeout(20):
+        deleted = await client.delete(
+            f"/api/v1/spaces/{space.json()['id']}/",
+            headers={"X-API-Key": admin_user_api_key.key},
+        )
+
+    assert deleted.status_code == 204, deleted.text
+    assert await _hash_version(db_container, admin_user_api_key) == "hmac_sha256"
+
+
+async def test_an_old_key_does_not_wait_for_a_row_that_points_to_it(
+    client, db_container, setup_database, admin_user_api_key
+) -> None:
+    """A conversation saved with the key holds a lock on it until it commits."""
+    headers = {"X-API-Key": admin_user_api_key.key}
+    async with sessionmanager.session() as other, other.begin():
+        await other.execute(
+            sa.select(ApiKeysV2.id)
+            .where(_minted(admin_user_api_key))
+            .with_for_update(read=True, key_share=True)
+        )
+        with emitted(api_key_resolver.logger) as records:
+            meanwhile = await client.get("/api/v1/jobs/", headers=headers)
+    assert meanwhile.status_code == 200, meanwhile.text
+    assert not [r for r in records if r.name == api_key_resolver.__name__]
+    assert await _hash_version(db_container, admin_user_api_key) == "sha256"
+
+    later = await client.get("/api/v1/jobs/", headers=headers)
+
+    assert later.status_code == 200, later.text
+    assert await _hash_version(db_container, admin_user_api_key) == "hmac_sha256"
 
 
 async def test_the_profile_read_loads_its_caller_once(client, admin_token: str) -> None:
