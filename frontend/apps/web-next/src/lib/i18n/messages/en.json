@@ -5460,6 +5460,7 @@
   "widget_admin_error_template_not_published": "The template has not been published yet, so widgets cannot follow it.",
   "widget_admin_template_in_use": "Widgets still follow this template. Detach them before deleting it.",
   "widget_admin_unsaved_leave_confirm": "You have changes that could not be saved. Leave the page and discard them?",
+  "widget_admin_value_out_of_range": "Enter a whole number between {min} and {max}.",
   "widget_admin_contrast_text_on_fail": "Text on this colour only reaches {ratio}:1. Pick a darker or lighter shade to reach 4.5:1.",
   "widget_admin_template_publish_confirm_title_one": "Publish to 1 widget?",
   "widget_admin_template_lock_needs_subtitle": "Add a subtitle on the Content tab first.",

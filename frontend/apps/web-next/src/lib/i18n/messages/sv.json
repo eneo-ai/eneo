@@ -5460,6 +5460,7 @@
   "widget_admin_error_template_not_published": "Mallen är inte publicerad än, så widgetar kan inte följa den.",
   "widget_admin_template_in_use": "Widgetar följer fortfarande mallen. Koppla loss dem innan du tar bort den.",
   "widget_admin_unsaved_leave_confirm": "Du har ändringar som inte kunde sparas. Lämna sidan och kasta dem?",
+  "widget_admin_value_out_of_range": "Ange ett heltal mellan {min} och {max}.",
   "widget_admin_contrast_text_on_fail": "Text på den här färgen når bara {ratio}:1. Välj en mörkare eller ljusare nyans för att nå 4,5:1.",
   "widget_admin_template_publish_confirm_title_one": "Publicera till 1 widget?",
   "widget_admin_template_lock_needs_subtitle": "Lägg först till en underrubrik under Innehåll.",
