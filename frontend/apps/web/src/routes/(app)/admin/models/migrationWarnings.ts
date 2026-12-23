@@ -15,7 +15,7 @@ import { m } from "$lib/paraglide/messages";
 
 export function translateMigrationWarning(
   code: string,
-  target?: { security_classification?: unknown }
+  target?: { security_classification?: { name?: string } | null }
 ): string {
   if (code === "target_deprecated") return m.migration_warn_target_deprecated();
   if (code.startsWith("lower_token_limit:")) {
@@ -31,11 +31,12 @@ export function translateMigrationWarning(
   if (code === "kwargs_reset") return m.migration_warn_kwargs_reset();
   if (code.startsWith("security_classification_insufficient:")) {
     // The name is the target model's own and may contain colons, or it is
-    // "none" without one. Only a classification called that has to be told
-    // apart by the model in the list, which can be older than the answer.
+    // "none" without one. Only when the list, which can be older than the
+    // answer, has a classification called that is it taken for a name.
     const [, count, ...name] = code.split(":");
     const classification = name.join(":");
-    const unclassified = classification === "none" && !target?.security_classification;
+    const unclassified =
+      classification === "none" && target?.security_classification?.name !== "none";
     return unclassified
       ? m.migration_blocked_security_missing({ count })
       : m.migration_blocked_security({ count, classification });
