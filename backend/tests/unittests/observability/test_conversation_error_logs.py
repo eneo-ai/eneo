@@ -27,14 +27,19 @@ CONVERSATION_PATH = (
 # Deletes models, never sees a conversation, and names the constraint that
 # stopped a deletion.
 NOT_ON_THE_PATH = "completion_models/infrastructure/model_cleanup_worker.py"
-# Here only the functions that send or end a tool call: what they send can be
-# a document. Connecting and listing tools log the server's reason.
+# Here only the functions that use a connection a tool was called on: what the
+# call sent can be a document. Connecting logs the server's reason.
 TOOL_CALLS = {
-    "mcp_servers/infrastructure/client/mcp_client.py": {"call_tool"},
+    "mcp_servers/infrastructure/client/mcp_client.py": {
+        "call_tool",
+        "list_tools",
+        "log_teardown_error",
+    },
     "mcp_servers/infrastructure/proxy/mcp_proxy_session.py": {
         "call_tool",
         "call_tools_parallel",
         "close",
+        "refresh_tools",
     },
 }
 # Errors whose text never quotes content: Eneo's own sentences, and base64's.
@@ -144,6 +149,26 @@ def test_no_error_text_is_logged_on_the_conversation_path():
         for name, tree in _conversation_code()
         for call in _logged_texts(tree, set())
     ] == [], "log it with eneo.observability.error_log.log_error"
+
+
+def test_a_refused_documents_sentence_names_only_its_type():
+    """`OWN_SENTENCES` trusts it, and everything in the file is a tool's."""
+    tree = ast.parse((SOURCE_ROOT / "files/generated_documents.py").read_text())
+    sentences = [
+        node.args[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "GeneratedDocumentRejected"
+    ]
+    assert sentences
+
+    assert {
+        ast.unparse(part)
+        for sentence in sentences
+        for part in ast.walk(sentence)
+        if not isinstance(part, ast.Constant | ast.JoinedStr | ast.FormattedValue)
+        and not isinstance(part, ast.expr_context)
+    } == {"mime_type"}
 
 
 def test_the_check_tells_an_errors_text_from_its_facts():

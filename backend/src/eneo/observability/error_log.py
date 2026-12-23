@@ -45,32 +45,46 @@ def log_error(
 def error_facts(error: BaseException) -> dict[str, object]:
     """Fields for a log record's `extra`.
 
-    `error_type` names the exception and its causes, outermost first; an
-    exception group is followed by the exceptions it holds.
-    `error_status` is the first HTTP status code in that chain, if any: an
+    `error_type` names the exception and its causes, outermost first. An
+    exception group gives one such chain for each exception it holds.
+    `error_status` is the first HTTP status code found there, if any: an
     HTTP client's response status or an integer `status_code`.
-    `error_stack` lists where each was raised, as `file:line in function`,
-    and `error_at` is the innermost of those: where the failure began.
+    `error_stack` lists where each exception was raised, as
+    `file:line in function`.
+    `error_at` is where the failure with that status began, or else the first.
     """
-    chain = _chain(error)
-    stack = [
+    failures = _failures(error)
+    reported, status = next(
+        (
+            (failure, status)
+            for failure in failures
+            for exception in failure
+            if isinstance(status := _status(exception), int)
+        ),
+        (failures[0], None),
+    )
+    exceptions = {id(each): each for failure in failures for each in failure}
+    began = [place for exception in reported for place in _places(exception)]
+    return {
+        "error_type": " | ".join(
+            dict.fromkeys(
+                " <- ".join(type(exception).__name__ for exception in failure)
+                for failure in failures
+            )
+        ),
+        "error_status": status,
+        "error_stack": [
+            place for exception in exceptions.values() for place in _places(exception)
+        ],
+        "error_at": began[-1] if began else None,
+    }
+
+
+def _places(exception: BaseException) -> list[str]:
+    return [
         f"{frame.filename}:{frame.lineno} in {frame.name}"
-        for exception in chain
         for frame in traceback.extract_tb(exception.__traceback__)
     ]
-    return {
-        "error_type": " <- ".join(type(exception).__name__ for exception in chain),
-        "error_status": next(
-            (
-                status
-                for exception in chain
-                if isinstance(status := _status(exception), int)
-            ),
-            None,
-        ),
-        "error_stack": stack,
-        "error_at": stack[-1] if stack else None,
-    }
 
 
 def _status(exception: BaseException) -> object:
@@ -80,22 +94,34 @@ def _status(exception: BaseException) -> object:
     return getattr(exception, "status_code", None)
 
 
-def _chain(error: BaseException) -> list[BaseException]:
-    chain: list[BaseException] = []
-    pending = [error]
+def _failures(error: BaseException) -> list[list[BaseException]]:
+    """Each failure in `error`, from `error` inwards to where it began.
+
+    An exception is one failure, together with everything it was raised from.
+    What a group holds failed separately: a status or a place in one of them
+    says nothing about the others.
+    """
+    failures: list[list[BaseException]] = []
+    seen = {id(error)}
+    pending = [[error]]
     while pending:
-        current = pending.pop()
-        if any(current is seen for seen in chain):
-            continue
-        chain.append(current)
-        cause = current.__cause__ or (
-            None if current.__suppress_context__ else current.__context__
-        )
-        if cause is not None:
-            pending.append(cause)
-        if isinstance(current, BaseExceptionGroup):
-            # A task group says only that its tasks failed; they say how.
-            pending.extend(
-                reversed(cast("BaseExceptionGroup[BaseException]", current).exceptions)
-            )
-    return chain
+        failure = pending.pop()
+        inner = [each for each in _raised_from(failure[-1]) if id(each) not in seen]
+        if not inner:
+            failures.append(failure)
+        seen.update(id(each) for each in inner)
+        pending.extend([*failure, each] for each in reversed(inner))
+    return failures
+
+
+def _raised_from(exception: BaseException) -> list[BaseException]:
+    """What a group holds, and the exception that caused this one."""
+    found: list[BaseException] = []
+    if isinstance(exception, BaseExceptionGroup):
+        found.extend(cast("BaseExceptionGroup[BaseException]", exception).exceptions)
+    cause = exception.__cause__ or (
+        None if exception.__suppress_context__ else exception.__context__
+    )
+    if cause is not None:
+        found.append(cause)
+    return found

@@ -177,8 +177,8 @@ That line has severity `ERROR` and says which exception was raised and where, no
 |---|---|
 | `error_id` | The identifier the person was given. |
 | `method`, `path` | The request that failed. |
-| `error_type` | The exception and its causes, outermost first, such as `RuntimeError <- ValueError`. An exception group is followed by the exceptions it holds. |
-| `error_at` | File, line and function where the failure began. |
+| `error_type` | The exception and its causes, outermost first, such as `RuntimeError <- ValueError`. An exception group has one such chain for each exception it holds, with a vertical bar between them. |
+| `error_at` | File, line and function where the failure began. In an exception group, that of the exception `error_status` comes from, or else the first. |
 | `error_stack` | The same for every step on the way there. |
 | `error_status` | The HTTP status code in that chain, if any. |
 

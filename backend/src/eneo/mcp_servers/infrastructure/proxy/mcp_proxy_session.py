@@ -674,10 +674,12 @@ class MCPProxySession:
             try:
                 live_tools = await client.list_tools()
             except Exception as exc:
-                logger.warning(
-                    "[MCPProxy] Failed to refresh tools for '%s': %s",
+                log_error(
+                    logger,
+                    logging.WARNING,
+                    "[MCPProxy] Failed to refresh tools for '%s'",
                     server.name,
-                    exc,
+                    error=exc,
                 )
                 continue
             if self._rebuild_server_tools(server, live_tools):
