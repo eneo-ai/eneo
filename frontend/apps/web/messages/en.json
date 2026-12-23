@@ -2692,6 +2692,7 @@
   "audit_export_cancelled": "Export was cancelled",
   "audit_export_cancel_accepted": "The export is being cancelled. No file will be downloaded.",
   "audit_export_cancelling": "Cancelling...",
+  "audit_export_area": "Export of the audit log",
   "audit_records": "records",
   "audit_cancel": "Cancel",
   "audit_previous": "Previous",
