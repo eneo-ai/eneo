@@ -1,0 +1,11 @@
+name: Start isolated E2E stack
+description: Build the stack on this runner while the frontend installs.
+inputs:
+  app:
+    description: svelte or web-next
+    required: true
+runs:
+  # A JavaScript action receives the runtime credentials for the Actions cache.
+  # Keep them within this step and its build process, out of GITHUB_ENV.
+  using: node24
+  main: start.mjs

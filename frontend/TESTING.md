@@ -452,6 +452,22 @@ Splitting the work more evenly can reduce the wait for the last group without
 adding runners. Queue delays and stack startup can still determine the finish
 time. The job summary shows the stack count and any route restriction.
 
+**Docker layers on develop PRs.** Each Svelte or web-next E2E runner starts
+after scope detection and the dependency audit. It builds its own stack in
+parallel with frontend setup. Buildx reads the `backend` layer cache that
+[image publication](../.github/workflows/application_image.yml) writes.
+A missing layer is built from the checked-out source. PR jobs do not export
+layers or exchange images. The tool runtime still builds locally on each
+runner. Only web-next enables the Vite stage.
+
+The backend Docker check runs independently when selected. The merge queue,
+release PRs, publication and local Compose commands use their existing stack
+builds. To verify reuse, look for the GHA cache import and cached backend
+steps in **Wait for the E2E stack**. Measure setup from the first job step
+until Playwright starts, including Buildx setup and the frontend work that
+overlaps the stack build. For total PR time, measure from workflow creation
+through the aggregate CI check, including all runner queues.
+
 The focused plan keeps every viewport and theme for the chosen routes. Each walk
 includes login, dashboard, spaces list, chat, the assistant editor and admin users
 where applicable. It also visits the affected feature's routes. The checks cover

@@ -1,0 +1,6 @@
+# application_image.yml exports these layers on publication. PR jobs only read.
+services:
+  e2e-backend:
+    build:
+      cache_from:
+        - type=gha,scope=backend,timeout=45s
