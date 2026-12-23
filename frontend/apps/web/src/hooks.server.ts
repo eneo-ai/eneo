@@ -6,7 +6,7 @@ import { assertDeploymentEnv } from "$lib/core/deploymentEnv.server";
 import { detectMobile } from "$lib/core/detectMobile";
 import { getFeatureFlags } from "$lib/core/flags.server";
 import { authenticateUser } from "$lib/features/auth/auth.server";
-import { ENEO_RESPONSE_HEADERS } from "@eneo/eneo-js";
+import { ENEO_RESPONSE_HEADERS, EneoError } from "@eneo/eneo-js";
 import { toAppError } from "$lib/core/errors";
 import {
   redirect,
@@ -29,16 +29,21 @@ export const init: ServerInit = () => {
   // Builds and prerendering run without the deployment environment.
   if (building) return;
   assertDeploymentEnv({ ...privateEnv, ...publicEnv });
-  // Node ends the process when nothing handles a failure, such as page data that
-  // could not be loaded after the page was sent. The web app would then stop for
-  // everyone. In development it still does, so that the missing handling is noticed.
-  if (!dev) {
-    process.on("unhandledRejection", (error) => {
-      const appError = toAppError(error, { status: 500, message: "Internal Error" });
-      logFailure("unhandled rejection", error, appError);
-    });
-  }
+  // Not in development, where the missing handling should be noticed.
+  if (!dev) process.on("unhandledRejection", surviveFailedRequest);
 };
+
+/**
+ * Node ends the process for a rejection that nothing handles, and with it the web
+ * app for everyone. A request to the backend that failed concerns only the page
+ * that did not wait for it, so the server goes on. Anything else ends the process
+ * as before: nothing is known about the state it leaves behind.
+ */
+function surviveFailedRequest(reason: unknown) {
+  if (!(reason instanceof EneoError)) throw reason;
+  const details = toAppError(reason, { status: 500, message: "Internal Error" });
+  logFailure("unhandled request failure", reason, details);
+}
 
 /** Log what ties a failure to the backend — never the request payload or response body. */
 function logFailure(label: string, error: unknown, details: App.Error & { route?: string }) {

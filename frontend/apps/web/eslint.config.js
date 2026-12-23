@@ -107,15 +107,14 @@ export default ts.config(
           selector:
             "CallExpression[callee.property.name=/^(assign|replace)$/][callee.object.name='location'], CallExpression[callee.property.name=/^(assign|replace)$/][callee.object.property.name='location']",
           message: "Navigate with assignLocation from $lib/core/navigation, which tests can mock."
-        },
-        {
-          // `{ results: eneo.apps.runs.list() }` in a `load`. The server sends the page without
-          // waiting for it, and a failure that nothing handles ends the process for everyone.
-          selector:
-            "ExportNamedDeclaration VariableDeclarator[id.name='load'] ReturnStatement > ObjectExpression > Property > CallExpression[callee.property.name!='catch']:has(Identifier[name='eneo'])",
-          message: "Await this request in `load`, or send it from the page."
         }
       ]
+    }
+  },
+  {
+    files: ["src/routes/**/*.{ts,js}"],
+    rules: {
+      "eneo/no-unawaited-load-request": "error"
     }
   },
   {

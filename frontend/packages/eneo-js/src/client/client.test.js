@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createClient } from "./client.js";
+import { inspect } from "node:util";
+import { createClient, EneoError } from "./client.js";
 
 /** A backend that records the address it was asked for and answers `{}`. */
 function recordingClient() {
@@ -54,4 +55,27 @@ describe("path parameters", () => {
       "https://eneo.example.se/api/v1/widgets/wgt_0123456789abcdefABCDEF/config/"
     ]);
   });
+});
+
+describe("an answer that is not JSON", () => {
+  // What a proxy sends while the backend is away, or a login page in its place.
+  const markup = "<html><head><title>502 Bad Gateway</title></head></html>";
+
+  for (const status of [200, 502]) {
+    it(`fails without its text in the message, with status ${status}`, async () => {
+      const client = createClient({
+        baseUrl: "https://eneo.example.se",
+        fetch: async () => new Response(markup, { status })
+      });
+
+      await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), (error) => {
+        assert.ok(error instanceof EneoError);
+        assert.equal(error.status, status);
+        assert.equal(error.message, "The answer could not be read as JSON.");
+        assert.equal(error.getReadableMessage(), "", "the caller says it in its own language");
+        assert.ok(!inspect(error).includes("Bad Gateway"), "nor anywhere else that is logged");
+        return true;
+      });
+    });
+  }
 });

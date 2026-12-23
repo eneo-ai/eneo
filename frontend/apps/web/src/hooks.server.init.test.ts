@@ -31,20 +31,51 @@ function setEnv(privateEnv: Record<string, string>, publicEnv: Record<string, st
 }
 
 const TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
-const listeners = () => process.listeners("unhandledRejection");
-const before = listeners();
-/** What the server has added to what the test runner listens with. */
-const added = () => listeners().filter((listener) => !before.includes(listener));
+const FAILURES = ["unhandledRejection", "uncaughtException"];
+
+/** Takes the test runner's own listeners away, so that failures end as they do in the server. */
+function leaveFailuresToTheServer() {
+  const events: NodeJS.EventEmitter = process;
+  const runner = FAILURES.map((event) => ({ event, listeners: events.rawListeners(event) }));
+  for (const event of FAILURES) events.removeAllListeners(event);
+  return () => {
+    for (const { event, listeners } of runner) {
+      events.removeAllListeners(event);
+      for (const listener of listeners) events.on(event, listener as () => void);
+    }
+  };
+}
+
+/** What would have ended the process: nothing, or the failure. */
+const ended = () =>
+  new Promise((resolve) => {
+    process.once("uncaughtException", resolve);
+    setTimeout(resolve, 50, undefined);
+  });
+
+const failedRequest = () =>
+  new EneoError(
+    "App not found",
+    "RESPONSE",
+    404,
+    9000,
+    { message: "App not found", input: "from the answer" },
+    { endpoint: "/api/v1/apps/a1/" },
+    new Headers({ "x-trace-id": TRACE_ID })
+  );
 
 describe("init", () => {
+  let returnFailures: () => void;
+
   beforeEach(() => {
     state.building = false;
     state.dev = false;
     setEnv({ ENEO_BACKEND_URL: "https://eneo.example.com" });
+    returnFailures = leaveFailuresToTheServer();
   });
 
   afterEach(() => {
-    for (const listener of added()) process.off("unhandledRejection", listener);
+    returnFailures();
     vi.restoreAllMocks();
   });
 
@@ -74,24 +105,15 @@ describe("init", () => {
     expect(() => init()).not.toThrow();
   });
 
-  it("keeps the server running, and logs it, when nothing handles a failure", async () => {
+  it("keeps the server running when a page did not wait for a request that failed", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const failure = new EneoError(
-      "App not found",
-      "RESPONSE",
-      404,
-      9000,
-      { message: "App not found", input: "from the answer" },
-      { endpoint: "/api/v1/apps/a1/" },
-      new Headers({ "x-trace-id": TRACE_ID })
-    );
     await init();
+    const failure = failedRequest();
 
-    // Node ends the process unless somebody listens.
-    expect(added()).toHaveLength(1);
-    expect(() => added()[0](failure, Promise.resolve())).not.toThrow();
+    void Promise.reject(failure);
 
-    expect(logged).toHaveBeenCalledExactlyOnceWith("unhandled rejection", {
+    expect(await ended()).toBeUndefined();
+    expect(logged).toHaveBeenCalledExactlyOnceWith("unhandled request failure", {
       status: 404,
       code: 9000,
       message: "App not found",
@@ -100,11 +122,22 @@ describe("init", () => {
     });
   });
 
-  it("lets such a failure end a development server, so that it is noticed", async () => {
-    state.dev = true;
-
+  it("ends the server, as Node does, for anything else that nothing handles", async () => {
     await init();
+    const failure = new TypeError("not a request");
 
-    expect(added()).toEqual([]);
+    void Promise.reject(failure);
+
+    expect(await ended()).toBe(failure);
+  });
+
+  it("ends a development server for such a request too, so that it is noticed", async () => {
+    state.dev = true;
+    await init();
+    const failure = failedRequest();
+
+    void Promise.reject(failure);
+
+    expect(await ended()).toBe(failure);
   });
 });
