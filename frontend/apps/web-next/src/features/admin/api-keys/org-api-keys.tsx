@@ -319,20 +319,15 @@ export function OrgApiKeysPage() {
         </TabsContent>
       </Tabs>
 
-      {lookup === null && (list.hasPreviousPage || list.hasNextPage) && (
+      {lookup === null && list.isPaged && (
         <div className="flex justify-end">
           <Pagination
             variant="none"
             page={list.page}
             hasMore={list.hasNextPage}
-            // Where the next page starts is known once this one is in.
-            isDisabled={list.isPlaceholderData}
             onChange={(page) => {
-              if (page > list.page) list.nextPage();
-              else list.previousPage();
+              list.turnTo(page);
               showListTop(panelRef.current);
-              // Should the pager leave (the page could not be read), focus moves to the list.
-              rescueFocus(panelRef.current);
             }}
           />
         </div>

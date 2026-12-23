@@ -117,12 +117,15 @@ function LogsTab() {
           </div>
 
           {data && lastPage > 1 && (
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between">
+              {/* The page in view: while the next one loads, still the one before it. */}
+              <span className="text-muted-foreground text-sm">
+                {t("page")} {Math.min(data.page, lastPage)} / {lastPage} · {data.total_count}
+              </span>
               <Pagination
-                variant="count"
+                variant="none"
                 page={Math.min(filters.page, lastPage)}
-                totalItems={data.total_count}
-                pageSize={data.page_size}
+                totalPages={lastPage}
                 onChange={(page) => {
                   showListTop(listRef.current);
                   patchFilters({ page });

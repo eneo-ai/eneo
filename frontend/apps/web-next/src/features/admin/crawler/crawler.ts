@@ -106,7 +106,7 @@ export function crawlerFailuresQueryOptions(
 export function crawlerWebsiteRunsQueryOptions(
   api: EneoClient,
   websiteId: string,
-  cursor: string | null
+  cursor: string | undefined
 ) {
   return queryOptions({
     queryKey: ["admin", "crawler", "websites", websiteId, "runs", cursor],
@@ -122,7 +122,7 @@ export function crawlerWebsiteRunsQueryOptions(
 export function crawlerWebsiteMatchesQueryOptions(
   api: EneoClient,
   websiteId: string,
-  cursor: string | null
+  cursor: string | undefined
 ) {
   return queryOptions({
     queryKey: ["admin", "crawler", "websites", websiteId, "matches", cursor],

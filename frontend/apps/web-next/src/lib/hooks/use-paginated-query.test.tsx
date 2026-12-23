@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { act, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { renderHookInApp } from "@/test/render";
+import { usePaginatedQuery } from "./use-paginated-query";
+
+/** A list of three pages with one item each, and ways to hold back or fail the answers. */
+function show() {
+  const after: Record<string, string | null> = { first: "second", second: "third", third: null };
+  let gate: Promise<unknown> = Promise.resolve();
+  let failing = false;
+  let list = "a";
+  const read: string[] = [];
+  const view = renderHookInApp(() =>
+    usePaginatedQuery<string>({
+      queryKey: ["list", list],
+      fetchPage: async ({ cursor = "first" }) => {
+        read.push(cursor);
+        await gate;
+        if (failing) throw new Error("away");
+        return { items: [`${list}:${cursor}`], total_count: 3, next_cursor: after[cursor] };
+      }
+    })
+  );
+  const pager = () => {
+    const { page, isPaged, hasNextPage } = view.result.current;
+    return { page, isPaged, hasNextPage };
+  };
+  return {
+    after,
+    pager,
+    read,
+    items: () => view.result.current.items,
+    async shows(item: string) {
+      await waitFor(() => expect(view.result.current.items).toEqual([item]));
+      return pager();
+    },
+    turn: (by: 1 | -1) =>
+      act(() => view.result.current.turnTo(Math.max(1, view.result.current.page + by))),
+    /** Pages that have been out of view for a while are no longer kept. */
+    forget: () => view.queryClient.removeQueries({ type: "inactive" }),
+    fail(next: boolean) {
+      failing = next;
+    },
+    failed: () => waitFor(() => expect(view.result.current.isError).toBe(true)),
+    changeList(next: string) {
+      list = next;
+      view.rerender();
+    },
+    hold() {
+      let release!: (value?: unknown) => void;
+      gate = new Promise((resolve) => (release = resolve));
+      return () => act(async () => release());
+    }
+  };
+}
+
+describe("usePaginatedQuery", () => {
+  it("counts a page once, however often Next is pressed while it loads", async () => {
+    const list = show();
+    expect(await list.shows("a:first")).toEqual({ page: 1, isPaged: true, hasNextPage: true });
+    const release = list.hold();
+    list.turn(1);
+    list.turn(1);
+    expect(list.pager()).toEqual({ page: 2, isPaged: true, hasNextPage: false });
+    await release();
+    expect(await list.shows("a:second")).toEqual({ page: 2, isPaged: true, hasNextPage: true });
+    list.turn(1);
+    expect(await list.shows("a:third")).toEqual({ page: 3, isPaged: true, hasNextPage: false });
+    expect(list.read).toEqual(["first", "second", "third"]);
+  });
+
+  it("keeps its pager, and the way forward, while the page before is read again", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.turn(1);
+    await list.shows("a:second");
+    list.turn(1);
+    await list.shows("a:third");
+    list.forget();
+
+    const release = list.hold();
+    list.turn(-1);
+    list.turn(-1);
+    expect(list.items()).toEqual(["a:third"]);
+    expect(list.pager()).toEqual({ page: 1, isPaged: true, hasNextPage: true });
+    list.turn(1);
+    expect(list.pager()).toEqual({ page: 2, isPaged: true, hasNextPage: false });
+    await release();
+    expect(await list.shows("a:second")).toEqual({ page: 2, isPaged: true, hasNextPage: true });
+  });
+
+  it("keeps its pager when a page cannot be read", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.fail(true);
+    list.turn(1);
+    await list.failed();
+    expect(list.pager()).toEqual({ page: 2, isPaged: true, hasNextPage: false });
+    list.forget();
+    list.turn(-1);
+    await list.failed();
+    expect(list.pager()).toEqual({ page: 1, isPaged: true, hasNextPage: true });
+  });
+
+  it("believes the page in view about what comes after it, not what it was told before", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.turn(1);
+    await list.shows("a:second");
+    // The rows after the first page have been removed meanwhile.
+    list.after.first = null;
+    list.forget();
+    list.turn(-1);
+    // The pager stays under the finger that pressed it; it leads nowhere.
+    expect(await list.shows("a:first")).toEqual({ page: 1, isPaged: true, hasNextPage: false });
+    list.turn(1);
+    expect(list.pager().page).toBe(1);
+  });
+
+  it("starts another list at its first page", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.turn(1);
+    await list.shows("a:second");
+    list.after.first = null;
+    list.changeList("b");
+    expect(await list.shows("b:first")).toEqual({ page: 1, isPaged: false, hasNextPage: false });
+  });
+});
