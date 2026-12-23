@@ -85,7 +85,7 @@ function HistoryTab({
     {
       key: "result",
       header: t("admin_crawler_result"),
-      width: pixel(260),
+      width: pixel(320),
       renderCell: (run) => <CrawlRunCounts run={run} />
     }
   ];
