@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@7d34b528d833
+translationSource: guides/upgrade-notes.mdx@0f15cb26bb77
 ---
 
 import { Callout } from "nextra/components";
@@ -160,7 +160,7 @@ flowchart TB
 | [Migreringen `202611091200` skriver om varje konversationsrad](#sessions-migration) | Driftansvariga | Planera driftstopp |
 | [Namn och feedbacktext följer gallringstiden](#names-and-feedback-follow-retention) | Administratörer, API-konsumenter | Informera användarna |
 | Misslyckade jobb har `failure_code` i stället för feltext | API-konsumenter av misslyckade jobb | Läs `failure_code` |
-| Ett misslyckat jobb loggas utan sitt felmeddelande | Logglarm på ett misslyckat jobbs feltext | Matcha på `error_type` och, där raden har det, `failure_code`. Andra fel- och sammanfattningsrader från worker och cron, till exempel rensningen av granskningsloggen, har kvar sitt meddelande, så behåll de larmen |
+| Felrader i loggen anger felets typ och var det uppstod, ofta utan dess meddelande, bland annat för misslyckade jobb, uppstart, chatt, SharePoint, omräkning av användning, modellbyten och gallring | Logglarm på feltext | Matcha på `error_type` och, för ett misslyckat jobb, `failure_code`. Prova varje larm mot 2.4: vissa rader, till exempel från rensningen av granskningsloggen, har kvar sitt meddelande |
 | [Ett nytt steg efter att en säkerhetskopia återställts](#readback-after-restore) | Driftansvariga, vid varje återställning | Kör kontrolläsningen |
 
 ### Modeller, verktyg och integrationer [#integrations]

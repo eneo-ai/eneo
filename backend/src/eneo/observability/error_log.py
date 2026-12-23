@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import traceback
 from collections.abc import Mapping
+from typing import cast
 
 from eneo.observability.error_text import http_response
 
@@ -44,7 +45,8 @@ def log_error(
 def error_facts(error: BaseException) -> dict[str, object]:
     """Fields for a log record's `extra`.
 
-    `error_type` names the exception and its causes, outermost first.
+    `error_type` names the exception and its causes, outermost first; an
+    exception group is followed by the exceptions it holds.
     `error_status` is the first HTTP status code in that chain, if any: an
     HTTP client's response status or an integer `status_code`.
     `error_stack` lists where each was raised, as `file:line in function`,
@@ -80,10 +82,20 @@ def _status(exception: BaseException) -> object:
 
 def _chain(error: BaseException) -> list[BaseException]:
     chain: list[BaseException] = []
-    current: BaseException | None = error
-    while current is not None and all(current is not seen for seen in chain):
+    pending = [error]
+    while pending:
+        current = pending.pop()
+        if any(current is seen for seen in chain):
+            continue
         chain.append(current)
-        current = current.__cause__ or (
+        cause = current.__cause__ or (
             None if current.__suppress_context__ else current.__context__
         )
+        if cause is not None:
+            pending.append(cause)
+        if isinstance(current, BaseExceptionGroup):
+            # A task group says only that its tasks failed; they say how.
+            pending.extend(
+                reversed(cast("BaseExceptionGroup[BaseException]", current).exceptions)
+            )
     return chain

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
@@ -11,6 +12,7 @@ from eneo.authentication.endpoint_access import (
     endpoint_access,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.server.dependencies.container import get_user_from_websocket
 from eneo.server.websockets.websocket_manager import websocket_manager
 from eneo.server.websockets.websocket_models import (
@@ -70,11 +72,15 @@ async def _receive(websocket: WebSocket, user: UserInDB) -> None:
         except WebSocketDisconnect:
             logger.debug(f"User {user.email} disconnected from websocket.")
             return
-        except Exception:
+        except Exception as error:
             # If anything happens while handling message, ignore it and keep the
             # connection going
-
-            logger.exception("Exception happened while handling websocket message:")
+            log_error(
+                logger,
+                logging.ERROR,
+                "Exception happened while handling websocket message",
+                error=error,
+            )
 
 
 async def _receive_while_admitted(
