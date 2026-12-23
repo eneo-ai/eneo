@@ -111,9 +111,12 @@ export class ChatService {
   loadedConversations = $state<ConversationSparse[]>([]);
   /** The page URL named a conversation that no longer exists; the chat stays usable for a new one. */
   missingConversation = $state(false);
-  hasMoreConversations = $derived(this.loadedConversations.length < this.totalConversations);
   #nextCursor = $state<string | null>(null);
+  hasMoreConversations = $derived(this.#nextCursor !== null);
+  /** The next page of the list has been asked for. */
+  loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
+  #historyChanges = 0; // conversations deleted and renamed here
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -392,7 +395,7 @@ export class ChatService {
       this.#resetConversationDiagnostics();
       this.#chatPartner = data.chatPartner;
 
-      this.#historyVersion++;
+      this.#startNewHistory();
       this.#historyReload = null;
       this.loadedConversations = data.initialHistory?.items ?? [];
       this.totalConversations = data.initialHistory?.total_count ?? 0;
@@ -698,57 +701,75 @@ export class ChatService {
     this.#streamRef = null;
   }
 
+  #startNewHistory() {
+    this.#historyVersion++;
+    this.loadingMoreConversations = false;
+  }
+
   async loadConversations(args?: { limit?: number; reset?: boolean }) {
-    if (args?.reset) this.#historyVersion++;
+    if (args?.reset) this.#startNewHistory();
     const version = this.#historyVersion;
     try {
-      const response = await this.#eneo.conversations.list({
-        chatPartner: this.#chatPartner,
-        pagination: {
-          limit: args?.limit ?? PAGINATION.PAGE_SIZE,
-          cursor: args?.reset ? undefined : (this.#nextCursor ?? undefined)
-        }
-      });
-      if (version !== this.#historyVersion) return;
+      let response;
+      let changes;
+      // An answer from before a conversation was deleted or renamed would undo that
+      // in the list, so it is asked for again.
+      do {
+        changes = this.#historyChanges;
+        response = await this.#eneo.conversations.list({
+          chatPartner: this.#chatPartner,
+          pagination: {
+            limit: args?.limit ?? PAGINATION.PAGE_SIZE,
+            cursor: args?.reset ? undefined : (this.#nextCursor ?? undefined)
+          }
+        });
+        if (version !== this.#historyVersion) return;
+      } while (changes !== this.#historyChanges);
 
-      if (args?.reset) {
-        this.loadedConversations = response.items;
-      } else {
-        this.loadedConversations.push(...response.items);
-      }
-
+      this.loadedConversations = args?.reset
+        ? response.items
+        : [...this.loadedConversations, ...response.items];
       this.#nextCursor = response.next_cursor ?? null;
       this.totalConversations = response.total_count;
       return response;
     } catch (error) {
       console.error("Error loading pagination", error);
+      // The list is also read again without anyone asking for it.
+      if (!args?.reset && version === this.#historyVersion) toastError(error);
     }
   }
 
+  /** Adds the next page to the list, one at a time: two at once would be the same page. */
   async loadMoreConversations(args?: { limit?: number }) {
-    // The next page follows from the list that a reload under way puts in place.
+    if (this.loadingMoreConversations) return;
+    this.loadingMoreConversations = true;
     const version = this.#historyVersion;
-    await this.#historyReload;
-    if (version !== this.#historyVersion || !this.#nextCursor) return;
-    return this.loadConversations(args);
+    try {
+      // The next page follows from the list that a reload under way puts in place.
+      await this.#historyReload;
+      if (version !== this.#historyVersion || !this.#nextCursor) return;
+      return await this.loadConversations(args);
+    } finally {
+      // A new list may already be loading more of its own.
+      if (version === this.#historyVersion) this.loadingMoreConversations = false;
+    }
   }
 
   async reloadHistory() {
     return (this.#historyReload = this.loadConversations({ reset: true }));
   }
 
+  /** Throws when the conversation is not deleted. */
   async deleteConversation(conversation: { id: string }) {
-    try {
-      await this.#eneo.conversations.delete(conversation);
-      this.loadedConversations = this.loadedConversations.filter(
-        ({ id }) => id !== conversation.id
-      );
-      if (this.currentConversation?.id === conversation.id) {
-        this.newConversation();
-      }
-    } catch (e) {
-      toastError(e);
-      console.error(e);
+    await this.#eneo.conversations.delete(conversation);
+    this.#historyChanges++;
+
+    const remaining = this.loadedConversations.filter(({ id }) => id !== conversation.id);
+    this.totalConversations -= this.loadedConversations.length - remaining.length;
+    this.loadedConversations = remaining;
+
+    if (this.currentConversation?.id === conversation.id) {
+      this.newConversation();
     }
   }
 
@@ -757,6 +778,7 @@ export class ChatService {
     if (!trimmed) return;
 
     await this.#eneo.conversations.rename(conversation, { name: trimmed });
+    this.#historyChanges++;
 
     this.loadedConversations = this.loadedConversations.map((c) =>
       c.id === conversation.id ? { ...c, name: trimmed } : c
