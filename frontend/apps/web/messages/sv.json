@@ -2723,6 +2723,7 @@
   "audit_export_failed": "Exporten misslyckades. Försök igen.",
   "audit_export_status_error": "Kunde inte kontrollera exportstatus",
   "audit_export_cancelled": "Exporten avbröts",
+  "audit_export_cancelling": "Avbryter...",
   "audit_records": "poster",
   "audit_cancel": "Avbryt",
   "audit_previous": "Föregående",

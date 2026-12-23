@@ -559,30 +559,53 @@ describe("an export that is over", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
   });
 
-  test("is cancelled at once, also before it has an id", async () => {
+  test("is cancelled before it has an id, once it gets one", async () => {
     const job = later();
     audit.requestExport.mockReturnValueOnce(job.answer);
     openPage();
     await exportButton().click();
     await press(m.audit_cancel());
-    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
+    await expect.element(page.getByText(m.audit_export_cancelling())).toBeVisible();
+    await press(m.audit_cancel());
     expect(audit.cancelExport).not.toHaveBeenCalled();
 
     job.resolve({ job_id: "job-1" });
-    await expect.poll(() => audit.cancelExport.mock.calls).toEqual([[{ job_id: "job-1" }]]);
-    expect(audit.exportStatus).not.toHaveBeenCalled();
     await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
+    expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
+    expect(audit.exportStatus).not.toHaveBeenCalled();
   });
 
-  test("goes on when it cannot be cancelled", async () => {
-    const files = downloads();
-    audit.cancelExport.mockRejectedValueOnce(new EneoError("Finished", "SERVER", 400, 0));
+  test.each(["before", "after"])(
+    "goes on when it cannot be cancelled, asked %s it has an id",
+    async (when) => {
+      const files = downloads();
+      const job = later();
+      audit.requestExport.mockReturnValueOnce(job.answer);
+      audit.cancelExport.mockRejectedValueOnce(new EneoError("Finished", "SERVER", 400, 0));
+      openPage();
+      await exportButton().click();
+      if (when === "after") {
+        job.resolve({ job_id: "job-1" });
+        await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+      }
+      audit.exportStatus.mockResolvedValue(completed);
+      await press(m.audit_cancel());
+      job.resolve({ job_id: "job-1" });
+      await expect.poll(() => files.calls.length).toBe(1);
+      await expect.element(exportButton()).toBeEnabled();
+    }
+  );
+
+  test("says so when it never began, also after it was cancelled", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
     openPage();
     await exportButton().click();
-    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
-    audit.exportStatus.mockResolvedValue(completed);
     await press(m.audit_cancel());
-    await expect.poll(() => files.calls.length).toBe(1);
+    job.reject(new Error("offline"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_failed());
+    expect(audit.cancelExport).not.toHaveBeenCalled();
+    await press(m.dismiss());
     await expect.element(exportButton()).toBeEnabled();
   });
 
@@ -641,6 +664,8 @@ describe("an answer that arrives after the page was left", () => {
     job.resolve({ job_id: "job-1" });
     await settled();
     expect(audit.exportStatus).not.toHaveBeenCalled();
+    // It goes on without the page, as one that has an id does
+    expect(audit.cancelExport).not.toHaveBeenCalled();
 
     const status = later();
     audit.exportStatus.mockReturnValueOnce(status.answer);
@@ -651,5 +676,16 @@ describe("an answer that arrives after the page was left", () => {
     status.resolve({ status: "completed", signed_download_url: "/file" });
     await settled();
     expect(files.calls).toHaveLength(0);
+  });
+
+  test("an export that was cancelled before it had an id does not go on", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    const { leave } = openPage();
+    await exportButton().click();
+    await press(m.audit_cancel());
+    leave();
+    job.resolve({ job_id: "job-1" });
+    await expect.poll(() => audit.cancelExport.mock.calls).toEqual([[{ job_id: "job-1" }]]);
   });
 });

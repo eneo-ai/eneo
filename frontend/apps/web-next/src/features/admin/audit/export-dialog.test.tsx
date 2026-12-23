@@ -2,13 +2,16 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EneoApiError } from "@/lib/api/errors";
-import { renderInApp } from "@/test/render";
+import { renderInApp, testQueryClient } from "@/test/render";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 const save = vi.hoisted(() => vi.fn());
 vi.mock("@/features/files/signed-file-url", () => ({ saveUrl: save }));
+const toastApiError = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api/toast", () => ({ toastApiError }));
 
+import { AUDIT_LOGS_KEY } from "./audit";
 import { ExportDialog } from "./export-dialog";
 
 async function flush(ms = 20) {
@@ -24,6 +27,7 @@ afterEach(() => {
   api.GET.mockReset();
   api.POST.mockReset();
   save.mockReset();
+  toastApiError.mockReset();
 });
 
 describe("ExportDialog", () => {
@@ -135,7 +139,7 @@ describe("ExportDialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Exportera" }));
   });
 
-  it("lets go of an export that is cancelled while it starts", async () => {
+  it("lets go of an export when it is closed while the export starts", async () => {
     let started: (answer: object) => void = () => {};
     api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
     const onOpenChange = vi.fn();
@@ -152,7 +156,9 @@ describe("ExportDialog", () => {
     const format = screen.getByRole("combobox", { name: "Exportformat" });
     expect(format).toHaveProperty("disabled", true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+    // Nothing here stops the export any more, and nothing says so.
+    expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Stäng" })[0]!);
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
     started({ data: { job_id: "job-1" }, response: new Response("{}") });
     await flush();
@@ -164,6 +170,35 @@ describe("ExportDialog", () => {
     expect(screen.getByRole("button", { name: "Exportera" }).getAttribute("aria-busy")).toBeNull();
   });
 
+  it.each([
+    { status: 401, listAsks: true },
+    { status: 500, listAsks: false }
+  ])(
+    "after it is closed, tells the list about a refusal ($status) only when access has ended",
+    async ({ status, listAsks }) => {
+      let refuse: (error: Error) => void = () => {};
+      api.POST.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+      const queryClient = testQueryClient();
+      queryClient.setQueryData(AUDIT_LOGS_KEY, {});
+      renderInApp(
+        <ExportDialog
+          open
+          onOpenChange={() => {}}
+          filters={{ page: 1, actions: [], search: "" }}
+        />,
+        { queryClient }
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+      await flush();
+      fireEvent.click(screen.getAllByRole("button", { name: "Stäng" })[0]!);
+      refuse(new EneoApiError("Refused", { status }));
+      await flush();
+
+      expect(queryClient.getQueryState(AUDIT_LOGS_KEY)?.isInvalidated).toBe(listAsks);
+      expect(toastApiError).not.toHaveBeenCalled();
+    }
+  );
+
   it("leaves focus where the user has moved it while the export starts", async () => {
     let started: (answer: object) => void = () => {};
     api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
@@ -173,7 +208,7 @@ describe("ExportDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
     await flush();
-    const close = screen.getByRole("button", { name: "Stäng" });
+    const close = screen.getAllByRole("button", { name: "Stäng" }).at(-1)!;
     close.focus();
     started({ data: { job_id: "job-1" }, response: new Response("{}") });
     await flush();
