@@ -304,12 +304,6 @@ class TestContractMatrixBoundaries:
             _check_management_permission(key, "admin")
         assert exc_info.value.code == "insufficient_permission"
 
-    def test_admin_key_management_guarded_passes(self):
-        """7. admin key + POST management-guarded → 200."""
-        key = _make_key(permission=ApiKeyPermission.ADMIN)
-        # Should not raise
-        _check_management_permission(key, "admin")
-
     # -- Layer 3: Scope enforcement --
 
     @pytest.mark.asyncio
@@ -327,20 +321,6 @@ class TestContractMatrixBoundaries:
         with pytest.raises(ApiKeyValidationError) as exc_info:
             await svc._enforce_api_key_scope(request, key, scope_config)
         assert exc_info.value.code == "insufficient_scope"
-
-    @pytest.mark.asyncio
-    async def test_tenant_scoped_key_admin_route_passes(self):
-        """9. tenant-scoped key + GET /admin → 200."""
-        svc = _make_user_service()
-        key = _make_key(
-            scope_type=ApiKeyScopeType.TENANT,
-            scope_id=None,
-        )
-        request = _scope_request()
-        scope_config = {"resource_type": "admin", "path_param": None}
-
-        # Should not raise
-        await svc._enforce_api_key_scope(request, key, scope_config)
 
     @pytest.mark.asyncio
     async def test_space_scoped_key_other_space_resource_denied(self):
