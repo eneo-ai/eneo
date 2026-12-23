@@ -110,20 +110,32 @@ describe("NumberInput", () => {
     expect(problem(field)).toBeNull();
   });
 
-  // The person has left the field, so no blur is coming that would commit it.
-  it("commits the number it kept when a new range takes it", () => {
-    const { field, onChange, write, leave, setRange } = renderField();
-    write("500");
-    leave();
-    setRange({ min: 600, max: 2_000_000 });
-    expect(problem(field)).toMatch(/från 600 till/);
-    expect(onChange).not.toHaveBeenCalled();
+  // It was refused, and a new range is not the person asking for it again.
+  it.each(["Enter", "leaving the field"])(
+    "uses a number that a new range allows only after %s",
+    async (confirmation) => {
+      const { field, onChange, onEntryErrorChange, write, leave, setRange } = renderField();
+      write("500");
+      leave();
+      const refused = expect.objectContaining({ kind: "outOfRange", value: 500 });
+      setRange({ min: 600, max: 2_000_000 });
+      expect(problem(field)).toMatch(/från 600 till/);
 
-    setRange({ min: 100, max: 2_000_000 });
-    expect(onChange.mock.calls).toEqual([[500]]);
-    expect(field.value).toBe("500");
-    expect(problem(field)).toBeNull();
-  });
+      setRange({ min: 100, max: 2_000_000 });
+      expect(field.value).toBe("500");
+      expect(problem(field)).toMatch(/Talet är tillåtet nu\. Tryck på Enter i fältet/);
+      expect(onEntryErrorChange).toHaveBeenLastCalledWith(refused);
+      expect(onChange).not.toHaveBeenCalled();
+      await expectNoAxeViolations(document.body);
+
+      act(() => field.focus());
+      if (confirmation === "Enter") fireEvent.keyDown(field, { key: "Enter" });
+      else leave();
+      expect(onChange.mock.calls).toEqual([[500]]);
+      expect(onEntryErrorChange).toHaveBeenLastCalledWith(null);
+      expect(problem(field)).toBeNull();
+    }
+  );
 
   it("does not commit while the number is still being typed", () => {
     const { field, onChange, write, leave, setRange } = renderField();
