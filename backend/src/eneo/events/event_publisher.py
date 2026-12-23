@@ -3,11 +3,13 @@
 import asyncio
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import asdict
 from typing import Dict, List, Optional
 
 from typing_extensions import override
 
 from eneo.events.model_events import DomainEvent
+from eneo.observability.error_log import log_error
 
 
 class EventHandler(ABC):
@@ -33,7 +35,7 @@ class LoggingEventHandler(EventHandler):
             f"Domain event published: {event.__class__.__name__}",
             extra={
                 "event_type": event.__class__.__name__,
-                "event_data": event.model_dump(),  # type: ignore[attr-defined]
+                "event_data": asdict(event),
             },
         )
 
@@ -65,10 +67,21 @@ class EventPublisher:
             self.logger.warning(f"No handlers registered for event: {event_type}")
             return
 
-        # Execute all handlers concurrently
-        await asyncio.gather(
+        # Execute all handlers concurrently. One that fails stops neither the
+        # others nor the publisher, but is told.
+        results = await asyncio.gather(
             *[handler.handle(event) for handler in handlers], return_exceptions=True
         )
+        for handler, result in zip(handlers, results):
+            if isinstance(result, Exception):
+                log_error(
+                    self.logger,
+                    logging.ERROR,
+                    "%s failed for %s",
+                    type(handler).__name__,
+                    event_type,
+                    error=result,
+                )
 
     async def publish_many(self, events: List[DomainEvent]) -> None:
         """Publish multiple events."""
