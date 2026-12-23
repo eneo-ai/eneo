@@ -46,6 +46,11 @@ const astryxWrappedImports = [
       'Use `TextInput` from "@/components/astryx/text-input": its search key puts the phone keyboard away.'
   },
   {
+    name: "@astryxdesign/core/NumberInput",
+    message:
+      'Use `NumberInput` from "@/components/astryx/number-input": it keeps a number outside its range in the field, where Astryx saves the nearest bound.'
+  },
+  {
     name: "@astryxdesign/core/Collapsible",
     message:
       'Use `Collapsible` and `CollapsibleGroup` from "@/components/astryx/collapsible": it glides what follows it in the page or the chat.'

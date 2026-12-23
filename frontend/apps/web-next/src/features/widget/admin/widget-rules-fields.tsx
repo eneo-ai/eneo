@@ -2,12 +2,12 @@
 
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
+import { NumberInput } from "@/components/astryx/number-input";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import type { AutosaveSnapshot, Widget, WidgetAutosave } from "./autosave";
@@ -19,9 +19,7 @@ import type { WidgetPolicy } from "./queries";
 import { useTextDraft } from "./use-text-draft";
 import { WidgetFieldGrid } from "./widget-field-grid";
 
-type Status = { type: "error"; message: string } | undefined;
-
-/** A whole number committed when the field is left; out of range stays in the field with an error. */
+/** A whole number committed when the field is left; one the field rejects stays in it, unsaved. */
 function RuleNumber({
   ref,
   label,
@@ -53,25 +51,6 @@ function RuleNumber({
   /** Told the text as it is typed, and null when the field is left. */
   onTyping?: (text: string | null) => void;
 }) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const [rangeError, setRangeError] = useState<string | null>(null);
-  // Text that is no whole number stays in the field, which says so itself.
-  const [isRejected, setIsRejected] = useState(false);
-  const held = rangeError !== null || isRejected;
-  // The parent's callback is read through a ref: reporting a held state
-  // re-renders the parent, which hands down a new callback, and an effect
-  // keyed on it would report again without end.
-  const report = useRef(onRange);
-  useEffect(() => {
-    report.current = onRange;
-  });
-  useEffect(() => {
-    report.current(held);
-    return () => report.current(false);
-  }, [held]);
-  const message = rangeError ?? problem;
-  const status: Status = message ? { type: "error", message } : undefined;
   return (
     <NumberInput
       ref={ref}
@@ -82,25 +61,13 @@ function RuleNumber({
       max={max}
       step={step ?? 1}
       isIntegerOnly
-      status={status}
+      status={problem ? { type: "error", message: problem } : undefined}
       isDisabled={disabledMessage !== undefined}
       disabledMessage={disabledMessage}
-      onEntryErrorChange={(error) => setIsRejected(error !== null)}
+      onEntryErrorChange={(error) => onRange(error !== null)}
       onInput={(event) => onTyping?.((event.target as HTMLInputElement).value)}
       onBlur={() => onTyping?.(null)}
-      onChange={(next) => {
-        if (next === null || !Number.isInteger(next) || next < min || next > max) {
-          setRangeError(
-            t("widget_admin_value_out_of_range", {
-              min: min.toLocaleString(locale === "sv" ? "sv-SE" : "en-US"),
-              max: max.toLocaleString(locale === "sv" ? "sv-SE" : "en-US")
-            })
-          );
-          return;
-        }
-        setRangeError(null);
-        onCommit(next);
-      }}
+      onChange={onCommit}
     />
   );
 }

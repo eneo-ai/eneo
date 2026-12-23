@@ -1,51 +1,23 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useSyncExternalStore, type Ref } from "react";
+import { useSyncExternalStore } from "react";
 import { renderInApp } from "@/test/render";
 import { WidgetAutosave } from "./autosave";
-import { accessReview, reviewedWidget as widget } from "./org/fixtures";
+import { accessReview, policy as orgPolicy, reviewedWidget as widget } from "./org/fixtures";
+import type { WidgetPolicy } from "./queries";
 import { WidgetRulesFields } from "./widget-rules-fields";
 
-// Astryx's NumberInput clamps what is typed to its range before it reports
-// it; this stand-in reports the raw number, so the field's own out-of-range
-// handling can be exercised.
-vi.mock("@astryxdesign/core/NumberInput", () => ({
-  NumberInput: ({
-    ref,
-    label,
-    value,
-    onChange,
-    status,
-    isDisabled
-  }: {
-    ref?: Ref<HTMLInputElement>;
-    label: string;
-    value: number;
-    onChange: (value: number | null) => void;
-    status?: { message: string };
-    isDisabled?: boolean;
-  }) => (
-    <label>
-      {label}
-      <input
-        ref={ref}
-        type="number"
-        value={value}
-        aria-invalid={status ? true : undefined}
-        aria-disabled={isDisabled ? true : undefined}
-        readOnly={isDisabled}
-        onChange={(event) =>
-          onChange(event.target.value === "" ? null : Number(event.target.value))
-        }
-      />
-      {status && <span>{status.message}</span>}
-    </label>
-  )
-}));
-
 /** The rules fields as the editor mounts them: state read from the store. */
-function Rules({ autosave, canPublish }: { autosave: WidgetAutosave; canPublish?: boolean }) {
+function Rules({
+  autosave,
+  policy = null,
+  canPublish
+}: {
+  autosave: WidgetAutosave;
+  policy?: WidgetPolicy | null;
+  canPublish?: boolean;
+}) {
   const state = useSyncExternalStore(
     autosave.subscribe,
     autosave.getSnapshot,
@@ -55,10 +27,17 @@ function Rules({ autosave, canPublish }: { autosave: WidgetAutosave; canPublish?
     <WidgetRulesFields
       autosave={autosave}
       state={state}
-      policy={null}
+      policy={policy}
       canPublish={canPublish ?? true}
     />
   );
+}
+
+/** Types a number and leaves the field, which is when it is committed. */
+function enter(field: HTMLElement, value: string) {
+  fireEvent.focus(field);
+  fireEvent.change(field, { target: { value } });
+  fireEvent.blur(field);
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -69,9 +48,9 @@ describe("WidgetRulesFields", () => {
     const autosave = new WidgetAutosave(widget(), save, { delay: 10 });
     renderInApp(<Rules autosave={autosave} />);
     const rate = screen.getByRole("spinbutton", { name: "Meddelanden per besökare på 10 minuter" });
-    fireEvent.change(rate, { target: { value: "101" } });
+    enter(rate, "101");
     expect(autosave.unsaved).toBe(true);
-    fireEvent.change(rate, { target: { value: "1" } });
+    enter(rate, "1");
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -104,10 +83,10 @@ describe("WidgetRulesFields", () => {
     renderInApp(<Rules autosave={autosave} />);
     const turns = () => screen.getByRole("spinbutton", { name: /Maximalt antal frågor/ });
     const { retention, feedback } = governedFields();
-    fireEvent.change(retention, { target: { value: "0" } });
+    enter(retention, "0");
     expect(turns().getAttribute("aria-disabled")).toBe("true");
     expect(feedback.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.change(retention, { target: { value: "14" } });
+    enter(retention, "14");
     expect(turns().getAttribute("aria-disabled")).toBeNull();
     expect((turns() as HTMLInputElement).value).toBe("20");
     expect(feedback.getAttribute("aria-disabled")).toBeNull();
@@ -115,27 +94,55 @@ describe("WidgetRulesFields", () => {
     expect((feedback as HTMLInputElement).checked).toBe(true);
   });
 
-  it("holds an out-of-range number without re-rendering without end, and lets it go once corrected", async () => {
+  // The nearest number allowed is not what anyone asked for.
+  it.each([
+    ["Daglig tokenbudget", "5"],
+    ["Meddelanden per besökare på 10 minuter", "101"],
+    ["Meddelanden per IP-adress och timme", "0"],
+    ["Maximal frågelängd", "9000"],
+    ["Maximalt antal frågor per konversation", "101"],
+    ["Lagringstid i dagar", "4000"]
+  ])("%s keeps %s, outside its range, in the field and saves nothing", async (name, typed) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
     const autosave = new WidgetAutosave(widget(), save, { delay: 10 });
     renderInApp(<Rules autosave={autosave} />);
+    const field = screen.getByRole<HTMLInputElement>("spinbutton", { name });
+    const saved = field.value;
 
-    const budget = screen.getByRole("spinbutton", { name: "Daglig tokenbudget" });
-    fireEvent.change(budget, { target: { value: "5" } });
-    expect(await screen.findByText(/Ange ett heltal mellan/)).toBeTruthy();
-    expect(autosave.hasDrafts).toBe(true);
+    enter(field, typed);
+    expect(field.value).toBe(typed);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(autosave.stranded).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(save).not.toHaveBeenCalled();
 
-    fireEvent.change(budget, { target: { value: "2000" } });
-    await waitFor(() => expect(screen.queryByText(/Ange ett heltal mellan/)).toBeNull());
-    expect(autosave.hasDrafts).toBe(false);
+    enter(field, saved);
+    expect(field.getAttribute("aria-invalid")).not.toBe("true");
+    expect(autosave.unsaved).toBe(false);
+    // Holding a field once rendered the form without end.
+    expect(consoleError.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
+  });
+
+  it("saves the number it kept once the organisation allows it", async () => {
+    const save = vi.fn(async (update: Record<string, unknown>) => ({ ...widget(), ...update }));
+    const autosave = new WidgetAutosave(widget(), save, { delay: 10 });
+    const allowing = (max_daily_token_budget: number) => ({ ...orgPolicy, max_daily_token_budget });
+    const { rerender } = renderInApp(<Rules autosave={autosave} policy={allowing(600_000)} />);
+    const { budget } = governedFields();
+    enter(budget, "700000");
+    expect(autosave.stranded).toBe(true);
+
+    // As when an administrator raises it in another tab, and this one reads it again.
+    rerender(<Rules autosave={autosave} policy={allowing(800_000)} />);
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
-        expect.objectContaining({ limits: expect.objectContaining({ daily_token_budget: 2000 }) })
+        expect.objectContaining({
+          limits: expect.objectContaining({ daily_token_budget: 700_000 })
+        })
       )
     );
-    expect(consoleError.mock.calls.flat().join(" ")).not.toContain("Maximum update depth");
+    expect(autosave.hasDrafts).toBe(false);
   });
 
   describe("a shorter retention, which deletes conversations", () => {
@@ -145,11 +152,16 @@ describe("WidgetRulesFields", () => {
       const autosave = new WidgetAutosave(start, save, { delay: 10 });
       renderInApp(<Rules autosave={autosave} />);
       const { retention } = governedFields();
-      fireEvent.change(retention, { target: { value: "14" } });
+      enter(retention, "14");
       return { autosave, save, retention: retention as HTMLInputElement };
     }
     const saved = (days: number) =>
       expect.objectContaining({ privacy: expect.objectContaining({ retention_days: days }) });
+    /** The alert that asks first. */
+    const question = () =>
+      screen
+        .queryAllByRole("alert")
+        .find((alert) => alert.textContent?.includes("raderas permanent"));
 
     it("uses the API default when the stored period is absent", () => {
       const start = widget({ status: "active", privacy: {}, access_review: null });
@@ -157,14 +169,14 @@ describe("WidgetRulesFields", () => {
       renderInApp(<Rules autosave={autosave} />);
       const { retention } = governedFields();
       expect((retention as HTMLInputElement).value).toBe("30");
-      fireEvent.change(retention, { target: { value: "14" } });
-      expect(screen.getByRole("alert").textContent).toContain("raderas permanent");
+      enter(retention, "14");
+      expect(question()).toBeTruthy();
       expect(autosave.hasPending).toBe(false);
     });
 
     it("waits for confirmation on a widget that has been live", async () => {
       const { autosave, save, retention } = shorten("paused");
-      expect(screen.getByRole("alert").textContent).toContain("raderas permanent");
+      expect(question()).toBeTruthy();
       expect(retention.value).toBe("14");
       expect(autosave.stranded).toBe(true);
       expect(autosave.widget.privacy.retention_days).toBe(30);
@@ -173,7 +185,7 @@ describe("WidgetRulesFields", () => {
       confirm.focus();
       fireEvent.click(confirm);
       await waitFor(() => expect(save).toHaveBeenCalledWith(saved(14)));
-      expect(screen.queryByRole("alert")).toBeNull();
+      expect(question()).toBeUndefined();
       await waitFor(() => expect(document.activeElement).toBe(retention));
     });
 
@@ -181,20 +193,20 @@ describe("WidgetRulesFields", () => {
       const { autosave, retention } = shorten("active");
       fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
       expect(retention.value).toBe("30");
-      expect(screen.queryByRole("alert")).toBeNull();
+      expect(question()).toBeUndefined();
       expect(autosave.unsaved).toBe(false);
     });
 
     it("saves at once on a draft, which has had no visitors", async () => {
       const { save } = shorten("draft");
-      expect(screen.queryByRole("alert")).toBeNull();
+      expect(question()).toBeUndefined();
       await waitFor(() => expect(save).toHaveBeenCalledWith(saved(14)));
     });
 
     it("lets go of the warning when a longer period is typed instead", async () => {
       const { save, retention } = shorten("active");
-      fireEvent.change(retention, { target: { value: "45" } });
-      expect(screen.queryByRole("alert")).toBeNull();
+      enter(retention, "45");
+      expect(question()).toBeUndefined();
       await waitFor(() => expect(save).toHaveBeenCalledWith(saved(45)));
     });
   });

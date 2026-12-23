@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { expectNoAxeViolations } from "@/test/axe";
+import { renderInApp } from "@/test/render";
+import { NumberInput } from "./number-input";
+
+// Guards frontend/patches/@astryxdesign%2Fcore@0.7.17.patch: without it Astryx
+// commits the nearest bound of a number outside the range.
+function renderField(initial: { min?: number; max?: number } = { min: 1000, max: 2_000_000 }) {
+  const onChange = vi.fn();
+  const onEntryErrorChange = vi.fn();
+  let setRange: (range: typeof initial) => void = () => {};
+  function Budget() {
+    const [value, setValue] = useState(50_000);
+    const [range, setRangeState] = useState(initial);
+    setRange = setRangeState;
+    return (
+      <NumberInput
+        label="Daglig budget"
+        value={value}
+        {...range}
+        isIntegerOnly
+        onEntryErrorChange={onEntryErrorChange}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    );
+  }
+  renderInApp(<Budget />);
+  const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Daglig budget" });
+  const write = (text: string) => {
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: text } });
+  };
+  return {
+    field,
+    onChange,
+    onEntryErrorChange,
+    write,
+    leave: () => act(() => field.blur()),
+    setRange: (range: typeof initial) => act(() => setRange(range))
+  };
+}
+
+/** The field's error, or null when it has none. */
+const problem = (field: HTMLElement) =>
+  field.getAttribute("aria-invalid") === "true"
+    ? (field.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ")
+    : null;
+
+const RANGE = /Ange ett heltal från 1\s000 till 2\s000\s000\./;
+
+describe("NumberInput", () => {
+  it.each(["5", "2000001"])("keeps %s, outside the range, and says what it takes", async (text) => {
+    const { field, onChange, onEntryErrorChange, write, leave } = renderField();
+    write(text);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(problem(field)).toMatch(RANGE);
+    leave();
+
+    expect(field.value).toBe(text);
+    expect(problem(field)).toMatch(RANGE);
+    expect(field.getAttribute("aria-valuenow")).toBe("50000");
+    expect(onEntryErrorChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "outOfRange", value: Number(text) })
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    await expectNoAxeViolations(document.body);
+  });
+
+  it("says the same of text that is no whole number", () => {
+    const { field, onChange, write, leave } = renderField();
+    write("1500,5");
+    leave();
+    expect(field.value).toBe("1500,5");
+    expect(problem(field)).toMatch(RANGE);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["1000", [[1000]]],
+    ["2000000", [[2_000_000]]],
+    // As it was: nothing to commit, but the field is no longer in error.
+    ["50000", []]
+  ])("takes the correction %s", (text, commits) => {
+    const { field, onChange, onEntryErrorChange, write, leave } = renderField();
+    write("5");
+    leave();
+    write(text);
+    leave();
+    expect(problem(field)).toBeNull();
+    expect(onEntryErrorChange).toHaveBeenLastCalledWith(null);
+    expect(onChange.mock.calls).toEqual(commits);
+  });
+
+  it("steps from the committed number, not from the one it rejects", () => {
+    const { field, onChange, write } = renderField();
+    write("5");
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    expect(onChange.mock.calls).toEqual([[50_001]]);
+    expect(field.value).toBe("50001");
+    expect(problem(field)).toBeNull();
+  });
+
+  // The person has left the field, so no blur is coming that would commit it.
+  it("commits the number it kept when a new range takes it", () => {
+    const { field, onChange, write, leave, setRange } = renderField();
+    write("500");
+    leave();
+    setRange({ min: 600, max: 2_000_000 });
+    expect(problem(field)).toMatch(/från 600 till/);
+    expect(onChange).not.toHaveBeenCalled();
+
+    setRange({ min: 100, max: 2_000_000 });
+    expect(onChange.mock.calls).toEqual([[500]]);
+    expect(field.value).toBe("500");
+    expect(problem(field)).toBeNull();
+  });
+
+  it("does not commit while the number is still being typed", () => {
+    const { field, onChange, write, leave, setRange } = renderField();
+    write("5");
+    fireEvent.keyDown(field, { key: "Enter" });
+    write("50");
+    setRange({ min: 1, max: 2_000_000 });
+    expect(onChange).not.toHaveBeenCalled();
+    leave();
+    expect(onChange.mock.calls).toEqual([[50]]);
+  });
+
+  it("names the lower bound alone when there is no upper one", () => {
+    const { field, write, leave } = renderField({ min: 1 });
+    write("0");
+    leave();
+    expect(problem(field)).toMatch(/Ange ett heltal, 1 eller högre\./);
+  });
+});

@@ -3,9 +3,9 @@ import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
+import { NumberInput } from "@/components/astryx/number-input";
 import { TextInput } from "@/components/astryx/text-input";
 import { Token } from "@astryxdesign/core/Token";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -115,12 +115,15 @@ function createdName(model: CatalogModel): string {
   return model.display_name?.trim() || model.name;
 }
 
+const TOKEN_LIMITS = ["max_input_tokens", "max_output_tokens"] as const;
+type TokenLimit = (typeof TOKEN_LIMITS)[number];
+
 /** A completion model needs both token limits before it can be created. */
-function missingTokenLimits(model: CatalogModel, mode: ModelKind): boolean {
-  return (
-    mode === "completion" && (!(model.max_input_tokens ?? 0) || !(model.max_output_tokens ?? 0))
-  );
+function missingTokenLimits(model: CatalogModel, mode: ModelKind): TokenLimit[] {
+  return mode === "completion" ? TOKEN_LIMITS.filter((limit) => !(model[limit] ?? 0)) : [];
 }
+
+const limitField = (model: CatalogModel, limit: TokenLimit) => `${model.name}:${limit}`;
 
 /**
  * The wizard's model step: the provider's live model list (`/models`), else
@@ -210,6 +213,8 @@ export function ModelCatalogStep({
   const [validating, setValidating] = useState(false);
   const [createAnyway, setCreateAnyway] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  /** The limit fields that hold text they reject; the model keeps its last limit. */
+  const [rejectedLimits, setRejectedLimits] = useState<ReadonlySet<string>>(new Set());
   const [validationFailures, setValidationFailures] = useState<
     { model: string; message: string }[]
   >([]);
@@ -254,11 +259,17 @@ export function ModelCatalogStep({
     resetOutcome();
   }
 
-  function setTokenLimit(
-    name: string,
-    key: "max_input_tokens" | "max_output_tokens",
-    value: number
-  ) {
+  function markRejected(field: string, rejected: boolean) {
+    setRejectedLimits((previous) => {
+      if (previous.has(field) === rejected) return previous;
+      const next = new Set(previous);
+      if (rejected) next.add(field);
+      else next.delete(field);
+      return next;
+    });
+  }
+
+  function setTokenLimit(name: string, key: TokenLimit, value: number) {
     setSelected((previous) => {
       const model = previous.get(name);
       if (!model) return previous;
@@ -321,14 +332,20 @@ export function ModelCatalogStep({
   }
 
   const selectedModels = useMemo(() => [...selected.values()], [selected]);
-  const needsLimits = selectedModels.filter((model) => missingTokenLimits(model, mode));
+  /** The fields of the limits to put right, in the order they stand. */
+  const limitProblems = selectedModels.flatMap((model) => {
+    const missing = missingTokenLimits(model, mode);
+    return TOKEN_LIMITS.filter(
+      (limit) => missing.includes(limit) || rejectedLimits.has(limitField(model, limit))
+    ).map((limit) => limitField(model, limit));
+  });
   // Judged by what was known when the model was picked: the limits typed in must
   // not take its fields away.
   const lackedLimits = (model: CatalogModel) =>
     missingTokenLimits(
       manualSources.get(model.name) ?? catalog.find((item) => item.name === model.name) ?? model,
       mode
-    );
+    ).length > 0;
   // A model that reasons has levels to set, whatever else is known of it.
   const ownDetailModels = selectedModels.filter(
     (model) => lackedLimits(model) || (mode === "completion" && model.supports_reasoning)
@@ -479,16 +496,12 @@ export function ModelCatalogStep({
   /** Moves focus to the first problem, shown at its field (WCAG 3.3.1). */
   function focusFirstProblem(): boolean {
     if (selected.size === 0) return focus.focus("list") || focus.focus("manual");
-    const model = needsLimits[0];
-    if (!model) return false;
-    return focus.focus(
-      `${model.name}:${model.max_input_tokens ? "max_output_tokens" : "max_input_tokens"}`
-    );
+    return limitProblems[0] !== undefined && focus.focus(limitProblems[0]);
   }
 
   async function handleCreate() {
     if (busy) return;
-    if (selected.size === 0 || needsLimits.length > 0) {
+    if (selected.size === 0 || limitProblems.length > 0) {
       flushSync(() => setSubmitted(true));
       focusFirstProblem();
       return;
@@ -717,12 +730,17 @@ export function ModelCatalogStep({
             <>
               <Text type="supporting">{t("provider_form_token_limits_description")}</Text>
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["max_input_tokens", "max_output_tokens"] as const).map((key) => (
+                {TOKEN_LIMITS.map((key) => (
                   <NumberInput
                     key={key}
-                    ref={focus.ref(`${model.name}:${key}`)}
+                    ref={focus.ref(limitField(model, key))}
                     label={t(key)}
                     value={model[key] ?? null}
+                    // What is checked with the provider is what is created.
+                    isReadOnly={busy}
+                    onEntryErrorChange={(error) =>
+                      markRejected(limitField(model, key), error !== null)
+                    }
                     onChange={(value) => setTokenLimit(model.name, key, value)}
                     isRequired
                     isIntegerOnly

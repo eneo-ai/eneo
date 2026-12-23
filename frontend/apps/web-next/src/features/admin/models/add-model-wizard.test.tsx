@@ -597,6 +597,79 @@ describe("the add-model wizard's catalog", () => {
     expect(toast.success).toHaveBeenCalledWith("1 modell tillagd");
   });
 
+  describe("a token limit that its field rejects", () => {
+    /** Picks the model without known limits and gives it 32 768 in and 4 096 out. */
+    async function withLimits() {
+      const { dialog, onOpenChange } = await toModels();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+      const limits = within(dialog).getByRole("group", { name: "kommun-llama" });
+      const input = within(limits).getByLabelText<HTMLInputElement>(/^Max indatatokens/);
+      const output = within(limits).getByLabelText<HTMLInputElement>(/^Max utdatatokens/);
+      const enter = (field: HTMLInputElement, value: string) => {
+        fireEvent.change(field, { target: { value } });
+        fireEvent.blur(field);
+      };
+      enter(input, "32768");
+      enter(output, "4096");
+      return {
+        dialog,
+        onOpenChange,
+        input,
+        output,
+        enter,
+        create: (name: RegExp = /^Lägg till 1 modell$/) =>
+          fireEvent.click(within(dialog).getByRole("button", { name }))
+      };
+    }
+
+    // The model still has the limit from before, which is not the one on screen.
+    it.each(["abc", "1024,5", "0", "-5"])("%s creates nothing until corrected", async (typed) => {
+      const { onOpenChange, output, enter, create } = await withLimits();
+      enter(output, typed);
+      create();
+
+      expect(document.activeElement).toBe(output);
+      expect(output.value).toBe(typed);
+      expect(output.getAttribute("aria-invalid")).toBe("true");
+      expect(api.POST).not.toHaveBeenCalled();
+
+      enter(output, "4096");
+      create();
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/tenant-models/completion/", {
+        body: expect.objectContaining({ max_input_tokens: 32768, max_output_tokens: 4096 })
+      });
+    });
+
+    it("no longer counts when its model is taken away", async () => {
+      const { dialog, onOpenChange, input, enter, create } = await withLimits();
+      enter(input, "0");
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+      create();
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    });
+
+    it("cannot come in while the provider checks the models, or over its refusal", async () => {
+      const { dialog, input, enter, create } = await withLimits();
+      let answer!: (response: unknown) => void;
+      api.POST.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      create();
+      expect(input.readOnly).toBe(true);
+      await act(async () =>
+        answer({ data: { success: false, error: "Not found" }, response: new Response("{}") })
+      );
+      expect(input.readOnly).toBe(false);
+
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Jag förstår/ }));
+      enter(input, "0");
+      api.POST.mockClear();
+      create(/^Skapa ändå$/);
+      expect(document.activeElement).toBe(input);
+      expect(api.POST).not.toHaveBeenCalled();
+    });
+  });
+
   it("lets a model the catalog does not know be said to reason, with levels of its own", async () => {
     const { dialog, onOpenChange } = await toModels();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
