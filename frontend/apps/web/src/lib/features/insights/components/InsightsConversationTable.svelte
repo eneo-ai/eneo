@@ -84,8 +84,9 @@
   });
 </script>
 
+<!-- The row of the conversation shown beside the list is tinted -->
 <div
-  class="border-stronger bg-primary relative z-10 row-span-1 overflow-y-auto rounded-md border shadow-md"
+  class="border-stronger bg-primary [&_tr:has([aria-pressed=true])]:bg-accent-dimmer relative z-10 row-span-1 overflow-y-auto rounded-md border shadow-md"
   style="content-visibility: auto;"
   aria-busy={insights.loadMoreConversations.isLoading || insights.searchConversations.isLoading}
 >

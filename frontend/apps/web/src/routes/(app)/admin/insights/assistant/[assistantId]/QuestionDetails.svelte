@@ -6,9 +6,10 @@
   import { getEneo } from "$lib/core/Eneo";
   import CodeBlock from "$lib/components/CodeBlock.svelte";
   import CopyButton from "$lib/components/CopyButton.svelte";
-  import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
+  import { buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { dialogLayout } from "$lib/components/dialogLayout.js";
+  import MarkableButton from "$lib/features/insights/components/MarkableButton.svelte";
   import { m } from "$lib/paraglide/messages";
   import { EneoError } from "@eneo/eneo-js";
 
@@ -55,12 +56,12 @@
 <Dialog.Root bind:open={isOpen}>
   <Dialog.Trigger onclick={loadLog}>
     {#snippet child({ props })}
-      <Button
+      <MarkableButton
         {...props}
-        variant="ghost"
-        class="-ml-1.5 h-auto justify-start py-1 text-left whitespace-normal"
-        >{message.question === "" ? m.untitled() : message.question}
-      </Button>
+        text={message.question || m.untitled()}
+        class="-ml-1.5 w-fit"
+        textClass="py-1 whitespace-normal"
+      />
     {/snippet}
   </Dialog.Trigger>
   <Dialog.Content class={dialogLayout.content("medium")} closeLabel={m.close()}>
