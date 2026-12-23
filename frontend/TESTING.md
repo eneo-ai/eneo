@@ -459,7 +459,7 @@ workflow** on a branch for full validation before queueing.
 | Only isolated unit test modules | The owning tests still run. No browser stack or image build. |
 | Only Python files under `backend/tests/integration/` | Backend quality, tests, migrations and schema checks still run. No browser stack or image build. |
 | Only `ui-probes.spec.ts` and/or `responsive-measure.spec.ts` | Chromium renders the test HTML without login or a backend. Web-next checks still run. No image build. |
-| Missing diff or unknown repository paths, shared styles and UI foundations, routing, authentication and build inputs | Full browser suite when required. |
+| Full CI including CI changes, missing diff or unknown repository paths, E2E files outside the probe shortcut, shared styles and UI foundations, routing, authentication and build inputs | Full browser suite when required. |
 | Other changes that require web-next E2E | Three isolated stacks. Other language, Svelte and image checks keep their usual scope. |
 
 The minimal PR schedule has three groups.

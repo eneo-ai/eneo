@@ -44,12 +44,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const eventName = process.env.GITHUB_EVENT_NAME || "pull_request";
   let files = [];
   let baseRef = process.env.GITHUB_BASE_REF;
+  let measure = false;
   try {
     if (process.argv.includes("--github-event")) {
       const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
       if (eventName === "pull_request") {
         baseRef = event.pull_request?.base?.ref;
         files = changedFiles(event.pull_request?.base?.sha, process.env.GITHUB_SHA);
+        console.error(`PR diff from ${event.pull_request.base.sha} to ${process.env.GITHUB_SHA}, ${files.length} paths`);
+        measure = event.pull_request.draft === true && baseRef === "develop" && files.length > 0
+          && process.env.CI_PUBLICATION !== "true";
       }
     } else {
       const filesPath = getArgValue("--files");
@@ -59,6 +63,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(`::warning::Cannot determine changed files; running full CI. ${error.message}`);
   }
   const plan = planCi(files, eventName, { baseRef, publication: process.env.CI_PUBLICATION === "true" });
+  // One draft comparison of the PR sample against the full control.
+  // Leave the non-browser requirements and merge candidate untouched.
+  if (measure && plan.web_next_e2e) {
+    console.error(`Browser comparison on draft. Normal plan has ${plan.web_next_matrix.include.length} stacks. Measuring three.`);
+    plan.web_next_matrix = webNextMatrix("minimal");
+    plan.web_next_walk_scope = "minimal";
+  }
   writeOutputs(plan);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const jobs = Object.entries(plan.expected_jobs).filter(([, required]) => required).map(([job]) => job);
@@ -99,9 +110,7 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
     scope.docker_backend = false;
   }
   // An empty scope runs every route, including on full CI and in the queue.
-  const knownPr = eventName === "pull_request" && baseRef === "develop" && !publication
-    && paths.length > 0 && paths.every((file) => isKnownScopeFile(file) || isFullCiFile(file));
-  const walkScope = knownPr && scope.web_next_e2e ? browserScope(paths) : "";
+  const walkScope = eligiblePr && scope.web_next_e2e ? browserScope(paths) : "";
 
   // Publication builds and checks the backend and frontend images it publishes.
   const images = dockerImages.filter(({ image }) => scope[`docker_${image.replaceAll("-", "_")}`]
@@ -231,18 +240,28 @@ function isIntegrationTest(file) {
   return /^backend\/tests\/integration\/(?:[\w-]+\/)*[\w-]+\.py$/.test(file);
 }
 
+// A changed Playwright test or shared fixture must run before queueing. Shared
+// layout, routing and authentication can also affect every screen or user.
+function requiresFullBrowser(file) {
+  if (file.startsWith("e2e/") || file.startsWith("frontend/apps/web-next/tests/")) return true;
+  if (/^backend\/src\/eneo\/(authentication|roles|server|sessions)\//.test(file)) return true;
+  if (/^frontend\/(bun\.lock$|bunfig\.toml$|package\.json$|patches\/|packages\/ui\/)/.test(file)) return true;
+  if (!isWebNextFile(file)) return false;
+  const relative = file.slice("frontend/apps/web-next/".length);
+  return /^[^/]+\.(?:[cm]?ts|json|html)$/.test(relative)
+    || /^src\/(styles|theme|routes|features\/auth|components\/(shell|ui|astryx|providers))\//.test(relative)
+    || /^src\/(main\.|routeTree\.gen|router\.|components\/providers\.|lib\/(auth\/|navigation|breakpoints\.|router\/))/.test(relative);
+}
+
 function browserScope(files) {
   const selected = new Set();
   for (const file of files) {
     if (isIsolatedUnitTest(file) || isIntegrationTest(file) || /\.mdx?$/i.test(file)) continue;
-    // Changes to shared layout, routing, authentication and build inputs can
-    // affect every screen, viewport or user. Keep the full browser schedule.
-    if (/^frontend\/(?:bun\.lock$|package\.json$|patches\/|packages\/ui\/)/.test(file)
-      || /^frontend\/apps\/web-next\/(?:[^/]+\.(?:[cm]?ts|json|html)|src\/(?:components\/(?:shell|ui|astryx)\/|styles\/|theme\/|main\.|routeTree\.gen|router\.|lib\/(?:auth|navigation)|routes\/|features\/(?:auth|shell)\/))/.test(file)
-      || /^backend\/src\/eneo\/(?:authentication|roles|server|sessions)\//.test(file)) return "";
+    if (requiresFullBrowser(file)) return "";
     const domain = file.match(/^(?:frontend\/apps\/web-next\/src\/features|backend\/src\/eneo)\/([^/]+)\//)?.[1];
     const area = areas.get(domain);
     if (area) selected.add(area);
+    if (/^frontend\/apps\/web-next\/src\/(components\/ai-elements|lib\/chat)\//.test(file)) selected.add("chat");
   }
   return [...selected].sort().join(",") || "minimal";
 }

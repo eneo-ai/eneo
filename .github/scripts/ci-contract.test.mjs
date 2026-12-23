@@ -877,6 +877,7 @@ test("a pull request is classified by its own diff, the merge queue runs everyth
     run = scope("f".repeat(40), moved);
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /^full=true$/m);
+    assert.deepEqual(JSON.parse(run.stdout.match(/^web_next_matrix=(.*)$/m)[1]), planCi([], "merge_group").web_next_matrix);
     assert.match(run.stdout, /^docker=true$/m);
 
     write("backend/src/eneo/jobs/job_models.py", "changed\n");
@@ -934,6 +935,7 @@ test("develop PRs keep the core and add affected flows and screens", () => {
     ["apps", "backend/src/eneo/apps/service.py", "app-result-actions"],
     ["assistants", "backend/src/eneo/assistants/service.py", "editor-sections"],
     ["chat", "frontend/apps/web-next/src/features/chat/composer.tsx", "chat-parity"],
+    ["chat", "frontend/apps/web-next/src/components/ai-elements/message.tsx", "answer-presentation"],
     ["dashboard", "backend/src/eneo/dashboard/api/router.py", "assistant-discovery"],
     ["knowledge", "backend/src/eneo/collections/service.py", "knowledge-parity"],
     ["knowledge", "backend/src/eneo/integration/service.py", "sharepoint-parity"],
@@ -1000,7 +1002,10 @@ test("unknown inputs, shared UI, authentication, releases and merge candidates r
     for (const extra of [backendFile, "backend/src/eneo/authentication/service.py", "backend/src/eneo/roles/permissions.py",
       "frontend/bun.lock", "frontend/apps/web-next/src/styles/globals.css", "frontend/apps/web-next/src/routeTree.gen.ts",
       "frontend/apps/web-next/src/routes/login.tsx", "frontend/apps/web-next/src/components/astryx/button.tsx",
-      "frontend/apps/web-next/src/theme/eneo-theme.ts", "frontend/apps/web-next/playwright.config.ts", "unknown/path"]) {
+      "frontend/apps/web-next/src/theme/eneo-theme.ts", "frontend/apps/web-next/playwright.config.ts", "unknown/path",
+      "frontend/apps/web-next/tests/skills-parity.spec.ts", "frontend/apps/web-next/tests/helpers.ts", "e2e/seed.py",
+      "frontend/apps/web-next/src/lib/breakpoints.ts", "frontend/apps/web-next/src/components/providers.tsx",
+      ".github/workflows/ci.yml", ".github/scripts/ci-web-next-matrix.mjs"]) {
       fullBrowser(developPr(file, extra));
     }
     for (const event of ["merge_group", "workflow_dispatch", "push", "workflow_call"]) {
@@ -1011,6 +1016,10 @@ test("unknown inputs, shared UI, authentication, releases and merge candidates r
     fullBrowser(planCi([file], "pull_request"));
   }
   fullBrowser(developPr());
+  fullBrowser(developPr(probeFile, integrationFile));
+  fullBrowser(developPr("frontend/apps/web-next/tests/new-feature.spec.ts"));
+  fullBrowser(developPr("frontend/apps/web-next/src/routes/login.tsx", reactUnit));
+  fullBrowser(developPr(".github/workflows/ci.yml", "frontend/apps/web-next/tests/editor-sections.spec.ts"));
 });
 
 test("the gate requires the selected browser job even after a successful audit", () => {
