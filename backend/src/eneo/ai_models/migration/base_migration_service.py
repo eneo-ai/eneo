@@ -11,19 +11,19 @@ model type subclasses and supplies only its specifics:
   - `_special_entity_migrators` (e.g. completion's assistant kwargs reset)
   - `_after_execute` (e.g. completion's usage-stats recalculation)
 
-Behavioural note: this began as a straight extraction of the original
-`CompletionModelMigrationService` (orchestration, repoint logic and validation
-messages are byte-for-byte preserved). One behaviour was intentionally changed
-for *both* model types when partial migrations were hardened. A source model may
-be disabled because migration is how it is retired; the target must remain
-enabled and tenant-owned. The source is latched (`migrated_to_model_id`) only
-once no migratable surface still references it (see
-`_has_remaining_source_references`) rather than unconditionally after every
-run, and a partial migration to a different target than an earlier completed
-one is rejected (see the split-target guard in
+A source model may be disabled because migration is how it is retired; the
+target must remain enabled and tenant-owned. The source is latched
+(`migrated_to_model_id`) only once no migratable surface still references it
+(see `_has_remaining_source_references`), and a partial migration to a different
+target than an earlier completed one is rejected (see the split-target guard in
 `_ensure_partial_migrations_keep_same_target`). The full-migration path the
-frontend uses (entity_types omitted → all surfaces in one call) latches exactly
-as before.
+frontend uses (entity_types omitted → all surfaces in one call) latches at once.
+
+What a failure may say: a `ValidationException` is Eneo's own reason, written
+for the administrator or operator who asked, and is stored and answered as it
+is. Any other exception can carry statements and data, so history, event and
+answer get one fixed sentence with the migration ID that finds the log entry
+(see `_record_technical_failure`).
 """
 
 import logging
@@ -195,15 +195,15 @@ class BaseModelMigrationService:
 
         # Validate models exist and belong to tenant
         try:
-            from_model = await self.model_repo.one(model_id=from_model_id)
-            if not from_model:
+            from_model = await self.model_repo.one_or_none(model_id=from_model_id)
+            if from_model is None:
                 raise ValidationException(
-                    f"Source model not found: model with ID '{from_model_id}' does not exist."
+                    f"Source model not found: your organization has no model with ID '{from_model_id}'."
                 )
-            to_model = await self.model_repo.one(model_id=to_model_id)
-            if not to_model:
+            to_model = await self.model_repo.one_or_none(model_id=to_model_id)
+            if to_model is None:
                 raise ValidationException(
-                    f"Target model not found: model with ID '{to_model_id}' does not exist."
+                    f"Target model not found: your organization has no model with ID '{to_model_id}'."
                 )
             if from_model_id == to_model_id:
                 raise ValidationException(
@@ -414,69 +414,74 @@ class BaseModelMigrationService:
 
         except ValidationException:
             raise
-        except SQLAlchemyError as e:
-            log_error(
-                self.logger,
-                logging.ERROR,
-                "Database error during model migration",
-                extra={"migration_id": str(migration_id)},
-                error=e,
-            )
-            # Known gap: if the error aborted the surrounding transaction, this
-            # "failed" history UPDATE runs in a poisoned session and itself
-            # raises InFailedSqlTransactionError, so the failure row may not
-            # persist. Fixing it properly needs a separate session for the
-            # failure write; tracked as a follow-up.
-            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-            await self.history_repo.update_migration_history(
+        except Exception as error:
+            raise await self._record_technical_failure(
+                error,
                 migration_id=migration_id,
                 tenant_id=user.tenant_id,
-                status="failed",
-                migrated_count=0,
-                failed_count=affected_count,
-                duration_seconds=duration,
-                completed_at=datetime.now(timezone.utc),
-                error_message=str(e),
-            )
-            await self.event_publisher.publish(
-                ModelMigrationFailed(
-                    migration_id=migration_id,
-                    error_message=f"Database error: {str(e)}",
-                    timestamp=datetime.now(timezone.utc),
-                )
-            )
-            raise ValidationException(
-                f"Migration failed due to database error: {str(e)}"
-            )
-        except Exception as e:
-            log_error(
-                self.logger,
-                logging.ERROR,
-                "Unexpected error during model migration",
-                extra={"migration_id": str(migration_id)},
-                error=e,
-            )
-            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-            await self.history_repo.update_migration_history(
-                migration_id=migration_id,
-                tenant_id=user.tenant_id,
-                status="failed",
-                migrated_count=0,
-                failed_count=affected_count,
-                duration_seconds=duration,
-                completed_at=datetime.now(timezone.utc),
-                error_message=str(e),
-            )
-            await self.event_publisher.publish(
-                ModelMigrationFailed(
-                    migration_id=migration_id,
-                    error_message=f"Unexpected error: {str(e)}",
-                    timestamp=datetime.now(timezone.utc),
-                )
-            )
-            raise ValidationException(f"Migration failed: {str(e)}")
+                affected_count=affected_count,
+                start_time=start_time,
+            ) from error
 
     # --------------------------------------------------------------- internals
+    async def _record_technical_failure(
+        self,
+        error: Exception,
+        *,
+        migration_id: UUID,
+        tenant_id: UUID,
+        affected_count: int,
+        start_time: datetime,
+    ) -> ValidationException:
+        """Record a failure that is not a refusal and return what to raise.
+
+        Callers show a ValidationException's text to the person who asked, so
+        every one raised here is a sentence of Eneo's own. The error's text can
+        quote SQL or data: the history, the event and the caller get a fixed
+        sentence instead, and its id finds the log entry.
+        """
+        log_error(
+            self.logger,
+            logging.ERROR,
+            "Model migration %s failed",
+            migration_id,
+            extra={"migration_id": str(migration_id), "tenant_id": str(tenant_id)},
+            error=error,
+        )
+        cause = (
+            "a database error"
+            if isinstance(error, SQLAlchemyError)
+            else "an unexpected error"
+        )
+        message = (
+            f"Migration failed because of {cause}. The server log has the "
+            f"details under migration ID {migration_id}."
+        )
+        now = datetime.now(timezone.utc)
+        # Known gap: if the error aborted the surrounding transaction, this
+        # "failed" history UPDATE runs in a poisoned session and itself
+        # raises InFailedSqlTransactionError, so the failure row may not
+        # persist. Fixing it properly needs a separate session for the
+        # failure write; tracked as a follow-up.
+        await self.history_repo.update_migration_history(
+            migration_id=migration_id,
+            tenant_id=tenant_id,
+            status="failed",
+            migrated_count=0,
+            failed_count=affected_count,
+            duration_seconds=(now - start_time).total_seconds(),
+            completed_at=now,
+            error_message=message,
+        )
+        await self.event_publisher.publish(
+            ModelMigrationFailed(
+                migration_id=migration_id,
+                error_message=message,
+                timestamp=now,
+            )
+        )
+        return ValidationException(message)
+
     @staticmethod
     def _ensure_source_model_not_already_migrated(from_model: Any) -> None:
         if getattr(from_model, "migrated_to_model_id", None) is not None:
@@ -485,11 +490,35 @@ class BaseModelMigrationService:
                 f"A model can only be migrated once."
             )
 
+    async def _insufficient_classification(
+        self, from_model_id: UUID, to_model: Any, tenant_id: UUID
+    ) -> tuple[str, str] | None:
+        """The blocker's (message, code) when spaces holding the source model
+        require a higher classification than the target has, else None. Shared
+        by subclass compat checks.
+
+        Those spaces can require different levels, so the text and the code
+        name the target's own classification ("none" without one).
+        """
+        target = to_model.security_classification
+        spaces = await self._count_spaces_with_insufficient_classification(
+            from_model_id, target.security_level if target else 0, tenant_id
+        )
+        if spaces == 0:
+            return None
+        target_name = target.name if target else "none"
+        verb = "space requires" if spaces == 1 else "spaces require"
+        return (
+            f"{spaces} {verb} a higher security classification than the target "
+            f"model has ({target_name})",
+            f"security_classification_insufficient:{spaces}:{target_name}",
+        )
+
     async def _count_spaces_with_insufficient_classification(
         self, from_model_id: UUID, target_level: int, tenant_id: UUID
     ) -> int:
         """Count spaces holding the source model whose required security level
-        exceeds the target model's level. Shared by subclass compat checks."""
+        exceeds the target model's level."""
         from eneo.database.tables.security_classifications_table import (
             SecurityClassification as SecurityClassifications,
         )

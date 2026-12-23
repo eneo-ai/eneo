@@ -107,26 +107,13 @@ class CompletionModelMigrationService(BaseModelMigrationService):
             issues.append("Target model lacks tool calling support")
             issue_codes.append("lacks_tool_calling")
 
-        target_level = (
-            to_model.security_classification.security_level
-            if to_model.security_classification
-            else 0
+        blocker = await self._insufficient_classification(
+            from_model_id, to_model, tenant_id
         )
-        insufficient_spaces = await self._count_spaces_with_insufficient_classification(
-            from_model_id, target_level, tenant_id
-        )
-        if insufficient_spaces > 0:
-            target_name = (
-                to_model.security_classification.name
-                if to_model.security_classification
-                else "none"
-            )
-            blockers.append(
-                f"Target model classification is too low for {insufficient_spaces} spaces that require {target_name} or higher"
-            )
-            blocker_codes.append(
-                f"security_classification_insufficient:{insufficient_spaces}:{target_name}"
-            )
+        if blocker is not None:
+            message, code = blocker
+            blockers.append(message)
+            blocker_codes.append(code)
 
         info_warnings = [
             "Assistant model parameters (kwargs) will be reset to defaults"

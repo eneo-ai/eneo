@@ -426,9 +426,12 @@ class TestSecurityClassificationBlocker:
             for w in result.warning_codes
             if w.startswith("security_classification_insufficient")
         ]
-        assert len(security_warnings) == 1
-        assert ":3:" in security_warnings[0]  # 3 spaces affected
-        assert "public" in security_warnings[0]
+        assert security_warnings == ["security_classification_insufficient:3:public"]
+        # The spaces' own levels can differ; "public" is what the target has.
+        assert (
+            "3 spaces require a higher security classification than the target "
+            "model has (public)"
+        ) in result.warnings
 
     @pytest.mark.asyncio
     async def test_security_blocker_with_no_classification_on_target(self):
@@ -438,7 +441,7 @@ class TestSecurityClassificationBlocker:
 
         service = _build_service(
             repo_side_effect=[from_model, to_model],
-            security_spaces_count=2,
+            security_spaces_count=1,
         )
 
         result = await service.validate_migration(from_model.id, to_model.id, uuid4())
@@ -449,9 +452,11 @@ class TestSecurityClassificationBlocker:
             for w in result.warning_codes
             if w.startswith("security_classification_insufficient")
         ]
-        assert len(security_warnings) == 1
-        assert "none" in security_warnings[0]  # no classification = "none"
-        assert ":2:" in security_warnings[0]  # 2 spaces affected
+        assert security_warnings == ["security_classification_insufficient:1:none"]
+        assert (
+            "1 space requires a higher security classification than the target "
+            "model has (none)"
+        ) in result.warnings
 
     @pytest.mark.asyncio
     async def test_no_security_blocker_when_zero_affected_spaces(self):

@@ -417,14 +417,16 @@ type Translate = (key: string, values?: Record<string, number | string>) => stri
 
 export function migrationWarningLabel(t: Translate, warning: string, code?: string): string {
   if (!code) return warning;
-  const [kind, first, second] = code.split(":");
+  const [kind, first, ...rest] = code.split(":");
+  // A security classification's name may contain colons.
+  const second = rest.join(":");
   switch (kind) {
     case "target_deprecated":
       return t("migration_warning_target_deprecated");
     case "lower_token_limit":
       return t("migration_warning_lower_token_limit", { limit: first ?? "" });
     case "different_family":
-      return t("migration_warning_different_family", { from: first ?? "", to: second ?? "" });
+      return t("migration_warning_different_family", { from: first ?? "", to: second });
     case "lacks_vision":
       return t("migration_warning_lacks_vision");
     case "lacks_reasoning":
@@ -434,10 +436,13 @@ export function migrationWarningLabel(t: Translate, warning: string, code?: stri
     case "kwargs_reset":
       return t("migration_warning_kwargs_reset");
     case "security_classification_insufficient":
-      return t("migration_warning_security_classification_insufficient", {
-        count: Number(first ?? 0),
-        classification: second ?? t("none")
-      });
+      // The name is the target model's own; the backend writes "none" without one.
+      return second === "none"
+        ? t("migration_warning_security_classification_missing", { count: Number(first ?? 0) })
+        : t("migration_warning_security_classification_insufficient", {
+            count: Number(first ?? 0),
+            classification: second
+          });
     default:
       return warning;
   }

@@ -573,9 +573,10 @@ class TestCompletionModelMigration:
                     confirm_migration=True,
                 )
 
-            # Verify error message indicates validation failure
-            # Note: When model doesn't exist in repo, it's caught and wrapped in generic error
-            assert "validation failed" in str(exc_info.value).lower()
+            assert str(exc_info.value) == (
+                "Source model not found: your organization has no model with ID "
+                f"'{fake_source_id}'."
+            )
 
     async def test_reject_migration_nonexistent_target_model(
         self,
@@ -605,9 +606,10 @@ class TestCompletionModelMigration:
                     confirm_migration=True,
                 )
 
-            # Verify error message indicates validation failure
-            # Note: When model doesn't exist in repo, it's caught and wrapped in generic error
-            assert "validation failed" in str(exc_info.value).lower()
+            assert str(exc_info.value) == (
+                "Target model not found: your organization has no model with ID "
+                f"'{fake_target_id}'."
+            )
 
     async def test_reject_migration_from_global_source_model(
         self,

@@ -51,7 +51,7 @@ const impactedEntities = (
 }));
 
 function show({
-  codes = ["security_classification_insufficient"],
+  codes = ["security_classification_insufficient:1:Publik"],
   warnings = ["Lower classification"],
   items = impactedEntities,
   spaces = 1,

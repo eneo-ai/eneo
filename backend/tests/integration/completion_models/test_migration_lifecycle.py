@@ -11,14 +11,19 @@ These tests verify end-to-end that:
 7. Migration history remains readable after cleanup via tenant/migration history
 """
 
+import logging
 from datetime import datetime
+from typing import Any
 from unittest.mock import AsyncMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 
 from eneo.ai_models.migration import base_migration_service
+from eneo.ai_models.migration.base_migration_service import BaseModelMigrationService
 from eneo.completion_models.application.completion_model_usage_service import (
     CompletionModelUsageService,
 )
@@ -32,15 +37,77 @@ from eneo.database.tables.completion_model_migration_history_table import (
     CompletionModelMigrationHistory,
 )
 from eneo.database.tables.questions_table import Questions
+from eneo.database.tables.security_classifications_table import SecurityClassification
 from eneo.database.tables.sessions_table import Sessions
-from eneo.events import EventHandler, EventPublisher, ModelMigrationStarted
+from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.events import (
+    EventHandler,
+    EventPublisher,
+    ModelMigrationFailed,
+    ModelMigrationStarted,
+)
 from eneo.events.model_events import DomainEvent
 from eneo.main.exceptions import ValidationException
+from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
+
+both_operator_routes = pytest.mark.parametrize(
+    "all_tenants", [False, True], ids=["one", "all"]
+)
+
+
+async def _migrate_as_operator(
+    client: AsyncClient,
+    token: str,
+    *,
+    all_tenants: bool,
+    tenant_id: UUID,
+    source_id: UUID,
+    target_id: UUID,
+    confirm: bool = False,
+    override: bool = False,
+) -> dict[str, Any] | str:
+    """The tenant's migration result, or the text it was refused with."""
+    path = (
+        f"system/completion-models/{source_id}/migrate-all-tenants"
+        if all_tenants
+        else f"tenants/{tenant_id}/completion-models/{source_id}/migrate"
+    )
+    response = await client.post(
+        f"/api/v1/sysadmin/{path}",
+        headers={"X-API-Key": token},
+        json={
+            "to_model_id": str(target_id),
+            "confirm_migration": confirm,
+            "force_override": override,
+        },
+    )
+    body = response.json()
+    if not all_tenants:
+        assert response.status_code in (200, 422), response.text
+        return body if response.status_code == 200 else body["message"]
+    assert response.status_code == 200, response.text
+    [row] = [row for row in body["results"] if row["tenant_id"] == str(tenant_id)]
+    return row if row["success"] else row["error"]
+
+
+async def _migration_history(db_container) -> list[Any]:
+    """Every recorded attempt, oldest first."""
+    history = CompletionModelMigrationHistory
+    async with db_container() as container:
+        rows = await container.session().execute(
+            select(
+                history.migration_id,
+                history.status,
+                history.error_message,
+                history.initiated_by,
+            ).order_by(history.started_at)
+        )
+        return list(rows)
 
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("all_tenants", [False, True], ids=["one", "all"])
+@both_operator_routes
 async def test_sysadmin_migration_is_attributed_to_the_system(
     client,
     super_admin_token,
@@ -84,22 +151,16 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
                 tenant_id
             )
 
-    path = (
-        f"system/completion-models/{source_id}/migrate-all-tenants"
-        if all_tenants
-        else f"tenants/{tenant_id}/completion-models/{source_id}/migrate"
+    result = await _migrate_as_operator(
+        client,
+        super_admin_token,
+        all_tenants=all_tenants,
+        tenant_id=tenant_id,
+        source_id=source_id,
+        target_id=target_id,
+        confirm=True,
     )
-    response = await client.post(
-        f"/api/v1/sysadmin/{path}",
-        headers={"X-API-Key": super_admin_token},
-        json={"to_model_id": str(target_id), "confirm_migration": True},
-    )
-    assert response.status_code == 200, response.text
-    result = response.json()
-    if all_tenants:
-        [result] = [
-            row for row in result["results"] if row["tenant_id"] == str(tenant_id)
-        ]
+    assert isinstance(result, dict), result
     # The models have moved, but the operator has to know that the counts are old.
     assert result["success"] and result["requires_manual_recalculation"], result
     migration_id = result["migration_id"]
@@ -115,6 +176,257 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
     assert history.json()["initiated_by_name"] == "System"
     [event] = [event for event in started if event.migration_id == UUID(migration_id)]
     assert event.initiated_by == system_id
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@both_operator_routes
+async def test_operator_is_told_why_a_migration_was_refused(
+    client,
+    super_admin_token,
+    admin_user,
+    db_container,
+    completion_model_factory,
+    all_tenants,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-4", provider="openai")
+        claude = await completion_model_factory(
+            session, "claude-3", provider="anthropic"
+        )
+        disabled = await completion_model_factory(
+            session, "gpt-5", provider="openai", is_enabled=False
+        )
+        source_id, claude_id, disabled_id = source.id, claude.id, disabled.id
+
+    async def migrate(target_id: UUID, *, confirm: bool = False):
+        return await _migrate_as_operator(
+            client,
+            super_admin_token,
+            all_tenants=all_tenants,
+            tenant_id=admin_user.tenant_id,
+            source_id=source_id,
+            target_id=target_id,
+            confirm=confirm,
+        )
+
+    missing_id = uuid4()
+    assert await migrate(missing_id) == (
+        f"Target model not found: your organization has no model with ID '{missing_id}'."
+    )
+    assert await migrate(disabled_id) == (
+        "Target model not available: 'gpt-5' is not enabled for your organization."
+    )
+    unconfirmed = await migrate(claude_id)
+    assert isinstance(unconfirmed, str)
+    assert "Different model families: openai → claude" in unconfirmed
+    assert unconfirmed.endswith("Set confirm_migration=true to proceed anyway.")
+    # The refusal is kept in the history although the request failed.
+    [refused] = await _migration_history(db_container)
+    assert (refused.status, refused.error_message) == ("failed", unconfirmed)
+
+    assert isinstance(await migrate(claude_id, confirm=True), dict)
+    assert await migrate(claude_id, confirm=True) == (
+        "Source model 'gpt-4' has already been migrated. "
+        "A model can only be migrated once."
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@both_operator_routes
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (
+            OperationalError(f"UPDATE {SENTINEL}", {}, Exception(SENTINEL)),
+            "a database error",
+        ),
+        (chained_error(), "an unexpected error"),
+    ],
+    ids=["database", "unexpected"],
+)
+async def test_a_technical_failure_keeps_its_text_out_of_every_answer(
+    client,
+    super_admin_token,
+    admin_user,
+    db_container,
+    completion_model_factory,
+    monkeypatch,
+    all_tenants,
+    error,
+    cause,
+):
+    failed: list[ModelMigrationFailed] = []
+
+    class Subscriber(EventHandler):
+        async def handle(self, event: DomainEvent) -> None:
+            assert isinstance(event, ModelMigrationFailed)
+            failed.append(event)
+
+    publisher = EventPublisher()
+    publisher.register_handler("ModelMigrationFailed", Subscriber())
+    monkeypatch.setattr(
+        base_migration_service, "get_event_publisher", lambda: publisher
+    )
+    monkeypatch.setattr(
+        BaseModelMigrationService,
+        "_execute_migration_transactionally",
+        AsyncMock(side_effect=error),
+    )
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-4", provider="openai")
+        target = await completion_model_factory(session, "gpt-5", provider="openai")
+        source_id, target_id = source.id, target.id
+
+    with emitted(logging.getLogger("eneo")) as records:
+        answer = await _migrate_as_operator(
+            client,
+            super_admin_token,
+            all_tenants=all_tenants,
+            tenant_id=admin_user.tenant_id,
+            source_id=source_id,
+            target_id=target_id,
+            confirm=True,
+        )
+
+    [history] = await _migration_history(db_container)
+    assert answer == (
+        f"Migration failed because of {cause}. The server log has the details "
+        f"under migration ID {history.migration_id}."
+    )
+    assert (history.status, history.error_message) == ("failed", answer)
+    assert [event.error_message for event in failed] == [answer]
+    # The answer's id leads to the log entry in plain logs too.
+    logged = logged_errors(records, chain=type(error).__name__)
+    assert any(str(history.migration_id) in record.getMessage() for record in logged), [
+        record.getMessage() for record in records
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@both_operator_routes
+async def test_operator_override_of_a_classification_needs_both_flags(
+    client,
+    super_admin_token,
+    admin_user,
+    db_container,
+    completion_model_factory,
+    space_factory,
+    all_tenants,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-4", provider="openai")
+        target = await completion_model_factory(session, "gpt-5", provider="openai")
+        classification = SecurityClassification(
+            tenant_id=admin_user.tenant_id, name="Confidential", security_level=2
+        )
+        session.add(classification)
+        await session.flush()
+        space = await space_factory(
+            session,
+            "Classified space",
+            [source.id],
+            security_classification_id=classification.id,
+        )
+        source_id, target_id, space_id = source.id, target.id, space.id
+
+    async def migrate(*, confirm: bool, override: bool):
+        return await _migrate_as_operator(
+            client,
+            super_admin_token,
+            all_tenants=all_tenants,
+            tenant_id=admin_user.tenant_id,
+            source_id=source_id,
+            target_id=target_id,
+            confirm=confirm,
+            override=override,
+        )
+
+    async def space_models() -> list[UUID]:
+        async with db_container() as container:
+            rows = await container.session().scalars(
+                select(SpacesCompletionModels.completion_model_id).where(
+                    SpacesCompletionModels.space_id == space_id
+                )
+            )
+            return list(rows)
+
+    blocker = (
+        "1 space requires a higher security classification than the target model "
+        "has (none)"
+    )
+    for confirm in (False, True):
+        refusal = await migrate(confirm=confirm, override=False)
+        assert isinstance(refusal, str)
+        assert refusal.startswith(
+            f"Migration blocked by security classification: {blocker}"
+        )
+    unconfirmed = await migrate(confirm=False, override=True)
+    assert isinstance(unconfirmed, str)
+    assert unconfirmed.endswith("Set confirm_migration=true to proceed anyway.")
+    assert await space_models() == [source_id]
+
+    assert isinstance(await migrate(confirm=True, override=True), dict)
+    assert await space_models() == [target_id]
+    async with db_container() as container:
+        system_id = await container.user_repo().get_system_user_id_for_tenant(
+            admin_user.tenant_id
+        )
+    history = await _migration_history(db_container)
+    assert [row.status for row in history] == ["failed"] * 3 + ["completed"]
+    assert {row.initiated_by for row in history} == {system_id}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_one_pair_of_models_migrates_one_tenant_and_explains_the_rest(
+    client,
+    super_admin_token,
+    admin_user,
+    db_container,
+    completion_model_factory,
+    tenant_factory,
+    user_factory,
+):
+    """One tenant's refusal neither stops nor hides behind another's result."""
+    async with db_container() as container:
+        session = container.session()
+        other = await tenant_factory(session, name="Other tenant")
+        await user_factory(session, tenant_id=other.id)
+        tenant_ids = (admin_user.tenant_id, other.id)
+        pairs = {
+            tenant_id: [
+                (
+                    await completion_model_factory(
+                        session, name, provider="openai", tenant_id=tenant_id
+                    )
+                ).id
+                for name in ("gpt-4", "gpt-5")
+            ]
+            for tenant_id in tenant_ids
+        }
+
+    for owner, (source_id, target_id) in pairs.items():
+        [stranger] = set(tenant_ids) - {owner}
+        response = await client.post(
+            f"/api/v1/sysadmin/system/completion-models/{source_id}/migrate-all-tenants",
+            headers={"X-API-Key": super_admin_token},
+            json={"to_model_id": str(target_id), "confirm_migration": True},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert (body["successful_migrations"], body["failed_migrations"]) == (1, 1)
+        rows = {row["tenant_id"]: row for row in body["results"]}
+        assert rows[str(owner)]["success"], body
+        assert rows[str(stranger)]["error"] == (
+            "Source model not found: your organization has no model with ID "
+            f"'{source_id}'."
+        )
 
 
 @pytest.mark.integration
