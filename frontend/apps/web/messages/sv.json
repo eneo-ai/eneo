@@ -421,6 +421,7 @@
   "publishing_description": "Att publicera din app kommer att göra den tillgänglig för alla användare av denna yta, inklusive visare.",
   "input": "Indata",
   "app_result_no_input": "Ingen indata",
+  "app_results_load_failed": "Resultaten kunde inte hämtas. Försök igen.",
   "could_not_load_file_content": "Kunde inte läsa in filens innehåll",
   "instructions": "Instruktioner",
   "prompt": "Prompt",

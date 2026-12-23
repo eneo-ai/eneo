@@ -543,6 +543,7 @@
   "publishing_description": "Publishing your app will make it available to all users of this space, including viewers.",
   "input": "Input",
   "app_result_no_input": "No input",
+  "app_results_load_failed": "The results could not be loaded. Try again.",
   "could_not_load_file_content": "Could not load the file content",
   "instructions": "Instructions",
   "prompt": "Prompt",

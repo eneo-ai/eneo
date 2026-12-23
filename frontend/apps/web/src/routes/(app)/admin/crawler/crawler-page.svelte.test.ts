@@ -655,7 +655,7 @@ it("keeps rows and filters when a refresh fails, then retries the same query", a
   );
   const retryButton = page.getByRole("button", { name: m.retry(), exact: true });
   await retryButton.click();
-  await expect.element(retryButton).toBeDisabled();
+  await expect.element(retryButton).toHaveAttribute("aria-disabled", "true");
   await expect.element(retryButton).toHaveAttribute("aria-busy", "true");
   await expect.element(page.getByRole("alert")).toHaveTextContent(m.admin_crawler_refresh_error());
   await expect

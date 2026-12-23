@@ -273,6 +273,22 @@
           }
         },
         {
+          "id": "app-results-can-be-loaded-again",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Try again when an app's results do not load",
+            "sv": "Försök igen när en apps resultat inte hämtas"
+          },
+          "body": {
+            "en": "The results of an app now tell you when they could not be loaded, and let you try again. If you open another app before the first one's results have come, only those of the app you are in appear.",
+            "sv": "En apps resultat talar nu om när de inte kunde hämtas och låter dig försöka igen. Om du öppnar en annan app innan den förstas resultat har kommit visas bara resultaten för den app du är i."
+          }
+        },
+        {
           "id": "no-access-page-explained",
           "type": "fixed",
           "area": "platform",

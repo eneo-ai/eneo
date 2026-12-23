@@ -10,12 +10,9 @@
 
   export let results: AppRunSparse[];
   export let app: App;
+  export let onResultDeleted: (result: { id: string }) => void;
 
   const table = Table.createWithResource(results);
-
-  function onResultDeleted(result: { id: string }) {
-    results = results.filter((r) => r.id !== result.id);
-  }
 
   const viewModel = table.createViewModel([
     table.columnPrimary({

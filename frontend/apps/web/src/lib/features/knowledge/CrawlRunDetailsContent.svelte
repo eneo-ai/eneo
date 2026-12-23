@@ -4,10 +4,10 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { cn } from "$lib/utils";
   import CrawlFailureList from "./CrawlFailureList.svelte";
-  import CrawlLoadError from "./CrawlLoadError.svelte";
   import CrawlProblemGroups from "./CrawlProblemGroups.svelte";
   import CrawlRunCounts from "./CrawlRunCounts.svelte";
   import CrawlRunStatus from "./CrawlRunStatus.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { getEneo } from "$lib/core/Eneo";
   import { m } from "$lib/paraglide/messages";
@@ -245,7 +245,7 @@
     </p>
   {/if}
   {#if loadFailed}
-    <CrawlLoadError
+    <LoadError
       message={m.crawl_failures_load_failed()}
       {loading}
       onretry={() => loadFailures(retryCursor)}

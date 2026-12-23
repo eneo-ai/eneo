@@ -1,4 +1,5 @@
 import type { App, AppRun } from "@eneo/eneo-js";
+import { onDestroy } from "svelte";
 import { fromStore, toStore } from "svelte/store";
 import { page } from "$app/state";
 import { toast } from "$lib/components/toast";
@@ -37,6 +38,8 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
 
   let isDragging = $state(false);
   let isSubmitting = $state(false);
+  let isOpen = true;
+  onDestroy(() => (isOpen = false));
 
   async function submit() {
     if (!hasData) {
@@ -44,16 +47,18 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
       return;
     }
 
+    const submitted = app;
     try {
       isSubmitting = true;
       const run = await eneo.apps.runs.create({
-        app,
+        app: submitted,
         inputs: { files: files.map(({ id }) => ({ id })), text }
       });
       text = null;
       clearUploads();
       isSubmitting = false;
-      onCreated(run, app);
+      // Whoever has left the app meanwhile stays where they are. The run is among its results.
+      if (isOpen && app.id === submitted.id) onCreated(run, submitted);
     } catch (err) {
       console.error(err);
       toastError(err);
