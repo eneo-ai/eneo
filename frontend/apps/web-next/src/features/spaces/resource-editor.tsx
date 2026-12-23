@@ -136,6 +136,7 @@ export function useEditorField<T>({
   type FieldEdit = {
     value: T;
     cleaned: T;
+    /** The server's value it replaces. */
     from: T;
     equals: (a: T, b: T) => boolean;
     patch: Changes;
@@ -152,6 +153,8 @@ export function useEditorField<T>({
   const value = edit ? edit.value : base;
   const dirty = edit !== null && (editor?.submitted?.has(key) || !equals(value, base));
   if (edit && !dirty) setEdit(null);
+  // An earlier save or someone else's change arrived while this one was being typed.
+  else if (edit && !equals(saved, edit.from)) setEdit({ ...edit, from: saved });
 
   // Finish the matching registration in the same update as the save. The
   // latest value can equal the submitted one even after several keystrokes.
@@ -171,10 +174,11 @@ export function useEditorField<T>({
           edit.onSaved?.(edit.value);
         } else edit.onDiscard?.(edit.value);
         const active = latest.current;
-        if (
-          active &&
-          (active.edit === edit || (saved && edit.equals(active.edit.cleaned, edit.cleaned)))
-        ) {
+        // Later keystrokes are saved too when they ended on what was sent, or
+        // on how it was saved. "New " after "New" is the start of another word.
+        const isSaved = (value: T) =>
+          saved && (edit.equals(value, edit.value) || edit.equals(value, edit.cleaned));
+        if (active && (active.edit === edit || isSaved(active.edit.value))) {
           active.unregister();
           setEdit((current) => (current === active.edit ? null : current));
         }

@@ -291,6 +291,18 @@ it("keeps invalid retention input, explains the allowed format and saves a corre
   expect(retention.getAttribute("aria-invalid")).toBeNull();
 });
 
+it("writes the days as they are saved and does not call the field unsaved", () => {
+  showSettings();
+  const retention = screen.getByRole("textbox", { name: "Gallring av konversationshistorik" });
+  fireEvent.change(retention, { target: { value: "030" } });
+  expect(screen.queryByText("Alla ändringar sparade")).toBeNull();
+  fireEvent.blur(retention);
+
+  expect((retention as HTMLInputElement).value).toBe("30");
+  expect(api.PATCH).not.toHaveBeenCalled();
+  expect(screen.getAllByText("Alla ändringar sparade")).not.toHaveLength(0);
+});
+
 it("shows the retention policy read-only to someone who may not edit the space", async () => {
   const { container } = showSettings(
     undefined,
