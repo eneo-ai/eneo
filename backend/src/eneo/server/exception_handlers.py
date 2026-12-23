@@ -38,6 +38,8 @@ from eneo.main.exceptions import (
     EXCEPTION_MAP,
     ErrorCodes,
     UnauthorizedException,
+    default_message_for_status,
+    public_message,
 )
 from eneo.main.models import GeneralError
 from eneo.main.request_context import get_request_context
@@ -138,22 +140,6 @@ class ExceptionContext(Protocol):
     context: dict[str, object] | None
     details: dict[str, object] | None
     code: str | None
-
-
-def _default_message_for_status(status_code: int) -> str:
-    if status_code == 400:
-        return "Bad request."
-    if status_code == 401:
-        return "Unauthenticated."
-    if status_code == 403:
-        return "Forbidden: you do not have permission to perform this action."
-    if status_code == 404:
-        return "Not found"
-    if status_code == 409:
-        return "Conflict."
-    if status_code >= 500:
-        return "Something went wrong."
-    return "Request failed."
 
 
 def default_error_code_for_status(status_code: int) -> ErrorCodes:
@@ -486,7 +472,7 @@ def _http_exception_body(
     message = (
         raised_message
         if isinstance(raised_message, str)
-        else _default_message_for_status(exc.status_code)
+        else default_message_for_status(exc.status_code)
     )
     # No status-default `eneo_error_code`: both clients prefer a category's
     # catalog text over the message, which would turn a specific refusal into
@@ -605,9 +591,7 @@ def add_exception_handlers(app: FastAPI):
             error_message: str | None = error_message,
             error_code: ErrorCodes = error_code,
         ) -> JSONResponse:
-            message = error_message or str(exc)
-            if not message or not message.strip():
-                message = _default_message_for_status(status_code)
+            message = public_message(exc, status_code=status_code, fixed=error_message)
             request_id = extract_request_id(request)
             context = _exception_context(status_code=status_code, exc=exc)
             raw_details = getattr(exc, "details", None)

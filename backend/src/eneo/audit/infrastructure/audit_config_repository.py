@@ -1,6 +1,7 @@
 """SQLAlchemy implementation of audit config repository."""
 
 import logging
+from contextlib import nullcontext
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -51,6 +52,9 @@ class AuditConfigRepositoryImpl(AuditConfigRepository):
         """
         Get configuration for a specific category.
 
+        Read in a transaction of its own when none is open, as while an answer
+        is streamed.
+
         Args:
             tenant_id: Tenant identifier
             category: Category name
@@ -69,8 +73,10 @@ class AuditConfigRepositoryImpl(AuditConfigRepository):
             )
         )
 
-        result = await self.session.execute(query)
-        row = result.first()
+        async with (
+            nullcontext() if self.session.in_transaction() else self.session.begin()
+        ):
+            row = (await self.session.execute(query)).first()
 
         if row is None:
             return None

@@ -395,10 +395,14 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
 
 
 def _raise_failed_turn(chunk: Completion) -> NoReturn:
-    """The stream's error event, with its status, for a client that does not stream.
+    """The stream's error event, for a client that does not stream.
 
-    Only a provider outage is reported as one: a client may try that again.
+    The exception behind it gets the answer it has everywhere else. Without one,
+    the event's own status decides, and only a provider outage is reported as
+    one: a client may try that again.
     """
+    if chunk.error_cause is not None:
+        raise chunk.error_cause
     message = chunk.error or "The assistant execution failed."
     code = chunk.error_reason or "assistant_execution_failed"
     if chunk.error_code in (None, 503):
@@ -467,6 +471,9 @@ async def to_response(
                             show_pricing=show_pricing,
                             tools=response.tools,
                         ).model_dump_json()
+                    elif chunk.response_type == ResponseType.ERROR:
+                        # Read on to the end: the turn is saved after it.
+                        yield to_sse_response(chunk, session_id=response.session.id)
 
         return ClosingEventSourceResponse(
             event_stream(), ping=15, closes=[response.answer]

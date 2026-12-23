@@ -9,6 +9,7 @@ file focuses on the DB-level behavior that those unit tests can't validate with 
 2. The late update_with_answer call correctly updates the same row.
 3. The abort-path `persist_partial_question_answer` works through a fresh sessionmanager
    session and refuses to write across tenants (defense-in-depth on the WHERE clause).
+4. What a failed turn stored while it answered stays, through every endpoint that asks.
 """
 
 from __future__ import annotations
@@ -19,17 +20,27 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
+from eneo.ai_models.completion_models.completion_model import (
+    Completion,
+    CompletionModelResponse,
+    GeneratedFile,
+    ResponseType,
+)
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
     ProviderToolCall,
 )
+from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.database.database import sessionmanager
+from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
+from eneo.database.tables.spaces_table import SpacesCompletionModels
 from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
 from eneo.questions.question import ToolCallInfo
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions.session_service import (
+    drain_background_saves,
     persist_final_skill_runtime_state,
     persist_partial_question_answer,
 )
@@ -786,3 +797,152 @@ async def test_persist_partial_question_answer_refuses_cross_tenant_write(
     assert row is not None
     assert row.answer == "", "cross-tenant write must be filtered out by WHERE clause"
     assert row.num_tokens_answer == 0
+
+
+_TEXT = Completion(response_type=ResponseType.TEXT, text="Here is the chart. ")
+_IMAGE = b"a generated image"
+_FAILURE = Completion(
+    response_type=ResponseType.ERROR,
+    error="The AI provider could not be reached.",
+    error_code=503,
+    error_reason="provider_unreachable",
+    stop=True,
+)
+
+
+def _generated_image() -> Completion:
+    # A new one for each answer: the turn writes the stored file to it.
+    return Completion(
+        response_type=ResponseType.FILES,
+        image=GeneratedFile(data=_IMAGE, mime_type="image/png"),
+    )
+
+
+@pytest.fixture
+async def answer(monkeypatch) -> list[Completion]:
+    """What the model gives for the next question."""
+    chunks: list[Completion] = []
+
+    async def get_response(self: CompletionService, *, model, **kwargs):
+        async def stream():
+            for chunk in chunks:
+                yield replace(chunk)
+
+        return CompletionModelResponse(
+            completion=stream(),
+            model=model,
+            extended_logging=None,
+            total_token_count=1,
+            usage=None,
+        )
+
+    monkeypatch.setattr(CompletionService, "get_response", get_response)
+    return chunks
+
+
+@pytest.fixture
+async def assistant_with_specialist(
+    client, db_container, default_user_token, completion_model_factory
+) -> str:
+    space_id = await _create_space(client, default_user_token)
+    lead, specialist = [
+        await _create_assistant(client, default_user_token, space_id) for _ in range(2)
+    ]
+    async with db_container() as container:
+        db = container.session()
+        model = await completion_model_factory(db, f"lead-{uuid4().hex[:8]}")
+        model.supports_tool_calling = True
+        db.add(
+            SpacesCompletionModels(
+                space_id=UUID(space_id), completion_model_id=model.id
+            )
+        )
+        db.add(
+            AssistantSpecialists(
+                assistant_id=UUID(lead), specialist_id=UUID(specialist)
+            )
+        )
+        await db.execute(
+            sa.update(Assistants)
+            .where(Assistants.id.in_([UUID(lead), UUID(specialist)]))
+            .values(completion_model_id=model.id, published=True)
+        )
+    return lead
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "stream"])
+@pytest.mark.parametrize(
+    "endpoint", ["assistant", "assistant-follow-up", "conversation"]
+)
+@pytest.mark.parametrize(
+    ("text", "file", "failed"),
+    [
+        pytest.param(True, True, True, id="text-file-failure"),
+        pytest.param(False, True, True, id="file-failure"),
+        pytest.param(True, False, True, id="text-failure"),
+        pytest.param(True, True, False, id="success"),
+    ],
+)
+async def test_a_failed_turn_keeps_what_it_had_answered(
+    client,
+    default_user_token,
+    assistant_with_specialist,
+    answer,
+    endpoint,
+    stream,
+    text,
+    file,
+    failed,
+):
+    headers = {"Authorization": f"Bearer {default_user_token}"}
+    asked = f"/api/v1/assistants/{assistant_with_specialist}/sessions/"
+    question = {"question": "Draw the chart.", "stream": stream}
+    if endpoint == "assistant-follow-up":
+        answer[:] = [_TEXT]
+        first = await client.post(asked, json={"question": "Hello"}, headers=headers)
+        assert first.status_code == 200, first.text
+        asked = f"{asked}{first.json()['session_id']}/"
+    elif endpoint == "conversation":
+        asked = "/api/v1/conversations/"
+        question["assistant_id"] = assistant_with_specialist
+
+    answer[:] = [
+        *([_TEXT] if text else []),
+        *([_generated_image()] if file else []),
+        *([_FAILURE] if failed else []),
+    ]
+    response = await client.post(asked, json=question, headers=headers)
+    await drain_background_saves(timeout=10)
+
+    if stream:
+        assert response.status_code == 200, response.text
+        assert ("event: error" in response.text) is failed
+    else:
+        assert response.status_code == (503 if failed else 200), response.text
+        assert (response.json().get("code") == "provider_unreachable") is failed
+
+    [conversation] = (
+        await client.get(
+            "/api/v1/conversations/",
+            params={"assistant_id": assistant_with_specialist},
+            headers=headers,
+        )
+    ).json()["items"]
+    history = await client.get(
+        f"/api/v1/conversations/{conversation['id']}/", headers=headers
+    )
+    assert history.status_code == 200, history.text
+    message = history.json()["messages"][-1]
+    assert message["question"] == "Draw the chart."
+    assert message["answer"] == (_TEXT.text if text else "")
+    assert len(message["generated_files"]) == file
+    for stored in message["generated_files"]:
+        link = await client.post(
+            f"/api/v1/files/{stored['id']}/signed-url/",
+            json={"expires_in": 60},
+            headers=headers,
+        )
+        assert link.status_code == 200, link.text
+        assert (await client.get(link.json()["url"])).content == _IMAGE

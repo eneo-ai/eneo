@@ -1,7 +1,7 @@
 import json
 from collections.abc import AsyncGenerator
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -197,6 +197,65 @@ async def test_a_failed_turn_with_specialists_keeps_its_status_without_streaming
     assert body["message"] == "The turn ended."
     assert body["code"] == (reason or "assistant_execution_failed")
     assert body["eneo_error_code"] == category
+
+
+async def _streamed(*chunks: Completion) -> tuple[list[dict[str, str]], UUID, bool]:
+    """The frames the assistants endpoint streams, the conversation they belong
+    to, and whether the turn was read to its end."""
+    finished = False
+
+    async def answer() -> AsyncGenerator[Completion, None]:
+        nonlocal finished
+        for chunk in chunks:
+            yield chunk
+        # Where the service saves the answer, after its last event.
+        finished = True
+
+    turn = _specialist_turn()
+    turn.answer = answer()
+    app = FastAPI()
+
+    @app.get("/")
+    async def ask():
+        return await to_response(turn, stream=True)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        body = (await client.get("/")).text
+    frames = [
+        dict(line.split(": ", 1) for line in frame.splitlines())
+        for frame in body.replace("\r\n", "\n").strip().split("\n\n")
+    ]
+    return frames, turn.session.id, finished
+
+
+async def test_the_assistants_endpoint_tells_a_failed_answer_from_a_finished_one():
+    text = Completion(response_type=ResponseType.TEXT, text="An exit ")
+    error = Completion(
+        response_type=ResponseType.ERROR,
+        error="The connection to the AI provider was interrupted.",
+        error_code=503,
+        error_reason="provider_connection_lost",
+        stop=True,
+    )
+
+    whole, _, _ = await _streamed(text)
+    cut_off, session_id, finished = await _streamed(text, error)
+    failed_first, _, _ = await _streamed(error)
+
+    # An answer's own frames have no event name, as before.
+    assert [set(frame) for frame in whole] == [{"data"}]
+    assert json.loads(whole[0]["data"])["answer"] == "An exit "
+    assert json.loads(cut_off[0]["data"])["answer"] == "An exit "
+    assert [frame.get("event") for frame in cut_off] == [None, "error"]
+    assert json.loads(cut_off[1]["data"]) == {
+        "session_id": str(session_id),
+        "error": "The connection to the AI provider was interrupted.",
+        "error_code": 503,
+        "code": "provider_connection_lost",
+    }
+    assert finished
+    assert [frame.get("event") for frame in failed_first] == ["error"]
 
 
 def test_tool_call_sse_preserves_null_tool_call_id():

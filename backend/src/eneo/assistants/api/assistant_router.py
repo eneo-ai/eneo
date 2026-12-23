@@ -11,6 +11,7 @@ from eneo.assistants.api.assistant_models import (
     AskAssistant,
     AssistantCreatePublic,
     AssistantPublic,
+    AssistantResponse,
     AssistantUpdatePublic,
     AssistantWidgetStatus,
     SpecialistInstructions,
@@ -52,6 +53,7 @@ from eneo.main.models import (
     PaginatedResponse,
     is_provided,
 )
+from eneo.main.stream_lifecycle import aclose_if_possible, finalizing
 from eneo.prompts.api.prompt_models import PromptSparse
 from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
@@ -61,6 +63,7 @@ from eneo.sessions.session import (
     SessionFeedback,
     SessionMetadataPublic,
     SessionPublic,
+    SSEError,
 )
 from eneo.sessions.session_protocol import (
     to_session_metadata_paginated_response,
@@ -990,48 +993,63 @@ async def delete_assistant(
     )
 
 
-@router.post(
-    "/{id}/sessions/",
-    response_model=AskResponse,
-    description="Ask an assistant and start a new session. Streams the response as Server-Sent Events if `stream` is `true`.",
-    responses=responses.streaming_response(AskResponse, [400, 403, 404]),
-)
-@endpoint_access(
-    authentication=Authentication.ASSISTANT,
-    authorization=Authorization.AUTHENTICATED,
-    reason=_ASSISTANT_ACCESS_REASON,
-)
-async def ask_assistant(
-    id: UUID,
+async def _prepare_answer(
+    container: Container,
+    *,
+    assistant_id: UUID,
     ask: AskAssistant,
-    container: Annotated[
-        Container,
-        Depends(get_container(with_user_from_assistant_api_key=True)),
-    ],
-    version: Annotated[int, Query(ge=1, le=2)] = 1,
-):
-    """Streams the response as Server-Sent Events if stream == true"""
-    service = container.assistant_service()
-    user = container.user()
+    version: int,
+    session_id: UUID | None = None,
+) -> AssistantResponse:
+    """Do the request's own work in a transaction that ends before the answer is
+    read, as `POST /conversations/` does.
 
-    file_ids = list(ask.files)
-    tool_assistant_id = None
+    What the turn stores while it answers, such as a generated file, then stays
+    when the turn fails. In the request's transaction the failure would take
+    the file back, and with it the partial answer that links to it.
+    """
+    session = cast(AsyncSession, container.session())
+    response: AssistantResponse | None = None
+    try:
+        async with session.begin():
+            response = await container.assistant_service().ask(
+                question=ask.question,
+                disabled_capabilities=ask.disabled_capabilities,
+                disabled_mcp_server_ids=ask.disabled_mcp_server_ids,
+                assistant_id=assistant_id,
+                file_ids=list(ask.files),
+                stream=ask.stream,
+                session_id=session_id,
+                tool_assistant_id=_tool_assistant_id(ask),
+                version=version,
+            )
+            if session_id is None:
+                await _audit_session_started(
+                    container,
+                    assistant_id=assistant_id,
+                    ask=ask,
+                    session_id=response.session.id,
+                )
+    except BaseException:
+        # The provider may be answering already, and nothing owns the stream yet.
+        if response is not None:
+            with finalizing("unsent answer"):
+                await aclose_if_possible(response.answer)
+        raise
+    return response
+
+
+def _tool_assistant_id(ask: AskAssistant) -> UUID | None:
     if ask.tools is not None and ask.tools.assistants:
-        tool_assistant_id = ask.tools.assistants[0].id
-    response = await service.ask(
-        question=ask.question,
-        disabled_capabilities=ask.disabled_capabilities,
-        disabled_mcp_server_ids=ask.disabled_mcp_server_ids,
-        assistant_id=id,
-        file_ids=file_ids,
-        stream=ask.stream,
-        tool_assistant_id=tool_assistant_id,
-        version=version,
-    )
+        return ask.tools.assistants[0].id
+    return None
 
-    # Audit logging for new session started
-    session_id = response.session.id
-    assistant, _ = await service.get_assistant(id)
+
+async def _audit_session_started(
+    container: Container, *, assistant_id: UUID, ask: AskAssistant, session_id: UUID
+) -> None:
+    user = container.user()
+    assistant, _ = await container.assistant_service().get_assistant(assistant_id)
 
     # Get space for context
     space = None
@@ -1046,9 +1064,9 @@ async def ask_assistant(
     extra = {
         "session_id": str(session_id),
         "stream": ask.stream,
-        "has_files": len(file_ids) > 0,
-        "file_count": len(file_ids),
-        "has_tool_assistant": tool_assistant_id is not None,
+        "has_files": len(ask.files) > 0,
+        "file_count": len(ask.files),
+        "has_tool_assistant": _tool_assistant_id(ask) is not None,
     }
 
     audit_service = container.audit_service()
@@ -1059,7 +1077,7 @@ async def ask_assistant(
         actor_type=actor_type,
         action=ActionType.SESSION_STARTED,
         entity_type=EntityType.ASSISTANT,
-        entity_id=id,
+        entity_id=assistant_id,
         description=f"Started new session with assistant '{assistant.name}'",
         metadata=AuditMetadata.standard(
             actor=user,
@@ -1069,10 +1087,39 @@ async def ask_assistant(
         ),
     )
 
+
+@router.post(
+    "/{id}/sessions/",
+    response_model=AskResponse,
+    description="Ask an assistant and start a new session. Streams the response as Server-Sent Events if `stream` is `true`. If the answer fails, the stream carries an `error` event.",
+    responses=responses.streaming_response(
+        response_codes=[400, 403, 404], models=[AskResponse, SSEError]
+    ),
+)
+@endpoint_access(
+    authentication=Authentication.ASSISTANT,
+    authorization=Authorization.AUTHENTICATED,
+    reason=_ASSISTANT_ACCESS_REASON,
+)
+async def ask_assistant(
+    id: UUID,
+    ask: AskAssistant,
+    container: Annotated[
+        Container,
+        Depends(
+            get_container(with_user_from_assistant_api_key=True, with_transaction=False)
+        ),
+    ],
+    version: Annotated[int, Query(ge=1, le=2)] = 1,
+):
+    """Streams the response as Server-Sent Events if stream == true"""
+    response = await _prepare_answer(
+        container, assistant_id=id, ask=ask, version=version
+    )
     return await assistant_protocol.to_response(
         response=response,
         stream=ask.stream,
-        show_pricing=user.can_view_model_pricing,
+        show_pricing=container.user().can_view_model_pricing,
     )
 
 
@@ -1212,8 +1259,10 @@ async def delete_assistant_session(
 @router.post(
     "/{id}/sessions/{session_id}/",
     response_model=AskResponse,
-    description="Ask a follow-up question in an existing session. Streams the response as Server-Sent Events if `stream` is `true`.",
-    responses=responses.streaming_response(AskResponse, [400, 403, 404]),
+    description="Ask a follow-up question in an existing session. Streams the response as Server-Sent Events if `stream` is `true`. If the answer fails, the stream carries an `error` event.",
+    responses=responses.streaming_response(
+        response_codes=[400, 403, 404], models=[AskResponse, SSEError]
+    ),
 )
 @endpoint_access(
     authentication=Authentication.ASSISTANT,
@@ -1226,29 +1275,16 @@ async def ask_followup(
     ask: AskAssistant,
     container: Annotated[
         Container,
-        Depends(get_container(with_user_from_assistant_api_key=True)),
+        Depends(
+            get_container(with_user_from_assistant_api_key=True, with_transaction=False)
+        ),
     ],
     version: Annotated[int, Query(ge=1, le=2)] = 1,
 ):
     """Streams the response as Server-Sent Events if stream == true"""
-    service = container.assistant_service()
-
-    file_ids = list(ask.files)
-    tool_assistant_id = None
-    if ask.tools is not None and ask.tools.assistants:
-        tool_assistant_id = ask.tools.assistants[0].id
-    response = await service.ask(
-        question=ask.question,
-        disabled_capabilities=ask.disabled_capabilities,
-        disabled_mcp_server_ids=ask.disabled_mcp_server_ids,
-        assistant_id=id,
-        file_ids=file_ids,
-        stream=ask.stream,
-        session_id=session_id,
-        tool_assistant_id=tool_assistant_id,
-        version=version,
+    response = await _prepare_answer(
+        container, assistant_id=id, ask=ask, version=version, session_id=session_id
     )
-
     return await assistant_protocol.to_response(
         response=response,
         stream=ask.stream,
