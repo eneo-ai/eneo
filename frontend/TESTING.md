@@ -479,11 +479,13 @@ The minimal PR schedule has three groups.
   app results and migration contracts. The upload worker starts on this stack
   only, after pending-result assertions. The native upload runs last.
 - **pr-phone** checks every testable route with axe in light mode and the
-  responsive contract at 390 × 844. It also runs the standalone Chromium probes.
-- **pr-walks** checks cold layout shift, keyboard focus, 200% text and spacing,
-  forced colours, dark phone axe and 667 × 300 landscape layout. Its ten core
-  screens cover login, dashboard, spaces list, chat, the assistant editor,
-  admin users, password, admin API keys, a knowledge collection and an app result.
+  responsive contract at 390 × 844. It also runs the standalone Chromium probes
+  and cold layout checks for login, dashboard, spaces list and chat.
+- **pr-walks** checks keyboard focus, 200% text and spacing, forced colours,
+  dark phone axe and 667 × 300 landscape layout on all ten core screens and
+  affected routes. It runs the remaining cold layout checks on the assistant
+  editor, admin users, password, admin API keys, a knowledge collection, an
+  app result and any additional routes.
 
 The planner combines known feature areas across the diff. For example, a
 change to chat and Skills adds both sets of journeys and both sets of routes
@@ -503,10 +505,14 @@ runner waits and setup. Sum job durations separately for runner consumption.
 
 Each group installs dependencies and Chromium while its own backend builds.
 Each has one Playwright worker, one retry in CI and its own report. Full runs
-split cold layout checks between two groups. Each route's text checks share a
-phone visit with separate steps for 200% text and WCAG spacing. The test restores
-the original font setting and reopens the route if content, geometry or measured
-violations change. Editor tests share an authenticated page only for API setup
+retain the odd/even split for cold layout checks. In both schedules each cold
+check gets a fresh context with the cache disabled, 4× CPU slowdown, Fast 4G
+and three seconds to observe shifts after the page settles.
+
+Each route's text checks share a phone visit with separate steps for 200% text
+and WCAG spacing. The test restores the original font setting and reopens
+the route if content, geometry or measured violations change. Editor tests
+share an authenticated page only for API setup
 and use separate browser contexts and fresh records.
 
 From the repository root with frontend dependencies installed, inspect a diff

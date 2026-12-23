@@ -43,6 +43,7 @@ const areas = new Map([
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const eventName = process.env.GITHUB_EVENT_NAME || "pull_request";
   let files = [];
+  let benchmark = false;
   let baseRef = process.env.GITHUB_BASE_REF;
   try {
     if (process.argv.includes("--github-event")) {
@@ -50,6 +51,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (eventName === "pull_request") {
         baseRef = event.pull_request?.base?.ref;
         files = pullRequestFiles(event.pull_request, process.env.GITHUB_SHA, process.env.GITHUB_REF);
+        benchmark = baseRef === "develop" && event.pull_request.draft === true && files.length > 0
+          && process.env.GITHUB_REF === "refs/pull/1759/merge" && process.env.CI_PUBLICATION !== "true";
       }
     } else {
       const filesPath = getArgValue("--files");
@@ -59,6 +62,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(`::warning::Cannot determine changed files; running full CI. ${error.message}`);
   }
   const plan = planCi(files, eventName, { baseRef, publication: process.env.CI_PUBLICATION === "true" });
+  // Temporary draft measurement. Both runs use the same three browser jobs.
+  if (benchmark && plan.web_next_e2e) {
+    console.error("Browser comparison with the minimal PR sample");
+    plan.web_next_walk_scope = "minimal";
+    plan.web_next_matrix = webNextMatrix("minimal");
+  }
   writeOutputs(plan);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const jobs = Object.entries(plan.expected_jobs).filter(([, required]) => required).map(([job]) => job);

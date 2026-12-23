@@ -126,15 +126,16 @@ export const SKIP_BUDGET = 11;
 
 export const skipped = () => Object.entries(allRoutes).filter(([, entry]) => "skip" in entry);
 
+// These four core screens run their cold layout checks on the PR phone stack.
+// Choose by route so adding a feature screen cannot move a check between jobs.
+export const PR_PHONE_LAYOUT_ROUTES = ["/login", "/dashboard", "/spaces/list", "/spaces/$/chat"];
+
 /** Exercise the same screens in every walk. Only the sampled PR walks set a scope. */
 export function routesForWalk(scope?: string): Record<string, Entry> {
   if (!scope) return allRoutes;
 
   const core = [
-    "/login",
-    "/dashboard",
-    "/spaces/list",
-    "/spaces/$/chat",
+    ...PR_PHONE_LAYOUT_ROUTES,
     "/spaces/$/assistants/$/edit",
     "/admin/users",
     "/account/password",

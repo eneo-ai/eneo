@@ -1036,6 +1036,10 @@ test("only the sampled PR walks narrow routes and the upload worker follows pend
   assert.deepEqual(owners("skills-parity"), []);
   assert.deepEqual(owners("a11y-routes", "@axe-phone-light"), ["pr-phone"]);
   assert.deepEqual(owners("a11y-routes", "@axe-phone-dark"), ["pr-walks"]);
+  for (const parity of ["@layout-odd", "@layout-even"]) {
+    assert.deepEqual(owners("layout-shift", `@layout-shift ${parity} @pr-phone-layout`), ["pr-phone"]);
+    assert.deepEqual(owners("layout-shift", `@layout-shift ${parity}`), ["pr-walks"]);
+  }
   assert.deepEqual(owners("responsive-contract", "@size-390x844"), ["pr-phone"]);
   assert.deepEqual(owners("responsive-contract", "@size-667x300"), ["pr-walks"]);
   assert.deepEqual(owners("responsive-contract", "@size-320x568"), []);

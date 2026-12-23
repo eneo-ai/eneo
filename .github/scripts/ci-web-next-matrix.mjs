@@ -50,14 +50,15 @@ export function prFlowSpecs(scope) {
 
 export function webNextMatrix(walkScope) {
   if (walkScope) {
-    // The phone checks visit every route. Only pr-walks samples the inventory.
+    // The two broad phone walks keep every route. Share the ten cold loads
+    // across runners without running two throttled browsers on the same host.
     const flows = spec("(" + prFlowSpecs(walkScope).join("|") + ")");
     return { include: [
       { leg: "pr-flows", grep: flows + "|@pr-core", grep_invert: "@upload-worker", upload_worker: true },
-      { leg: "pr-phone", grep: spec("(ui-probes|responsive-measure)") + "|@axe-phone-light|@size-390x844",
+      { leg: "pr-phone", grep: spec("(ui-probes|responsive-measure)") + "|@axe-phone-light|@size-390x844|@pr-phone-layout",
         grep_invert: "@upload-worker" },
       { leg: "pr-walks", grep: "@layout-shift|@keyboard|@text-size|@forced-colors|@axe-phone-dark|@size-667x300",
-        grep_invert: "@upload-worker", walk_scope: walkScope },
+        grep_invert: "@upload-worker|@pr-phone-layout", walk_scope: walkScope },
     ] };
   }
   const include = full.map(([leg, grep, exclude]) => ({

@@ -73,6 +73,10 @@ function verify(scope, expected) {
   for (const { leg, grep, cases } of selections) {
     console.log(`${leg}: ${cases.size} cases`);
     if (!cases.size) problems.push(leg + " selects no cases");
+    if (leg === "pr-phone") {
+      const cold = [...cases.values()].filter(({ file }) => file === "layout-shift");
+      if (cold.length !== 4) problems.push(`Expected four core cold loads in pr-phone, got ${cold.length}`);
+    }
     for (const [key, { tags }] of cases) {
       if (!all.has(key) || !expected.has(key)) problems.push(`${key}: unexpected in ${leg}`);
       if (seen.has(key)) problems.push(`${key}: runs in ${seen.get(key)} and ${leg}`);
