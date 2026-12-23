@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { STORAGE_STATE } from "../playwright.config";
-import { expect, test, watchCsp } from "./csp";
+import { expect, test } from "./csp";
+import { watchCsp } from "./csp";
 import { apiPost, createSpace, platformFaults, uniqueName } from "./helpers";
 
 // Only fixture writes share a page. Each test still drives a fresh browser

@@ -2,15 +2,15 @@
 const spec = (pattern) => ` ${pattern}[.]spec[.]ts `;
 
 // Balance whole walks by elapsed time, keeping a single worker on each stack.
-// Runs 51271036330 and 51274097335 put each half of layout shift at ~500s.
+// Runs 51271036330, 51274097335 and 51283437517 put each half of layout shift at ~500s.
 // Pair those with shorter walks and keep the page-level axe scans separate.
 const full = [
   ["walks-1", "@a11y-routes @phone|@contract @ipad|" + spec("(account|shell-headers)")],
   ["walks-2", "@a11y-routes @ipad"],
   ["walks-3", "@layout-odd|@a11y-routes @mini"],
-  ["walks-4", "@contract @phone|@forced-colors|@motion|" + spec("widget-[^ ]*")],
+  ["walks-4", "@contract @phone|@forced-colors|@motion"],
   ["walks-5", "@layout-even|@turn"],
-  ["walks-6", "@keyboard @desktop|@text-size|@a11y-dark"],
+  ["walks-6", "@keyboard @desktop|@text-size|@a11y-dark|" + spec("widget-[^ ]*")],
   // walks-6 already takes the dark scans from a11y.spec.ts.
   ["screens", spec("(a11y|(admin|assistant|chat|phone|knowledge|session|skills|space)-[^ ]*)"), "@a11y-dark"],
 ];
