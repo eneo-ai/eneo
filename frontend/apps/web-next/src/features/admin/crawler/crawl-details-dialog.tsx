@@ -6,7 +6,7 @@ import { pixel, proportional, type TableColumn } from "@astryxdesign/core/Table"
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { Table } from "@/components/astryx/table";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { useId, useState } from "react";
@@ -16,6 +16,7 @@ import { ListError, QueryStateBoundary } from "@/components/composites/query-sta
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { formatBytes } from "@/lib/format";
+import { useCursorPages } from "@/lib/hooks/use-paginated-query";
 import { toastApiError } from "@/lib/api/toast";
 import { CrawlRunDetailsContent } from "@/features/knowledge/crawl-run-details";
 import { canRequestCrawlStop, isActiveCrawlRun } from "@/features/knowledge/crawl-run-state";
@@ -34,24 +35,6 @@ import { intervalLabelKey } from "./schedule-format";
 type DetailsView = "details" | "source" | "history" | "matches";
 
 const RETRY_OUTCOMES = new Set(["failed", "interrupted", "partial"]);
-
-/** Previous/next over a cursor-paged list: the stack of cursors seen so far. */
-function useCursorStack() {
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  return {
-    cursor: cursors.at(-1) ?? null,
-    page: cursors.length,
-    reset: () => setCursors([null]),
-    go: (page: number, nextCursor: string | null | undefined) =>
-      setCursors((current) =>
-        page < current.length
-          ? current.slice(0, page)
-          : nextCursor
-            ? [...current, nextCursor]
-            : current
-      )
-  };
-}
 
 /** A run's requested time as a button that selects that run. */
 function RunLink({ run, onSelect }: { run: CrawlRun; onSelect: () => void }) {
@@ -78,8 +61,12 @@ function HistoryTab({
   onSelect: (runId: string) => void;
 }) {
   const t = useTranslations();
-  const stack = useCursorStack();
-  const history = useQuery(crawlerWebsiteRunsQueryOptions(browserApi, websiteId, stack.cursor));
+  const { cursor, pager } = useCursorPages(websiteId);
+  const history = useQuery({
+    ...crawlerWebsiteRunsQueryOptions(browserApi, websiteId, cursor),
+    placeholderData: keepPreviousData
+  });
+  const pages = pager(history);
   const runs = history.data?.items ?? [];
 
   const columns: TableColumn<CrawlRun>[] = [
@@ -131,14 +118,13 @@ function HistoryTab({
           )
         }
       </QueryStateBoundary>
-      {history.data && (stack.page > 1 || history.data.next_cursor) ? (
+      {pages.isPaged ? (
         <Pagination
           variant="none"
           size="sm"
-          page={stack.page}
-          hasMore={Boolean(history.data.next_cursor)}
-          isDisabled={history.isFetching}
-          onChange={(page) => stack.go(page, history.data?.next_cursor)}
+          page={pages.page}
+          hasMore={pages.hasNextPage}
+          onChange={pages.turnTo}
           label={t("history")}
         />
       ) : null}
@@ -156,8 +142,12 @@ function MatchesTab({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const stack = useCursorStack();
-  const matches = useQuery(crawlerWebsiteMatchesQueryOptions(browserApi, websiteId, stack.cursor));
+  const { cursor, pager } = useCursorPages(websiteId);
+  const matches = useQuery({
+    ...crawlerWebsiteMatchesQueryOptions(browserApi, websiteId, cursor),
+    placeholderData: keepPreviousData
+  });
+  const pages = pager(matches);
   const items: CrawlerRelatedWebsite[] = matches.data?.items ?? [];
 
   return (
@@ -202,14 +192,13 @@ function MatchesTab({
           )
         }
       </QueryStateBoundary>
-      {matches.data && (stack.page > 1 || matches.data.next_cursor) ? (
+      {pages.isPaged ? (
         <Pagination
           variant="none"
           size="sm"
-          page={stack.page}
-          hasMore={Boolean(matches.data.next_cursor)}
-          isDisabled={matches.isFetching}
-          onChange={(page) => stack.go(page, matches.data?.next_cursor)}
+          page={pages.page}
+          hasMore={pages.hasNextPage}
+          onChange={pages.turnTo}
           label={t("admin_crawler_same_address")}
         />
       ) : null}
@@ -508,9 +497,17 @@ export function CrawlDetailsDialog({
                           onSelect={selectRun}
                         />
                       ) : view === "history" ? (
-                        <HistoryTab websiteId={data.website_id} onSelect={selectRun} />
+                        <HistoryTab
+                          key={data.website_id}
+                          websiteId={data.website_id}
+                          onSelect={selectRun}
+                        />
                       ) : (
-                        <MatchesTab websiteId={data.website_id} onSelect={selectRun} />
+                        <MatchesTab
+                          key={data.website_id}
+                          websiteId={data.website_id}
+                          onSelect={selectRun}
+                        />
                       )}
                     </div>
                   </div>

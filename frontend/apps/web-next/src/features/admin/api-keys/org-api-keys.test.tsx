@@ -185,6 +185,34 @@ describe("OrgApiKeysPage", () => {
     expect(document.activeElement).toBe(previous);
   });
 
+  it("keeps the pager, and the keyboard's place, while the first page is read again", async () => {
+    let held: Promise<unknown> = Promise.resolve();
+    const { queryClient } = show(async (cursor) => {
+      await held;
+      return cursor
+        ? ok({ items: [{ ...apiKey, name: "Diariet" }], next_cursor: null, total_count: 2 })
+        : ok({ items: [apiKey], next_cursor: "second", total_count: 2 });
+    });
+    const pages = within(await screen.findByRole("navigation", { name: "Sidnumrering" }));
+    fireEvent.click(pages.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("Diariet")).toBeTruthy();
+    // The first page has been out of view for so long that it is no longer kept.
+    queryClient.removeQueries({ type: "inactive" });
+    let deliver!: (value: unknown) => void;
+    held = new Promise((resolve) => (deliver = resolve));
+
+    const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
+    previous.focus();
+    fireEvent.click(previous);
+    await waitFor(() => expect(listQueries().at(-1)?.cursor).toBeUndefined());
+    expect(previous.isConnected).toBe(true);
+    expect(document.activeElement).toBe(previous);
+    deliver(null);
+    expect(await screen.findByText("Ärendesystemet")).toBeTruthy();
+    expect(previous.isConnected).toBe(true);
+    expect(document.activeElement).toBe(previous);
+  });
+
   it("applies the filters together: search, expiry window and page size", async () => {
     show();
     await screen.findByText("Ärendesystemet");

@@ -57,7 +57,7 @@ vi.mock("@/lib/api/browser", () => ({
           data: {
             logs: [
               {
-                id: "log-1",
+                id: `log-${page}`,
                 tenant_id: "tenant-1",
                 actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
                 actor_type: "user",
@@ -65,7 +65,7 @@ vi.mock("@/lib/api/browser", () => ({
                 entity_type: "user",
                 entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
                 timestamp: "2026-09-25T08:30:00Z",
-                description: "Användaren anna.lind@kommun.se skapades",
+                description: `Användaren anna.lind@kommun.se skapades (sida ${page})`,
                 metadata: {},
                 outcome: "success",
                 created_at: "2026-09-25T08:30:00Z",
@@ -116,7 +116,7 @@ describe("AuditPage", () => {
     state.total = 150;
     renderInApp(<AuditPage />, { route: "/admin/audit" });
     const pages = within(await screen.findByRole("navigation", { name: "Sidnumrering" }));
-    expect(pages.getByText("1–100 av 150")).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 2 · 150")).toBeTruthy();
     const next = pages.getByRole("button", { name: "Gå till nästa sida" });
     const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
     const said = recordAnnouncements();
@@ -124,7 +124,7 @@ describe("AuditPage", () => {
     next.focus();
     fireEvent.click(next);
     await waitFor(() => expect(state.pages.at(-1)).toBe(2));
-    expect(await pages.findByText("101–150 av 150")).toBeTruthy();
+    expect(await screen.findByText("Sida 2 / 2 · 150")).toBeTruthy();
     expect(next.getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(next);
     await flushAnnouncements();
@@ -134,9 +134,31 @@ describe("AuditPage", () => {
 
     previous.focus();
     fireEvent.click(previous);
-    expect(await pages.findByText("1–100 av 150")).toBeTruthy();
+    expect(await screen.findByText("Sida 1 / 2 · 150")).toBeTruthy();
     expect(previous.getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(previous);
+  });
+
+  it("says which page is in view while another one loads, and counts every press", async () => {
+    state.total = 250;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    let deliver!: () => void;
+    state.heldList = new Promise((resolve) => (deliver = resolve));
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages.at(-1)).toBe(2));
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages.at(-1)).toBe(3));
+
+    expect(screen.getByText(/skapades \(sida 1\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 3 · 250")).toBeTruthy();
+
+    deliver();
+    expect(await screen.findByText(/skapades \(sida 3\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 3 / 3 · 250")).toBeTruthy();
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
   });
 
   it("moves focus to the list when the pager leaves because a page could not be read", async () => {
@@ -157,7 +179,7 @@ describe("AuditPage", () => {
     window.history.replaceState(null, "", "/admin/audit?page=9");
     renderInApp(<AuditPage />, { route: "/admin/audit?page=9" });
     await waitFor(() => expect(state.pages).toEqual([9, 2]));
-    expect(await screen.findByText("101–150 av 150")).toBeTruthy();
+    expect(await screen.findByText("Sida 2 / 2 · 150")).toBeTruthy();
     expect(window.location.search).toBe("?page=2");
   });
 
