@@ -3,17 +3,16 @@
   import * as Table from "$lib/components/resource-table/index.js";
   import HistoryActions from "./HistoryActions.svelte";
 
-  import type { Conversation, ConversationSparse } from "@eneo/eneo-js";
+  import type { Conversation } from "@eneo/eneo-js";
   import { getChatService } from "../../ChatService.svelte";
   import { toStore } from "svelte/store";
   import { m } from "$lib/paraglide/messages";
 
   type Props = {
     onConversationLoaded?: ((session: Conversation) => void) | undefined;
-    onConversationDeleted?: ((session: ConversationSparse) => void) | undefined;
   };
 
-  let { onConversationLoaded, onConversationDeleted }: Props = $props();
+  let { onConversationLoaded }: Props = $props();
 
   const chat = getChatService();
   const table = Table.createWithStore(toStore(() => chat.loadedConversations));
@@ -49,10 +48,7 @@
     }),
     table.columnActions({
       cell: (item) => {
-        return Table.renderComponent(HistoryActions, {
-          conversation: item.value,
-          onConversationDeleted
-        });
+        return Table.renderComponent(HistoryActions, { conversation: item.value });
       }
     })
   ]);

@@ -12,9 +12,10 @@ export function getChatQueryParams({
   const currentParams = page.url.searchParams;
   const params = new URLSearchParams();
 
-  // Build a map of parameters with fallbacks
+  // Build a map of parameters with fallbacks. There is none for the conversation:
+  // the one this page was opened with belongs to that chat partner only.
   const paramMap: Record<string, string | undefined> = {
-    session_id: conversation?.id ?? currentParams.get("session_id") ?? undefined,
+    session_id: conversation?.id,
     tab: tab ?? currentParams.get("tab") ?? undefined
   };
 

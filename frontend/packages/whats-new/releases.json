@@ -302,6 +302,22 @@
           }
         },
         {
+          "id": "assistant-switch-starts-new-chat",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Start a new chat when you switch assistant",
+            "sv": "Börja en ny konversation när du byter assistent"
+          },
+          "body": {
+            "en": "If you had reloaded the page or followed a link to a conversation, that conversation used to stay open when you chose another assistant, and the first assistant went on answering. Now the assistant you choose opens with a new conversation.",
+            "sv": "Om du hade laddat om sidan eller följt en länk till en konversation blev den kvar när du valde en annan assistent, och den första assistenten fortsatte att svara. Nu öppnas den assistent du väljer med en ny konversation."
+          }
+        },
+        {
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",

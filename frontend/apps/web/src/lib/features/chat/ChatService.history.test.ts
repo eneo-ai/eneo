@@ -1,0 +1,269 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatService, type ChatPartner } from "./ChatService.svelte";
+
+const showError = vi.hoisted(() => vi.fn());
+vi.mock("$lib/core/errors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/core/errors")>()),
+  toastError: showError
+}));
+
+type Request = { pagination: { cursor?: number } };
+
+/** A server with conversations 1 to `count`, newest first and two to a page. */
+function server(count: number) {
+  let stored = Array.from({ length: count }, (_, i) => ({
+    id: count - i,
+    name: `No ${count - i}`
+  }));
+  const page = (cursor = Infinity) => {
+    const rest = stored.filter(({ id }) => id <= cursor);
+    return {
+      items: rest.slice(0, 2).map(({ id, name }) => ({ id: String(id), name })),
+      total_count: stored.length,
+      next_cursor: rest[2]?.id ?? null
+    };
+  };
+  return {
+    page,
+    list: vi.fn(async ({ pagination }: Request): Promise<unknown> => page(pagination.cursor)),
+    delete: vi.fn(async ({ id }: { id: string }) => {
+      stored = stored.filter((conversation) => String(conversation.id) !== id);
+    }),
+    rename: vi.fn(async ({ id }: { id: string }, { name }: { name: string }) => {
+      stored = stored.map((c) => (String(c.id) === id ? { ...c, name } : c));
+    })
+  };
+}
+
+/** Holds back the server's next answer, with what the server has when it is asked. */
+function holdNextAnswer(conversations: ReturnType<typeof server>) {
+  let answer!: () => void;
+  let fail!: () => void;
+  conversations.list.mockImplementationOnce(({ pagination }) => {
+    const asked = conversations.page(pagination.cursor);
+    return new Promise((resolve, reject) => {
+      answer = () => resolve(asked);
+      fail = () => reject(new Error("offline"));
+    });
+  });
+  return { answer: () => answer(), fail: () => fail() };
+}
+
+function open(conversations: ReturnType<typeof server>, id = "assistant-1") {
+  return {
+    eneo: { conversations } as never,
+    chatPartner: { id, type: "assistant", tools: { assistants: [] } } as unknown as ChatPartner,
+    initialHistory: conversations.page() as never
+  };
+}
+
+const ids = (chat: ChatService) => chat.loadedConversations.map(({ id }) => id).join(" ");
+const settled = () => new Promise((resolve) => setTimeout(resolve));
+
+beforeEach(() => {
+  showError.mockClear();
+});
+
+describe("ChatService loading more of the history", () => {
+  it("asks for one page at a time, however often it is asked", async () => {
+    const conversations = server(5);
+    const chat = new ChatService(open(conversations));
+
+    await Promise.all([chat.loadMoreConversations(), chat.loadMoreConversations()]);
+
+    expect(conversations.list).toHaveBeenCalledOnce();
+    expect(ids(chat)).toBe("5 4 3 2");
+    expect(chat.hasMoreConversations).toBe(true);
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("5 4 3 2 1");
+    expect(chat.hasMoreConversations).toBe(false);
+  });
+
+  it("is under way until the page has arrived", async () => {
+    const conversations = server(3);
+    const held = holdNextAnswer(conversations);
+    const chat = new ChatService(open(conversations));
+
+    const more = chat.loadMoreConversations();
+    expect(chat.loadingMoreConversations).toBe(true);
+    await settled();
+    held.answer();
+    await more;
+
+    expect(chat.loadingMoreConversations).toBe(false);
+  });
+
+  it("says that a page could not be loaded, and loads it the next time", async () => {
+    const conversations = server(3);
+    const held = holdNextAnswer(conversations);
+    const chat = new ChatService(open(conversations));
+
+    const more = chat.loadMoreConversations();
+    await settled();
+    held.fail();
+    await more;
+    expect(showError).toHaveBeenCalledOnce();
+    expect(ids(chat)).toBe("3 2");
+    expect(chat.loadingMoreConversations).toBe(false);
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("3 2 1");
+  });
+
+  it("does not report a list that nobody asked to have read again", async () => {
+    const conversations = server(3);
+    const held = holdNextAnswer(conversations);
+    const chat = new ChatService(open(conversations));
+
+    const reload = chat.reloadHistory();
+    held.fail();
+    await reload;
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(ids(chat)).toBe("3 2");
+  });
+
+  it("adds one page to a list that is being read again", async () => {
+    const conversations = server(5);
+    const held = holdNextAnswer(conversations);
+    const chat = new ChatService(open(conversations));
+
+    const reload = chat.reloadHistory();
+    const more = [chat.loadMoreConversations(), chat.loadMoreConversations()];
+    held.answer();
+    await Promise.all([reload, ...more]);
+
+    expect(ids(chat)).toBe("5 4 3 2");
+    expect(chat.loadingMoreConversations).toBe(false);
+  });
+
+  it("keeps an assistant's page out of the list of the one opened instead", async () => {
+    const [first, second] = [server(5), server(3)];
+    const [left, opened] = [holdNextAnswer(first), holdNextAnswer(second)];
+    const chat = new ChatService(open(first));
+
+    void chat.loadMoreConversations();
+    await settled();
+    chat.init(open(second, "assistant-2"));
+    expect(chat.loadingMoreConversations).toBe(false);
+
+    // The client is the one the chat was created with, so point it at the opened assistant's list.
+    first.list.mockImplementation(second.list);
+    const more = chat.loadMoreConversations();
+    await settled();
+    left.answer();
+    await settled();
+    expect(ids(chat)).toBe("3 2");
+    expect(chat.loadingMoreConversations).toBe(true);
+
+    opened.answer();
+    await more;
+    expect(ids(chat)).toBe("3 2 1");
+    expect(chat.loadingMoreConversations).toBe(false);
+  });
+});
+
+describe("ChatService deleting from the history", () => {
+  it("offers nothing more once the whole list is shown", async () => {
+    const chat = new ChatService(open(server(2)));
+
+    await chat.deleteConversation({ id: "1" });
+
+    expect(ids(chat)).toBe("2");
+    expect(chat.totalConversations).toBe(1);
+    expect(chat.hasMoreConversations).toBe(false);
+  });
+
+  it("goes on with the next page, also when all that was shown is deleted", async () => {
+    const chat = new ChatService(open(server(5)));
+
+    await chat.deleteConversation({ id: "5" });
+    await chat.deleteConversation({ id: "4" });
+    expect(chat.totalConversations).toBe(3);
+    expect(chat.hasMoreConversations).toBe(true);
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("3 2");
+    expect(chat.totalConversations).toBe(3);
+  });
+
+  it("changes nothing when the conversation could not be deleted", async () => {
+    const conversations = server(3);
+    const failure = new Error("offline");
+    conversations.delete.mockRejectedValueOnce(failure);
+    const chat = new ChatService({
+      ...open(conversations),
+      initialConversation: { id: "3", name: "No 3", messages: [] }
+    });
+
+    await expect(chat.deleteConversation({ id: "3" })).rejects.toBe(failure);
+
+    expect(ids(chat)).toBe("3 2");
+    expect(chat.totalConversations).toBe(3);
+    expect(chat.currentConversation.id).toBe("3");
+  });
+
+  it("closes the conversation that was open, and no other", async () => {
+    const chat = new ChatService({
+      ...open(server(3)),
+      initialConversation: { id: "3", name: "No 3", messages: [] }
+    });
+
+    await chat.deleteConversation({ id: "2" });
+    expect(chat.currentConversation.id).toBe("3");
+
+    await chat.deleteConversation({ id: "3" });
+    expect(chat.currentConversation.id).toBe("");
+  });
+
+  it.each([
+    ["the list read again", (chat: ChatService) => chat.reloadHistory(), "5 4"],
+    ["a further page", (chat: ChatService) => chat.loadMoreConversations(), "5 4 2 1"]
+  ])("is not undone by %s from before it", async (_, ask, shown) => {
+    const conversations = server(5);
+    const held = holdNextAnswer(conversations);
+    const chat = new ChatService(open(conversations));
+
+    const asked = ask(chat);
+    await settled();
+    // From another tab's list, or a page this one is about to show.
+    await chat.deleteConversation({ id: "3" });
+    held.answer();
+    await asked;
+
+    expect(ids(chat)).toBe(shown);
+    expect(chat.totalConversations).toBe(4);
+  });
+
+  it("leaves the count of an assistant opened meanwhile alone", async () => {
+    const conversations = server(2);
+    let deleted!: () => void;
+    conversations.delete.mockReturnValueOnce(new Promise((resolve) => (deleted = resolve)));
+    const chat = new ChatService(open(conversations));
+
+    const deletion = chat.deleteConversation({ id: "2" });
+    chat.init({
+      ...open(conversations, "assistant-2"),
+      initialHistory: { items: [{ id: "8" }], count: 1, total_count: 1 } as never
+    });
+    deleted();
+    await deletion;
+
+    expect(ids(chat)).toBe("8");
+    expect(chat.totalConversations).toBe(1);
+  });
+});
+
+it("does not get a conversation's old name back from a list from before it was renamed", async () => {
+  const conversations = server(2);
+  const held = holdNextAnswer(conversations);
+  const chat = new ChatService(open(conversations));
+
+  const reload = chat.reloadHistory();
+  await chat.renameConversation({ id: "2" }, "Avgifter 2027");
+  held.answer();
+  await reload;
+
+  expect(chat.loadedConversations.map(({ name }) => name)).toEqual(["Avgifter 2027", "No 1"]);
+});

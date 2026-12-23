@@ -9,17 +9,10 @@
   import { m } from "$lib/paraglide/messages";
 
   export let conversation: ConversationSparse;
-  export let onConversationDeleted: ((conversation: ConversationSparse) => void) | undefined =
-    undefined;
 
   const chat = getChatService();
 
   const untitled = m.chat_history_untitled();
-
-  async function deleteConversation() {
-    await chat.deleteConversation(conversation);
-    onConversationDeleted?.(conversation);
-  }
 </script>
 
 <div class="flex items-center justify-end gap-2">
@@ -45,7 +38,7 @@
   <ConfirmDialog
     title={m.delete_conversation()}
     confirmLabel={m.delete()}
-    onConfirm={deleteConversation}
+    onConfirm={() => chat.deleteConversation(conversation)}
   >
     {#snippet trigger({ props })}
       <Button {...props} variant="destructive" size="icon" aria-label={m.delete_conversation()}>
