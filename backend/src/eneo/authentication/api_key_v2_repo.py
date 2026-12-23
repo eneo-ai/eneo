@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional, cast
 from uuid import UUID
@@ -76,25 +77,33 @@ class ApiKeysV2Repository:
 
     async def get_by_hash(
         self,
+        key_hashes: Mapping[str, str],
         *,
-        key_hash: str,
-        hash_version: Optional[str] = None,
-        key_prefix: Optional[str] = None,
+        key_prefix: str,
         tenant_id: UUID | None = None,
     ) -> Optional[ApiKeyV2InDB]:
-        query = sa.select(self.table).where(self.table.key_hash == key_hash)
-        if hash_version is not None:
-            query = query.where(self.table.hash_version == hash_version)
-        if key_prefix is not None:
-            query = query.where(self.table.key_prefix == key_prefix)
+        """The key stored with one of its hashes, ``{hash version: hash}``, the
+        version named first preferred.
+
+        One statement looks for them all. With one each, a key whose hash is
+        replaced in between has neither when it is looked for.
+        """
+        query = (
+            sa.select(self.table)
+            .where(
+                sa.tuple_(self.table.hash_version, self.table.key_hash).in_(
+                    list(key_hashes.items())
+                )
+            )
+            .where(self.table.key_prefix == key_prefix)
+        )
         if tenant_id is not None:
             query = query.where(self.table.tenant_id == tenant_id)
-        record = await self.session.scalar(query)
-
-        if record is None:
-            return None
-
-        return ApiKeyV2InDB.model_validate(record)
+        stored = {key.hash_version: key for key in await self.session.scalars(query)}
+        for version in key_hashes:
+            if version in stored:
+                return ApiKeyV2InDB.model_validate(stored[version])
+        return None
 
     async def tenant_requires_allowed_origin(self, tenant_id: UUID) -> bool:
         policy = await self.session.scalar(
