@@ -141,8 +141,9 @@ function DialogClose({ asChild = false, onClick, ...props }: ButtonLikeProps) {
   );
 }
 
+/** The column never grows with its content: a wide table scrolls in its own frame. */
 const SURFACE_CLASSES =
-  "text-ax-text grid gap-4 overflow-y-auto p-6 sm:max-w-lg [&>div:first-child]:contents";
+  "text-ax-text grid grid-cols-1 gap-4 overflow-y-auto p-6 sm:max-w-lg [&>div:first-child]:contents";
 /** Keeps a long title clear of the ✕ button in the corner. */
 const CLOSE_BUTTON_ROOM = "[&_[data-slot=dialog-title]]:pe-8";
 
