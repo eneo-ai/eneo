@@ -12,6 +12,8 @@ vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/browser", () => ({ browserApi: { GET: get, POST: post } }));
+const toast = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+vi.mock("@/lib/toast", () => ({ toast }));
 vi.mock("use-intl", () => ({
   useTranslations: () => (key: string) => key,
   useLocale: () => "en"
@@ -255,9 +257,11 @@ describe("organisation skill detail", () => {
     fireEvent.click(dialog.getByRole("checkbox", { name: "organization_skills_usage_apps" }));
     fireEvent.click(dialog.getByRole("button", { name: "skills_publish_with_updates" }));
     const stop = await screen.findByRole("button", { name: "organization_skills_rollout_stop" });
+    stop.focus();
     fireEvent.click(stop);
     updateSkill(publishedSkill);
-    expect(stop.hasAttribute("disabled")).toBe(true);
+    expect(stop.getAttribute("aria-disabled")).toBe("true");
+    expect(stop.hasAttribute("disabled")).toBe(false);
     expect(
       screen.getByRole("table", { name: "organization_skills_rollout_apps_title" })
     ).toBeTruthy();
@@ -270,7 +274,10 @@ describe("organisation skill detail", () => {
       },
       response: new Response("{}")
     });
-    await screen.findByRole("button", { name: "organization_skills_rollout_restart" });
+    const restart = await screen.findByRole("button", {
+      name: "organization_skills_rollout_restart"
+    });
+    expect(document.activeElement).toBe(restart);
     expect(post.mock.calls.some(([path]) => path.endsWith("apps/advance/"))).toBe(false);
   });
 
@@ -504,6 +511,145 @@ describe("organisation skill detail", () => {
         "/api/v1/skills/organization/{skill_id}/apps/advance/"
       ])
     );
+  });
+
+  describe("updating all outdated bindings again", () => {
+    /** The skill's bindings: one assistant and one app, each on the old version or the published one. */
+    const usage = (old: { assistants: number; apps: number }) => ({
+      ...adoptionPage,
+      summary: {
+        ...adoptionPage.summary!,
+        behind_published_count: old.assistants + old.apps,
+        revision_counts: [
+          {
+            revision_id: olderRevision.id,
+            revision_number: 1,
+            assistant_count: old.assistants,
+            app_count: old.apps,
+            personal_chat_pinned: false
+          },
+          {
+            revision_id: currentRevision.id,
+            revision_number: 2,
+            assistant_count: 1 - old.assistants,
+            app_count: 1 - old.apps,
+            personal_chat_pinned: false
+          }
+        ]
+      }
+    });
+    const offer = () =>
+      screen.findByRole("button", { name: "organization_skills_rollout_recovery_action" });
+    const updated = () =>
+      screen.getAllByRole("row", { name: "organization_skills_rollout_updated 1" });
+    const advanced = () => post.mock.calls.map(([path]) => path.split("/").at(-3));
+
+    /** The first update moves the assistant and has to leave the app behind. */
+    async function updateOnce() {
+      let answer: () => unknown = () => ok(usage({ assistants: 1, apps: 1 }));
+      get.mockImplementation((path: string) => (path.endsWith("/adoption/") ? answer() : ok({})));
+      post.mockImplementation(async (path: string) => {
+        // A request takes time: what was counted before it is older than its answer.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const moved = path.includes("/assistants/");
+        return ok({
+          counts: { advanced: moved ? 1 : 0, concurrent_change: 0, incompatible: moved ? 0 : 1 },
+          outcomes: moved ? [] : [{ outcome: "incompatible", reason: "context_window" }],
+          next_cursor: null
+        });
+      });
+      show(<OrganizationSkillPublication skill={publishedSkill} unsaved={false} />);
+      const first = await offer();
+      first.focus();
+      const answerWith = (next: () => unknown) => {
+        answer = next;
+      };
+      answerWith(() => ok(usage({ assistants: 0, apps: 1 })));
+      return { first, answerWith };
+    }
+
+    it("offers it only once the bindings have been counted after the last update", async () => {
+      const { first, answerWith } = await updateOnce();
+      let count!: () => void;
+      const reads: string[] = [];
+      answerWith(() => {
+        reads.push("adoption");
+        // The first read is the check before the update, the next one follows it.
+        if (reads.length === 1) return ok(usage({ assistants: 1, apps: 1 }));
+        return new Promise((resolve) => {
+          count = () => resolve(ok(usage({ assistants: 0, apps: 1 })));
+        });
+      });
+      fireEvent.click(first);
+      await screen.findByText("organization_skills_rollout_status_completed", {
+        selector: "h3 + *"
+      });
+      expect(updated()).toHaveLength(1);
+      expect(
+        screen.queryByRole("button", { name: "organization_skills_rollout_recovery_action" })
+      ).toBeNull();
+      // The button that was pressed is gone, for the update it started.
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("heading", { name: "organization_skills_rollout_title" })
+        )
+      );
+
+      await act(async () => count());
+      expect(await offer()).toBeTruthy();
+    });
+
+    it("updates only the kinds that have something left", async () => {
+      const { first, answerWith } = await updateOnce();
+      answerWith(() => ok(usage({ assistants: 0, apps: 1 })));
+      fireEvent.click(first);
+      await waitFor(() => expect(advanced()).toEqual(["apps"]));
+      expect(screen.queryByRole("table", { name: "assistants" })).toBeNull();
+    });
+
+    it("keeps the receipt when nothing is left after all", async () => {
+      const { first, answerWith } = await updateOnce();
+      let left = { assistants: 1, apps: 1 };
+      answerWith(() => ok(usage(left)));
+      fireEvent.click(first);
+      await waitFor(() => expect(advanced()).toEqual(["assistants", "apps"]));
+      left = { assistants: 0, apps: 1 };
+      const again = await offer();
+      // Someone else moves the app before the button is pressed.
+      left = { assistants: 0, apps: 0 };
+      again.focus();
+      fireEvent.click(again);
+
+      await waitFor(() =>
+        expect(toast.info).toHaveBeenCalledWith("organization_skills_rollout_none_left")
+      );
+      expect(advanced()).toEqual(["assistants", "apps"]);
+      expect(updated()).toHaveLength(1);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("heading", { name: "organization_skills_rollout_title" })
+        )
+      );
+    });
+
+    it("keeps the receipt and the button, and says why, when the bindings cannot be counted", async () => {
+      const { first, answerWith } = await updateOnce();
+      let left = { assistants: 1, apps: 1 };
+      answerWith(() => ok(usage(left)));
+      fireEvent.click(first);
+      await waitFor(() => expect(advanced()).toEqual(["assistants", "apps"]));
+      left = { assistants: 0, apps: 1 };
+      const again = await offer();
+      answerWith(() => Promise.reject(new EneoApiError("Tjänsten svarar inte", { status: 503 })));
+      again.focus();
+      fireEvent.click(again);
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(advanced()).toEqual(["assistants", "apps"]);
+      expect(updated()).toHaveLength(1);
+      expect(document.activeElement).toBe(again);
+      await waitFor(() => expect(again.getAttribute("aria-busy")).toBeNull());
+    });
   });
 
   it("uses the reviewed revision when a newer draft already exists and requires fresh recovery after another publication", async () => {
