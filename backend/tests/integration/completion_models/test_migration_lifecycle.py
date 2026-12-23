@@ -11,7 +11,9 @@ These tests verify end-to-end that:
 7. Migration history remains readable after cleanup via tenant/migration history
 """
 
+import asyncio
 import logging
+import re
 from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock
@@ -25,10 +27,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from eneo.ai_models.migration import base_migration_service
 from eneo.ai_models.migration.base_migration_service import BaseModelMigrationService
+from eneo.ai_models.migration.model_migration_history_repo import (
+    ModelMigrationHistoryRepo,
+)
 from eneo.completion_models.application.completion_model_usage_service import (
     CompletionModelUsageService,
 )
 from eneo.completion_models.constants import MIGRATABLE_ENTITY_TYPES
+from eneo.completion_models.domain.completion_model_repo import (
+    CompletionModelRepository,
+)
 from eneo.completion_models.infrastructure.model_cleanup_worker import (
     cleanup_orphaned_models,
 )
@@ -46,6 +54,7 @@ from eneo.database.tables.spaces_table import SpacesCompletionModels
 from eneo.events import (
     EventHandler,
     EventPublisher,
+    ModelMigrationCompleted,
     ModelMigrationFailed,
     ModelMigrationStarted,
 )
@@ -351,6 +360,119 @@ async def test_a_technical_failure_moves_nothing_and_keeps_its_text_to_itself(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["operator", "administrator"])
+@pytest.mark.parametrize("step", ["models", "history"])
+async def test_a_failure_before_the_attempt_is_recorded_is_no_refusal(
+    client,
+    super_admin_token,
+    admin_user,
+    patch_auth_service_jwt,
+    db_container,
+    completion_model_factory,
+    monkeypatch,
+    route,
+    step,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-4", provider="openai")
+        target = await completion_model_factory(session, "gpt-5", provider="openai")
+        source_id, target_id = source.id, target.id
+        token = container.auth_service().create_access_token_for_user(admin_user)
+
+    broken = AsyncMock(side_effect=chained_error())
+    if step == "models":
+        monkeypatch.setattr(CompletionModelRepository, "one_or_none", broken)
+    else:
+        monkeypatch.setattr(
+            ModelMigrationHistoryRepo, "create_migration_history", broken
+        )
+
+    with emitted(logging.getLogger("eneo")) as records:
+        if route == "administrator":
+            response = await client.post(
+                f"/api/v1/completion-models/{source_id}/migrate",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"to_model_id": str(target_id), "confirm_migration": True},
+            )
+            assert response.status_code == 422, response.text
+            answer = response.json()["message"]
+        else:
+            answer = await _migrate_as_operator(
+                client,
+                super_admin_token,
+                all_tenants=False,
+                tenant_id=admin_user.tenant_id,
+                source_id=source_id,
+                target_id=target_id,
+                confirm=True,
+                failure_status=500,
+            )
+
+    found = re.fullmatch(
+        r"Migration failed because of an unexpected error\. The server log has "
+        r"the details under migration ID (\S+)\.",
+        answer,
+    )
+    assert found, answer
+    assert any(found[1] in record.getMessage() for record in logged_errors(records))
+    assert await _migration_history(db_container) == []
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_migration_is_reported_as_done_only_when_it_is_saved(
+    admin_user, db_container, completion_model_factory, monkeypatch
+):
+    done: list[DomainEvent] = []
+
+    class Subscriber(EventHandler):
+        async def handle(self, event: DomainEvent) -> None:
+            done.append(event)
+
+    publisher = EventPublisher()
+    publisher.register_handler("ModelMigrationCompleted", Subscriber())
+    monkeypatch.setattr(
+        base_migration_service, "get_event_publisher", lambda: publisher
+    )
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-4", provider="openai")
+        target = await completion_model_factory(session, "gpt-5", provider="openai")
+        source_id, target_id = source.id, target.id
+
+    async def migrate(container) -> UUID:
+        result = (
+            await container.completion_model_migration_service().migrate_model_usage(
+                from_model_id=source_id,
+                to_model_id=target_id,
+                entity_types=None,
+                user=admin_user,
+                confirm_migration=True,
+            )
+        )
+        return result.migration_id
+
+    with pytest.raises(RuntimeError, match="not saved"):
+        async with db_container() as container:
+            await migrate(container)
+            raise RuntimeError("not saved")
+    await asyncio.sleep(0.05)
+    assert done == []
+
+    async with db_container() as container:
+        migration_id = await migrate(container)
+        assert done == []
+    async with asyncio.timeout(5):
+        while not done:
+            await asyncio.sleep(0.01)
+    [event] = done
+    assert isinstance(event, ModelMigrationCompleted)
+    assert event.migration_id == migration_id
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 @both_operator_routes
 async def test_operator_override_of_a_classification_needs_both_flags(
     client,
@@ -408,13 +530,17 @@ async def test_operator_override_of_a_classification_needs_both_flags(
         assert refusal.startswith(
             f"Migration blocked by security classification: {blocker}"
         )
-    unconfirmed = await migrate(confirm=False, override=True)
-    assert isinstance(unconfirmed, str)
-    assert unconfirmed.endswith("Set confirm_migration=true to proceed anyway.")
-    assert await space_models() == [source_id]
+    with emitted(logging.getLogger("eneo")) as records:
+        unconfirmed = await migrate(confirm=False, override=True)
+        assert isinstance(unconfirmed, str)
+        assert unconfirmed.endswith("Set confirm_migration=true to proceed anyway.")
+        assert await space_models() == [source_id]
+        overrides = [r for r in records if "force-overrode" in r.getMessage()]
+        assert overrides == []
 
-    assert isinstance(await migrate(confirm=True, override=True), dict)
-    assert await space_models() == [target_id]
+        assert isinstance(await migrate(confirm=True, override=True), dict)
+        assert await space_models() == [target_id]
+        assert any("force-overrode" in record.getMessage() for record in records)
     async with db_container() as container:
         system_id = await container.user_repo().get_system_user_id_for_tenant(
             admin_user.tenant_id

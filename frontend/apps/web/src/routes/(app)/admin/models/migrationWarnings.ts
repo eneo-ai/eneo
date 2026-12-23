@@ -31,11 +31,11 @@ export function translateMigrationWarning(
   if (code === "kwargs_reset") return m.migration_warn_kwargs_reset();
   if (code.startsWith("security_classification_insufficient:")) {
     // The name is the target model's own and may contain colons, or it is
-    // "none" without one. A classification can also be called that, so the
-    // model itself decides.
+    // "none" without one. Only a classification called that has to be told
+    // apart by the model in the list, which can be older than the answer.
     const [, count, ...name] = code.split(":");
     const classification = name.join(":");
-    const unclassified = target ? !target.security_classification : classification === "none";
+    const unclassified = classification === "none" && !target?.security_classification;
     return unclassified
       ? m.migration_blocked_security_missing({ count })
       : m.migration_blocked_security({ count, classification });

@@ -28,4 +28,12 @@ describe("the security classification blocker", () => {
       m.migration_blocked_security_missing({ count: "2" })
     );
   });
+
+  it("believes the answer when the list is older than the target's classification", () => {
+    expect(
+      translateMigrationWarning("security_classification_insufficient:2:Public", {
+        security_classification: null
+      })
+    ).toBe(m.migration_blocked_security({ count: "2", classification: "Public" }));
+  });
 });

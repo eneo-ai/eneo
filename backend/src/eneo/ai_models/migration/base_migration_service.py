@@ -23,7 +23,7 @@ What a failure may say: a `ValidationException` is Eneo's own reason, written
 for the administrator or operator who asked, and is stored and answered as it
 is. Any other exception can carry statements and data, so history, event and
 answer get one fixed sentence with the migration ID that finds the log entry
-(see `_record_technical_failure`).
+(see `_technical_failure`).
 """
 
 import logging
@@ -44,6 +44,7 @@ from eneo.completion_models.presentation.completion_model_models import (
     ValidationResult,
 )
 from eneo.database.affected_rows import affected_row_count
+from eneo.database.transaction_callbacks import after_outer_transaction
 from eneo.events import (
     ModelMigrationCompleted,
     ModelMigrationFailed,
@@ -250,6 +251,26 @@ class BaseModelMigrationService:
                     f"Target model not available: '{to_model.name}' is not enabled for your organization."
                 )
 
+            affected_count = await self._count_affected_entities(
+                from_model_id, final_entity_types, user.tenant_id
+            )
+
+            await self.history_repo.create_migration_history(
+                migration_id=migration_id,
+                tenant_id=user.tenant_id,
+                from_model_id=from_model_id,
+                to_model_id=to_model_id,
+                from_model_name=from_model.name,
+                to_model_name=to_model.name,
+                from_provider_type=getattr(from_model, "provider_type", None),
+                to_provider_type=getattr(to_model, "provider_type", None),
+                initiated_by=initiated_by,
+                status="in_progress",
+                entity_types=normalized_entity_types,
+                affected_count=affected_count,
+                started_at=start_time,
+            )
+
         except ValidationException as ve:
             log_error(
                 self.logger,
@@ -262,40 +283,11 @@ class BaseModelMigrationService:
                 },
             )
             raise
-        except Exception as e:
-            log_error(
-                self.logger,
-                logging.ERROR,
-                "Error validating models",
-                extra={
-                    "from_model_id": str(from_model_id),
-                    "to_model_id": str(to_model_id),
-                },
-                error=e,
-            )
-            raise ValidationException(
-                "Model validation failed: unable to verify model availability."
-            )
-
-        affected_count = await self._count_affected_entities(
-            from_model_id, final_entity_types, user.tenant_id
-        )
-
-        await self.history_repo.create_migration_history(
-            migration_id=migration_id,
-            tenant_id=user.tenant_id,
-            from_model_id=from_model_id,
-            to_model_id=to_model_id,
-            from_model_name=from_model.name,
-            to_model_name=to_model.name,
-            from_provider_type=getattr(from_model, "provider_type", None),
-            to_provider_type=getattr(to_model, "provider_type", None),
-            initiated_by=initiated_by,
-            status="in_progress",
-            entity_types=normalized_entity_types,
-            affected_count=affected_count,
-            started_at=start_time,
-        )
+        except Exception as error:
+            # The history has no row yet that could say it failed.
+            raise self._technical_failure(
+                error, migration_id=migration_id, tenant_id=user.tenant_id
+            ) from error
 
         await self.event_publisher.publish(
             ModelMigrationStarted(
@@ -336,18 +328,6 @@ class BaseModelMigrationService:
                     f"Migration blocked by security classification: {', '.join(validation_result.warnings)}"
                 )
 
-            if has_blockers and force_override:
-                self.logger.warning(
-                    f"User force-overrode security classification blocker: {', '.join(validation_result.warnings)}",
-                    extra={
-                        "migration_id": str(migration_id),
-                        "from_model_id": str(from_model_id),
-                        "to_model_id": str(to_model_id),
-                        "force_override": True,
-                        "warnings": validation_result.warnings,
-                    },
-                )
-
             if not validation_result.compatible and not confirm_migration:
                 duration = (datetime.now(timezone.utc) - start_time).total_seconds()
                 await self.history_repo.update_migration_history(
@@ -363,6 +343,18 @@ class BaseModelMigrationService:
                 )
                 raise ValidationException(
                     f"Migration has compatibility issues: {', '.join(validation_result.warnings)}. Set confirm_migration=true to proceed anyway."
+                )
+
+            if has_blockers and force_override:
+                self.logger.warning(
+                    f"User force-overrode security classification blocker: {', '.join(validation_result.warnings)}",
+                    extra={
+                        "migration_id": str(migration_id),
+                        "from_model_id": str(from_model_id),
+                        "to_model_id": str(to_model_id),
+                        "force_override": True,
+                        "warnings": validation_result.warnings,
+                    },
                 )
 
             if not validation_result.compatible and confirm_migration:
@@ -399,13 +391,16 @@ class BaseModelMigrationService:
                 migration_details=result,
             )
 
-            await self.event_publisher.publish(
-                ModelMigrationCompleted(
-                    migration_id=migration_id,
-                    migrated_count=result["total"],
-                    duration_seconds=duration,
-                    timestamp=datetime.now(timezone.utc),
-                )
+            completed = ModelMigrationCompleted(
+                migration_id=migration_id,
+                migrated_count=result["total"],
+                duration_seconds=duration,
+                timestamp=datetime.now(timezone.utc),
+            )
+            # A commit that fails undoes the migration.
+            after_outer_transaction(
+                self.session.sync_session,
+                on_commit=lambda: self.event_publisher.publish(completed),
             )
 
             return MigrationResult(
@@ -432,16 +427,10 @@ class BaseModelMigrationService:
             ) from error
 
     # --------------------------------------------------------------- internals
-    async def _record_technical_failure(
-        self,
-        error: Exception,
-        *,
-        migration_id: UUID,
-        tenant_id: UUID,
-        affected_count: int,
-        start_time: datetime,
+    def _technical_failure(
+        self, error: Exception, *, migration_id: UUID, tenant_id: UUID
     ) -> MigrationFailedError:
-        """Record a failure that is not a refusal and return what to raise.
+        """Log a failure that is not a refusal and return what to raise.
 
         Callers show a ValidationException's text to the person who asked, so
         every one raised here is a sentence of Eneo's own. The error's text can
@@ -461,9 +450,23 @@ class BaseModelMigrationService:
             if isinstance(error, SQLAlchemyError)
             else "an unexpected error"
         )
-        message = (
+        return MigrationFailedError(
             f"Migration failed because of {cause}. The server log has the "
             f"details under migration ID {migration_id}."
+        )
+
+    async def _record_technical_failure(
+        self,
+        error: Exception,
+        *,
+        migration_id: UUID,
+        tenant_id: UUID,
+        affected_count: int,
+        start_time: datetime,
+    ) -> MigrationFailedError:
+        """Mark the attempt as failed and return what to raise."""
+        failure = self._technical_failure(
+            error, migration_id=migration_id, tenant_id=tenant_id
         )
         now = datetime.now(timezone.utc)
         # Known gap: if the error aborted the surrounding transaction, this
@@ -479,16 +482,16 @@ class BaseModelMigrationService:
             failed_count=affected_count,
             duration_seconds=(now - start_time).total_seconds(),
             completed_at=now,
-            error_message=message,
+            error_message=str(failure),
         )
         await self.event_publisher.publish(
             ModelMigrationFailed(
                 migration_id=migration_id,
-                error_message=message,
+                error_message=str(failure),
                 timestamp=now,
             )
         )
-        return MigrationFailedError(message)
+        return failure
 
     @staticmethod
     def _ensure_source_model_not_already_migrated(from_model: Any) -> None:
