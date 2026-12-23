@@ -40,3 +40,22 @@ it("leaves focus alone on a first visit", async () => {
     .toBeVisible();
   expect(document.activeElement).toBe(document.body);
 });
+
+it("keeps both buttons within reach on a phone", async () => {
+  const before = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(390, 844);
+  try {
+    const { container } = render(AccessJustificationForm, { onSubmit: vi.fn() });
+    const submit = page.getByRole("button", { name: m.audit_access_submit() });
+    await expect.element(submit).toBeVisible();
+
+    const form = container.querySelector("form")!.getBoundingClientRect();
+    for (const button of [submit, page.getByRole("button", { name: m.audit_access_cancel() })]) {
+      const { left, right } = button.element().getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(form.left - 1);
+      expect(right).toBeLessThanOrEqual(form.right + 1);
+    }
+  } finally {
+    await page.viewport(before.width, before.height);
+  }
+});
