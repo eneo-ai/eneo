@@ -442,9 +442,10 @@ export function migrationWarningLabel(
       return t("migration_warning_kwargs_reset");
     case "security_classification_insufficient": {
       const count = Number(first ?? 0);
-      // The name is the target model's own, or "none" without one. A
-      // classification can also be called that, so the model itself decides.
-      const unclassified = target ? !target.security_classification : second === "none";
+      // The name is the target model's own, or "none" without one. Only a
+      // classification called that has to be told apart by the model in the
+      // list, which can be older than the answer.
+      const unclassified = second === "none" && !target?.security_classification;
       return unclassified
         ? t("migration_warning_security_classification_missing", { count })
         : t("migration_warning_security_classification_insufficient", {

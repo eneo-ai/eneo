@@ -223,17 +223,22 @@ it.each(["completion", "transcription"] as const)(
 );
 
 it.each([
-  ["none", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (none)."],
-  [null, "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."]
-])("tells a classification called %s from a missing one", async (classification, text) => {
-  // The code is the same for both.
-  const { dialog } = show({
-    codes: ["security_classification_insufficient:1:none"],
-    classification
-  });
-  await choose(dialog);
-  expect(await within(dialog).findByText(text)).toBeTruthy();
-});
+  // The code is the same with and without a classification called "none".
+  ["none", "none", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (none)."],
+  [null, "none", "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."],
+  // Classified by someone else after the list was read.
+  [null, "Publik", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (Publik)."]
+])(
+  "with %s in the list and %s in the answer, tells what the target model lacks",
+  async (classification, answered, text) => {
+    const { dialog } = show({
+      codes: [`security_classification_insufficient:1:${answered}`],
+      classification
+    });
+    await choose(dialog);
+    expect(await within(dialog).findByText(text)).toBeTruthy();
+  }
+);
 
 it("does not require compatibility acknowledgement for spaces only", async () => {
   const { dialog } = show({
