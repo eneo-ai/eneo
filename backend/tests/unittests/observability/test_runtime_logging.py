@@ -4,7 +4,7 @@ import logging
 import os
 import subprocess
 import sys
-from contextlib import redirect_stdout, suppress
+from contextlib import redirect_stdout
 from datetime import timedelta
 
 import pytest
@@ -88,21 +88,57 @@ def test_console_lines_follow_stdout_when_it_is_redirected():
 
 
 @pytest.mark.parametrize(
-    ("command", "argument", "work", "result"),
+    ("command", "argument", "work", "result", "printed", "exit_code"),
     [
         (
             unused_file_cleanup,
             "preview",
             "_run_from_cli",
-            unused_file_cleanup.UnusedFileSweepResult(dry_run=True),
+            unused_file_cleanup.UnusedFileSweepResult(dry_run=True, families=2),
+            {
+                "dry_run": True,
+                "families": 2,
+                "managed_bytes": 0,
+                "families_by_tenant": {},
+            },
+            0,
         ),
-        (replaced_versions, "status", "_run", ({"outcome": "complete"}, 0)),
-        (file_icon_migration, "status", "_run", '{"state": "legacy_cleaned"}'),
-        (file_icon_migration, "preflight", "_preflight", ('{"outcome": "ready"}', 0)),
+        (
+            replaced_versions,
+            "status",
+            "_run",
+            ({"outcome": "complete"}, 0),
+            {"outcome": "complete"},
+            0,
+        ),
+        (
+            replaced_versions,
+            "run",
+            "_run",
+            ({"outcome": "incomplete"}, 3),
+            {"outcome": "incomplete"},
+            3,
+        ),
+        (
+            file_icon_migration,
+            "status",
+            "_run",
+            '{"state": "legacy_cleaned"}',
+            {"state": "legacy_cleaned"},
+            0,
+        ),
+        (
+            file_icon_migration,
+            "preflight",
+            "_preflight",
+            ('{"outcome": "blocked"}', 2),
+            {"outcome": "blocked"},
+            2,
+        ),
     ],
 )
 def test_a_maintenance_command_prints_nothing_but_its_json_result(
-    command, argument, work, result, monkeypatch, capsys
+    command, argument, work, result, printed, exit_code, monkeypatch, capsys
 ):
     async def warns_then_finishes(*_args, **_kwargs):
         get_logger("eneo.app").warning("app diagnostic")
@@ -112,23 +148,30 @@ def test_a_maintenance_command_prints_nothing_but_its_json_result(
     monkeypatch.setattr(command, work, warns_then_finishes)
     monkeypatch.setattr(sys, "argv", ["command", argument])
 
-    with suppress(SystemExit):
+    try:
         command.main()
+        code = 0
+    except SystemExit as ended:
+        code = ended.code or 0
 
-    printed = capsys.readouterr()
-    assert isinstance(json.loads(printed.out), dict)
-    assert "app diagnostic" in printed.err
-    assert "module diagnostic" in printed.err
+    output = capsys.readouterr()
+    assert json.loads(output.out) == printed
+    assert code == exit_code
+    assert "app diagnostic" in output.err
+    assert "module diagnostic" in output.err
 
 
-async def test_the_database_password_is_not_logged_when_the_pool_starts():
+@pytest.mark.parametrize("password", [SENTINEL, f"first@{SENTINEL}"])
+async def test_the_database_password_is_not_logged_when_the_pool_starts(password):
+    """An unquoted "@" makes the rest of the password part of the host."""
     manager = database.DatabaseSessionManager()
 
     with emitted(database.logger) as records:
-        manager.init(f"postgresql+asyncpg://eneo:{SENTINEL}@db:5432/eneo")
+        manager.init(f"postgresql+asyncpg://eneo:{password}@db:5432/eneo")
         await manager.close()
 
-    assert any("@db:5432/eneo" in record.getMessage() for record in records)
+    messages = [record.getMessage() for record in records]
+    assert "Database pool initialized" in messages
     assert SENTINEL not in repr([record.__dict__ for record in records])
 
 

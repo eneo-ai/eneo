@@ -123,6 +123,31 @@ async def test_a_failed_start_is_logged_once_with_the_reason_eneo_wrote(
 
 
 @pytest.mark.asyncio
+async def test_a_failed_cleanup_neither_hides_the_refusal_nor_stops_the_rest(
+    services: SimpleNamespace,
+) -> None:
+    refusal = ObjectContentConfigurationError(REFUSAL)
+    services.object_storage.side_effect = refusal
+    runtime = lifespan_module.object_content_runtime
+    runtime.stop.side_effect = chained_error()
+
+    with (
+        emitted(lifespan_module.logger) as records,
+        pytest.raises(ObjectContentConfigurationError) as caught,
+    ):
+        await lifespan_module.startup()
+
+    assert caught.value is refusal
+    lifespan_module.sessionmanager.close.assert_awaited_once()
+    lifespan_module.aiohttp_client.stop.assert_awaited_once()
+    lines = [record.getMessage() for record in logged_errors(records, chain="")]
+    assert [line.partition(" at ")[0] for line in lines] == [
+        "Closing object storage failed: RuntimeError <- ValueError",
+        f"Startup failed: {REFUSAL}: ObjectContentConfigurationError",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_shutdown_drains_streamed_turns_before_closing_what_they_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

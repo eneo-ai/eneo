@@ -9,6 +9,10 @@ transcriptions, are released for the object-content reconciler.
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -734,3 +738,38 @@ async def test_sweep_preview_ends_at_a_held_file_instead_of_waiting(
                 async with asyncio.timeout(10):
                     await _preview(session, lock_timeout_ms=100)
     assert is_lock_wait_timeout(raised.value)
+
+
+async def test_the_run_command_prints_only_its_report(
+    test_settings, admin_user, tmp_path
+) -> None:
+    """In its own process, as an operator starts it: the application's loggers
+    exist before the command sends stdout elsewhere."""
+    environment = os.environ | {
+        name.upper(): str(getattr(test_settings, name))
+        for name, field in type(test_settings).model_fields.items()
+        if field.is_required()
+    }
+    environment |= {
+        "ENCRYPTION_KEY": test_settings.encryption_key,
+        "RETENTION_UNUSED_FILES_ENABLED": "false",
+    }
+
+    run = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-m", "eneo.files.unused_file_cleanup", "run"],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert run.returncode == 0, run.stderr
+    report = json.loads(run.stdout)
+    assert (report["outcome"], report["error_code"]) == (
+        "skipped",
+        "disabled_by_deployment_setting",
+    )
+    assert "skipped: turned off by a deployment setting" in run.stderr
