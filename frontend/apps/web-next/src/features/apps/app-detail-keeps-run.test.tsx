@@ -20,10 +20,30 @@ vi.mock("./run/run-view", () => ({
 }));
 afterEach(cleanup);
 
-it("keeps the run form mounted and its entered text while Resultat is looked at", () => {
+function openApp() {
   const queryClient = testQueryClient();
   queryClient.setQueryData(["apps", "app-1"], { id: "app-1", name: "Protokoll", permissions: [] });
-  renderInApp(<AppDetail appId="app-1" />, { queryClient, route: "/spaces/space-1/apps/app-1" });
+  queryClient.setQueryData(["apps", "app-2"], { id: "app-2", name: "Avtal", permissions: [] });
+  return renderInApp(<AppDetail appId="app-1" />, {
+    queryClient,
+    route: "/spaces/space-1/apps/app-1"
+  });
+}
+
+it("does not bring what is entered for one app to another", () => {
+  const { rerender } = openApp();
+  fireEvent.change(screen.getByLabelText("Fråga"), {
+    target: { value: "Sammanfatta protokollet" }
+  });
+
+  rerender(<AppDetail appId="app-2" />);
+
+  expect(screen.getByRole("heading", { name: "Avtal" })).toBeTruthy();
+  expect(screen.getByLabelText("Fråga")).toHaveProperty("value", "");
+});
+
+it("keeps the run form mounted and its entered text while Resultat is looked at", () => {
+  openApp();
 
   fireEvent.change(screen.getByLabelText("Fråga"), {
     target: { value: "Sammanfatta protokollet" }

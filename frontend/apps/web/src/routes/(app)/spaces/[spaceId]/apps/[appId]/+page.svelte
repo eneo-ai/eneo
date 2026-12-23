@@ -54,7 +54,9 @@
 
   <Page.Main>
     <Page.Tab id="run">
-      <AppRunView></AppRunView>
+      {#key data.app.id}
+        <AppRunView></AppRunView>
+      {/key}
     </Page.Tab>
     <Page.Tab id="results">
       {#if results.runs}

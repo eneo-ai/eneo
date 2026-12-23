@@ -11,8 +11,10 @@ import { m } from "$lib/paraglide/messages";
 
 /**
  * Inputs and submission for a run of the app in the current page data. Sets up the
- * `AttachmentManager` the input components read, with rules that follow the app, so it is not
- * recreated when the page switches app.
+ * `AttachmentManager` the input components read, with rules that follow the app.
+ *
+ * The page stays when another app is opened. It needs `{#key}` on the app's id around the
+ * component that calls this, so that what is entered for one app never goes to another.
  *
  * __NOTE__: Can only be called during component initialisation.
  */
@@ -47,18 +49,17 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
       return;
     }
 
-    const submitted = app;
     try {
       isSubmitting = true;
       const run = await eneo.apps.runs.create({
-        app: submitted,
+        app,
         inputs: { files: files.map(({ id }) => ({ id })), text }
       });
       text = null;
       clearUploads();
       isSubmitting = false;
       // Whoever has left the app meanwhile stays where they are. The run is among its results.
-      if (isOpen && app.id === submitted.id) onCreated(run, submitted);
+      if (isOpen) onCreated(run, app);
     } catch (err) {
       console.error(err);
       toastError(err);

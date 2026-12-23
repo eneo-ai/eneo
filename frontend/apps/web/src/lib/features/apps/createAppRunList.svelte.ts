@@ -40,6 +40,11 @@ class AppRunList {
     this.reading = false;
   }
 
+  /** The app has been left. An answer that is still to come is the last. */
+  leave() {
+    this.#changed = false;
+  }
+
   /** Leaves out a deleted run, also from an answer that was asked for before that. */
   remove({ id }: { id: string }) {
     this.#deleted.add(id);
@@ -70,9 +75,13 @@ export function createAppRunList(getApp: () => App) {
     const id = appId;
     const current = list;
     untrack(() => void current.read());
-    return subscribe("app_run_updates", (update) => {
+    const unsubscribe = subscribe("app_run_updates", (update) => {
       if (update.app_id === id) void current.read();
     });
+    return () => {
+      unsubscribe();
+      current.leave();
+    };
   });
 
   return {

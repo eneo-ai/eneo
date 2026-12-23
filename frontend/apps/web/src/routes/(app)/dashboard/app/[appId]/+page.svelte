@@ -80,7 +80,9 @@
 
   <div class="flex-grow overflow-y-auto">
     {#if activeTab === "run"}
-      <DashboardAppRunView />
+      {#key data.app.id}
+        <DashboardAppRunView />
+      {/key}
     {:else}
       <div class="p-4" role="region" aria-label={m.results()} tabindex="-1">
         {#if results.runs}

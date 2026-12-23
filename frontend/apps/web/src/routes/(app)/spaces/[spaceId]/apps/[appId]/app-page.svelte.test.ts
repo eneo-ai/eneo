@@ -169,6 +169,16 @@ describe("results of the app that is open", () => {
     expect(api.list).toHaveBeenCalledTimes(3);
   });
 
+  it("are not read once more when the app is left while they are read", async () => {
+    const first = holdResults();
+    const { switchTo } = await openResults("a1");
+    runChanged("a1");
+    await switchTo("a2");
+    first.answer(runs("one"));
+    await settled();
+    expect(api.list.mock.calls).toEqual(["a1", "a2"].map((id) => [{ app: { id } }]));
+  });
+
   it("stay when they could not be read again", async () => {
     api.list.mockResolvedValueOnce(runs("one"));
     await openResults("a1");
