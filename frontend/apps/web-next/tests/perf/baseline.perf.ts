@@ -1,14 +1,12 @@
-// Framework-neutral performance baseline for web-next (P0-baseline-harness).
-// It measures any running build (Next now, the Vite build in phase 6) the same
-// way and writes JSON, so the phase 6 gate compares like with like.
+// Performance measurement of a running web-next build, started by hand. It
+// writes JSON, so two builds measured on the same machine can be compared.
 //
 //   PERF=1 E2E_USER=... E2E_PASSWORD=... bunx playwright test --project=perf
 //
-// Options: RUNS (a positive integer, default 30, the sample count of the
-// committed baseline, fixed before measuring), PERF_OUT (default
-// test-results/perf-baseline.json), PERF_FRAMEWORK (default "next"; the package
-// whose version goes in meta). Two consecutive runs are judged by the stability
-// rule in metrics.ts (compareRuns).
+// Options: RUNS (a positive integer, default 30, fixed before measuring),
+// PERF_OUT (default test-results/perf-baseline.json), PERF_FRAMEWORK (default
+// "vite"; the package whose version goes in meta). Two consecutive runs are
+// judged by the stability rule in metrics.ts (compareRuns).
 //
 // The chat page's load metric is chat readiness (coldChatReadyMs,
 // warmChatReadyMs): milliseconds from navigation start to the first animation
@@ -40,15 +38,14 @@ import {
 
 const RUNS = parseRuns(process.env.RUNS);
 const OUT = process.env.PERF_OUT ?? "test-results/perf-baseline.json";
-const FRAMEWORK = process.env.PERF_FRAMEWORK ?? "next";
+const FRAMEWORK = process.env.PERF_FRAMEWORK ?? "vite";
 const SETTLE_MS = 2_000;
 const SPACES_LIST = "/spaces/list";
 const SPACES_LIST_HEADING = /^(alla ytor|ytor|all spaces|spaces)$/i;
 // The mock answer's first characters, which the chat shows once it streams in.
 const ANSWER_START = MOCK_REPLY.slice(0, 12);
-// A sample counts only once the requested page itself rendered. These markers
-// are framework-neutral (the Vite build renders the same features), and none of
-// them is part of the error screen.
+// A sample counts only once the requested page itself rendered. None of these
+// markers is part of the error screen.
 const PAGE_MARKERS: Record<string, (page: Page) => Locator> = {
   [CHAT_ROUTE]: (page) => chatComposer(page),
   [SPACES_LIST]: (page) => page.getByRole("heading", { level: 1, name: SPACES_LIST_HEADING }),
