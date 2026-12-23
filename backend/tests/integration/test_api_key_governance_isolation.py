@@ -13,6 +13,8 @@ import pytest
 
 from eneo.main.config import get_settings
 
+pytestmark = pytest.mark.usefixtures("apps_enabled")
+
 
 @pytest.fixture
 async def default_user(db_container):
@@ -182,47 +184,13 @@ def _low_risk_paths() -> list[str]:
 
 
 async def _resolve_scoped_ids(client, *, bearer_token: str) -> dict[str, str]:
-    """Provision scope IDs for assistant/space/app.
-
-    App scope may not be provisionable in all environments (tenant model setup).
-    In that case app-scope matrix rows are skipped rather than made flaky.
-    """
+    """Provision a space with an assistant and an app, and return their ids."""
     space_id = await _create_space(client, bearer_token=bearer_token)
     assistant_id = await _create_assistant(
         client, bearer_token=bearer_token, space_id=space_id
     )
-    scoped_ids: dict[str, str] = {
-        "space": space_id,
-        "assistant": assistant_id,
-    }
-
-    app_id: str | None = None
-    existing_apps = await client.get(
-        "/api/v1/apps/",
-        headers={"Authorization": f"Bearer {bearer_token}"},
-    )
-    if existing_apps.status_code == 200:
-        items = existing_apps.json().get("items", [])
-        if items:
-            app_id = items[0]["id"]
-    elif existing_apps.status_code not in {404}:
-        pytest.skip(
-            f"Cannot query apps endpoint while provisioning governance scope matrix "
-            f"(status={existing_apps.status_code})."
-        )
-
-    if app_id is None:
-        try:
-            app_id = await _create_app(
-                client, bearer_token=bearer_token, space_id=space_id
-            )
-        except AssertionError:
-            app_id = None
-
-    if app_id is not None:
-        scoped_ids["app"] = app_id
-
-    return scoped_ids
+    app_id = await _create_app(client, bearer_token=bearer_token, space_id=space_id)
+    return {"space": space_id, "assistant": assistant_id, "app": app_id}
 
 
 def _assert_api_key_error(
@@ -543,12 +511,10 @@ async def test_api_key_scope_smoke_matrix_no_500_on_representative_locked_and_co
         ("assistant", "read", scoped_ids["assistant"]),
         ("assistant", "admin", scoped_ids["assistant"]),
         ("space", "write", scoped_ids["space"]),
+        ("app", "admin", scoped_ids["app"]),
         ("tenant", "read", None),
         ("tenant", "admin", None),
     ]
-    app_scope_id = scoped_ids.get("app")
-    if app_scope_id is not None:
-        key_specs.append(("app", "admin", app_scope_id))
 
     for scope_type, permission, scope_id in key_specs:
         secret = await _create_api_key(
@@ -589,10 +555,8 @@ async def test_scoped_read_keys_keep_access_to_low_risk_self_service_routes(
     key_specs: list[tuple[str, str | None]] = [
         ("assistant", scoped_ids["assistant"]),
         ("space", scoped_ids["space"]),
+        ("app", scoped_ids["app"]),
     ]
-    app_scope_id = scoped_ids.get("app")
-    if app_scope_id is not None:
-        key_specs.append(("app", app_scope_id))
 
     for scope_type, scope_id in key_specs:
         secret = await _create_api_key(
@@ -649,16 +613,14 @@ async def test_scope_capability_matrix_for_core_resource_endpoints(
             scope_type="tenant",
             permission="read",
         ),
-    }
-    app_scope_id = scoped_ids.get("app")
-    if app_scope_id is not None:
-        keys["app"] = await _create_api_key(
+        "app": await _create_api_key(
             client,
             bearer_token=default_user_token,
             scope_type="app",
-            scope_id=app_scope_id,
+            scope_id=scoped_ids["app"],
             permission="read",
-        )
+        ),
+    }
 
     endpoint_matrix: list[tuple[str, set[str], set[str]]] = [
         ("/api/v1/files/", {"assistant", "space", "tenant", "app"}, set()),
@@ -667,15 +629,12 @@ async def test_scope_capability_matrix_for_core_resource_endpoints(
             {"assistant", "space", "tenant"},
             {"app"},
         ),
+        (
+            f"/api/v1/apps/{scoped_ids['app']}/",
+            {"app", "space", "tenant"},
+            {"assistant"},
+        ),
     ]
-    if app_scope_id is not None:
-        endpoint_matrix.append(
-            (
-                f"/api/v1/apps/{app_scope_id}/",
-                {"app", "space", "tenant"},
-                {"assistant"},
-            )
-        )
 
     for path, allowed_scopes, scope_denied_scopes in endpoint_matrix:
         for scope_type, secret in keys.items():
