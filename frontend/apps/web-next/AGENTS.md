@@ -179,6 +179,12 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     unless it is told `presentation="popover"` (the sheet takes no keyboard
     preset, draws no `hasEntriesOnFocus` and reports changes only at its
     Save): use the wrappers in `@/components/astryx/`.
+  - NumberInput saves the nearest bound of a number outside `min` and `max`,
+    so a mistyped limit became another number than the one typed: the wrapper
+    in `@/components/astryx/number-input` keeps it in the field, unsaved, and
+    says which numbers go (`outOfRange="reject"`, from our patch). `value` is
+    still the last committed number then, so a form holds its save on
+    `onEntryErrorChange`.
   - A `Collapsible` jumps open and shut unless it is given a
     `useAnimatedLayout` handle: the wrapper in `@/components/astryx/collapsible`
     takes the one the page panel provides (`AnimatedLayoutScope`). The chat
@@ -279,8 +285,9 @@ open), so the index has no bar of its own and names itself with a heading.
   `@astryxdesign/cli`. bun installs only releases at least 7 days old
   (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
   `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
-  makes CommandPalette mark the highlighted option as selected, and gives
-  the layers' slide-rule `<style>` the page's CSP nonce. After an upgrade bun silently skips
+  makes CommandPalette mark the highlighted option as selected, gives
+  the layers' slide-rule `<style>` the page's CSP nonce, and gives NumberInput
+  `outOfRange`. After an upgrade bun silently skips
   the stale patch and the guard tests in `src/components/astryx/` fail:
   recreate it with `bun patch @astryxdesign/core` (keep the diff free of bun's
   `.bun-tag-*` file), or drop a part Astryx has fixed.

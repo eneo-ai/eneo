@@ -496,6 +496,20 @@
           }
         },
         {
+          "id": "beta-model-limits-keep-what-you-type",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "See which token limits a new model can have",
+            "sv": "Se vilka tokengränser en ny modell kan ha"
+          },
+          "body": {
+            "en": "When you add a model in the beta web app, a token limit that is not a positive whole number now stays in the field with a message that says what it takes. No model is created until you have corrected it. Before, another number than the one you typed could be used.",
+            "sv": "När du lägger till en modell i webbappens beta står en tokengräns som inte är ett positivt heltal nu kvar i fältet med ett meddelande om vad som går att ange. Ingen modell skapas förrän du har rättat den. Tidigare kunde ett annat tal än det du skrev användas."
+          }
+        },
+        {
           "id": "admin-expired-api-keys",
           "type": "fixed",
           "area": "admin",
