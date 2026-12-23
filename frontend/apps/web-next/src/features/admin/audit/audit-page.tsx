@@ -5,6 +5,7 @@ import { pushUrl, replaceUrl, usePathname, useSearchParams } from "@/lib/navigat
 import { useTranslations } from "use-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
+import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
 import { QueryStateBoundary } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
@@ -107,7 +108,9 @@ function LogsTab() {
           >
             <QueryStateBoundary query={logsQuery} rows={5}>
               {(page) =>
-                page.logs.length === 0 ? (
+                page.page > lastPage ? (
+                  <LoadingState rows={5} />
+                ) : page.logs.length === 0 ? (
                   <EmptyState title={t("audit_no_logs_found")} />
                 ) : (
                   <AuditTable logs={page.logs} />

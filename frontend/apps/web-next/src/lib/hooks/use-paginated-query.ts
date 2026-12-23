@@ -2,41 +2,60 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { CursorPage } from "@/lib/api/pagination";
 
+type Pages = {
+  list: string;
+  /** Where each page known so far starts, in order; the first needs no cursor. */
+  starts: (string | undefined)[];
+  page: number;
+  /** Whether the list has had more than one page since it was opened. */
+  isPaged: boolean;
+};
+
+const firstPage = (list: string): Pages => ({
+  list,
+  starts: [undefined],
+  page: 1,
+  isPaged: false
+});
+
 /**
  * The page someone is on in a cursor-paged list, for Astryx's `Pagination`.
  * Another `list` (its filters changed) starts at its first page. The query that
  * reads the page at `cursor` keeps the one before it in view
- * (`keepPreviousData`); `pager(query)` is what the pager shows.
+ * (`keepPreviousData`); `pager(query)`, called while rendering, is what the
+ * pager shows.
  *
- * Where a page starts is remembered once it has been seen, so turning a page
- * never takes the pager, and the focus in it, away: not while the page loads,
- * and not when it cannot be read.
+ * Nothing but another list takes the pager, and the focus in it, away: not a
+ * page that loads or cannot be read, and not a refresh that leaves one page.
  */
 export function useCursorPages(list: unknown) {
   const key = JSON.stringify(list);
-  const [kept, setKept] = useState<{
-    key: string;
-    /** The cursor of each page seen, in order; the first page has none. */
-    starts: (string | undefined)[];
-    page: number;
-  }>({ key, starts: [undefined], page: 1 });
-  const { starts, page } = kept.key === key ? kept : { starts: [undefined], page: 1 };
+  const [kept, setKept] = useState(() => firstPage(key));
+  const pages = kept.list === key ? kept : firstPage(key);
+  if (pages !== kept) setKept(pages);
+  const { starts, page } = pages;
 
   return {
     cursor: starts[page - 1],
     pager(read: { data?: { next_cursor?: string | null }; isPlaceholderData: boolean }) {
-      const shownNext = read.data?.next_cursor ?? undefined;
-      // The cursor in view while a page loads leads to that page, not to the one after it.
-      const next = read.data && !read.isPlaceholderData ? shownNext : starts[page];
+      const next = read.data?.next_cursor ?? undefined;
+      // The page someone is on knows where the next one starts. While it loads, the
+      // page before it is in view, and what was known stays.
+      if (read.data && !read.isPlaceholderData && next !== starts[page]) {
+        const known = starts.slice(0, page);
+        setKept(
+          next === undefined
+            ? { ...pages, starts: known }
+            : { ...pages, starts: [...known, next], isPaged: true }
+        );
+      }
       return {
         page,
-        hasNextPage: next !== undefined,
-        isPaged: starts.length > 1 || shownNext !== undefined,
-        /** The page before or after the current one, or the first. */
+        hasNextPage: starts[page] !== undefined,
+        isPaged: pages.isPaged || next !== undefined,
+        /** To a page that is known: the next one, or any before it. */
         turnTo(to: number) {
-          if (to <= page) setKept({ key, starts, page: to });
-          else if (next !== undefined)
-            setKept({ key, starts: [...starts.slice(0, page), next], page: page + 1 });
+          if (to <= starts.length) setKept({ ...pages, page: to });
         }
       };
     }

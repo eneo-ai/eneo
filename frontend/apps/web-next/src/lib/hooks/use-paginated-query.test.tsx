@@ -39,6 +39,8 @@ function show() {
       act(() => view.result.current.turnTo(Math.max(1, view.result.current.page + by))),
     /** Pages that have been out of view for a while are no longer kept. */
     forget: () => view.queryClient.removeQueries({ type: "inactive" }),
+    /** The page in view is read again, as it is every few seconds in some lists. */
+    refresh: () => act(() => view.queryClient.refetchQueries({ type: "active" })),
     fail(next: boolean) {
       failing = next;
     },
@@ -85,9 +87,24 @@ describe("usePaginatedQuery", () => {
     expect(list.items()).toEqual(["a:third"]);
     expect(list.pager()).toEqual({ page: 1, isPaged: true, hasNextPage: true });
     list.turn(1);
-    expect(list.pager()).toEqual({ page: 2, isPaged: true, hasNextPage: false });
+    expect(list.pager()).toEqual({ page: 2, isPaged: true, hasNextPage: true });
     await release();
     expect(await list.shows("a:second")).toEqual({ page: 2, isPaged: true, hasNextPage: true });
+  });
+
+  it("keeps its pager when a refresh leaves a single page", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.after.first = null;
+    await list.refresh();
+    await waitFor(() =>
+      expect(list.pager()).toEqual({ page: 1, isPaged: true, hasNextPage: false })
+    );
+    list.after.first = "second";
+    await list.refresh();
+    await waitFor(() =>
+      expect(list.pager()).toEqual({ page: 1, isPaged: true, hasNextPage: true })
+    );
   });
 
   it("keeps its pager when a page cannot be read", async () => {
@@ -118,6 +135,21 @@ describe("usePaginatedQuery", () => {
     expect(list.pager().page).toBe(1);
   });
 
+  it("forgets the later pages when the page in view leads to another one", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.turn(1);
+    await list.shows("a:second");
+    // The rows of the second page have been removed meanwhile.
+    list.after.first = "third";
+    list.forget();
+    list.turn(-1);
+    await list.shows("a:first");
+    list.turn(1);
+    expect(list.pager()).toEqual({ page: 2, isPaged: true, hasNextPage: false });
+    expect(await list.shows("a:third")).toEqual({ page: 2, isPaged: true, hasNextPage: false });
+  });
+
   it("starts another list at its first page", async () => {
     const list = show();
     await list.shows("a:first");
@@ -126,5 +158,7 @@ describe("usePaginatedQuery", () => {
     list.after.first = null;
     list.changeList("b");
     expect(await list.shows("b:first")).toEqual({ page: 1, isPaged: false, hasNextPage: false });
+    list.changeList("a");
+    expect((await list.shows("a:first")).page).toBe(1);
   });
 });
