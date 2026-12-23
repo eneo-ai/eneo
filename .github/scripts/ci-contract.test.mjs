@@ -292,7 +292,7 @@ test("web-next runs all browser cases on FastAPI and has no Next runtime job", (
   assert.ok(assets > job.indexOf("- name: Wait for the E2E stack"));
   assert.ok(assets < job.indexOf("- name: Run E2E and accessibility tests"));
   assert.match(job.slice(assets), /e2e-backend:\/app\/web-bundle-report.json frontend\/apps\/web-next\/node_modules\/\.cache\/vite-bundle-report.json/);
-  // A standalone Svelte stack can skip Vite. Web-next and shared images must include it.
+  // Production images and the web-next stack build the Vite app; the Svelte stack, which never serves it, does not.
   const dockerfile = fs.readFileSync(path.join(root, "backend/Dockerfile"), "utf8");
   assert.match(dockerfile, /^ARG WEB_APP_STAGE=web-build$/m);
   assert.match(dockerfile, /^FROM \$\{WEB_APP_STAGE\} AS web-app$/m);
@@ -762,93 +762,13 @@ test("optional jobs cannot hide a failure and unknown jobs cannot bypass the gat
   assert.throws(() => evaluateCi(null, needs));
 });
 
-test("develop PRs validate the backend exactly once when sharing E2E images", () => {
-  for (const file of [skillsFile, backendFile, "e2e/seed.py", "frontend/bun.lock", ".github/workflows/ci.yml", "docker-compose.e2e.images.yml"]) {
-    const plan = developPr(file);
-    assert.ok(plan.web_next_e2e || plan.web_next_pr_e2e, file);
-    assert.equal(plan.e2e_images, true, file);
-    assert.equal(plan.expected_jobs["e2e-images"], true);
-    assert.ok(!plan.docker_matrix.include.some(({ image }) => image === "backend"));
-    assert.deepEqual(evaluateCi(plan.expected_jobs, resultsFor(plan)), []);
-    for (const result of ["skipped", "failure", "cancelled"]) {
-      const needs = resultsFor(plan);
-      needs["e2e-images"].result = result;
-      assert.ok(evaluateCi(plan.expected_jobs, needs).some((error) => error.startsWith("e2e-images:")));
-    }
-  }
-  assert.equal(developPr(skillsFile).docker, false);
-  assert.deepEqual(developPr(".github/workflows/ci.yml").docker_matrix.include.map(({ image }) => image),
-    ["frontend", "devcontainer"]);
-  for (const plan of [
-    ...[appFile, docsFile, probeFile, integrationFile, pythonUnit, reactUnit].map((file) => developPr(file)),
-    planCi([backendFile], "pull_request", { baseRef: "release/1.0" }),
-    planCi([backendFile], "pull_request"),
-    planCi([backendFile], "pull_request", { baseRef: "develop", publication: true }),
-    ...["merge_group", "push", "workflow_dispatch"].map((event) => planCi([], event, { baseRef: "develop" })),
-  ]) {
-    assert.equal(plan.e2e_images, false);
-    assert.equal(plan.expected_jobs["e2e-images"], false);
-  }
-});
-
-test("shared E2E images use the tested commit and cannot fall back to a build or registry", () => {
-  const script = path.join(root, ".github/actions/start-e2e/start.sh");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eneo-e2e-"));
-  try {
-    fs.writeFileSync(path.join(dir, "docker"), '#!/bin/sh\necho "$*"\nif [ "$2" = "$FAIL" ]; then exit 17; fi\n', { mode: 0o755 });
-    const run = (app, shared, fail = "") => {
-      const result = spawnSync("bash", [script, app, shared], {
-        encoding: "utf8",
-        env: { PATH: dir + ":" + process.env.PATH, GITHUB_SHA: "abc", RUNNER_TEMP: dir, FAIL: fail },
-      });
-      assert.equal(fs.readFileSync(path.join(dir, "e2e-stack.exit"), "utf8").trim(), String(result.status));
-      return result;
-    };
-    for (const app of ["svelte", "web-next"]) {
-      const result = run(app, "true");
-      assert.equal(result.status, 0, result.stderr);
-      for (const image of ["e2e-backend", "e2e-tools"]) {
-        assert.ok(result.stdout.includes("load --input " + dir + "/e2e-images/" + image + ".tar"));
-        assert.ok(result.stdout.includes("image inspect eneo-" + image + ":abc"));
-      }
-      assert.match(result.stdout, /-f docker-compose.e2e.images.yml up -d --no-build --wait/);
-      const local = run(app, "false");
-      assert.equal(local.status, 0, local.stderr);
-      assert.match(local.stdout, /up -d --build --wait/);
-      assert.doesNotMatch(local.stdout, /load --input|images.yml/);
-      for (const { stdout } of [result, local]) {
-        assert.equal(stdout.includes("docker-compose.e2e.web-app.yml"), app === "web-next");
-      }
-    }
-    const missing = run("web-next", "true", "inspect");
-    assert.equal(missing.status, 17);
-    assert.doesNotMatch(missing.stdout, /compose/);
-    assert.notEqual(run("web-next", "").status, 0);
-    const images = fs.readFileSync(path.join(root, "docker-compose.e2e.images.yml"), "utf8");
-    assert.equal(images.match(/pull_policy: never/g)?.length, 2);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("both browser suites need a successful audit before they can allocate runners", () => {
   const workflow = (name) => fs.readFileSync(path.join(root, ".github/workflows", name + ".yml"), "utf8");
   const ci = workflow("ci");
   for (const job of ["frontend-e2e", "frontend-web-next-e2e", "frontend-web-next-pr-e2e", "frontend-web-next-probes"]) {
     const block = ci.split("\n  " + job + ":\n")[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-    if (job === "frontend-web-next-probes") {
-      assert.match(block, /^    needs: \[changes, dependencies\]\n    if: needs\.changes\.outputs\.web_next_probes == 'true'$/m);
-      continue;
-    }
-    assert.match(block, /^    needs: \[changes, dependencies, e2e-images\]$/m);
-    // !cancelled() overrides the implicit success() for a skipped producer.
-    // Require both upstream checks explicitly and reject a missing plan.
-    const guard = block.split("    if: >-\n")[1]?.split("\n    runs-on:")[0].trim().split("\n");
-    assert.deepEqual(guard?.slice(1).map((line) => line.trim()), [
-      "!cancelled() && needs.changes.result == 'success' && needs.dependencies.result == 'success' &&",
-      "((needs.changes.outputs.e2e_images == 'true' && needs.e2e-images.result == 'success') ||",
-      "(needs.changes.outputs.e2e_images == 'false' && needs.e2e-images.result == 'skipped'))",
-    ]);
+    assert.match(block, /^    needs: \[changes, dependencies\]$/m);
+    assert.match(block, /^    if: needs\.changes\.outputs\.(frontend_e2e|web_next_e2e|web_next_pr_e2e|web_next_probes) == 'true'$/m);
   }
   for (const caller of [ci, workflow("security")]) {
     assert.match(caller, /^  dependencies:\n    uses: \.\/\.github\/workflows\/dependency-audit\.yml$/m);
@@ -904,7 +824,7 @@ test("workflow selection matches the required-job plan for each kind of change",
       for (const [job, required] of Object.entries(plan.expected_jobs)) {
         if (["changes", "security", "dependencies"].includes(job)) continue;
         const block = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-        const condition = block?.match(/^    if: (?:>-\n      )?needs\.changes\.outputs\.([a-z0-9_]+) == 'true'(?: &&)?$/m);
+        const condition = block?.match(/^    if: needs\.changes\.outputs\.([a-z0-9_]+) == 'true'$/m);
         assert.ok(condition, `${job} must use the canonical scope output`);
         assert.equal(plan[condition[1]], required, `${event}, ${files}: ${job}`);
       }

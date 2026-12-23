@@ -63,8 +63,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       + `Required jobs: ${jobs.map((job) => `\`${job}\``).join(", ")}.\n\n`
       + (plan.web_next_pr_e2e ? `Web-next PR stacks: ${plan.web_next_pr_matrix.include.length}.\n\n` : "")
       + (plan.web_next_walk_scope ? `Route walks: core + \`${plan.web_next_walk_scope}\`.\n\n` : "")
-      + (plan.e2e_images ? "Shared E2E images: backend and tool runtime.\n\n" : "")
-      + `Other Docker images: ${plan.docker_matrix.include.map(({ image }) => image).join(", ") || "none"}.\n`);
+      + `Docker images: ${plan.docker_matrix.include.map(({ image }) => image).join(", ") || "none"}.\n`);
   }
 }
 
@@ -87,8 +86,8 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
   // Only develop has the mandatory full merge-queue run. Keep release PRs,
   // publication, missing metadata and unclassified changes on their usual plan.
   const paths = normalizeFiles(files);
-  const developPr = eventName === "pull_request" && baseRef === "develop" && !publication;
-  const eligiblePr = developPr && scope.web_next_e2e && !scope.full;
+  const eligiblePr = eventName === "pull_request" && baseRef === "develop" && !publication
+    && scope.web_next_e2e && !scope.full;
   const probes = eligiblePr && paths.every(isStandaloneProbe);
   const integration = eligiblePr && paths.every(isIntegrationTest);
   // Scheduling and coverage are independent. An empty scope runs every
@@ -98,16 +97,11 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
   if (eligiblePr) scope.web_next_e2e = false;
   if (probes || integration) scope.docker_backend = false;
 
-  // Bake validates the same production backend with its web context. Only
-  // share it when multiple web-next stacks would otherwise build it.
-  const sharedImages = developPr && (prE2e || scope.web_next_e2e);
   // Publication builds and checks the backend and frontend images it publishes.
   const images = dockerImages.filter(({ image }) => scope[`docker_${image.replaceAll("-", "_")}`]
-    && !(sharedImages && image === "backend")
     && !(publication && ["backend", "frontend"].includes(image)));
   return {
     ...scope,
-    e2e_images: sharedImages,
     web_next_pr_e2e: prE2e,
     web_next_pr_matrix: prE2e ? webNextPrMatrix(walkScope) : { include: [] },
     web_next_walk_scope: walkScope,
@@ -122,7 +116,6 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
       "backend-tests": scope.backend,
       "frontend-shared": scope.frontend_shared,
       frontend: scope.frontend,
-      "e2e-images": sharedImages,
       "frontend-e2e": scope.frontend_e2e,
       "frontend-web-next": scope.web_next,
       "frontend-web-next-tests": scope.web_next,
@@ -317,7 +310,6 @@ function writeOutputs(scope) {
   for (const name of outputNames) {
     console.log(`${name}=${scope[name] ? "true" : "false"}`);
   }
-  console.log(`e2e_images=${scope.e2e_images}`);
   console.log(`web_next_pr_e2e=${scope.web_next_pr_e2e}`);
   console.log(`web_next_pr_matrix=${JSON.stringify(scope.web_next_pr_matrix)}`);
   console.log(`web_next_walk_scope=${scope.web_next_walk_scope}`);

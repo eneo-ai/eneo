@@ -77,7 +77,6 @@ jobs:
       backend: ${{ steps.scope.outputs.backend }}
       frontend_shared: ${{ steps.scope.outputs.frontend_shared }}
       frontend: ${{ steps.scope.outputs.frontend }}
-      e2e_images: ${{ steps.scope.outputs.e2e_images }}
       frontend_e2e: ${{ steps.scope.outputs.frontend_e2e }}
       schema: ${{ steps.scope.outputs.schema }}
       scripts: ${{ steps.scope.outputs.scripts }}
@@ -493,64 +492,10 @@ jobs:
       - name: Test
         run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test
 
-  # Replace the backend dry run on develop PRs with the actual images tested
-  # below. Start alongside the audit, independently of other Docker checks.
-  e2e-images:
-    name: Build E2E images
-    needs: changes
-    if: needs.changes.outputs.e2e_images == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Free disk for the E2E stack
-        uses: ./.github/actions/free-disk
-
-      - &setup-ci-buildx
-        name: Set up Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-        with:
-          version: v0.33.0
-          driver-opts: image=moby/buildkit@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
-
-      - name: Build backend and tool runtime in parallel
-        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
-        with:
-          source: .
-          files: |
-            docker-compose.e2e.ci.yml
-            docker-compose.e2e.web-app.yml
-            docker-compose.e2e.images.yml
-          pull: true
-          push: false
-          set: |
-            e2e-backend.cache-from=type=gha,scope=ci-backend,timeout=2m
-            e2e-backend.cache-from=type=gha,scope=backend,timeout=2m
-            e2e-backend.output=type=docker,dest=e2e-backend.tar
-            e2e-tool-runtime.output=type=docker,dest=e2e-tools.tar
-
-      - name: Share images within this run
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: e2e-images-${{ github.sha }}
-          path: |
-            e2e-backend.tar
-            e2e-tools.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-          overwrite: true
-
   frontend-e2e:
     name: Svelte E2E
-    needs: [changes, dependencies, e2e-images]
-    if: >-
-      needs.changes.outputs.frontend_e2e == 'true' &&
-      !cancelled() && needs.changes.result == 'success' && needs.dependencies.result == 'success' &&
-      ((needs.changes.outputs.e2e_images == 'true' && needs.e2e-images.result == 'success') ||
-       (needs.changes.outputs.e2e_images == 'false' && needs.e2e-images.result == 'skipped'))
+    needs: [changes, dependencies]
+    if: needs.changes.outputs.frontend_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -560,11 +505,20 @@ jobs:
       - name: Free disk for the E2E stack
         uses: ./.github/actions/free-disk
 
+      # Isolated, prod-safe stack: own postgres/redis, a deterministic mock model,
+      # and the backend built from its Dockerfile. Nothing touches a real provider.
       - name: Start isolated E2E stack in the background
-        uses: ./.github/actions/start-e2e
-        with:
-          app: svelte
-          shared-images: ${{ needs.changes.outputs.e2e_images }}
+        # Building the backend image and waiting for the stack's health checks
+        # take ~2 min and need nothing from the frontend steps, so they overlap
+        # with bun install and the web build. "Wait for the E2E stack" collects
+        # the exit status before the tests start.
+        run: |
+          df -h
+          # Docker build space is freed again before the stack is healthy, so a
+          # snapshot afterwards misses the peak; sample free space while it builds.
+          nohup bash -c 'while :; do df --output=avail -BM / | tail -n1; sleep 5; done' > "$RUNNER_TEMP/disk-free.txt" 2>&1 &
+          nohup bash -c 'docker compose -f docker-compose.e2e.ci.yml up -d --build --wait; echo $? > "$RUNNER_TEMP/e2e-stack.exit"' \
+            > "$RUNNER_TEMP/e2e-stack.log" 2>&1 &
 
       - name: Set up frontend dependencies
         uses: ./.github/actions/setup-frontend
@@ -673,12 +627,8 @@ jobs:
   # steps with the matrix selected by the scope job.
   frontend-web-next-e2e:
     name: Frontend E2E (web-next) ${{ matrix.leg }}
-    needs: [changes, dependencies, e2e-images]
-    if: >-
-      needs.changes.outputs.web_next_e2e == 'true' &&
-      !cancelled() && needs.changes.result == 'success' && needs.dependencies.result == 'success' &&
-      ((needs.changes.outputs.e2e_images == 'true' && needs.e2e-images.result == 'success') ||
-       (needs.changes.outputs.e2e_images == 'false' && needs.e2e-images.result == 'skipped'))
+    needs: [changes, dependencies]
+    if: needs.changes.outputs.web_next_e2e == 'true'
     runs-on: ubuntu-24.04
     # Allow a 15-minute route walk and its retry to finish. A timed-out job
     # also loses its !cancelled() report upload.
@@ -712,11 +662,19 @@ jobs:
       - name: Free disk for the E2E stack
         uses: ./.github/actions/free-disk
 
+      # Isolated, prod-safe stack: own postgres/redis, a deterministic mock model,
+      # and the backend built from its Dockerfile. Nothing touches a real provider.
       - name: Start isolated E2E stack in the background
-        uses: ./.github/actions/start-e2e
-        with:
-          app: web-next
-          shared-images: ${{ needs.changes.outputs.e2e_images }}
+        # The backend image build and health checks overlap with bun install and
+        # browser setup. "Wait for the E2E stack" collects the exit status
+        # before the tests start.
+        run: |
+          df -h
+          # Docker build space is freed again before the stack is healthy, so a
+          # snapshot afterwards misses the peak; sample free space while it builds.
+          nohup bash -c 'while :; do df --output=avail -BM / | tail -n1; sleep 5; done' > "$RUNNER_TEMP/disk-free.txt" 2>&1 &
+          nohup bash -c 'docker compose -f docker-compose.e2e.ci.yml -f docker-compose.e2e.web-app.yml up -d --build --wait; echo $? > "$RUNNER_TEMP/e2e-stack.exit"' \
+            > "$RUNNER_TEMP/e2e-stack.log" 2>&1 &
 
       - name: Set up frontend dependencies
         uses: ./.github/actions/setup-frontend
@@ -923,12 +881,8 @@ jobs:
   # stacks with the complete route inventory and all device variants.
   frontend-web-next-pr-e2e:
     name: Frontend E2E (web-next) ${{ matrix.leg }}
-    needs: [changes, dependencies, e2e-images]
-    if: >-
-      needs.changes.outputs.web_next_pr_e2e == 'true' &&
-      !cancelled() && needs.changes.result == 'success' && needs.dependencies.result == 'success' &&
-      ((needs.changes.outputs.e2e_images == 'true' && needs.e2e-images.result == 'success') ||
-       (needs.changes.outputs.e2e_images == 'false' && needs.e2e-images.result == 'skipped'))
+    needs: [changes, dependencies]
+    if: needs.changes.outputs.web_next_pr_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -988,7 +942,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - *setup-ci-buildx
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          version: v0.33.0
+          driver-opts: image=moby/buildkit@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
 
       - name: Add swap for frontend image build
         if: matrix.image == 'frontend'
@@ -1030,7 +988,6 @@ jobs:
       - backend-tests
       - frontend-shared
       - frontend
-      - e2e-images
       - frontend-e2e
       - frontend-web-next
       - frontend-web-next-tests
