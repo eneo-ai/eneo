@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import sys
 import textwrap
 import zipfile
@@ -84,6 +85,24 @@ async def test_bounded_extraction_preserves_supported_document_text(
     expected = extractor.extract(path)
     assert "Knowledge" in expected
     assert await extractor.extract_bounded(path) == expected
+
+
+def test_the_child_never_loads_the_log_output():
+    """Its standard output is the document's text; a log line would be read as
+    part of the document."""
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, eneo.files.extraction_worker, eneo.files.text; "
+            "print('eneo.main.logging' in sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert loaded.stdout.strip() == "False"
 
 
 @pytest.mark.parametrize(

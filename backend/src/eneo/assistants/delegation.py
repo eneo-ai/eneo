@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import aclosing, contextmanager
 from contextvars import ContextVar
@@ -40,6 +41,7 @@ from eneo.completion_models.domain.execution_budget import (
 from eneo.completion_models.infrastructure.static_prompts import (
     CITATION_PLACEMENT_INSTRUCTION,
 )
+from eneo.files.attachment_budget import ContextTooLargeException
 from eneo.main.exceptions import (
     BadRequestException,
     KnowledgeModelUnavailableException,
@@ -50,6 +52,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 
 CONSULT_ASSISTANT_TOOL = "eneo_consult_assistant"
 READ_SPECIALIST_SOURCE_TOOL = "eneo_read_specialist_source"
@@ -258,7 +261,18 @@ class AssistantDelegation:
         consultation: AssistantConsultation,
         call_id: str,
         status: Literal["denied", "timeout", "cancelled"] = "denied",
+        *,
+        error: Exception | None = None,
     ) -> AssistantConsultation:
+        # The handoff checks access again, so one refusal can arrive here twice.
+        if error is not None and consultation.status != status:
+            log_error(
+                logger,
+                logging.INFO,
+                "Specialist consultation withheld",
+                error=error,
+                extra={"consultation_id": str(consultation.id)},
+            )
         # Streaming, cancellation recovery and persistence all read the same record.
         denied = AssistantConsultation(
             id=consultation.id,
@@ -518,6 +532,7 @@ class AssistantDelegation:
                 question=request.question,
             )
             previous_prefixes = self.budget.reference_prefixes.copy()
+            failure_reason: str | None = None
             self.consultations.append(consultation)
             files_by_call: dict[str, list[UUID]] = {}
             yield self._event(consultation)
@@ -576,8 +591,21 @@ class AssistantDelegation:
                                 )
                                 else "incomplete"
                             )
-            except _ACCESS_DENIED:
-                consultation = self._withhold(consultation, call_id)
+            except ContextTooLargeException as exc:
+                # A bad request like the refusals below, but the specialist is
+                # still the user's to ask: its model has no room for the prompt
+                # and the files together.
+                consultation.status = "failed"
+                failure_reason = "context_too_large_for_specialist"
+                log_error(
+                    logger,
+                    logging.INFO,
+                    "Prompt and files do not fit the specialist's model",
+                    error=exc,
+                    extra={"consultation_id": str(consultation.id)},
+                )
+            except _ACCESS_DENIED as exc:
+                consultation = self._withhold(consultation, call_id, error=exc)
             except ExecutionLimitReached:
                 consultation.status = "incomplete"
             except TimeoutError:
@@ -613,10 +641,12 @@ class AssistantDelegation:
                         self.budget.reference_prefixes,
                     )
                     checks = self._comparison(consultation, passages, readable)
-                    self._results[call_id] = handoff(consultation, published, checks)
+                    self._results[call_id] = handoff(
+                        consultation, published, checks, failure_reason
+                    )
                     self._result_references[call_id] = published
-            except _ACCESS_DENIED:
-                consultation = self._withhold(consultation, call_id)
+            except _ACCESS_DENIED as exc:
+                consultation = self._withhold(consultation, call_id, error=exc)
             except BaseException:
                 # The handoff itself can be interrupted. Abort persistence reads this same record.
                 self._withhold(consultation, call_id, "cancelled")

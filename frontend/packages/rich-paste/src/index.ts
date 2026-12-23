@@ -100,7 +100,7 @@ type Block = { text: string; listItem?: boolean };
 export function htmlToMarkdown(html: string): string | null {
   if (!html || html.length > MAX_HTML_CHARS) return null;
   const body = parse(html);
-  if (!body) return null;
+  if (!body || isEditorCopy(body)) return null;
   const context: Context = {
     rich: false,
     marks: true,
@@ -163,6 +163,46 @@ function isElement(node: Node): node is Element {
 
 function styleOf(element: Element): string {
   return element.getAttribute("style") ?? "";
+}
+
+/**
+ * Editor themes colour each token and can add emphasis. Ignore the way the
+ * clipboard encodes indentation and gaps between lines. Keep every other
+ * text node significant so the same font on prose cannot erase its markup.
+ */
+function isEditorCopy(body: HTMLElement): boolean {
+  const block = body.children.length === 1 ? body.children[0] : undefined;
+  if (block?.tagName !== "DIV") return false;
+  if (block.textContent?.trim() !== body.textContent?.trim()) return false;
+  if (!/(^|;)\s*font-family\s*:[^;]*\bmonospace\b/i.test(styleOf(block)))
+    return false;
+  const values = [
+    ...styleOf(block).matchAll(/(?:^|;)\s*white-space\s*:\s*([a-z-]+)/gi),
+  ];
+  if (values.at(-1)?.[1]?.toLowerCase() !== "pre") return false;
+
+  function isSpacing(node: Node): boolean {
+    if (node.nodeType === 8) return true;
+    if (node.nodeType === 3) return !node.textContent?.trim();
+    return isElement(node) && node.tagName === "BR";
+  }
+
+  function isToken(node: Node): boolean {
+    if (isSpacing(node)) return true;
+    if (!isElement(node) || node.tagName !== "SPAN" || node.children.length)
+      return false;
+    return (
+      !node.textContent?.trim() || /(^|;)\s*color\s*:/i.test(styleOf(node))
+    );
+  }
+
+  return [...block.childNodes].every(
+    (line) =>
+      isSpacing(line) ||
+      (isElement(line) &&
+        line.tagName === "DIV" &&
+        [...line.childNodes].every(isToken)),
+  );
 }
 
 function hasBlockContent(element: Element): boolean {
@@ -229,7 +269,7 @@ function blocks(
         out.push({ text: text.replace(/^/gm, "> ").replace(/^> $/gm, ">") });
       }
     } else if (tag === "PRE") {
-      const text = (node.textContent ?? "").replace(/^\n+|\s+$/g, "");
+      const text = verbatim(node).replace(/^\n+|\s+$/g, "");
       if (text) {
         context.rich = true;
         out.push({ text: `\`\`\`\n${text}\n\`\`\`` });
@@ -244,6 +284,27 @@ function blocks(
   }
   flush();
   return out;
+}
+
+/** Code with every space as written, where a <br> or a block ends its line. */
+function verbatim(node: Node): string {
+  if (node.nodeType === 3) return node.nodeValue ?? "";
+  if (!isElement(node) || SKIPPED.has(node.tagName)) return "";
+  if (node.tagName === "BR") return "\n";
+  let text = "";
+  let afterBlock = false;
+  for (const child of node.childNodes) {
+    const block = isElement(child) && BLOCKS.has(child.tagName);
+    const content = verbatim(child);
+    if (!block && !content) continue;
+
+    // Wait for the next node so a literal newline can end the previous block.
+    const startsLine = block || (afterBlock && !content.startsWith("\n"));
+    if (startsLine && text && !text.endsWith("\n")) text += "\n";
+    text += content || "\n"; // An empty block is a blank line.
+    afterBlock = block;
+  }
+  return text;
 }
 
 function list(element: Element, context: Context, depth: number): string {

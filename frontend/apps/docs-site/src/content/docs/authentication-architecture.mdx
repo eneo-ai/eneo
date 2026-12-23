@@ -501,8 +501,7 @@ uv run python -m eneo.cli.generate_encryption_key
 | `iat` | **Yes** | Required; a token issued more than the clock leeway in the future is rejected as not yet valid |
 | `sub` | **Yes** | Required; a configured subject claim (`claims_mapping.subject`) is required as well |
 | `nonce` | **Yes** | Must equal the transaction's nonce |
-| `auth_time` | Conditional | When present, a number not in the future |
-| `acr`, `amr` | Conditional | When present, text and a list of text |
+| `auth_time`, `acr`, `amr` | No | Eneo does not ask for them and decides nothing on them; a value in an unexpected form is ignored |
 | `at_hash` | Conditional | If present, must match access token hash |
 | `email_verified` | Conditional | For the standard `email`, explicit `false` rejects login before account lookup when this claim decides; omission is allowed for existing active members, while JIT requires `true` |
 | `xms_edov` | Conditional | Entra ID's "email domain owner verified" claim; a positive value verifies the standard `email` for JIT when `email_verified` is absent |
@@ -641,7 +640,7 @@ Enable debug logging via the observability API (`POST /api/v1/sysadmin/observabi
 
 The address appears only once the sign-in is admitted (`callback.jit_provisioning`, `callback.success`): no event of a refused sign-in carries it.
 
-A refused or failed sign-in is logged whether or not debug logging is on: `oidc_transaction_refused` and `oidc_response_refused` name the check that refused it, and `oidc_transaction_store_failed` means Redis is missing or failing.
+A refused or failed sign-in is logged whether or not debug logging is on: `oidc_transaction_refused` and `oidc_response_refused` name the check that refused it, and `oidc_transaction_store_failed` means Redis is missing or failing. `oidc_claims_ignored` names optional claims that came in an unexpected form; it does not stop the sign-in.
 
 ---
 

@@ -67,9 +67,13 @@ it("keeps the ordinary chat warning after a failed model change until a retry sa
     route: "/spaces/space-1/assistants/lead/edit"
   });
   const warning = /Samordnaren kan inte svara i vanliga chattar/;
+  const chosenModelNote = /Med vald modell svarar assistenten på egen hand/;
   expect(screen.getByText(warning)).toBeTruthy();
+  expect(screen.queryByText(chosenModelNote)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Verktygsmodell/ }));
   fireEvent.click(await screen.findByRole("option", { name: /Textmodell/ }));
+  // The section speaks of the chosen model at once; the warning is about the saved one.
+  expect(screen.getByText(chosenModelNote)).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await screen.findByText("Kunde inte spara ändringarna", { selector: "a" });

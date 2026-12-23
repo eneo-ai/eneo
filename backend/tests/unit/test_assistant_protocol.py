@@ -1,22 +1,32 @@
 import json
+from collections.abc import AsyncGenerator
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from eneo.ai_models.completion_models.completion_model import (
+    AssistantConsultation,
     Completion,
     McpToolReference,
     ResponseType,
     TokenUsage,
     ToolCallMetadata,
 )
+from eneo.assistants.api.assistant_models import AssistantResponse
 from eneo.assistants.api.assistant_protocol import (
     to_ask_conversation_response,
+    to_conversation_response,
+    to_response,
     to_sse_response,
 )
 from eneo.authentication.principal_types import PrincipalType
 from eneo.files.file_models import File, FileType
+from eneo.main.exceptions import ErrorCodes
 from eneo.questions.question import UseTools
+from eneo.server.exception_handlers import add_exception_handlers
 from eneo.sessions.session import SessionInDB, TokenUsageEvent
 
 
@@ -78,6 +88,117 @@ def test_non_streaming_conversation_response_carries_the_files_the_answer_made()
     assert [file.id for file in response.generated_files] == [made.id]
     assert response.generated_files[0].mimetype == "text/markdown"
     assert "checksum" not in response.generated_files[0].model_dump()
+
+
+def _specialist_turn(*chunks: Completion) -> AssistantResponse:
+    """What asking an assistant with specialists gives: a stream, asked for or not."""
+
+    async def answer() -> AsyncGenerator[Completion, None]:
+        for chunk in chunks:
+            yield chunk
+
+    return AssistantResponse.model_construct(
+        question="Question",
+        files=[],
+        session=SessionInDB(id=uuid4(), user_id=uuid4(), name="Conversation"),
+        answer=answer(),
+        info_blobs=[],
+        completion_model=None,
+        tools=UseTools(assistants=[]),
+    )
+
+
+# The assistant's own sessions endpoint and the conversations endpoint.
+_ENDPOINTS = pytest.mark.parametrize(
+    "respond",
+    [to_response, to_conversation_response],
+    ids=["assistants", "conversations"],
+)
+
+
+@_ENDPOINTS
+async def test_a_turn_with_specialists_answers_a_client_that_does_not_stream(respond):
+    source = McpToolReference(
+        id=uuid4(),
+        tool_call_id=None,
+        mcp_tool_name=None,
+        uri="eneo://info-blob/1",
+        mime_type="text/plain",
+        content="An exit plan is required.",
+        meta={},
+        order=0,
+    )
+    consultation = AssistantConsultation(
+        id=uuid4(), ordinal=1, assistant_id=uuid4(), assistant_name="IT", question="?"
+    )
+
+    response = await respond(
+        _specialist_turn(
+            Completion(
+                response_type=ResponseType.CONSULTATION, consultations=[consultation]
+            ),
+            Completion(
+                response_type=ResponseType.CONSULTATION,
+                consultations=[replace(consultation, status="failed")],
+            ),
+            Completion(response_type=ResponseType.TEXT, text="An exit plan "),
+            Completion(
+                response_type=ResponseType.TEXT,
+                text="is needed.",
+                mcp_tool_references=[source],
+            ),
+        ),
+        stream=False,
+    )
+
+    assert response.answer == "An exit plan is needed."
+    assert [(c.id, c.status) for c in response.consultations] == [
+        (consultation.id, "failed")
+    ]
+    assert [reference.id for reference in response.mcp_tool_references] == [source.id]
+
+
+@_ENDPOINTS
+@pytest.mark.parametrize(
+    ("turn_status", "reason", "http_status", "category"),
+    [
+        (422, "execution_limit_duration", 422, ErrorCodes.BAD_REQUEST),
+        (403, "assistant_access_changed", 403, ErrorCodes.UNAUTHORIZED),
+        (500, "assistant_execution_failed", 500, ErrorCodes.INTERNAL_SERVER_ERROR),
+        (503, "provider_unavailable", 503, ErrorCodes.OPENAI_ERROR),
+        (None, None, 503, ErrorCodes.OPENAI_ERROR),
+    ],
+)
+async def test_a_failed_turn_with_specialists_keeps_its_status_without_streaming(
+    respond, turn_status, reason, http_status, category
+):
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    @app.get("/")
+    async def ask() -> None:
+        await respond(
+            _specialist_turn(
+                Completion(response_type=ResponseType.TEXT, text="An exit "),
+                Completion(
+                    response_type=ResponseType.ERROR,
+                    error="The turn ended.",
+                    error_code=turn_status,
+                    error_reason=reason,
+                ),
+            ),
+            stream=False,
+        )
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/")
+
+    assert response.status_code == http_status
+    body = response.json()
+    assert body["message"] == "The turn ended."
+    assert body["code"] == (reason or "assistant_execution_failed")
+    assert body["eneo_error_code"] == category
 
 
 def test_tool_call_sse_preserves_null_tool_call_id():
