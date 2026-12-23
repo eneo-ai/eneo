@@ -56,6 +56,14 @@ from eneo.observability.error_log import log_error
 from eneo.users.user import UserInDB
 
 
+class MigrationFailedError(ValidationException):
+    """A migration that broke off for a technical reason instead of being refused.
+
+    Still a ValidationException, because every route commits the recorded
+    failure before it answers with the text. An operator's script gets 500.
+    """
+
+
 class BaseModelMigrationService:
     """Shared engine for migrating model usage between models of one type."""
 
@@ -432,7 +440,7 @@ class BaseModelMigrationService:
         tenant_id: UUID,
         affected_count: int,
         start_time: datetime,
-    ) -> ValidationException:
+    ) -> MigrationFailedError:
         """Record a failure that is not a refusal and return what to raise.
 
         Callers show a ValidationException's text to the person who asked, so
@@ -480,7 +488,7 @@ class BaseModelMigrationService:
                 timestamp=now,
             )
         )
-        return ValidationException(message)
+        return MigrationFailedError(message)
 
     @staticmethod
     def _ensure_source_model_not_already_migrated(from_model: Any) -> None:
@@ -506,12 +514,17 @@ class BaseModelMigrationService:
         )
         if spaces == 0:
             return None
-        target_name = target.name if target else "none"
         verb = "space requires" if spaces == 1 else "spaces require"
+        message = (
+            f"{spaces} {verb} a security classification, and the target model has none"
+            if target is None
+            else f"{spaces} {verb} a higher security classification than the "
+            f"target model has ({target.name})"
+        )
         return (
-            f"{spaces} {verb} a higher security classification than the target "
-            f"model has ({target_name})",
-            f"security_classification_insufficient:{spaces}:{target_name}",
+            message,
+            f"security_classification_insufficient:{spaces}:"
+            f"{target.name if target else 'none'}",
         )
 
     async def _count_spaces_with_insufficient_classification(

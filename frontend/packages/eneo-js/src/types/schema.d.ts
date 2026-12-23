@@ -9314,7 +9314,7 @@ export interface paths {
     put?: never;
     /**
      * Migrate Completion Model For Tenant
-     * @description Migrate completion model usage from one model to another for a specific tenant.
+     * @description Migrate completion model usage from one model to another for a specific tenant. A refused migration answers 422 with the reason in `message`. A migration that broke off for a technical reason answers 500, and `message` has the migration ID that finds the log entry.
      */
     post: operations["migrate_completion_model_for_tenant_api_v1_sysadmin_tenants__tenant_id__completion_models__model_id__migrate_post"];
     delete?: never;

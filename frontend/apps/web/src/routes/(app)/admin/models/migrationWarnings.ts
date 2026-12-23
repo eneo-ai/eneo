@@ -13,7 +13,10 @@
  */
 import { m } from "$lib/paraglide/messages";
 
-export function translateMigrationWarning(code: string): string {
+export function translateMigrationWarning(
+  code: string,
+  target?: { security_classification?: unknown }
+): string {
   if (code === "target_deprecated") return m.migration_warn_target_deprecated();
   if (code.startsWith("lower_token_limit:")) {
     return m.migration_warn_lower_token_limit({ limit: code.split(":")[1] });
@@ -27,11 +30,13 @@ export function translateMigrationWarning(code: string): string {
   if (code === "lacks_tool_calling") return m.migration_warn_lacks_tool_calling();
   if (code === "kwargs_reset") return m.migration_warn_kwargs_reset();
   if (code.startsWith("security_classification_insufficient:")) {
-    // The name is the target model's own classification and may contain
-    // colons; the backend writes "none" for a model without one.
+    // The name is the target model's own and may contain colons, or it is
+    // "none" without one. A classification can also be called that, so the
+    // model itself decides.
     const [, count, ...name] = code.split(":");
     const classification = name.join(":");
-    return classification === "none"
+    const unclassified = target ? !target.security_classification : classification === "none";
+    return unclassified
       ? m.migration_blocked_security_missing({ count })
       : m.migration_blocked_security({ count, classification });
   }

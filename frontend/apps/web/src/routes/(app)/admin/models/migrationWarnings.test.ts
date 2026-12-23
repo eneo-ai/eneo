@@ -18,4 +18,14 @@ describe("the security classification blocker", () => {
       m.migration_blocked_security_missing({ count: "2" })
     );
   });
+
+  it("asks the target model when its classification is called none", () => {
+    const code = "security_classification_insufficient:2:none";
+    expect(translateMigrationWarning(code, { security_classification: { name: "none" } })).toBe(
+      m.migration_blocked_security({ count: "2", classification: "none" })
+    );
+    expect(translateMigrationWarning(code, { security_classification: null })).toBe(
+      m.migration_blocked_security_missing({ count: "2" })
+    );
+  });
 });
