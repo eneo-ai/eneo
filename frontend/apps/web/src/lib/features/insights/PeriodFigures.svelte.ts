@@ -1,8 +1,5 @@
-import type { CalendarDate } from "@internationalized/date";
 import { untrack } from "svelte";
-
-/** From the first to the last of its days, both included. */
-export type Period = { start: CalendarDate; end: CalendarDate };
+import type { Period } from "$lib/core/helpers/period";
 
 const REMEMBERED_PERIODS = 12;
 

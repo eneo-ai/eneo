@@ -13,8 +13,9 @@
   import type { CostRateMap } from "$lib/features/ai-models/costRates";
   import UserOverviewBar from "./UserOverviewBar.svelte";
   import UserTokenTable from "./UserTokenTable.svelte";
-  import { CalendarDate, type DateValue } from "@internationalized/date";
+  import type { CalendarDate, DateValue } from "@internationalized/date";
   import { getEneo } from "$lib/core/Eneo";
+  import { countDays, lastDays } from "$lib/core/helpers/period";
   import DateRangePicker from "$lib/components/DateRangePicker.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
@@ -37,26 +38,18 @@
 
   const eneo = getEneo();
 
-  const now = new Date();
-  const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
   const BASE_DAYS = 30;
   const BASE_HIGH_THRESHOLD = 500_000;
   const BASE_MEDIUM_THRESHOLD = 50_000;
 
-  let dateRange = $state({
-    start: today.subtract({ days: 30 }),
-    end: today
-  });
+  let dateRange = $state(lastDays(BASE_DAYS));
 
   // Scale thresholds proportionally to the selected date range
   const thresholds = $derived.by(() => {
     if (!dateRange.start || !dateRange.end) {
       return { high: BASE_HIGH_THRESHOLD, medium: BASE_MEDIUM_THRESHOLD };
     }
-    const startMs = new Date(dateRange.start.toString()).getTime();
-    const endMs = new Date(dateRange.end.toString()).getTime();
-    const days = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)));
-    const scale = days / BASE_DAYS;
+    const scale = Math.max(1, countDays(dateRange)) / BASE_DAYS;
     return {
       high: Math.round(BASE_HIGH_THRESHOLD * scale),
       medium: Math.round(BASE_MEDIUM_THRESHOLD * scale)

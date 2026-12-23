@@ -17,11 +17,12 @@ function dateInput(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** The last 30 days, today included. */
 export function defaultUsageRange(now = new Date()): UsageRange {
   const start = new Date(now);
   // UTC arithmetic, like the dates it formats, so the period never depends
   // on the time zone (a DST change would otherwise shift it).
-  start.setUTCDate(start.getUTCDate() - 30);
+  start.setUTCDate(start.getUTCDate() - 29);
   return { from: dateInput(start), to: dateInput(now) };
 }
 
@@ -255,12 +256,12 @@ export function userUsageCost(
 
 export type UsageIntensity = "low" | "medium" | "high";
 
-/** Days from the range's start to its end (at least 1), as apps/web scales its thresholds. */
+/** The days of a range, both ends included, as apps/web scales its thresholds. */
 export function usageRangeDayCount(range: UsageRange): number {
   const start = new Date(`${range.from}T00:00:00`).getTime();
   const end = new Date(`${range.to}T00:00:00`).getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end)) return 30;
-  return Math.max(1, Math.round((end - start) / 86_400_000));
+  return Math.max(0, Math.round((end - start) / 86_400_000)) + 1;
 }
 
 /** Token totals above which a user's usage is high or medium: 500k and 50k per 30 days. */

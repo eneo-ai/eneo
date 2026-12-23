@@ -13,7 +13,8 @@
   import TokenOverviewBar from "./TokenOverviewBar.svelte";
   import TokenOverviewTable from "./TokenOverviewTable.svelte";
   import UserTokenSummary from "../users/UserTokenSummary.svelte";
-  import { CalendarDate, type DateValue } from "@internationalized/date";
+  import type { CalendarDate, DateValue } from "@internationalized/date";
+  import { lastDays } from "$lib/core/helpers/period";
   import { getEneo } from "$lib/core/Eneo";
   import DateRangePicker from "$lib/components/DateRangePicker.svelte";
   import { m } from "$lib/paraglide/messages";
@@ -42,12 +43,7 @@
 
   const eneo = getEneo();
 
-  const now = new Date();
-  const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  let dateRange = $state({
-    start: today.subtract({ days: 30 }),
-    end: today
-  });
+  let dateRange = $state(lastDays(30));
 
   async function update(timeframe: { start: CalendarDate; end: CalendarDate }) {
     detailedStats = await eneo.usage.tokens.getSummary({

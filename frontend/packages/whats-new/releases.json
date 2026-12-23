@@ -284,8 +284,8 @@
             "sv": "Försök igen när en apps resultat inte hämtas"
           },
           "body": {
-            "en": "The results of an app now tell you when they could not be loaded, and let you try again. If you open another app before the first one's results have come, only those of the app you are in appear.",
-            "sv": "En apps resultat talar nu om när de inte kunde hämtas och låter dig försöka igen. Om du öppnar en annan app innan den förstas resultat har kommit visas bara resultaten för den app du är i."
+            "en": "The results of an app now tell you when they could not be loaded, and let you try again. When you go straight to another app, you only see that app's results, and its form starts empty.",
+            "sv": "En apps resultat talar nu om när de inte kunde hämtas och låter dig försöka igen. När du går direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt."
           }
         },
         {
@@ -450,12 +450,12 @@
             "allOf": ["insights"]
           },
           "title": {
-            "en": "Compare periods of the same length in Insights",
-            "sv": "Jämför lika långa perioder under Insikter"
+            "en": "See the right number of days in Insights and Usage",
+            "sv": "Se rätt antal dagar under Insikter och Användning"
           },
           "body": {
-            "en": "Compare used to count one day less before the period than in it, so even use looked like an increase. Now both have the same number of days. The figures always belong to the period you have chosen, and if they cannot be loaded the page says so and lets you try again.",
-            "sv": "Jämför räknade tidigare en dag mindre före perioden än i den, så att jämn användning såg ut som en ökning. Nu är de lika många dagar. Siffrorna hör alltid till den period du har valt, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
+            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. The figures in Insights always belong to the period you have chosen, and if they cannot be loaded the page says so and lets you try again.",
+            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffrorna under Insikter hör alltid till den period du har valt, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
           }
         },
         {

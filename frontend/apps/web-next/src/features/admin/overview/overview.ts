@@ -59,7 +59,7 @@ export function overviewActiveUsersQueryOptions(api: EneoClient, week: InsightRa
 
 /** The last seven days, today included. */
 export function overviewQuestionsRange(now = new Date()): InsightRange {
-  return insightRangeOfDays(OVERVIEW_QUESTION_DAYS - 1, now);
+  return insightRangeOfDays(OVERVIEW_QUESTION_DAYS, now);
 }
 
 /** Questions to assistants and group chats over a period, in hourly counts (the Insikter page's query). */
