@@ -73,7 +73,7 @@ Audit queries support filters for:
 
 - actor (`actor_id`)
 - actions (single or multi-select)
-- date range
+- date range (`from_date` and `to_date`): points in time, both included. The apps send the first and the last instant of the chosen days in the administrator's time zone
 
 Free-text search matches the log `description` field. If you want reliable search for a name or identifier, include it in `description` or metadata. Eneo does not copy file and conversation names into logs, so a search for one finds nothing.
 

@@ -2743,6 +2743,8 @@
   "audit_config_saving": "Saving...",
   "audit_access_required_title": "Audit Log Access Required",
   "audit_access_required_description": "Before viewing audit logs, please provide justification for this access. This information will be logged for compliance purposes.",
+  "audit_access_ended_title": "Your audit log access has ended",
+  "audit_access_ended_description": "Give a new reason to continue where you were, with the same filters. The reason is logged.",
   "audit_access_reason_label": "Access Reason",
   "audit_access_reason_placeholder": "Select a reason...",
   "audit_access_description_label": "Detailed Justification",

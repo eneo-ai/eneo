@@ -1,4 +1,5 @@
 import type { components } from "@eneo/eneo-js";
+import { serverFilters } from "./audit-period";
 
 // Disable SSR to ensure authentication cookies work reliably during browser refreshes
 // This forces the load function to run in the browser where credentials: 'include' is effective
@@ -38,7 +39,7 @@ export const load = async (event) => {
 
   try {
     // Session cookie (if present) is automatically sent with request
-    const response = await eneo.audit.list({ page, page_size, ...filters });
+    const response = await eneo.audit.list({ page, page_size, ...serverFilters(filters) });
 
     return {
       filters,

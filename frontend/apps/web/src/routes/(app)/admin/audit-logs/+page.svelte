@@ -36,6 +36,7 @@
   import AuditConfigTab from "./AuditConfigTab.svelte";
   import AccessJustificationForm from "./AccessJustificationForm.svelte";
   import { getActionLabel, getActionOptions } from "./audit-action-labels";
+  import { serverFilters } from "./audit-period";
   import { escapeHtml } from "$lib/core/formatting/escapeHtml";
 
   type AuditLogResponse = components["schemas"]["AuditLogResponse"];
@@ -83,6 +84,8 @@
 
   // Session state (determined by successful data load)
   let hasSession = $derived(hasSessionState);
+  let accessEnded = $state(false); // while the log was open
+  let accessStatus = $state("");
 
   // Tab state
   let activeTab = $state<"logs" | "config">("logs");
@@ -123,14 +126,17 @@
         category: justification.category,
         description: justification.description
       });
+      if (hasLeft) return;
 
       // Reload page - session cookie is now set, grants access to audit logs.
       // The filters stay when the session ended while the log was open.
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own query string
       await goto(`/admin/audit-logs${window.location.search}`, { invalidateAll: true });
+      if (hasLeft) return;
       useClientSideData = false;
-      resumeExport?.();
-      resumeExport = undefined;
+      accessEnded = false;
+      accessStatus = "";
+      if (isExporting) void pollExport();
     } catch (error) {
       console.error("Failed to create audit access session:", error);
       // Error will be shown by the form component
@@ -161,20 +167,23 @@
   let searchScope = $state<"entity" | "user">("entity");
   let searchQuery = $state("");
   let showScopeDropdown = $state(false);
-  let debounceTimer: ReturnType<typeof setTimeout> = undefined!;
-  let userSearchTimer: ReturnType<typeof setTimeout> = undefined!;
-  let entitySearchTimer: ReturnType<typeof setTimeout> = undefined!; // Debounce for entity search
+  let userSearchTimer: ReturnType<typeof setTimeout>;
+  let latestUserSearch = 0;
+  const chosenEmails: Record<string, string> = {}; // of every user chosen here, by id
   let isExporting = $state(false);
   // An export holds what the list shows, so there has to be one.
   const canExport = $derived(!isExporting && !isFiltering && loadError === null);
   let exportProgress = $state(0);
   let exportJobId = $state<string | null>(null);
+  let exportFilename = "";
   let exportStatus = $state<string | null>(null);
   let exportError = $state<string | null>(null);
   let exportProcessedRecords = $state(0);
   let exportTotalRecords = $state(0);
   let pollTimer: ReturnType<typeof setTimeout>;
-  let resumeExport: (() => void) | undefined; // set while an export waits for a new access session
+  // Only the latest step of an export may land. An answer to an earlier one, from
+  // before the export was cancelled, paused or left, neither shows, asks nor downloads.
+  let exportStep = 0;
   let _isInitializingFromUrl = false; // Flag to prevent auto-apply during URL initialization
 
   // The saved period, or null while it is unknown: a guess must not be shown or
@@ -251,11 +260,10 @@
     // As the page read them, also from an older address
     selectedActions = data.filters.actions ?? [];
 
-    // The address only has the user's id. The entries in the list have the e-mail address.
-    if (!actorId) {
-      selectedUser = null;
-    } else if (untrack(() => selectedUser?.id) !== actorId) {
-      selectedUser = { id: actorId, email: actorEmail(data.logs) ?? actorId };
+    if (untrack(() => selectedUser?.id) !== (actorId || undefined)) {
+      untrack(clearUserFilter); // and the text that named another
+      // The address only has the user's id. The entries in the list have the e-mail address.
+      if (actorId) selectedUser = { id: actorId, email: actorEmail(data.logs) ?? actorId };
     }
 
     // Reset flag after the effect cycle completes
@@ -418,7 +426,16 @@
     if ((error as { status?: number })?.status !== 401) return false;
     useClientSideData = true; // keeps the answer the page loaded with from opening the log again
     hasSessionState = false;
+    accessEnded = true;
+    if (exportJobId) stopPolling(); // until there is a new reason
     return true;
+  }
+
+  // Whoever worked in the log lost their place when it went, and continues at the
+  // heading of the form that took its place. Anyone elsewhere is told and stays there.
+  function handOverTo(heading: HTMLElement) {
+    if (document.activeElement === document.body) heading.focus();
+    else accessStatus = m.audit_access_ended_title();
   }
 
   async function showLogs(filters: typeof listFilters, pageNumber: number) {
@@ -444,7 +461,7 @@
     // Fetch data directly without triggering load function
     try {
       isFiltering = true;
-      const response = await eneo.audit.list(query);
+      const response = await eneo.audit.list(serverFilters(query));
       if (request !== latestRequest) return;
       putInAddress();
       logs = response.logs || [];
@@ -463,89 +480,74 @@
   }
 
   function clearFilters() {
-    // Stop any pending debounce timers to prevent race conditions
-    // This prevents reactive effects from triggering navigation while we manually navigate
-    clearTimeout(debounceTimer);
-    clearTimeout(userSearchTimer);
-    clearTimeout(entitySearchTimer);
-
     dateRange = { start: undefined, end: undefined };
     selectedActions = [];
     selectedUser = null;
-    searchQuery = "";
     searchScope = "entity";
-    userSearchResults = [];
+    editSearch("");
     showScopeDropdown = false;
-    userSearchCompleted = false;
     activePreset = null; // Clear active preset
 
     // Refetch data with cleared filters (this also updates the URL)
     applyFilters();
   }
 
-  // Unified scoped search handler
-  function handleScopedSearch(query: string) {
-    searchQuery = query;
+  /** The text of the search was typed in or cleared. */
+  function editSearch(text: string) {
+    searchQuery = text;
+    // The text no longer names the user who was chosen by it. A user the page
+    // was opened with is not in the field, and is kept while it searches entries.
+    if (searchScope === "user") selectedUser = null;
+    suggestUsers(text);
+  }
 
-    if (searchScope === "user") {
-      // User search logic - reset completed flag on any query change
-      userSearchCompleted = false;
+  /** Suggest users for the text, or none when it is short or searches entries. */
+  function suggestUsers(text: string) {
+    // Ends the search for an earlier text, so its answer cannot bring back
+    // suggestions once the text was changed, cleared or replaced by a choice.
+    clearTimeout(userSearchTimer);
+    const search = ++latestUserSearch;
+    isSearchingUsers = false;
+    userSearchCompleted = false;
 
-      if (query.length < 3) {
-        userSearchResults = [];
-        showUserDropdown = false;
-        return;
-      }
-
-      clearTimeout(userSearchTimer);
-      userSearchTimer = setTimeout(async () => {
-        try {
-          isSearchingUsers = true;
-          const response = await eneo.users.list({
-            includeDetails: true,
-            search_email: query,
-            page: 1,
-            page_size: 10
-          });
-          userSearchResults = response?.items || [];
-          showUserDropdown = userSearchResults.length > 0;
-          userSearchCompleted = true; // Mark search as completed (for empty state)
-        } catch (err) {
-          console.error("User search failed:", err);
-          userSearchResults = [];
-          userSearchCompleted = true; // Still mark as completed even on error
-        } finally {
-          isSearchingUsers = false;
-        }
-      }, 300);
+    if (searchScope !== "user" || text.length < 3) {
+      userSearchResults = [];
+      showUserDropdown = false;
+      return;
     }
+
+    userSearchTimer = setTimeout(async () => {
+      isSearchingUsers = true;
+      let found: UserSparse[] = [];
+      try {
+        const response = await eneo.users.list({
+          includeDetails: true,
+          search_email: text,
+          page: 1,
+          page_size: 10
+        });
+        found = response?.items || [];
+      } catch (err) {
+        console.error("User search failed:", err);
+      }
+      if (search !== latestUserSearch) return;
+      userSearchResults = found;
+      showUserDropdown = found.length > 0;
+      isSearchingUsers = false;
+      userSearchCompleted = true; // for the empty state, also after an error
+    }, 300);
   }
 
   function selectUser(user: UserSparse) {
     selectedUser = user;
+    chosenEmails[user.id] = user.email;
     searchQuery = user.email;
-    userSearchResults = [];
-    showUserDropdown = false;
-    userSearchCompleted = false; // Reset since user is now selected
+    suggestUsers("");
   }
 
   function clearUserFilter() {
     selectedUser = null;
-    if (searchScope === "user") {
-      searchQuery = "";
-    }
-    userSearchResults = [];
-    showUserDropdown = false;
-    userSearchCompleted = false;
-  }
-
-  function clearSearch() {
-    searchQuery = "";
-    clearTimeout(entitySearchTimer);
-    clearTimeout(userSearchTimer);
-    userSearchResults = [];
-    showUserDropdown = false;
-    userSearchCompleted = false;
+    if (searchScope === "user") editSearch("");
   }
 
   function toggleAction(actionValue: ActionType) {
@@ -558,28 +560,12 @@
 
   // Handle scope change - preserve query and re-trigger search in new scope
   function handleScopeChange(newScope: "entity" | "user") {
-    // Clear ALL pending search timers to prevent race conditions
-    clearTimeout(entitySearchTimer);
-    clearTimeout(userSearchTimer);
+    showScopeDropdown = false;
+    if (newScope === searchScope) return;
 
     searchScope = newScope;
-    showScopeDropdown = false;
-
-    // Reset user-specific state when switching away from user scope
-    if (newScope === "entity") {
-      selectedUser = null;
-      userSearchResults = [];
-      showUserDropdown = false;
-      userSearchCompleted = false;
-    } else {
-      // Switching to user scope - reset completed flag for fresh search
-      userSearchCompleted = false;
-    }
-
-    // Preserve searchQuery and immediately trigger search in new scope
-    if (searchQuery.length > 0) {
-      handleScopedSearch(searchQuery);
-    }
+    if (newScope === "entity") selectedUser = null;
+    suggestUsers(searchQuery);
   }
 
   // Click outside handler for scope dropdown
@@ -605,104 +591,100 @@
   }
 
   async function exportLogs(format: "csv" | "json") {
+    const extension = format === "json" ? "jsonl" : "csv";
+    const period = listFilters.from_date
+      ? `${listFilters.from_date}_to_${lastDay(listFilters.to_date)}`
+      : today(getLocalTimeZone()).toString();
+
+    resetExportState();
+    isExporting = true;
+    exportStatus = "pending";
+    exportFilename = `audit_logs_${period}.${extension}`;
+    const step = ++exportStep;
     try {
-      isExporting = true;
-      exportProgress = 0;
-      exportStatus = "pending";
-      exportError = null;
-      exportProcessedRecords = 0;
-      exportTotalRecords = 0;
-
-      const extension = format === "json" ? "jsonl" : "csv";
-      const period = listFilters.from_date
-        ? `${listFilters.from_date}_to_${lastDay(listFilters.to_date)}`
-        : new Date().toISOString().split("T")[0];
-
-      // 1. Request async export. The browser calls the backend itself, as it
-      // does for the log list, so the audit access session cookie goes along.
-      const { job_id } = await eneo.audit.requestExport({ ...listFilters, format: extension });
+      // The browser calls the backend itself, as it does for the log list, so
+      // the audit access session cookie goes along.
+      const { job_id } = await eneo.audit.requestExport({
+        ...serverFilters(listFilters),
+        format: extension
+      });
+      if (step !== exportStep) return;
       exportJobId = job_id;
-      exportStatus = "pending";
-
-      // 2. Poll for status
-      await pollExportStatus(job_id, `audit_logs_${period}.${extension}`);
+      void pollExport();
     } catch (err) {
+      if (step !== exportStep) return;
       isExporting = false;
       exportStatus = "failed";
       if (!hasAccessEnded(err)) exportError = getErrorMessage(err, m.audit_export_failed());
     }
   }
 
-  async function pollExportStatus(jobId: string, filename: string) {
-    const poll = async () => {
-      try {
-        const status = await eneo.audit.exportStatus({ job_id: jobId });
-        exportStatus = status.status;
-        exportProgress = status.progress;
-        exportProcessedRecords = status.processed_records;
-        exportTotalRecords = status.total_records;
+  /** Ask how the export is going, again and again until it is over. */
+  async function pollExport() {
+    if (!exportJobId) return; // it starts once the job exists
+    const step = stopPolling();
+    try {
+      const status = await eneo.audit.exportStatus({ job_id: exportJobId });
+      if (step !== exportStep) return;
+      exportStatus = status.status;
+      exportProgress = status.progress;
+      exportProcessedRecords = status.processed_records;
+      exportTotalRecords = status.total_records;
 
-        if (status.status === "completed") {
-          // 3. Trigger download
-          clearTimeout(pollTimer);
-          isExporting = false;
-
-          if (!status.signed_download_url) {
-            throw new Error("Export finished without a download link");
-          }
-
-          // Create a hidden link and click it to download. The link is the
-          // backend's short-lived signed address for this one file.
-          const a = document.createElement("a");
-          a.href = new URL(status.signed_download_url, eneo.client.baseUrl).toString();
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-
-          // Reset state after a short delay
-          setTimeout(() => {
-            resetExportState();
-          }, 1000);
-        } else if (status.status === "failed") {
-          clearTimeout(pollTimer);
-          exportError = status.error_message || m.audit_export_failed();
-          isExporting = false;
-        } else if (status.status === "cancelled") {
-          clearTimeout(pollTimer);
-          exportError = m.audit_export_cancelled();
-          isExporting = false;
-        } else {
-          // Continue polling (pending or processing)
-          pollTimer = setTimeout(poll, 2000);
+      if (status.status === "completed") {
+        if (!status.signed_download_url) {
+          throw new Error("Export finished without a download link");
         }
-      } catch (err) {
-        clearTimeout(pollTimer);
-        if (hasAccessEnded(err)) {
-          resumeExport = poll;
-          return;
-        }
+
+        // Create a hidden link and click it to download. The link is the
+        // backend's short-lived signed address for this one file.
+        const a = document.createElement("a");
+        a.href = new URL(status.signed_download_url, eneo.client.baseUrl).toString();
+        a.download = exportFilename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+
         isExporting = false;
-        exportStatus = "failed";
-        exportError = m.audit_export_status_error();
+        resetExportState();
+      } else if (status.status === "failed") {
+        exportError = status.error_message || m.audit_export_failed();
+        isExporting = false;
+      } else if (status.status === "cancelled") {
+        exportError = m.audit_export_cancelled();
+        isExporting = false;
+      } else {
+        // Continue polling (pending or processing)
+        pollTimer = setTimeout(pollExport, 2000);
       }
-    };
+    } catch (err) {
+      if (step !== exportStep || hasAccessEnded(err)) return;
+      isExporting = false;
+      exportStatus = "failed";
+      exportError = m.audit_export_status_error();
+    }
+  }
 
-    // Start polling
-    poll();
+  /** Neither the next question nor the answer to an earlier one counts any more. */
+  function stopPolling(): number {
+    clearTimeout(pollTimer);
+    return ++exportStep;
   }
 
   async function cancelExport() {
     if (!exportJobId) return;
 
+    const step = stopPolling();
     try {
       await eneo.audit.cancelExport({ job_id: exportJobId });
-      clearTimeout(pollTimer);
+      if (step !== exportStep) return;
       exportStatus = "cancelled";
       exportError = m.audit_export_cancelled();
       isExporting = false;
     } catch (err) {
-      if (!hasAccessEnded(err)) toastError(err);
+      if (step !== exportStep || hasAccessEnded(err)) return;
+      toastError(err);
+      void pollExport(); // it still runs
     }
   }
 
@@ -715,12 +697,15 @@
     exportTotalRecords = 0;
   }
 
-  // Cleanup timers on component unmount to prevent navigation issues
+  // Answers still on their way when the page is left must not change the address
+  // of the page that follows, open the log again or download a file there.
+  let hasLeft = false;
   onDestroy(() => {
-    clearTimeout(debounceTimer);
+    hasLeft = true;
+    latestRequest += 1;
     clearTimeout(userSearchTimer);
-    clearTimeout(entitySearchTimer);
-    clearTimeout(pollTimer);
+    latestUserSearch += 1;
+    stopPolling();
   });
 
   // Count active filters
@@ -735,11 +720,10 @@
     `${listFilters.from_date ?? ""} – ${lastDay(listFilters.to_date)}`
   );
   // Every log in a list for one user names that user. The toolbar may already hold another.
-  const userFilterLabel = $derived(
-    actorEmail(logs) ??
-      (selectedUser?.id === listFilters.actor_id ? selectedUser?.email : listFilters.actor_id) ??
-      ""
-  );
+  const userFilterLabel = $derived.by(() => {
+    const id = listFilters.actor_id ?? "";
+    return actorEmail(logs) ?? chosenEmails[id] ?? id;
+  });
 
   function actorEmail(entries: typeof logs): string | undefined {
     return (entries[0]?.metadata.actor as { email?: string } | undefined)?.email;
@@ -803,6 +787,8 @@
 </svelte:head>
 
 <svelte:window onclick={handleClickOutside} />
+
+<p class="sr-only" role="status">{accessStatus}</p>
 
 <Page.Root>
   <Page.Header>
@@ -936,7 +922,10 @@
       <!-- Logs Tab Content -->
       {#if !hasSession}
         <!-- Access Justification Form -->
-        <AccessJustificationForm onSubmit={handleJustificationSubmit} />
+        <AccessJustificationForm
+          onSubmit={handleJustificationSubmit}
+          replacesLog={accessEnded ? handOverTo : undefined}
+        />
       {:else}
         <div class="px-4 pb-8 sm:px-6 lg:px-8">
           <!-- Retention Policy Section -->
@@ -1239,7 +1228,7 @@
                 <input
                   type="text"
                   bind:value={searchQuery}
-                  oninput={(e) => handleScopedSearch(e.currentTarget.value)}
+                  oninput={(e) => editSearch(e.currentTarget.value)}
                   onfocus={() =>
                     searchScope === "user" &&
                     searchQuery.length >= 3 &&
@@ -1259,7 +1248,7 @@
                 <!-- Clear button (right side) -->
                 {#if searchQuery.length > 0}
                   <button
-                    onclick={clearSearch}
+                    onclick={() => editSearch("")}
                     class="text-muted hover:text-default hover:bg-hover-default focus-visible:ring-accent-default absolute top-1/2 right-2 -translate-y-1/2
                     rounded-md p-1.5 transition-all
                     duration-150 focus:outline-none focus-visible:ring-2"
@@ -1601,7 +1590,7 @@
                     aria-label={m.audit_remove_filter({ filter: listFilters.search })}
                     onclick={() => {
                       if (searchScope === "entity" && searchQuery === listFilters.search) {
-                        clearSearch();
+                        editSearch("");
                       }
                       removeFilter("search");
                     }}
