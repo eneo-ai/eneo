@@ -1061,10 +1061,11 @@ docker compose logs -f backend
 docker compose logs --tail=100 backend worker
 ```
 
-If the backend stops during startup, look for `Startup failed:` in its log.
-The line identifies the type and location of the failure. For example,
-`ObjectStoreKeepsVersionsError` means the bucket keeps old versions.
-The log entry omits exception messages because they can contain query parameters.
+If the backend or a worker stops during startup, look for `Startup failed:` in
+its log. When Eneo refuses the configured object storage, the line says why, for
+example that the bucket has versioning enabled or that the credentials lack a
+permission. For any other failure it names only the type and location, because
+an error message can contain query parameters.
 
 ---
 

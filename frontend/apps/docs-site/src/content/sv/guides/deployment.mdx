@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@a9c07ec4a282
+translationSource: guides/deployment.mdx@28782a810d15
 ---
 
 import { Callout } from "nextra/components";
@@ -155,10 +155,11 @@ curl -fsS https://eneo.example.se/api/healthz
 curl -fsS https://eneo.example.se/version
 ```
 
-Om backend stannar under uppstarten, leta efter `Startup failed:` i loggen.
-Raden visar typen av fel och var det uppstod. Till exempel betyder
-`ObjectStoreKeepsVersionsError` att lagringshinken behåller äldre versioner.
-Loggposten utelämnar felmeddelanden eftersom de kan innehålla frågeparametrar.
+Om backend eller en worker stannar under uppstarten, leta efter
+`Startup failed:` i loggen. När Eneo nekar den konfigurerade objektlagringen står
+orsaken på raden, till exempel att lagringshinken har versionshantering på eller
+att inloggningsuppgifterna saknar en behörighet. För andra fel visar raden bara
+typ och plats, eftersom ett felmeddelande kan innehålla frågeparametrar.
 
 `/api/livez` visar att API-processen svarar. `/api/healthz` kontrollerar också
 worker och innehållslagring. På aktuella avbildningar finns `/api/readyz` som
