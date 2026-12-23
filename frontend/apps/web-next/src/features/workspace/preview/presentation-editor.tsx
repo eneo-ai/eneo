@@ -1,21 +1,8 @@
-import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Button } from "@astryxdesign/core/Button";
-import { Check, ChevronLeft, ChevronRight, MessageSquarePlus, X } from "lucide-react";
+import { MessageSquarePlus, X } from "lucide-react";
 import { LoadingState } from "@/components/composites/loading-state";
 import { useSlidePreview } from "./use-slide-preview";
-import { Selector } from "@astryxdesign/core/Selector";
-import {
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow
-} from "@astryxdesign/core/Table";
-import { Node } from "@tiptap/core";
-import Paragraph from "@tiptap/extension-paragraph";
-import { UndoRedo } from "@tiptap/extensions";
-import { EditorContent, useEditor } from "@tiptap/react";
 import {
   useEffect,
   useEffectEvent,
@@ -27,10 +14,13 @@ import {
   type Ref
 } from "react";
 import { useTranslations } from "use-intl";
-import { Table } from "@/components/astryx/table";
-import { useNonce } from "@/components/providers/nonce";
 import type { FilePreviewContentHandle } from "./file-preview-content";
 import type { Deck, RejectedDeck, SlideProblem } from "./presentation";
+import { PresentationField } from "./presentation-field";
+import { PresentationLayoutMenu } from "./presentation-layout-menu";
+import { PresentationNavigation } from "./presentation-navigation";
+import { PresentationStage } from "./presentation-stage";
+import { PresentationTable } from "./presentation-table";
 import type { PreviewPassage } from "./preview-kind";
 import {
   parseSlideLocator,
@@ -41,16 +31,6 @@ import {
 } from "./slide-reference";
 import { cn } from "@/lib/utils";
 
-type FieldProps = {
-  label: string;
-  value: string;
-  /** The id of a message about the field, such as why its text was not saved. */
-  describedBy?: string;
-  onEdit: (value: string) => void;
-  onSave?: () => void;
-};
-
-// A placeholder owns the formatting. Only paragraphs and text cross this boundary.
 /** What each kind of part is called. */
 const PART_NAMES = {
   title: "presentation_part_title",
@@ -59,53 +39,6 @@ const PART_NAMES = {
   table: "presentation_part_table",
   image: "presentation_part_image"
 } as const;
-
-const percent = (part: number) => `${Number((part * 100).toFixed(3))}%`;
-
-const extensions = [
-  Node.create({ name: "doc", topNode: true, content: "paragraph+" }),
-  Paragraph,
-  Node.create({ name: "text", group: "inline" }),
-  UndoRedo
-];
-
-function ActiveField({ label, value, describedBy, onEdit, onSave }: FieldProps) {
-  const nonce = useNonce();
-  const editor = useEditor({
-    extensions,
-    injectNonce: nonce,
-    autofocus: "end",
-    content: {
-      type: "doc",
-      content: value.split("\n").map((line) => ({
-        type: "paragraph",
-        content: line ? [{ type: "text", text: line }] : []
-      }))
-    },
-    editorProps: {
-      attributes: {
-        role: "textbox",
-        "aria-label": label,
-        "aria-multiline": "true",
-        ...(describedBy ? { "aria-describedby": describedBy } : {}),
-        class:
-          "min-h-11 p-2 whitespace-pre-wrap wrap-anywhere rounded-ax-element focus:outline-ring focus:outline-2"
-      },
-      handleKeyDown: (_, event) => {
-        if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return false;
-        event.preventDefault();
-        onSave?.();
-        return true;
-      }
-    },
-    onUpdate: ({ editor }) => {
-      const lines: string[] = [];
-      editor.state.doc.forEach((paragraph) => lines.push(paragraph.textContent));
-      onEdit(lines.join("\n"));
-    }
-  });
-  return <EditorContent editor={editor} />;
-}
 
 type Props = {
   source: string;
@@ -388,8 +321,14 @@ export function PresentationEditor({
     );
   }
 
-  // At most one editor is mounted, even on a slide with hundreds of cells.
-  // Change on activation, not on blur, to keep the next click target in place.
+  // Every change to the content goes through here: `write` puts it in the deck.
+  function edit(write: () => void) {
+    write();
+    const result = JSON.stringify(deck);
+    setSerialized(result);
+    onChange?.(result);
+  }
+
   function field(
     key: string,
     label: string,
@@ -397,34 +336,18 @@ export function PresentationEditor({
     write: (text: string) => void,
     describedBy?: string
   ) {
-    if (!editable) return <p className="p-2 wrap-anywhere whitespace-pre-wrap">{value}</p>;
-    if (active === key) {
-      return (
-        <ActiveField
-          key={key}
-          label={label}
-          value={value}
-          describedBy={describedBy}
-          onSave={onSave}
-          onEdit={(text) => {
-            write(text);
-            const result = JSON.stringify(deck);
-            setSerialized(result);
-            onChange?.(result);
-          }}
-        />
-      );
-    }
     return (
-      <button
-        type="button"
-        className="rounded-ax-element hover:bg-ax-hover focus-visible:outline-ring min-h-11 w-full p-2 text-start wrap-anywhere whitespace-pre-wrap focus-visible:outline-2"
-        aria-label={label + " " + value}
-        aria-describedby={describedBy}
-        onClick={() => setActive(key)}
-      >
-        {value || label}
-      </button>
+      <PresentationField
+        key={key}
+        label={label}
+        value={value}
+        describedBy={describedBy}
+        editable={editable}
+        isActive={active === key}
+        onActivate={() => setActive(key)}
+        onEdit={(text) => edit(() => write(text))}
+        onSave={onSave}
+      />
     );
   }
 
@@ -477,39 +400,25 @@ export function PresentationEditor({
         </>
       );
     if (item.table) {
-      const cells = (row: string[], r: number) =>
-        row.map((cell, c) => {
-          const content = field(
-            `${key}.${r}.${c}`,
-            label + " · " + t("presentation_cell", { row: r + 1, column: c + 1 }),
-            cell,
-            (v) => {
-              row[c] = v;
-            },
-            // Said once, at the cell the focus is sent to.
-            r === 0 && c === 0 ? described : undefined
-          );
-          return r === 0 ? (
-            <TableHeaderCell key={c} scope="col" className="min-w-32">
-              {content}
-            </TableHeaderCell>
-          ) : (
-            <TableCell key={c}>{content}</TableCell>
-          );
-        });
+      const rows = item.table;
       return part(
         item.slot,
         label,
-        <Table aria-label={label} aria-describedby={described}>
-          <TableHeader>
-            <TableRow>{cells(item.table[0] ?? [], 0)}</TableRow>
-          </TableHeader>
-          <TableBody>
-            {item.table.slice(1).map((row, r) => (
-              <TableRow key={r}>{cells(row, r + 1)}</TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <PresentationTable
+          label={label}
+          rows={rows}
+          describedBy={described}
+          editable={editable}
+          fieldKey={key}
+          active={active}
+          onActivate={setActive}
+          onEditCell={(row, column, text) =>
+            edit(() => {
+              rows[row]![column] = text;
+            })
+          }
+          onSave={onSave}
+        />
       );
     }
     if (item.image && images[item.image])
@@ -529,14 +438,11 @@ export function PresentationEditor({
   // On the drawn slide a part is picked where it stands. Only the latest
   // version is edited, and only parts whose place the file gives.
   const areas = editable && drawn && !showFields ? drawn.areas : [];
-  const areaOf = (slot: number) => areas.find((area) => area.slot === slot);
-  // A smaller part lies over a larger one: a title on a full-page picture can
-  // be picked. The order in the page, and so for the keyboard, is the slide's.
-  const layerOf = (own: (typeof areas)[number]) =>
-    areas.filter((area) => area.width * area.height > own.width * own.height).length;
   const pickedIndex = slide.fields.findIndex((item) => item.slot === picked);
   const pickedItem = showFields ? undefined : slide.fields[pickedIndex];
-  const reachable = slide.fields.filter((item) => areaOf(item.slot)).length;
+  const reachable = slide.fields.filter((item) =>
+    areas.some((area) => area.slot === item.slot)
+  ).length;
   const notes = (showFields || editable || slide.notes) && (
     <div>
       <h3 className="text-ax-text-secondary px-2 text-sm font-medium">{t("presentation_notes")}</h3>
@@ -564,70 +470,41 @@ export function PresentationEditor({
     // In a short window (400% zoom, a phone on its side) the controls scroll
     // away with the slide: kept in place they would leave it no room.
     <div className="short:overflow-y-auto flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3">
-      <Selector
-        label={t("presentation_slides")}
-        width="100%"
-        value={slide.id}
-        options={deck.slides.map((item, i) => ({
-          value: item.id,
-          label:
-            `${i + 1} · ${slideTitle(deck, item) || item.id}` +
-            (context?.slide === item.id ? ` (${t("presentation_in_question_short")})` : "")
-        }))}
-        onChange={(id) => navigate(deck.slides.findIndex((item) => item.id === id))}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          <IconButton
-            label={t("presentation_previous")}
-            icon={<ChevronLeft />}
-            variant="ghost"
+      <PresentationNavigation
+        deck={deck}
+        index={index}
+        position={position}
+        askedSlide={context?.slide}
+        onNavigate={navigate}
+      >
+        {asks && (
+          <Button
             size="sm"
-            isDisabled={index === 0}
-            onClick={() => navigate(index - 1)}
+            variant="secondary"
+            icon={<MessageSquarePlus className="size-4" />}
+            label={t("presentation_ask_slide")}
+            onClick={() => asks({ slide: slide.id, slot: null })}
           />
-          <span aria-live="polite" className="text-ax-text-secondary text-sm tabular-nums">
-            {position}
-          </span>
-          <IconButton
-            label={t("presentation_next")}
-            icon={<ChevronRight />}
-            variant="ghost"
+        )}
+        {!unavailable && (
+          <Button
             size="sm"
-            isDisabled={index === deck.slides.length - 1}
-            onClick={() => navigate(index + 1)}
+            variant="secondary"
+            label={
+              editing
+                ? t("presentation_preview")
+                : editable
+                  ? t("presentation_edit")
+                  : t("presentation_read")
+            }
+            onClick={() => {
+              setActive(null);
+              setPicked(null);
+              setEditing(!editing);
+            }}
           />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {asks && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<MessageSquarePlus className="size-4" />}
-              label={t("presentation_ask_slide")}
-              onClick={() => asks({ slide: slide.id, slot: null })}
-            />
-          )}
-          {!unavailable && (
-            <Button
-              size="sm"
-              variant="secondary"
-              label={
-                editing
-                  ? t("presentation_preview")
-                  : editable
-                    ? t("presentation_edit")
-                    : t("presentation_read")
-              }
-              onClick={() => {
-                setActive(null);
-                setPicked(null);
-                setEditing(!editing);
-              }}
-            />
-          )}
-        </div>
-      </div>
+        )}
+      </PresentationNavigation>
       {contextNumber > 0 && (
         // Where the question's slide is, whichever slide is on show.
         <p className="text-ax-text-secondary px-1 text-sm">
@@ -651,109 +528,28 @@ export function PresentationEditor({
           </p>
         )}
         {asksLayout && (
-          <div>
-            <DropdownMenu
-              placement="below"
-              alignment="start"
-              menuWidth={320}
-              menuMaxHeight={360}
-              hasChevron
-              button={{
-                label: `${t("presentation_layout")}: ${layoutName}`,
-                variant: "ghost",
-                size: "sm"
-              }}
-              header={
-                // The menu is as wide as its layouts' names: the hint wraps
-                // inside that width and never widens the menu past the panel.
-                <p className="text-ax-text-secondary w-0 min-w-full px-3 py-2 text-sm">
-                  {t("presentation_layout_menu_hint")}
-                </p>
-              }
-            >
-              {layouts.map((layout) => {
-                const current = layout.id === slide.layout;
-                return (
-                  <DropdownMenuItem
-                    key={layout.id}
-                    icon={
-                      current ? (
-                        <Check className="size-4" />
-                      ) : (
-                        <span className="size-4" aria-hidden="true" />
-                      )
-                    }
-                    label={layout.name}
-                    description={current ? t("presentation_layout_current") : undefined}
-                    isDisabled={current}
-                    onClick={() => asksLayout(slide.id, layout)}
-                  />
-                );
-              })}
-            </DropdownMenu>
-          </div>
+          <PresentationLayoutMenu
+            layouts={layouts}
+            current={{ id: slide.layout, name: layoutName }}
+            onChoose={(layout) => asksLayout(slide.id, layout)}
+          />
         )}
         {!showFields &&
           (drawn ? (
-            // The slide in its own shape, as wide as the panel but never so
-            // tall that the part picked on it falls out of view.
-            <div
+            <PresentationStage
               ref={stage}
-              className="relative isolate mx-auto w-full"
-              style={{
-                aspectRatio: String(drawn.ratio),
-                maxWidth: `calc(60dvh * ${drawn.ratio})`
-              }}
-            >
-              <img
-                src={drawn.url}
-                alt={position + " · " + (slideTitle(deck, slide) || slide.layout)}
-                className="bg-ax-sunken absolute inset-0 size-full"
-                onError={() => setBroken(drawn.url)}
-              />
-              {slide.fields.map((item) => {
-                const area = areaOf(item.slot);
-                if (!area) return null;
-                const text =
-                  item.text ?? item.bullets?.join(", ") ?? item.table?.[0]?.join(", ") ?? "";
-                const name = partName(item.slot);
-                const asked = sameSlideReference(context, { slide: slide.id, slot: item.slot });
-                return (
-                  <button
-                    key={item.slot}
-                    type="button"
-                    data-slot={item.slot}
-                    aria-label={t("presentation_edit_part", {
-                      name: text ? `${name}: ${text.slice(0, 80)}` : name
-                    })}
-                    aria-expanded={picked === item.slot}
-                    className={cn(
-                      "rounded-ax-inner hover:bg-ax-hover focus-visible:outline-ring absolute min-h-6 min-w-6 cursor-pointer outline-offset-1 hover:outline-2 focus-visible:outline-2",
-                      "outline-ax-accent pointer-coarse:outline-1 pointer-coarse:outline-dashed",
-                      (picked === item.slot || asked) && "outline-2",
-                      asked && picked !== item.slot && "outline-dashed",
-                      problemOf(item.slot) && "outline-ax-error outline-2"
-                    )}
-                    style={{
-                      left: percent(area.x),
-                      top: percent(area.y),
-                      width: percent(area.width),
-                      height: percent(area.height),
-                      zIndex: layerOf(area)
-                    }}
-                    onClick={() => pick(item.slot)}
-                  />
-                );
-              })}
-              {(behind || drawn.stale) && (
-                // On the slide, not above it: nothing moves under the reader
-                // while they type. Seen, not announced: it comes and goes with
-                // every save, and the panel says when one is done.
-                <p className="bg-ax-surface text-ax-text-secondary absolute inset-x-0 bottom-0 z-50 px-2 py-1 text-xs">
-                  {t("presentation_saved_preview")}
-                </p>
-              )}
-            </div>
+              drawn={drawn}
+              alt={position + " · " + (slideTitle(deck, slide) || slide.layout)}
+              fields={slide.fields}
+              areas={areas}
+              picked={picked}
+              nameOf={partName}
+              isAsked={(slot) => sameSlideReference(context, { slide: slide.id, slot })}
+              isRefused={(slot) => problemOf(slot) !== null}
+              behind={behind}
+              onPick={pick}
+              onError={() => setBroken(drawn.url)}
+            />
           ) : (
             <LoadingState variant="text" rows={5} />
           ))}
