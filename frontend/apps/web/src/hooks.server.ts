@@ -29,7 +29,22 @@ export const init: ServerInit = () => {
   // Builds and prerendering run without the deployment environment.
   if (building) return;
   assertDeploymentEnv({ ...privateEnv, ...publicEnv });
+  // Node ends the process when nothing handles a failure, such as page data that
+  // could not be loaded after the page was sent. The web app would then stop for
+  // everyone. In development it still does, so that the missing handling is noticed.
+  if (!dev) {
+    process.on("unhandledRejection", (error) => {
+      const appError = toAppError(error, { status: 500, message: "Internal Error" });
+      logFailure("unhandled rejection", error, appError);
+    });
+  }
 };
+
+/** Log what ties a failure to the backend — never the request payload or response body. */
+function logFailure(label: string, error: unknown, details: App.Error & { route?: string }) {
+  const report = { ...details, stack: error instanceof Error ? error.stack : undefined };
+  console.error(label, dev ? { ...report, error } : report);
+}
 
 function routeRequiresLogin(route: { id: string | null }): boolean {
   const routeIsPublic = route.id?.includes("(public)") ?? false;
@@ -172,14 +187,8 @@ export const handleError: HandleServerError = async ({ error, event, status, mes
   const appError = toAppError(error, { status, message });
 
   // SvelteKit stops logging errors itself once this hook exists, so without
-  // this a production 500 leaves nothing behind on the server. Log what ties
-  // the failure to the backend — never the request payload or response body.
-  const report = {
-    route: event.route.id ?? event.url.pathname,
-    ...appError,
-    stack: error instanceof Error ? error.stack : undefined
-  };
-  console.error("server error", dev ? { ...report, error } : report);
+  // this a production 500 leaves nothing behind on the server.
+  logFailure("server error", error, { route: event.route.id ?? event.url.pathname, ...appError });
 
   return appError;
 };

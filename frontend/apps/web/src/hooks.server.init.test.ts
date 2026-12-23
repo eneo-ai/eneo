@@ -1,15 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EneoError } from "@eneo/eneo-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   building: false,
+  dev: false,
   privateEnv: {} as Record<string, string>,
   publicEnv: {} as Record<string, string>
 }));
 
 vi.mock("$app/environment", () => ({
   browser: false,
-  dev: false,
   version: "test",
+  get dev() {
+    return state.dev;
+  },
   get building() {
     return state.building;
   }
@@ -26,10 +30,22 @@ function setEnv(privateEnv: Record<string, string>, publicEnv: Record<string, st
   Object.assign(state.publicEnv, publicEnv);
 }
 
+const TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
+const listeners = () => process.listeners("unhandledRejection");
+const before = listeners();
+/** What the server has added to what the test runner listens with. */
+const added = () => listeners().filter((listener) => !before.includes(listener));
+
 describe("init", () => {
   beforeEach(() => {
     state.building = false;
+    state.dev = false;
     setEnv({ ENEO_BACKEND_URL: "https://eneo.example.com" });
+  });
+
+  afterEach(() => {
+    for (const listener of added()) process.off("unhandledRejection", listener);
+    vi.restoreAllMocks();
   });
 
   it("starts with a configured environment", () => {
@@ -56,5 +72,39 @@ describe("init", () => {
     setEnv({});
 
     expect(() => init()).not.toThrow();
+  });
+
+  it("keeps the server running, and logs it, when nothing handles a failure", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new EneoError(
+      "App not found",
+      "RESPONSE",
+      404,
+      9000,
+      { message: "App not found", input: "from the answer" },
+      { endpoint: "/api/v1/apps/a1/" },
+      new Headers({ "x-trace-id": TRACE_ID })
+    );
+    await init();
+
+    // Node ends the process unless somebody listens.
+    expect(added()).toHaveLength(1);
+    expect(() => added()[0](failure, Promise.resolve())).not.toThrow();
+
+    expect(logged).toHaveBeenCalledExactlyOnceWith("unhandled rejection", {
+      status: 404,
+      code: 9000,
+      message: "App not found",
+      traceId: TRACE_ID,
+      stack: failure.stack
+    });
+  });
+
+  it("lets such a failure end a development server, so that it is noticed", async () => {
+    state.dev = true;
+
+    await init();
+
+    expect(added()).toEqual([]);
   });
 });
