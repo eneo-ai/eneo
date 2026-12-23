@@ -173,6 +173,12 @@ class DestinationSwitch:
 
 
 class ObjectStoreConnectionError(RuntimeError):
+    """The administrator's object-store connection cannot be used or changed.
+
+    The message is Eneo's own sentence for the operator, and it is logged:
+    never build it from another error's text.
+    """
+
     code = "object_store_connection_error"
 
 
@@ -1154,12 +1160,6 @@ class ObjectStoreConnectionService:
         session: AsyncSession,
         *,
         archived_at: datetime,
-        error: type[ObjectStoreConnectionError] = ObjectStoreSwitchBackDiverged,
-        detail: str = (
-            "Objects were stored after the destinations were switched; "
-            "copy the current bucket to the previous destination and use "
-            "the change-destination flow instead of switching back"
-        ),
     ) -> None:
         """Refuse once the destination's key set has moved on.
 
@@ -1174,7 +1174,11 @@ class ObjectStoreConnectionService:
             .where(ObjectStoreObjects.created_at > archived_at)
         )
         if new_keys:
-            raise error(detail)
+            raise ObjectStoreSwitchBackDiverged(
+                "Objects were stored after the destinations were switched; "
+                "copy the current bucket to the previous destination and use "
+                "the change-destination flow instead of switching back"
+            )
 
     async def _advance_generation(
         self,

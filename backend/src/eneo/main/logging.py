@@ -3,7 +3,7 @@ import logging
 import os
 import sys
 from datetime import datetime, timezone
-from typing import Any, Union
+from typing import Any, TextIO, Union
 
 from typing_extensions import override
 
@@ -181,6 +181,23 @@ for logger_name in sqlalchemy_loggers:
     sa_logger.propagate = False  # Don't propagate to root logger
 
 
+class _StdoutHandler(logging.StreamHandler[TextIO]):
+    """Writes to whatever `sys.stdout` is when a line is logged.
+
+    A command that reserves stdout for its JSON result redirects it while it
+    works. A handler that kept the stream from its creation, which is when a
+    module is imported, would write log lines into that result.
+    """
+
+    def __init__(self) -> None:
+        # Not StreamHandler.__init__: it assigns `stream`.
+        logging.Handler.__init__(self)
+
+    @property
+    def stream(self) -> TextIO:  # pyright: ignore[reportIncompatibleVariableOverride]  # read-only here, as in the standard library's own last-resort handler
+        return sys.stdout
+
+
 # noqa Copied from https://dev.to/taikedz/simple-python-logging-and-a-digression-on-dependencies-trust-and-copypasting-code-229o
 class SimpleLogger(logging.Logger):
     # Logger creates this cache, but its type stub does not expose it.
@@ -222,7 +239,7 @@ class SimpleLogger(logging.Logger):
             self.addHandler(handler)
 
         if console is True:
-            _add_stream(logging.StreamHandler, stream=sys.stdout)
+            _add_stream(_StdoutHandler)
 
         for filepath in file_list:
             _add_stream(logging.FileHandler, filename=filepath)

@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -10,14 +10,25 @@ from eneo.main.logging import OTELJSONFormatter
 from eneo.object_content.content import ObjectContentConfigurationError
 from eneo.object_content.object_store_connection import (
     ObjectStoreConnectionDatabaseUnavailable,
+    ObjectStoreCredentialDataInvalid,
 )
+from eneo.worker.worker import Worker
 from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 
+REFUSAL = "Object content storage bucket 'files' has versioning enabled or suspended"
 
-@pytest.mark.asyncio
-async def test_connection_table_outage_does_not_stop_startup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+
+def _quoting_its_cause(error: Exception) -> Exception:
+    """`error`, raised from a driver error whose text must stay out of the log."""
+    try:
+        raise error from ValueError(f"SELECT {SENTINEL}")
+    except Exception as raised:
+        return raised
+
+
+@pytest.fixture
+def services(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Every service startup() starts, replaced so that none is connected to."""
     settings = SimpleNamespace(
         openapi_only_mode=False,
         database_url="postgresql+asyncpg://unused",
@@ -25,59 +36,90 @@ async def test_connection_table_outage_does_not_stop_startup(
         encryption_key="unused",
     )
     monkeypatch.setattr(lifespan_module, "get_settings", lambda: settings)
+    runtime = lifespan_module.object_content_runtime
+    validate, init_jobs = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(lifespan_module.process_scratch, "start", MagicMock())
     monkeypatch.setattr(lifespan_module.sessionmanager, "init", MagicMock())
     monkeypatch.setattr(lifespan_module.sessionmanager, "close", AsyncMock())
-    monkeypatch.setattr(lifespan_module.object_content_runtime, "start", MagicMock())
-    monkeypatch.setattr(
-        lifespan_module.object_content_runtime,
-        "validate_configuration",
-        AsyncMock(
-            side_effect=ObjectStoreConnectionDatabaseUnavailable(
-                "test connection-table outage"
-            )
-        ),
-    )
-    monkeypatch.setattr(lifespan_module.object_content_runtime, "stop", AsyncMock())
+    monkeypatch.setattr(runtime, "start", MagicMock())
+    monkeypatch.setattr(runtime, "validate_configuration", validate)
+    monkeypatch.setattr(runtime, "stop", AsyncMock())
     monkeypatch.setattr(lifespan_module.aiohttp_client, "start", MagicMock())
     monkeypatch.setattr(lifespan_module.aiohttp_client, "stop", AsyncMock())
-    monkeypatch.setattr(lifespan_module.job_manager, "init", AsyncMock())
+    monkeypatch.setattr(lifespan_module.job_manager, "init", init_jobs)
     monkeypatch.setattr(lifespan_module, "init_predefined_roles", AsyncMock())
+    return SimpleNamespace(object_storage=validate, jobs=init_jobs)
+
+
+@pytest.mark.asyncio
+async def test_connection_table_outage_does_not_stop_startup(
+    services: SimpleNamespace,
+) -> None:
+    services.object_storage.side_effect = ObjectStoreConnectionDatabaseUnavailable(
+        "test connection-table outage"
+    )
 
     await lifespan_module.startup()
 
     lifespan_module.object_content_runtime.stop.assert_not_awaited()
     lifespan_module.sessionmanager.close.assert_not_awaited()
     lifespan_module.aiohttp_client.stop.assert_not_awaited()
-    lifespan_module.job_manager.init.assert_awaited_once()
+    services.jobs.assert_awaited_once()
 
 
+async def _start_api() -> None:
+    async with lifespan_module.lifespan(MagicMock()):
+        pytest.fail("A failed startup must not serve requests")
+
+
+async def _start_worker() -> None:
+    await Worker().startup({})
+
+
+@pytest.mark.parametrize("start", [_start_api, _start_worker])
 @pytest.mark.parametrize(
-    ("failure", "reason"),
+    ("service", "failure", "line"),
     [
-        (chained_error(), "RuntimeError <- ValueError"),
-        (ObjectContentConfigurationError(SENTINEL), "ObjectContentConfigurationError"),
-        (ConnectionRefusedError(SENTINEL), "ConnectionRefusedError"),
+        (
+            "object_storage",
+            _quoting_its_cause(ObjectContentConfigurationError(REFUSAL)),
+            f"Startup failed: {REFUSAL}: ObjectContentConfigurationError <- ValueError",
+        ),
+        (
+            "object_storage",
+            _quoting_its_cause(ObjectStoreCredentialDataInvalid("Unreadable key")),
+            "Startup failed: Unreadable key: "
+            "ObjectStoreCredentialDataInvalid <- ValueError",
+        ),
+        (
+            "jobs",
+            chained_error(),
+            "Startup failed: RuntimeError <- ValueError",
+        ),
     ],
 )
 @pytest.mark.asyncio
-async def test_failed_startup_logs_the_cause_without_quoting_it(
-    monkeypatch: pytest.MonkeyPatch, failure: Exception, reason: str
+async def test_a_failed_start_is_logged_once_with_the_reason_eneo_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+    services: SimpleNamespace,
+    start: Callable[[], Awaitable[None]],
+    service: str,
+    failure: Exception,
+    line: str,
 ) -> None:
-    monkeypatch.setattr(lifespan_module, "startup", AsyncMock(side_effect=failure))
+    monkeypatch.setattr("eneo.main.observability.init_observability", MagicMock())
+    getattr(services, service).side_effect = failure
 
     with (
         emitted(lifespan_module.logger) as records,
         pytest.raises(type(failure)) as caught,
     ):
-        async with lifespan_module.lifespan(MagicMock()):
-            pytest.fail("A failed startup must not serve requests")
+        await start()
 
     assert caught.value is failure
-    [record] = logged_errors(records, reason)
-    assert record.getMessage().startswith("Startup failed:")
+    [record] = logged_errors(records, type(failure).__name__)
+    assert record.getMessage().startswith(f"{line} at ")
     assert SENTINEL not in OTELJSONFormatter().format(record)
-    if isinstance(failure, ObjectContentConfigurationError):
-        assert "object storage" in record.getMessage()
 
 
 @pytest.mark.asyncio

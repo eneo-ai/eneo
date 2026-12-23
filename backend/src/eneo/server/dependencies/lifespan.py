@@ -34,17 +34,7 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    try:
-        await startup()
-    except Exception as error:
-        # Even a configuration error can wrap a driver message with query parameters.
-        message = "Startup failed"
-        if isinstance(
-            error, (ObjectContentConfigurationError, ObjectStoreConnectionError)
-        ):
-            message += ": check the object storage configuration"
-        log_error(logger, logging.ERROR, message, error=error)
-        raise
+    await startup()
     # The loopback internal-MCP servers are mounted sub-apps; Starlette does
     # not run a mounted app's lifespan, so the parent must drive their session
     # managers. Skip in OpenAPI-only mode (no startup deps, no requests served).
@@ -62,6 +52,23 @@ async def lifespan(app: FastAPI):
 
 
 async def startup():
+    """Start the services the API and the workers share.
+
+    A failure stops the process, so it is logged here, once for each of them.
+    """
+    try:
+        await _start_services()
+    except (ObjectContentConfigurationError, ObjectStoreConnectionError) as error:
+        # Eneo's own sentence: it tells the operator what to change.
+        log_error(logger, logging.ERROR, "Startup failed: %s", str(error), error=error)
+        raise
+    except Exception as error:
+        # Any other message can quote a driver and its query parameters.
+        log_error(logger, logging.ERROR, "Startup failed", error=error)
+        raise
+
+
+async def _start_services():
     settings = get_settings()
     # Skip all startup dependencies when in OpenAPI-only mode
     if settings.openapi_only_mode:

@@ -65,7 +65,10 @@ class DatabaseSessionManager:
             autobegin=False,
             class_=SafeAsyncSession,
         )
-        logger.debug(f"Database connected to {host}")
+        logger.debug(
+            "Database connected to %s",
+            self._engine.url.render_as_string(hide_password=True),
+        )
 
     async def close(self):
         if self._engine is None:

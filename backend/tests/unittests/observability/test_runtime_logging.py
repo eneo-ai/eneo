@@ -1,19 +1,26 @@
+import io
 import json
 import logging
 import os
 import subprocess
 import sys
+from contextlib import redirect_stdout, suppress
 from datetime import timedelta
 
 import pytest
 
-from eneo.main.logging import SimpleLogger
+from eneo.database import database
+from eneo.files import unused_file_cleanup
+from eneo.info_blobs import replaced_versions
+from eneo.main.logging import SimpleLogger, get_logger
 from eneo.main.request_context import (
     clear_request_context,
     get_request_context,
     set_request_context,
 )
+from eneo.object_content import file_icon_migration
 from eneo.observability import debug_toggle, redaction
+from tests.log_capture import SENTINEL, emitted
 
 
 def test_simple_logger_respects_level_changes_after_logging(
@@ -60,6 +67,69 @@ logging.getLogger("eneo.imported.after").debug("too detailed")
         ("INFO", "late module"),
     ]
     assert "module" not in run.stderr
+
+
+def test_console_lines_follow_stdout_when_it_is_redirected():
+    """Both kinds of logger exist before the redirect, as they do when a
+    command imports the application first."""
+    loggers = (get_logger("eneo.app"), logging.getLogger("eneo.module"))
+    result, diagnostics = io.StringIO(), io.StringIO()
+
+    with redirect_stdout(result):
+        with redirect_stdout(diagnostics):
+            for logger in loggers:
+                logger.warning("while redirected")
+        for logger in loggers:
+            logger.warning("afterwards")
+
+    assert diagnostics.getvalue().count("while redirected") == 2
+    assert result.getvalue().count("afterwards") == 2
+    assert "while redirected" not in result.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("command", "argument", "work", "result"),
+    [
+        (
+            unused_file_cleanup,
+            "preview",
+            "_run_from_cli",
+            unused_file_cleanup.UnusedFileSweepResult(dry_run=True),
+        ),
+        (replaced_versions, "status", "_run", ({"outcome": "complete"}, 0)),
+        (file_icon_migration, "status", "_run", '{"state": "legacy_cleaned"}'),
+        (file_icon_migration, "preflight", "_preflight", ('{"outcome": "ready"}', 0)),
+    ],
+)
+def test_a_maintenance_command_prints_nothing_but_its_json_result(
+    command, argument, work, result, monkeypatch, capsys
+):
+    async def warns_then_finishes(*_args, **_kwargs):
+        get_logger("eneo.app").warning("app diagnostic")
+        logging.getLogger("eneo.module").warning("module diagnostic")
+        return result
+
+    monkeypatch.setattr(command, work, warns_then_finishes)
+    monkeypatch.setattr(sys, "argv", ["command", argument])
+
+    with suppress(SystemExit):
+        command.main()
+
+    printed = capsys.readouterr()
+    assert isinstance(json.loads(printed.out), dict)
+    assert "app diagnostic" in printed.err
+    assert "module diagnostic" in printed.err
+
+
+async def test_the_database_password_is_not_logged_when_the_pool_starts():
+    manager = database.DatabaseSessionManager()
+
+    with emitted(database.logger) as records:
+        manager.init(f"postgresql+asyncpg://eneo:{SENTINEL}@db:5432/eneo")
+        await manager.close()
+
+    assert any("@db:5432/eneo" in record.getMessage() for record in records)
+    assert SENTINEL not in repr([record.__dict__ for record in records])
 
 
 class FakeRedisSuccess:
