@@ -281,7 +281,7 @@
               >
               <span class="text-muted/80 ml-1">{m.audit_keyboard_to_submit()}</span>
             </span>
-            <div class="flex items-center gap-3">
+            <div class="flex w-full flex-col items-center gap-3 sm:w-auto sm:flex-row">
               <Button
                 variant="ghost"
                 onclick={handleCancel}
