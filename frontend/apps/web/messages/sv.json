@@ -2725,6 +2725,7 @@
   "audit_export_cancelled": "Exporten avbröts",
   "audit_export_cancel_accepted": "Exporten avbryts. Ingen fil laddas ner.",
   "audit_export_cancelling": "Avbryter...",
+  "audit_export_area": "Export av granskningsloggen",
   "audit_records": "poster",
   "audit_cancel": "Avbryt",
   "audit_previous": "Föregående",

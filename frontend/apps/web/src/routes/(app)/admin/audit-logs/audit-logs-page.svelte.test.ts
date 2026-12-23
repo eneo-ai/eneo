@@ -635,6 +635,53 @@ describe("an export that is over", () => {
   });
 });
 
+describe("the export's buttons, progress and result, which replace each other", () => {
+  const exports = () => page.getByRole("group", { name: m.audit_export_area() });
+  async function pressEnter(name: string) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect.element(button).toBeEnabled();
+    (button.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+  }
+
+  test("keep the place of whoever uses the keyboard there", async () => {
+    openPage();
+    await pressEnter(m.audit_export_with_count({ count: 250 }));
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    await expect.element(exports()).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}{Enter}");
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    await expect.element(exports()).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}{Enter}");
+    await expect.element(exportButton()).toBeVisible();
+    await expect.element(exports()).toHaveFocus();
+  });
+
+  test("keep it for an export started from the menu", async () => {
+    openPage();
+    await pressEnter(m.audit_export_format_options());
+    await page.getByRole("menuitem", { name: m.audit_download_json() }).click();
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    await expect.element(exports()).toHaveFocus();
+  });
+
+  test("leave anyone elsewhere alone when the export ends by itself", async () => {
+    const status = later();
+    audit.exportStatus.mockReturnValueOnce(status.answer);
+    openPage();
+    await exportButton().click();
+    (searchField().element() as HTMLElement).focus();
+    status.resolve({ status: "failed", progress: 40, error_message: "Disken är full" });
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Disken är full");
+    await settled();
+    await expect.element(searchField()).toHaveFocus();
+  });
+});
+
 describe("an answer that arrives after the page was left", () => {
   test.each(["shown", "refused"])("a list that is %s does not touch the address", async (how) => {
     const list = later();

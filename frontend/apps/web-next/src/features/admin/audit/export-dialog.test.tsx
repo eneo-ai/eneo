@@ -139,6 +139,47 @@ describe("ExportDialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Exportera" }));
   });
 
+  it("says that an export is being cancelled until the server has ended it", async () => {
+    const answer = (data: object) => ({ data, response: new Response("{}") });
+    const status = (job_id: string, data: object) =>
+      api.GET.mockResolvedValue(answer({ job_id, progress: 40, ...data }));
+    api.POST.mockResolvedValueOnce(answer({ job_id: "job-1" }));
+    status("job-1", { status: "processing" });
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    const press = async (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name }));
+      await flush();
+    };
+    const says = (text: string) => screen.queryByText(text, { selector: "p" });
+    await press("Exportera");
+
+    // Refused, the export goes on and can be cancelled again.
+    api.POST.mockRejectedValueOnce(new EneoApiError("Busy", { status: 503 }));
+    await press("Avbryt");
+    expect(says("Exporterar...")).toBeTruthy();
+
+    api.POST.mockResolvedValue(answer({ status: "cancellation_requested" }));
+    await press("Avbryt");
+    expect(says("Avbryter...")).toBeTruthy();
+    await press("Avbryt");
+    await flush(2_000);
+    expect(says("Avbryter...")).toBeTruthy();
+    expect(api.POST).toHaveBeenCalledTimes(3); // the start and two cancellations
+
+    status("job-1", { status: "cancelled" });
+    await flush(2_000);
+    expect(says("Exporten avbröts")).toBeTruthy();
+
+    // The next export is not taken for the one that was cancelled.
+    api.POST.mockResolvedValueOnce(answer({ job_id: "job-2" }));
+    status("job-2", { status: "processing" });
+    await press("Försök igen");
+    await press("Exportera");
+    expect(says("Exporterar...")).toBeTruthy();
+  });
+
   it("lets go of an export when it is closed while the export starts", async () => {
     let started: (answer: object) => void = () => {};
     api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));

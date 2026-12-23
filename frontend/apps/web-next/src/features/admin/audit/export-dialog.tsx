@@ -110,10 +110,10 @@ export function ExportDialog({
   }, [endedWhileRunning, queryClient]);
 
   const cancel = useMutation({
-    mutationFn: () =>
+    mutationFn: (job_id: string) =>
       unwrap(
         browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", {
-          params: { path: { job_id: jobId as string } }
+          params: { path: { job_id } }
         })
       ),
     onSuccess: () => {
@@ -146,6 +146,10 @@ export function ExportDialog({
   });
 
   const running = status ? RUNNING.has(status.status) : jobId !== null && !statusIsError;
+  // The server accepts a cancellation at once, but the export ends only when a
+  // worker gets to it.
+  const cancelling =
+    running && cancel.variables === jobId && (cancel.isPending || cancel.isSuccess);
   const complete = status?.status === "completed";
   const failed = status?.status === "failed";
   const cancelled = status?.status === "cancelled";
@@ -162,9 +166,11 @@ export function ExportDialog({
           ? t("audit_export_status_error")
           : failed
             ? (status.error_message ?? t("audit_export_failed"))
-            : status
-              ? t("audit_exporting")
-              : t("audit_export_preparing");
+            : cancelling
+              ? t("audit_export_cancelling")
+              : status
+                ? t("audit_exporting")
+                : t("audit_export_preparing");
   const announce = useAnnounce();
   useEffect(() => {
     // Each change of the export's state is announced once; polling that keeps
@@ -258,8 +264,8 @@ export function ExportDialog({
             // Busy, a button stays enabled so it keeps focus; a second press is ignored.
             <Button
               variant="destructive"
-              aria-busy={cancel.isPending || undefined}
-              onClick={() => cancel.mutate()}
+              aria-busy={cancelling || undefined}
+              onClick={() => jobId && cancel.mutate(jobId)}
             >
               {t("cancel")}
             </Button>

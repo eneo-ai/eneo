@@ -6721,6 +6721,7 @@
   "audit_disable_warning": "You are about to disable logging for {category}. The following actions will no longer be logged:",
   "audit_entity": "Entity",
   "audit_export_cancelled": "Export was cancelled",
+  "audit_export_cancelling": "Cancelling...",
   "audit_export_completed": "Export completed",
   "audit_export_csv": "Export to CSV",
   "audit_export_failed": "Export failed. Please try again.",

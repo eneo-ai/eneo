@@ -28,7 +28,7 @@
   import Settings from "@lucide/svelte/icons/settings";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { fade, slide, scale } from "svelte/transition";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { getEneo } from "$lib/core/Eneo";
   import { getErrorMessage, toastError } from "$lib/core/errors";
   import { createCopyState } from "$lib/core/helpers/clipboard.svelte";
@@ -193,6 +193,19 @@
         ? m.audit_export_preparing()
         : m.audit_exporting()
   );
+
+  // The buttons, the progress and the result of an export take each other's place.
+  // Whoever has the keyboard there goes along to the next of them.
+  let exportArea = $state<HTMLElement | null>(null);
+  let formatMenu = $state<HTMLElement | null>(null);
+  $effect.pre(() => {
+    void [isExporting, exportError];
+    const focused = document.activeElement;
+    if (!exportArea?.contains(focused) && !formatMenu?.contains(focused)) return;
+    void tick().then(() => {
+      if (document.activeElement === document.body) exportArea?.focus();
+    });
+  });
   let _isInitializingFromUrl = false; // Flag to prevent auto-apply during URL initialization
 
   // The saved period, or null while it is unknown: a guess must not be shown or
@@ -814,83 +827,96 @@
       <Page.Title title={m.audit_logs()}></Page.Title>
     </div>
     {#if activeTab === "logs" && hasSession}
-      {#if isExporting}
-        <!-- Export Progress UI -->
-        <div class="flex items-center gap-3">
-          <div class="flex min-w-[200px] flex-col gap-1">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-muted">{exportLabel}</span>
-              <span class="text-default font-medium">{exportProgress}%</span>
+      <div
+        bind:this={exportArea}
+        role="group"
+        aria-label={m.audit_export_area()}
+        tabindex="-1"
+        class="focus-visible:ring-accent-default rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-offset-4"
+      >
+        {#if isExporting}
+          <!-- Export Progress UI -->
+          <div class="flex items-center gap-3">
+            <div class="flex min-w-[200px] flex-col gap-1">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-muted">{exportLabel}</span>
+                <span class="text-default font-medium">{exportProgress}%</span>
+              </div>
+              <Progress
+                value={exportProgress}
+                class="h-2"
+                indicatorClass={exportProgress === 100 ? "bg-positive-default" : undefined}
+                aria-label={exportLabel}
+              />
+              {#if exportTotalRecords > 0}
+                <span class="text-muted text-xs">
+                  {exportProcessedRecords.toLocaleString()} / {exportTotalRecords.toLocaleString()}
+                  {m.audit_records()}
+                </span>
+              {/if}
             </div>
-            <Progress
-              value={exportProgress}
-              class="h-2"
-              indicatorClass={exportProgress === 100 ? "bg-positive-default" : undefined}
-              aria-label={exportLabel}
-            />
-            {#if exportTotalRecords > 0}
-              <span class="text-muted text-xs">
-                {exportProcessedRecords.toLocaleString()} / {exportTotalRecords.toLocaleString()}
-                {m.audit_records()}
-              </span>
-            {/if}
+            <Button
+              variant="ghost"
+              onclick={cancelExport}
+              class="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
+            >
+              <IconXMark class="h-4 w-4" />
+              {m.audit_cancel()}
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            onclick={cancelExport}
-            class="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
-          >
-            <IconXMark class="h-4 w-4" />
-            {m.audit_cancel()}
-          </Button>
-        </div>
-      {:else if exportError}
-        <!-- Export Error UI -->
-        <div class="flex items-center gap-3">
-          <div
-            role="alert"
-            class="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
-          >
-            <IconInfo class="h-4 w-4" />
-            <span>{exportError}</span>
+        {:else if exportError}
+          <!-- Export Error UI -->
+          <div class="flex items-center gap-3">
+            <div
+              role="alert"
+              class={[
+                "flex items-center gap-2 rounded-md border px-3 py-2 text-sm",
+                exportStatus === "cancelled"
+                  ? "border-default bg-subtle text-default"
+                  : "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
+              ]}
+            >
+              <IconInfo class="h-4 w-4" />
+              <span>{exportError}</span>
+            </div>
+            <Button variant="ghost" onclick={resetExportState} aria-label={m.dismiss()}>
+              <IconXMark class="h-4 w-4" />
+            </Button>
           </div>
-          <Button variant="ghost" onclick={resetExportState} aria-label={m.dismiss()}>
-            <IconXMark class="h-4 w-4" />
-          </Button>
-        </div>
-      {:else}
-        <!-- Normal Export Buttons -->
-        <div class="flex gap-[1px]">
-          <Button onclick={() => exportLogs("csv")} disabled={!canExport} class="!rounded-r-none">
-            <IconDownload class="h-4 w-4" />
-            {m.audit_export_with_count({ count: totalCount })}
-          </Button>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger disabled={!canExport}>
-              {#snippet child({ props })}
-                <Button
-                  {...props}
-                  size="icon"
-                  class="!rounded-l-none"
-                  aria-label={m.audit_export_format_options()}
-                >
-                  <IconChevronDown></IconChevronDown>
-                </Button>
-              {/snippet}
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.Item onSelect={() => exportLogs("csv")}>
-                <IconDownload size="sm"></IconDownload>
-                {m.audit_download_csv()}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => exportLogs("json")}>
-                <IconDownload size="sm"></IconDownload>
-                {m.audit_download_json()}
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        </div>
-      {/if}
+        {:else}
+          <!-- Normal Export Buttons -->
+          <div class="flex gap-[1px]">
+            <Button onclick={() => exportLogs("csv")} disabled={!canExport} class="!rounded-r-none">
+              <IconDownload class="h-4 w-4" />
+              {m.audit_export_with_count({ count: totalCount })}
+            </Button>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger disabled={!canExport}>
+                {#snippet child({ props })}
+                  <Button
+                    {...props}
+                    size="icon"
+                    class="!rounded-l-none"
+                    aria-label={m.audit_export_format_options()}
+                  >
+                    <IconChevronDown></IconChevronDown>
+                  </Button>
+                {/snippet}
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end" bind:ref={formatMenu}>
+                <DropdownMenu.Item onSelect={() => exportLogs("csv")}>
+                  <IconDownload size="sm"></IconDownload>
+                  {m.audit_download_csv()}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => exportLogs("json")}>
+                  <IconDownload size="sm"></IconDownload>
+                  {m.audit_download_json()}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          </div>
+        {/if}
+      </div>
     {/if}
   </Page.Header>
 
