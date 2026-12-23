@@ -235,9 +235,11 @@ async def test_migration_survives_statistics_failure_and_requests_manual_recalcu
             service.settings, "migration_auto_recalc_threshold", 30 if small else 0
         )
         count = service.usage_service._update_stats_counts
+        failed = []
 
         async def fail_one_model(stats, model_id, tenant_id):
             if model_id == failing:
+                failed.append(model_id)
                 await container.session().execute(sa.text("SELECT 1 / 0"))
             await count(stats, model_id, tenant_id)
 
@@ -251,6 +253,7 @@ async def test_migration_survives_statistics_failure_and_requests_manual_recalcu
             confirm_migration=True,
         )
 
+    assert failed == [failing]
     assert result.success
     assert result.requires_manual_recalculation
     assert not result.auto_recalculated
