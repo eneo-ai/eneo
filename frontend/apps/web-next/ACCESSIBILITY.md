@@ -316,9 +316,10 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   screen Return adds a line, so a half-written question is never sent by a
   tap. ⌘ or Ctrl+Return and Send always send, and Return that commits an input
   method's word never does. The hint is in the field's description, and the
-  keys show beside Send where there is a mouse or trackpad. Send is never disabled: an
-  empty draft or a full context is explained at the field (`aria-describedby`,
-  `aria-invalid`), announced with `useAnnounce`, and focus stays in the field.
+  keys show beside Send where there is a mouse or trackpad. Send is never disabled: what
+  stops a question (an empty draft, no connection) is explained at the field
+  (`aria-describedby`, `aria-invalid`), announced with `useAnnounce`, and focus stays in the
+  field. An estimate that exceeds the context window is a warning, not a stop.
 
 ### 11. Images and icons (1.1.1, 4.1.2)
 

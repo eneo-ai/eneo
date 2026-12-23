@@ -226,8 +226,8 @@ export type ComposerProps = {
   /** Sends the draft when it has text or attachments. The caller clears it. */
   onSubmit: () => void;
   /**
-   * Why the question cannot be sent now, besides an empty draft (the context
-   * is full). Shown at the field and announced when the user tries; Send
+   * Why the question cannot be sent now, besides an empty draft (no
+   * connection). Shown at the field and announced when the user tries; Send
    * stays enabled (ACCESSIBILITY.md, forms).
    */
   sendBlocked?: string | null;

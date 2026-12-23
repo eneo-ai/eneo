@@ -765,7 +765,8 @@ function ConversationView({
    */
   function sendQuestion(question: string, resendFiles?: SentFiles, fromComposer = false) {
     // The composer validates new drafts. A retry already has the original text and files.
-    if (sending || usage.willExceedContext) return;
+    // The context estimate stops neither: only the provider knows what fits.
+    if (sending) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -941,11 +942,7 @@ function ConversationView({
 
   // Attachments still uploading do not block: the question waits for them in
   // the conversation. An empty draft is the composer's to explain.
-  const sendBlocked = !online
-    ? t("chat_send_offline")
-    : usage.willExceedContext
-      ? t("context_usage_will_exceed_estimate")
-      : null;
+  const sendBlocked = online ? null : t("chat_send_offline");
   const quote = panel.quote;
   const composerQuote = quote
     ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
@@ -1157,7 +1154,12 @@ function ConversationView({
               <Button
                 label={t("chat_retry")}
                 size="sm"
-                onClick={() => sendQuestion(lastQuestion.text, lastQuestion.files)}
+                onClick={(event) => {
+                  const hadFocus = event.currentTarget.contains(document.activeElement);
+                  sendQuestion(lastQuestion.text, lastQuestion.files);
+                  // The button goes once the question is on its way.
+                  if (hadFocus) rescue(() => dockTextareaRef.current);
+                }}
               />
             )}
           </>
