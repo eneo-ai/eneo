@@ -15,7 +15,7 @@ import { useMemo, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { Typeahead } from "@/components/astryx/typeahead";
 import { browserApi } from "@/lib/api/browser";
-import { formatCalendarDate } from "@/lib/calendar-date";
+import { formatCalendarDate, isoDate, type IsoDate } from "@/lib/calendar-date";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/hooks/use-debounced-value";
 import { adminUsersQueryOptions, MIN_SEARCH_LENGTH } from "@/features/admin/users/users";
 import {
@@ -29,7 +29,6 @@ import {
   type CategoryType
 } from "./audit";
 
-type IsoDate = DateRange["start"];
 type Translate = ReturnType<typeof useTranslations>;
 type OnChange = (next: Partial<AuditFilters>) => void;
 
@@ -38,17 +37,6 @@ const PRESET_DAYS = [
   { days: 30, key: "audit_last_30_days" },
   { days: 90, key: "audit_last_90_days" }
 ] as const;
-
-/** A local calendar date as YYYY-MM-DD. */
-function isoDate(date: Date): IsoDate {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}` as IsoDate;
-}
-
-function isIsoDate(value: string | undefined): value is IsoDate {
-  return value !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(value);
-}
 
 function daysAgo(days: number): Date {
   const date = new Date();
@@ -169,7 +157,7 @@ function ActionField({
   );
 }
 
-function PeriodField({ from, to, onChange }: { from?: string; to?: string; onChange: OnChange }) {
+function PeriodField({ from, to, onChange }: { from?: IsoDate; to?: IsoDate; onChange: OnChange }) {
   const t = useTranslations();
   const presets = useMemo<DateRangePreset[]>(
     () =>
@@ -179,8 +167,7 @@ function PeriodField({ from, to, onChange }: { from?: string; to?: string; onCha
       })),
     [t]
   );
-  const value: DateRange | null =
-    isIsoDate(from) && isIsoDate(to) ? { start: from, end: to } : null;
+  const value: DateRange | null = from && to ? { start: from, end: to } : null;
 
   return (
     <DateRangeInput

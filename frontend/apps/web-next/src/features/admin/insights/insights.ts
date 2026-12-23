@@ -2,8 +2,8 @@ import { queryOptions } from "@tanstack/react-query";
 import type { EneoClient } from "@/lib/api/browser";
 import { EneoApiError, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
-import { insightRangeParams, type InsightRange } from "@/features/insights/insights-range";
-import { isoDate, type IsoDate } from "@/lib/calendar-date";
+import type { InsightRange } from "@/features/insights/insights-range";
+import { dayEnd, dayStart, isoDate, type IsoDate } from "@/lib/calendar-date";
 import { readEventStream } from "@/lib/api/event-stream";
 
 export type Counts = Schema<"Counts">;
@@ -248,13 +248,9 @@ export function assistantActivityRows(data: MetadataStatistics, limit = 6): Assi
     .slice(0, limit);
 }
 
-/** Inclusive datetime endpoints need the last microsecond before the next local midnight. */
+/** The range for the endpoints that include both ends. */
 export function insightPeriod(range: InsightRange): InsightsRange {
-  const { startTime, endTime } = insightRangeParams(range);
-  return {
-    start: startTime,
-    end: new Date(new Date(endTime).getTime() - 1).toISOString().replace(".999Z", ".999999Z")
-  };
+  return { start: dayStart(range.start), end: dayEnd(range.end) };
 }
 
 export function shiftInsightDate(value: string, days: number): IsoDate {

@@ -90,4 +90,65 @@ describe("ExportDialog", () => {
     await flush(10_000);
     expect(api.GET).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps focus in the dialog from one step to the next", async () => {
+    let started: (answer: object) => void = () => {};
+    api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
+    const answer = (data: object) => ({ data, response: new Response("{}") });
+    const status = (data: object) =>
+      api.GET.mockResolvedValue(answer({ job_id: "job-1", ...data }));
+    status({ status: "processing", progress: 40 });
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    const press = async (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      fireEvent.keyDown(button, { key: "Enter" });
+      fireEvent.click(button);
+      await flush();
+      return button;
+    };
+    const title = screen.getByRole("heading", { name: "Exportera" });
+
+    // Until the export exists, its button is there, busy, and is not pressed twice.
+    const start = await press("Exportera");
+    expect(document.activeElement).toBe(start);
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(start);
+    expect(api.POST).toHaveBeenCalledOnce();
+
+    started(answer({ job_id: "job-1" }));
+    await flush();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(document.activeElement).toBe(title);
+
+    // Done while the button that cancels it had focus
+    screen.getByRole("button", { name: "Avbryt" }).focus();
+    status({ status: "failed", error_message: "Disken är full" });
+    await flush(2_000);
+    expect(screen.getByText("Disken är full", { selector: "p" })).toBeTruthy();
+    expect(document.activeElement).toBe(title);
+
+    // The button to try again is where the one that starts an export is.
+    await press("Försök igen");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Exportera" }));
+  });
+
+  it("leaves focus where the user has moved it while the export starts", async () => {
+    let started: (answer: object) => void = () => {};
+    api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
+    api.GET.mockResolvedValue({ data: { status: "processing" }, response: new Response("{}") });
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+    await flush();
+    const close = screen.getByRole("button", { name: "Stäng" });
+    close.focus();
+    started({ data: { job_id: "job-1" }, response: new Response("{}") });
+    await flush();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(document.activeElement).toBe(close);
+  });
 });

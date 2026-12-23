@@ -1,4 +1,4 @@
-import { isoDate, type IsoDate } from "@/lib/calendar-date";
+import { dayStart, isoDate, nextDay, type IsoDate } from "@/lib/calendar-date";
 import type { ChatPartner } from "@/lib/chat/types";
 
 /** The period insights cover: whole local days, both ends included. */
@@ -18,11 +18,6 @@ export function insightRangeOfDays(days: number, now = new Date()): InsightRange
   return { start: isoDate(shiftDays(now, -days)), end: isoDate(now) };
 }
 
-/** The date after `date`, as YYYY-MM-DD. */
-export function nextDay(date: IsoDate): IsoDate {
-  return isoDate(shiftDays(new Date(`${date}T00:00:00`), 1));
-}
-
 /**
  * The query parameters of the insight endpoints for a range. The end day is
  * included as a whole: the exclusive bound is the next day at 00:00, as the
@@ -38,8 +33,8 @@ export function insightRangeParams(range: InsightRange): {
 } {
   const toDate = nextDay(range.end);
   return {
-    startTime: new Date(`${range.start}T00:00:00`).toISOString(),
-    endTime: new Date(`${toDate}T00:00:00`).toISOString(),
+    startTime: dayStart(range.start),
+    endTime: dayStart(toDate),
     fromDate: range.start,
     toDate
   };
