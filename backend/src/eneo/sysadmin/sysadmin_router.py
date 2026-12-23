@@ -1153,6 +1153,7 @@ async def _migrate_as_sysadmin(
         user=tenant_user,
         initiated_by=system_id,
         confirm_migration=request.confirm_migration,
+        force_override=request.force_override,
     )
 
 
@@ -1258,7 +1259,8 @@ async def migrate_completion_model_for_tenant(
 
         return result
 
-    except HTTPException:
+    except (HTTPException, ValidationException):
+        # The migration engine's refusals say what to change; pass them on.
         raise
     except Exception as e:
         log_error(
@@ -1282,7 +1284,14 @@ async def migrate_completion_model_for_tenant(
 @router.post(
     "/system/completion-models/{model_id}/migrate-all-tenants",
     response_model=dict,
-    description="Migrate completion model usage from one model to another across all active tenants.",
+    deprecated=True,
+    description=(
+        "Deprecated: tries the same source and target model for every active "
+        "tenant. Both models must belong to the tenant, so the migration can "
+        "succeed for one tenant at most. Migrate each tenant with its own "
+        "models through `/sysadmin/tenants/{tenant_id}/completion-models/"
+        "{model_id}/migrate`."
+    ),
     responses=responses.get_responses([400, 403, 404, 500]),
 )
 @endpoint_access(
@@ -1298,11 +1307,9 @@ async def migrate_completion_model_for_all_tenants(
     """
     Migrate completion model usage for all active tenants.
 
-    This endpoint allows system administrators to migrate all usage from one
-    completion model to another across all active tenants. This is useful for:
-    - Deprecating models system-wide
-    - Migrating to newer model versions
-    - Consolidating model usage across the entire system
+    Models belong to one tenant each since 1.7, so one pair of model IDs can
+    match one tenant at most. The other tenants are reported as failed, each
+    with the reason.
 
     Args:
         model_id: UUID of the source model to migrate from
@@ -1441,7 +1448,13 @@ async def migrate_completion_model_for_all_tenants(
                         "tenant_id": str(tenant.id),
                         "tenant_name": getattr(tenant, "name", "unknown"),
                         "success": False,
-                        "error": "Model migration failed",
+                        # A refusal is Eneo's own sentence and says what to
+                        # change. Any other error's text stays in the log.
+                        "error": (
+                            str(e)
+                            if isinstance(e, ValidationException)
+                            else "Model migration failed"
+                        ),
                         "migrated_count": 0,
                     }
                 )

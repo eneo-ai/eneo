@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from eneo.database.tables.ai_models_table import TranscriptionModels
 from eneo.database.tables.app_table import Apps
+from eneo.database.tables.security_classifications_table import SecurityClassification
 from eneo.database.tables.spaces_table import SpacesTranscriptionModels
 from eneo.main.exceptions import ValidationException
 
@@ -224,6 +225,51 @@ class TestTranscriptionModelMigration:
             )
             assert new_model.id in links
             assert old_model.id not in links
+
+    async def test_a_classified_space_blocks_a_lower_target(
+        self,
+        db_container,
+        transcription_model_factory,
+        space_factory,
+        admin_user,
+    ):
+        async with db_container() as container:
+            session = container.session()
+            levels = [
+                SecurityClassification(
+                    tenant_id=admin_user.tenant_id, name=name, security_level=level
+                )
+                for level, name in enumerate(("Public", "Internal", "Secret"), 1)
+            ]
+            session.add_all(levels)
+            await session.flush()
+            public, internal, secret = levels
+            old_model = await transcription_model_factory(session, "whisper-old")
+            new_model = await transcription_model_factory(session, "whisper-new")
+            new_model.security_classification_id = public.id
+            for required in (public, internal, secret):
+                space = await space_factory(
+                    session,
+                    f"{required.name} space",
+                    security_classification_id=required.id,
+                )
+                session.add(
+                    SpacesTranscriptionModels(
+                        space_id=space.id, transcription_model_id=old_model.id
+                    )
+                )
+            await session.flush()
+
+            result = await container.transcription_model_migration_service().validate_migration(
+                old_model.id, new_model.id, admin_user.tenant_id
+            )
+
+        # A space at the target's own level is not in the way.
+        assert result.warning_codes == ["security_classification_insufficient:2:Public"]
+        assert result.warnings == [
+            "2 spaces require a higher security classification than the target "
+            "model has (Public)"
+        ]
 
     async def test_source_marked_and_double_migration_rejected(
         self,

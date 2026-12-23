@@ -7,7 +7,8 @@
  *
  * The codes are produced by `models.validateMigration` on the backend; some
  * are simple constants while others embed parameters (`lower_token_limit:`,
- * `different_family:from:to`, `security_classification_insufficient:n:name`).
+ * `different_family:from:to`, `security_classification_insufficient:n:name`,
+ * where `name` is the target's classification and `n` the spaces above it).
  * Adding a new code here keeps both surfaces in sync.
  */
 import { m } from "$lib/paraglide/messages";
@@ -26,8 +27,13 @@ export function translateMigrationWarning(code: string): string {
   if (code === "lacks_tool_calling") return m.migration_warn_lacks_tool_calling();
   if (code === "kwargs_reset") return m.migration_warn_kwargs_reset();
   if (code.startsWith("security_classification_insufficient:")) {
-    const [, count, classification] = code.split(":");
-    return m.migration_blocked_security({ count, classification });
+    // The name is the target model's own classification and may contain
+    // colons; the backend writes "none" for a model without one.
+    const [, count, ...name] = code.split(":");
+    const classification = name.join(":");
+    return classification === "none"
+      ? m.migration_blocked_security_missing({ count })
+      : m.migration_blocked_security({ count, classification });
   }
   return code;
 }

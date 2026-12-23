@@ -9334,7 +9334,8 @@ export interface paths {
     put?: never;
     /**
      * Migrate Completion Model For All Tenants
-     * @description Migrate completion model usage from one model to another across all active tenants.
+     * @deprecated
+     * @description Deprecated: tries the same source and target model for every active tenant. Both models must belong to the tenant, so the migration can succeed for one tenant at most. Migrate each tenant with its own models through `/sysadmin/tenants/{tenant_id}/completion-models/{model_id}/migrate`.
      */
     post: operations["migrate_completion_model_for_all_tenants_api_v1_sysadmin_system_completion_models__model_id__migrate_all_tenants_post"];
     delete?: never;
