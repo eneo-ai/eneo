@@ -14,8 +14,8 @@ export function serverFilters<Filters extends Period>(filters: Filters): Filters
   const end = midnight(filters.to_date);
   return {
     ...filters,
-    // What names no day goes as it is: the server refuses it. Without it the
-    // answer would hold every entry.
+    // What names no day goes as it is, for the server to read or refuse.
+    // Without it the answer would hold every entry.
     from_date: start?.toISOString() ?? filters.from_date,
     to_date: end
       ? new Date(end.getTime() - 1).toISOString().replace(".999Z", ".999999Z")

@@ -427,6 +427,10 @@
     useClientSideData = true; // keeps the answer the page loaded with from opening the log again
     hasSessionState = false;
     accessEnded = true;
+    // The page loads again once there is a new reason. A list still on its way
+    // must not end the new access with a refusal it got under the old one.
+    latestRequest += 1;
+    isFiltering = false;
     if (exportJobId) stopPolling(); // until there is a new reason
     return true;
   }
@@ -510,11 +514,14 @@
     isSearchingUsers = false;
     userSearchCompleted = false;
 
-    if (searchScope !== "user" || text.length < 3) {
-      userSearchResults = [];
-      showUserDropdown = false;
-      return;
-    }
+    // Until the answer comes, those already found that the text still fits
+    const searches = searchScope === "user" && text.length >= 3;
+    const wanted = text.trim().toLowerCase();
+    userSearchResults = searches
+      ? userSearchResults.filter((user) => user.email.toLowerCase().includes(wanted))
+      : [];
+    showUserDropdown = userSearchResults.length > 0;
+    if (!searches) return;
 
     userSearchTimer = setTimeout(async () => {
       isSearchingUsers = true;
@@ -608,9 +615,13 @@
         ...serverFilters(listFilters),
         format: extension
       });
-      if (step !== exportStep) return;
+      if (step !== exportStep) {
+        // Cancelled, or the page was left, before the export had an id
+        await eneo.audit.cancelExport({ job_id });
+        return;
+      }
       exportJobId = job_id;
-      void pollExport();
+      if (!accessEnded) void pollExport(); // or once there is a new reason
     } catch (err) {
       if (step !== exportStep) return;
       isExporting = false;
@@ -672,11 +683,10 @@
   }
 
   async function cancelExport() {
-    if (!exportJobId) return;
-
     const step = stopPolling();
     try {
-      await eneo.audit.cancelExport({ job_id: exportJobId });
+      // Without an id yet, it is cancelled once it gets one
+      if (exportJobId) await eneo.audit.cancelExport({ job_id: exportJobId });
       if (step !== exportStep) return;
       exportStatus = "cancelled";
       exportError = m.audit_export_cancelled();
