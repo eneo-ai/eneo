@@ -228,14 +228,14 @@ Two ways to get a running instance: the Docker Compose reference stack (served b
     # Inside the container (nothing starts automatically)
     cd backend && uv run python init_db.py   # first run: migrations + default user
     cd backend && uv run start               # terminal 1: API on :8123
-    cd frontend && bun run dev               # terminal 2: web app on :3000
+    cd frontend && bun run dev               # terminal 2: web app on :3101
     cd backend && uv run worker              # terminal 3: uploads and crawls
     ```
 
-    The DevContainer ships Python 3.11 with uv, Bun, PostgreSQL with pgvector and Redis, creates `backend/.env` and `frontend/apps/web/.env` from their templates, and generates a development `ENCRYPTION_KEY`.
+    The DevContainer ships Python 3.11 with uv, Bun, PostgreSQL with pgvector and Redis, creates `backend/.env` and `frontend/apps/web-next/.env.local` from their templates, and generates a development `ENCRYPTION_KEY`.
 
     **Access:**
-    - Platform: http://localhost:3000
+    - Platform: http://localhost:3101
     - API docs: http://localhost:8123/docs
     - Default login: `user@example.com` / `ChangeMePassword1!`
   </Tabs.Tab>

@@ -594,7 +594,8 @@ be reached rather than that the password was wrong.
 1. **Check port usage**:
    ```bash
    # Check what's using the ports
-   lsof -i :3000  # Frontend
+   lsof -i :3101  # React development server
+   lsof -i :3000  # Svelte
    lsof -i :8123  # Backend (development)
    lsof -i :8000  # Backend (production)
    lsof -i :5432  # PostgreSQL
@@ -604,7 +605,7 @@ be reached rather than that the password was wrong.
 2. **Stop conflicting services**:
    ```bash
    # Stop specific service
-   sudo kill -9 $(lsof -t -i:3000)
+   sudo kill -9 $(lsof -t -i:3101)
    
    # Or stop by service name
    sudo systemctl stop postgresql  # If system PostgreSQL is running
@@ -612,17 +613,17 @@ be reached rather than that the password was wrong.
 
 3. **Change ports in configuration**:
    ```yaml
-   # docker-compose.yml - change port mapping
+   # docker-compose.yml - change port mapping (Svelte)
    frontend:
      ports:
        - "3001:3000"  # Use 3001 instead of 3000
    ```
 
-4. **Use different ports**:
+4. **Restart the development server**: the React development server always uses
+   port 3101. If one from this checkout still holds it, restart that one:
    ```bash
-   # Frontend development
    cd frontend
-   PORT=3001 bun run dev
+   bun run dev:restart
    ```
 
 **Prevention**: Check for running services before starting Eneo.
@@ -944,7 +945,8 @@ be reached rather than that the password was wrong.
 2. **Verify development server**:
    ```bash
    cd frontend
-   bun run dev --host 0.0.0.0 --port 3000
+   bun run dev:status
+   bun run dev:restart
    ```
 
 3. **Check file permissions**:
