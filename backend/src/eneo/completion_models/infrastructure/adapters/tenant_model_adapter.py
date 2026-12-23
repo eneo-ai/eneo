@@ -123,6 +123,10 @@ MCP_FILE_PLACEHOLDER_TEMPLATE = (
     "[File {index} ({filename}) was created and is shown to the user with your answer.]"
 )
 
+# Raised with what the caller is to be told. Any other failure of a provider call
+# is classified first: its message can quote the provider.
+_OWN_FAILURES = (OpenAIException, APIKeyNotConfiguredException)
+
 # Markdown image token: ![alt](url "optional title"). Captures the url only.
 _MARKDOWN_IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)")
 
@@ -1955,10 +1959,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     "operation": "completion",
                 },
             )
-            if isinstance(
-                exc,
-                (OpenAIException, APIKeyNotConfiguredException),
-            ):
+            if isinstance(exc, _OWN_FAILURES):
                 raise
             litellm_transport.raise_public_litellm_error(
                 exc,
@@ -2061,10 +2062,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     "operation": "stream_preparation",
                 },
             )
-            if isinstance(
-                exc,
-                (OpenAIException, APIKeyNotConfiguredException),
-            ):
+            if isinstance(exc, _OWN_FAILURES):
                 raise
             litellm_transport.raise_public_litellm_error(
                 exc,
@@ -3153,7 +3151,15 @@ class TenantModelAdapter(CompletionModelAdapter):
                 if failure is not None
                 else litellm_transport.STREAM_ERROR_CODE
             ),
-            error_cause=failure.to_exception() if failure is not None else None,
+            # What a client that does not stream is answered with: the same as
+            # when `get_response` fails.
+            error_cause=(
+                exc
+                if isinstance(exc, _OWN_FAILURES)
+                else failure.to_exception()
+                if failure is not None
+                else None
+            ),
             response_type=ResponseType.ERROR,
             stop=True,
         )

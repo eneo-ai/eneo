@@ -274,7 +274,7 @@ data: {"session_id": "5f1c...", "eneo_event_type": "token_usage", "usage": {...}
 
 Unknown events should be ignored, so a client keeps working when an event is added. The `eneo_event` event (`eneo_event_type: generating_image`) listed by earlier versions of this page was declared but never sent once image generation moved to capability providers; it is no longer in the schema.
 
-The older endpoints `POST /api/v1/assistants/{id}/sessions/` and `POST /api/v1/assistants/{id}/sessions/{session_id}/` stream differently. Each piece of text arrives without an `event` name, as an `AskResponse` whose `answer` is a text delta. If the answer fails, they send the same `error` event as above; the text received before it is an incomplete answer. Tool steps, reasoning and files are not reported, so use `/conversations/` for new integrations.
+The older endpoints `POST /api/v1/assistants/{id}/sessions/` and `POST /api/v1/assistants/{id}/sessions/{session_id}/` stream differently. Each piece of text arrives without an `event` name, as an `AskResponse` whose `answer` is a text delta. If the answer fails, they send the same `error` event as above; the text received before it is an incomplete answer. Tool steps, reasoning and generated files are not reported, so use `/conversations/` for new integrations.
 
 When a `tool_approval_required` event arrives, submit decisions with `POST /api/v1/conversations/approve-tools/?approval_id=<approval_id>` and a JSON body that is a list of `{"tool_call_id": string, "approved": boolean, "reason"?: string}`. Omitted tool calls are treated as rejected.
 
