@@ -92,9 +92,7 @@ async def _start_services():
         # readiness and reconciliation after startup.
         pass
     except (ObjectContentConfigurationError, ObjectStoreConnectionError):
-        await object_content_runtime.stop()
-        await sessionmanager.close()
-        await aiohttp_client.stop()
+        await _close_after_refused_start()
         raise
     except ObjectContentUnavailableError:
         # A transient database/store outage is a readiness failure. The process
@@ -105,6 +103,20 @@ async def _start_services():
 
     # init predefined roles
     await init_predefined_roles()
+
+
+async def _close_after_refused_start():
+    """Close what the start had opened. One that cannot close is logged: it must
+    neither replace the refusal nor keep the others open."""
+    for service, close in (
+        ("object storage", object_content_runtime.stop),
+        ("the database pool", sessionmanager.close),
+        ("the HTTP client", aiohttp_client.stop),
+    ):
+        try:
+            await close()
+        except Exception as error:
+            log_error(logger, logging.ERROR, "Closing %s failed", service, error=error)
 
 
 async def drain_streamed_turns():

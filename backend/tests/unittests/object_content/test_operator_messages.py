@@ -27,6 +27,22 @@ NAMED_VALUES = frozenset(
 )
 
 
+def _parsed(source: str) -> ast.Module:
+    """The tree of `source`; a name imported `as` another reads as the original."""
+    tree = ast.parse(source)
+    originals = {
+        alias.asname: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.asname
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            node.id = originals.get(node.id, node.id)
+    return tree
+
+
 def _names(node: ast.expr | None) -> list[str]:
     """The class names in `except X`, `except (X, Y)` or a call's target."""
     nodes = node.elts if isinstance(node, ast.Tuple) else [node]
@@ -94,7 +110,7 @@ def _other_texts(
 
 
 def test_a_logged_object_storage_error_carries_only_eneos_own_words():
-    trees = {path: ast.parse(path.read_text()) for path in SOURCE_ROOT.rglob("*.py")}
+    trees = {path: _parsed(path.read_text()) for path in SOURCE_ROOT.rglob("*.py")}
     logged = _logged_errors(list(trees.values()))
 
     assert [
@@ -106,8 +122,9 @@ def test_a_logged_object_storage_error_carries_only_eneos_own_words():
 
 def test_the_check_tells_a_fixed_sentence_from_a_quoted_error():
     """Mutant: the detector accepts any message, so the check above says nothing."""
-    tree = ast.parse(
+    tree = _parsed(
         """
+from eneo.object_content.content import ObjectContentConfigurationError as Refusal
 class Derived(ObjectStoreConnectionError): ...
 class Deeper(Derived): ...
 def ok(bucket):
@@ -124,6 +141,8 @@ def quotes_in_a_sentence(error):
     raise Deeper(f"Could not read the key: {error}")
 def hides_it(error, detail):
     raise errors.Derived(detail)
+def hides_behind_another_name(error):
+    raise Refusal(repr(error))
 """
     )
     logged = _logged_errors([tree])
@@ -133,4 +152,5 @@ def hides_it(error, detail):
         "ObjectContentConfigurationError(str(error))",
         "Deeper(f'Could not read the key: {error}')",
         "errors.Derived(detail)",
+        "ObjectContentConfigurationError(repr(error))",
     ]
