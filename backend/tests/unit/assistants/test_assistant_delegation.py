@@ -23,7 +23,7 @@ from eneo.ai_models.completion_models.completion_model import (
     ResponseType,
     ToolCallMetadata,
 )
-from eneo.assistants import delegation
+from eneo.assistants import assistant_service, delegation
 from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
@@ -59,7 +59,7 @@ from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session_service import SessionService
 from eneo.users.user import UserState
-from tests.log_capture import emitted
+from tests.log_capture import chained_error, emitted, logged_errors
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
@@ -2229,7 +2229,7 @@ async def test_specialists_with_unusable_configuration_are_left_out(
 @pytest.mark.parametrize(
     ("failure", "status", "reason"),
     [
-        (RuntimeError("provider setup exploded"), 500, "assistant_execution_failed"),
+        (chained_error(), 500, "assistant_execution_failed"),
         (
             BadRequestException(
                 "Attachments do not fit.", code="attachments_too_large"
@@ -2265,7 +2265,9 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
             stream=True,
             version=2,
         )
-    events = [event async for event in reply.answer]
+    with emitted(assistant_service.logger) as records:
+        events = [event async for event in reply.answer]
+    assert len(logged_errors(records)) == (status == 500)
     assert len(events) == 1
     (error,) = events
     assert error.response_type == ResponseType.ERROR
@@ -2396,6 +2398,35 @@ async def test_a_context_that_does_not_fit_is_not_a_refused_access(
     assert logged.getMessage().startswith(line)
     assert logged.levelno == logging.INFO
     assert logged.__dict__["consultation_id"] == str(events[0].consultations[0].id)
+
+
+async def test_a_failed_consultation_is_logged_without_what_the_error_quotes():
+    parent, child = uuid4(), uuid4()
+
+    async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
+        raise chained_error()
+        yield  # pragma: no cover
+
+    runtime = AssistantDelegation(
+        parent_assistant_id=parent,
+        candidates=(AssistantCandidate(child, "IT", "IT requirements"),),
+        attachment_ids=frozenset(),
+        budget=ExecutionBudget(),
+        execute=execute,
+        authorize=AsyncMock(return_value=frozenset({child})),
+    )
+    with runtime.bind(), emitted(delegation.logger) as records:
+        events = [
+            event
+            async for event in runtime.call(
+                call_id="one", arguments=_consultation_arguments(child)
+            )
+        ]
+
+    assert events[-1].consultations[0].status == "failed"
+    (logged,) = logged_errors(records)
+    assert logged.levelno == logging.ERROR
+    assert logged.getMessage().startswith("Specialist consultation failed: ")
 
 
 async def test_a_file_too_large_for_the_specialist_is_explained_to_the_parent(

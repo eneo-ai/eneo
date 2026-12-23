@@ -175,6 +175,38 @@ async def test_the_database_password_is_not_logged_when_the_pool_starts(password
     assert SENTINEL not in repr([record.__dict__ for record in records])
 
 
+@pytest.mark.parametrize(("loglevel", "printed"), [("INFO", 0), ("DEBUG", 3)])
+def test_other_packages_print_no_answer_they_cannot_read(loglevel: str, printed: int):
+    """In its own process: the packages are imported after the setup has run."""
+    program = """
+import logging
+import eneo.main.logging
+import mcp.client.streamable_http, mcp.shared.session
+from pydantic import BaseModel
+
+class Answer(BaseModel):
+    tokens: int
+
+mcp.client.streamable_http.logger.error("Error parsing: %s", "a private answer")
+session = compile("logging.warning('a private answer')", mcp.shared.session.__file__, "exec")
+exec(session)
+Answer.model_construct(tokens="a private answer").model_dump()
+logging.error("a setting is missing")
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", program],
+        env={**os.environ, "LOGLEVEL": loglevel, "JSON_LOGS": "true"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    output = run.stdout + run.stderr
+    assert output.count("a private answer") == printed
+    # Eneo's settings report through the root logger.
+    assert "a setting is missing" in output
+
+
 class FakeRedisSuccess:
     def __init__(self):
         self.store: dict[str, str] = {}

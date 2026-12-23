@@ -55,6 +55,25 @@ def test_a_suppressed_context_is_left_out() -> None:
     assert facts["error_status"] is None
 
 
+def test_a_groups_facts_name_what_its_tasks_raised() -> None:
+    """An MCP or HTTP client raises its failures inside a task group."""
+    try:
+        _fail()
+    except RuntimeError as failure:
+        members = [KeyError("private input"), failure]
+    try:
+        raise ExceptionGroup("unhandled errors in a TaskGroup", members) from None
+    except ExceptionGroup as error:
+        facts = error_facts(error)
+
+    assert facts["error_type"] == (
+        "ExceptionGroup <- KeyError <- RuntimeError <- _ProviderError"
+    )
+    assert facts["error_status"] == 400
+    assert str(facts["error_at"]).endswith("in _fail")
+    assert "private input" not in repr(facts)
+
+
 def test_a_logged_error_names_its_kinds_and_place_never_its_text(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

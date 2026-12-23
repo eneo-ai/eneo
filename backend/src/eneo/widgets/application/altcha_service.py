@@ -4,6 +4,7 @@
 
 
 import hashlib
+import logging
 import time
 from typing import Any, Optional, cast
 
@@ -12,6 +13,7 @@ import redis.exceptions
 
 from eneo.main.config import Settings, get_settings
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.widgets.domain.exceptions import (
     ChallengeInvalidError,
     WidgetProtectionUnavailableError,
@@ -90,9 +92,11 @@ class AltchaService:
             )
         except redis.exceptions.RedisError as exc:
             if self.settings.widget_rate_limit_fail_open:
-                logger.warning(
+                log_error(
+                    logger,
+                    logging.WARNING,
                     "ALTCHA replay check skipped: Redis unavailable",
-                    extra={"error": str(exc)},
+                    error=exc,
                 )
                 return
             raise WidgetProtectionUnavailableError() from exc

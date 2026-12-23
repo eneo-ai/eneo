@@ -27,6 +27,7 @@ from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import (
     MCPProxySession,
 )
 from eneo.roles.permissions import Permission
+from tests.log_capture import chained_error, emitted, logged_errors
 
 
 def _make_server(name: str = "server") -> MCPServer:
@@ -1162,6 +1163,27 @@ async def test_call_tool_connects_on_first_use(monkeypatch: pytest.MonkeyPatch):
     assert client.connect_task is not None
     assert client.disconnect_task is not None
     assert proxy._clients == {}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_disconnect_is_logged_without_its_text(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _install_fake_client(monkeypatch, live_tools_by_user={"": []})
+    monkeypatch.setattr(
+        _FakeMCPClient, "disconnect", AsyncMock(side_effect=chained_error())
+    )
+    server = _make_server()
+    proxy = MCPProxySession([server])
+    await proxy.call_tool("server__tool", {"q": "x"})
+
+    with emitted(proxy_module.logger) as records:
+        await proxy.close()
+
+    (record,) = logged_errors(records)
+    assert record.getMessage().startswith(
+        f"[MCPProxy] Error disconnecting from {server.id}: "
+    )
 
 
 @pytest.mark.asyncio

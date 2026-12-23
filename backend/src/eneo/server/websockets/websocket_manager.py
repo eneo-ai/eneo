@@ -1,5 +1,5 @@
 import asyncio
-import traceback
+import logging
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -9,6 +9,7 @@ from fastapi import WebSocket
 
 from eneo.main.logging import get_logger
 from eneo.main.models import Channel, ChannelType, RedisMessage
+from eneo.observability.error_log import log_error
 from eneo.server.websockets.websocket_models import (
     IncomingMessageType,
     OutGoingMessageType,
@@ -54,8 +55,14 @@ class WebSocketManager:
             _ = task.result()
         except asyncio.exceptions.CancelledError:
             logger.debug(f"Task {task.get_name()} was cancelled")
-        except Exception:
-            logger.exception(traceback.format_exc())
+        except Exception as error:
+            log_error(
+                logger,
+                logging.ERROR,
+                "WebSocket task %s failed",
+                task.get_name(),
+                error=error,
+            )
 
     def _remove_websocket_if_exists(self, websocket: WebSocket, channel: str) -> None:
         try:

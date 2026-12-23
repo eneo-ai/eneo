@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import functools
+import logging
 import re
 import typing
 from collections.abc import Sequence
@@ -21,6 +22,7 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import ErrorCodes
 from eneo.main.logging import get_logger
 from eneo.main.models import GeneralError
+from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
 
@@ -359,10 +361,13 @@ async def add_cors_headers(request: Request, response: Response) -> None:
         origin_allowed = await cors.is_allowed_origin(
             origin=origin, request_headers=request.headers, request_url=request.url
         )
-    except Exception:
-        logger.warning(
+    except Exception as error:
+        # The error being answered is this one's context: its text stays out.
+        log_error(
+            logger,
+            logging.WARNING,
             "CORS origin check failed while answering an error; origin not allowed",
-            exc_info=True,
+            error=error,
         )
         origin_allowed = False
     cors.add_simple_headers(response.headers, origin, origin_allowed)

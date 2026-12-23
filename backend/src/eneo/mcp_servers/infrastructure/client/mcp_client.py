@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import TracebackType
@@ -16,6 +17,7 @@ from mcp.client.streamable_http import (
     GetSessionIdCallback,
     streamable_http_client,
 )
+from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 from mcp.types import (
     LATEST_PROTOCOL_VERSION,
@@ -42,6 +44,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
 from eneo.mcp_servers.infrastructure.client.mcp_ui_session import (
     UiCapableClientSession,
 )
+from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
 
@@ -1188,16 +1191,21 @@ class MCPClient:
         if "cancel scope" in message or "different task" in message:
             # The host is the only task that enters or leaves these contexts;
             # this would mean a regression of that ownership, not a flaky server.
-            logger.error(
-                "MCP connection to %s hit a task-boundary error on teardown: %s",
+            log_error(
+                logger,
+                logging.ERROR,
+                "MCP connection to %s hit a task-boundary error on teardown",
                 self.mcp_server.name,
-                exc,
+                error=exc,
             )
         else:
-            logger.warning(
-                "MCP connection to %s ended with an error: %s",
+            # A server's last answer can quote what a tool was sent.
+            log_error(
+                logger,
+                logging.WARNING,
+                "MCP connection to %s ended with an error",
                 self.mcp_server.name,
-                _extract_error_message(exc) or exc,
+                error=exc,
             )
 
     async def list_tools(self) -> list[dict[str, Any]]:
@@ -1426,8 +1434,16 @@ class MCPClient:
                 for x in ("401", "403", "unauthorized", "forbidden", "authentication")
             ):
                 raise MCPAuthenticationError(f"Tool call failed: {error_msg}") from e
-            logger.error(
-                f"Failed to call tool {tool_name} on {self.mcp_server.name}: {error_msg}"
+            # The answer's text can quote the arguments, such as a document
+            # being exported, so only its code is logged.
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to call tool %s on %s (MCP error code %s)",
+                tool_name,
+                self.mcp_server.name,
+                e.error.code if isinstance(e, McpError) else None,
+                error=e,
             )
             raise MCPClientError(f"Tool call failed: {error_msg}") from e
 

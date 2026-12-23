@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import logging
 import re
 from collections import Counter, defaultdict
 from collections.abc import AsyncGenerator, Callable, Collection, Sequence
@@ -127,6 +128,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_capability_purpose,
 )
 from eneo.object_content.content import ObjectContentError
+from eneo.observability.error_log import log_error
 from eneo.prompts.api.prompt_models import PromptCreate
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_service import PromptService
@@ -2991,9 +2993,12 @@ class AssistantService:
                     reason_code=ApiKeyStateReasonCode.SCOPE_REMOVED,
                     reason_text="Assistant deleted",
                 )
-            except Exception:
-                logger.exception(
+            except Exception as error:
+                log_error(
+                    logger,
+                    logging.ERROR,
                     "Failed to revoke API keys for deleted assistant",
+                    error=error,
                     extra={"assistant_id": str(assistant_id)},
                 )
 
@@ -3345,9 +3350,12 @@ class AssistantService:
                         await cast(
                             AsyncGenerator[Completion, None], response.completion
                         ).aclose()
-                    except Exception:
-                        logger.exception(
+                    except Exception as error:
+                        log_error(
+                            logger,
+                            logging.ERROR,
                             "Failed to close the completion stream",
+                            error=error,
                             extra={"question_id": str(question_id)},
                         )
                     active_delegation = owning_delegation
@@ -4868,12 +4876,15 @@ class AssistantService:
                             or "assistant_execution_failed",
                             stop=True,
                         )
-                    except Exception:
+                    except Exception as exc:
                         # Anything else (provider setup, MCP connect, a bug)
                         # must still end the stream with an error event rather
                         # than a dropped connection without persistence.
-                        logger.exception(
+                        log_error(
+                            logger,
+                            logging.ERROR,
                             "Orchestrated turn failed before or during execution",
+                            error=exc,
                             extra={"question_id": str(question_id)},
                         )
                         yield Completion(
@@ -4937,10 +4948,13 @@ class AssistantService:
                             snapshot=failed_snapshot,
                         ),
                     )
-                except Exception:
-                    logger.exception(
+                except Exception as error:
+                    log_error(
+                        logger,
+                        logging.ERROR,
                         "Could not persist final Skill activation evidence after "
-                        "completion failure"
+                        "completion failure",
+                        error=error,
                     )
             raise
 

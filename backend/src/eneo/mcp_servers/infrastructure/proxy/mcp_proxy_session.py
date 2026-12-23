@@ -12,6 +12,7 @@ import asyncio
 import base64
 import binascii
 import json
+import logging
 import re
 import time
 from collections.abc import Iterable, Mapping
@@ -76,6 +77,7 @@ from eneo.mcp_servers.infrastructure.proxy.document_text import (
     document_text_key,
     rendered_format,
 )
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.document_templates.domain import DocumentTemplateReference
@@ -1574,7 +1576,14 @@ class MCPProxySession:
         try:
             client = await self._get_or_create_client(server)
         except Exception as exc:
-            logger.warning(f"[MCPProxy] Failed to connect to '{server.name}': {exc}")
+            # The client has logged the reason a connection failed.
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed to connect to '%s'",
+                server.name,
+                error=exc,
+            )
             self._mark_server_failed(server.id)
             if isinstance(exc, MCPInsecureCredentialTransportError):
                 self._insecure_transport_server_ids.add(server.id)
@@ -1811,8 +1820,12 @@ class MCPProxySession:
         )
         for server_id, result in zip(clients, results):
             if isinstance(result, BaseException):
-                logger.warning(
-                    f"[MCPProxy] Error disconnecting from {server_id}: {result}"
+                log_error(
+                    logger,
+                    logging.WARNING,
+                    "[MCPProxy] Error disconnecting from %s",
+                    server_id,
+                    error=result,
                 )
         logger.debug(
             f"[MCPProxy] Session closed, {len(clients)} connection(s) cleaned up"

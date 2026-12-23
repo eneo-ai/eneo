@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -13,6 +15,7 @@ from eneo.main.exceptions import ErrorCodes
 from eneo.main.models import GeneralError
 from eneo.server.main import get_application
 from eneo.server.middleware import cors as cors_module
+from tests.log_capture import emitted
 
 
 def _build_client_for_exception(detail, status_code=503):
@@ -340,15 +343,20 @@ def test_api_key_rate_limit_exposes_retry_after_to_an_allowed_origin(monkeypatch
 def test_unhandled_error_keeps_its_json_body_when_the_origin_check_fails(monkeypatch):
     """The origin check can need the database the 500 came from."""
     _origin_checks(monkeypatch, True, RuntimeError("database unavailable"))
-    response = _contract_app().get(
-        "/_test-unhandled", headers={"Origin": "https://app.example.com"}
-    )
+    with emitted(cors_module.logger) as records:
+        response = _contract_app().get(
+            "/_test-unhandled", headers={"Origin": "https://app.example.com"}
+        )
 
     assert response.status_code == 500
     payload = response.json()
     assert len(payload["error_id"]) == 8
     GeneralError.model_validate(payload)
     assert "access-control-allow-origin" not in response.headers
+    # The error being answered is the check's context, and its text can quote
+    # a conversation.
+    (logged,) = [r for r in records if "origin check failed" in r.getMessage()]
+    assert "boom" not in logging.Formatter().format(logged)
 
 
 def test_rate_limit_body_is_readable_flat_and_through_detail():
