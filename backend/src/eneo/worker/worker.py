@@ -34,6 +34,7 @@ from eneo.main.models import Channel, ChannelType, RedisMessage, Status
 from eneo.observability.error_log import log_error
 from eneo.redis.connection import build_arq_redis_settings
 from eneo.server.dependencies import lifespan
+from eneo.worker.job_actor import JobActor, JobActorGoneError, load_job_user
 from eneo.worker.task_manager import (
     JobCheckpointError,
     JobStartDeferred,
@@ -238,16 +239,19 @@ class Worker:
     async def _create_container(
         self,
         session: AsyncSession,
-        user_id: UUID | None = None,
+        actor: "JobActor | None" = None,
     ) -> Container:
         container = Container(session=providers.Object(session))
-        if user_id is not None:
-            await self._override_user(container=container, user_id=user_id)
+        if actor is not None and actor.present:
+            await self._override_user(container=container, actor=actor)
         return container
 
-    async def _override_user(self, container: Container, user_id: UUID):
-        user_repo = container.user_repo()
-        user = await user_repo.get_user_by_id(id=user_id)
+    async def _override_user(self, container: Container, actor: "JobActor"):
+        """Run the job as whoever queued it: the person, or the service key's
+        made-up user, signed in again from the key. A caller whose access has
+        ended since (a removed person, a revoked key, a disabled principal)
+        is not found, and no task runs under that identity."""
+        user = await load_job_user(container, actor)
         if user is None:
             raise _JobUserMissing()
         override_user(container=container, user=user)
@@ -304,12 +308,8 @@ class Worker:
                 )
 
                 async with sessionmanager.session() as session, session.begin():
-                    user_id = (
-                        cast(UUID | None, getattr(params, "user_id", None))
-                        if with_user
-                        else None
-                    )
-                    container = await self._create_container(session, user_id=user_id)
+                    actor = JobActor.of(params) if with_user else None
+                    container = await self._create_container(session, actor=actor)
                     job_id = _job_id_from_ctx(ctx)
                     assert job_id is not None
                     result = await func(job_id, params, container=container)
@@ -367,8 +367,12 @@ class Worker:
                 # Pattern: Query ORM → Convert to Pydantic INSIDE session → Return pure Python data
                 # Why: Pydantic model is session-independent, safe to use after session closes
                 user = None
+                # Whether the job names someone to run as. When it does and
+                # they cannot be signed in, the task is not started at all.
+                signs_in = False
                 params_user_id = cast(UUID | None, getattr(params, "user_id", None))
                 if with_user and params_user_id:
+                    signs_in = True
                     async with sessionmanager.session() as session:
                         async with session.begin():
                             # Import here to avoid circular imports at module level
@@ -401,8 +405,38 @@ class Worker:
                                 # This creates a pure Python object with no ORM bindings.
                                 # No expunge() needed - we're not using the ORM object after this.
                                 user = UserInDB.model_validate(user_row)
+                elif with_user and JobActor.of(params).is_service_key:
+                    signs_in = True
+                    # A job a service key queued: sign the key's made-up user
+                    # in again. It is built in memory, so it is as free of the
+                    # session as the validated person above.
+                    async with sessionmanager.session() as session:
+                        async with session.begin():
+                            user = await load_job_user(
+                                Container(session=providers.Object(session)),
+                                JobActor.of(params),
+                            )
                     # Session returned to pool HERE (~50ms total)
                     # `user` is now a Pydantic model - pure Python data, session-independent
+
+                job_id = _job_id_from_ctx(ctx)
+                assert job_id is not None
+                if signs_in and user is None:
+                    # A removed person, a revoked or expired key, a disabled
+                    # principal. Started without them the task would take the
+                    # job and then stop before it could say why, leaving it
+                    # in progress until the stale-job cleanup. It fails here
+                    # instead, and only while it is still queued: a job that
+                    # is already running belongs to another delivery.
+                    logger.warning(
+                        f"Not running {func.__name__}: whoever queued it no "
+                        "longer has access",
+                        extra={"job_id": str(job_id)},
+                    )
+                    await self._record_job_failure(
+                        job_id, JobActorGoneError(), only_if_queued=True
+                    )
+                    return None
 
                 # PHASE 2: Create sessionless container with SessionProxy
                 # Inject SessionProxy() instead of None. This allows dependencies (like JobRepo)
@@ -419,12 +453,10 @@ class Worker:
 
                 # PHASE 3: Execute task - NO session held
                 # Task uses Container.session_scope() for DB operations
-                job_id = _job_id_from_ctx(ctx)
                 logger.debug(
                     f"Starting long-running task {func.__name__} (sessionless)",
-                    extra={"job_id": str(job_id) if job_id else None},
+                    extra={"job_id": str(job_id)},
                 )
-                assert job_id is not None
                 return await func(job_id, params, container=container)
 
             traced = _traced_job("job", wrapper)
@@ -468,7 +500,8 @@ class Worker:
 
                 job_id = _job_id_from_ctx(ctx)
                 assert job_id is not None
-                user_id = params.user_id if with_user else None
+                actor = JobActor.of(params) if with_user else None
+                user_id = actor.user_id if actor is not None else None
 
                 task_manager: TaskManager | None = None
                 claim_pending = claim_before_run is not None
@@ -488,7 +521,7 @@ class Worker:
                         await transactions.enter_async_context(session.begin())
                         try:
                             container = await self._create_container(
-                                session, user_id=user_id
+                                session, actor=actor
                             )
                         except _JobUserMissing:
                             # Only the delivery that settled this job may
@@ -622,6 +655,11 @@ class Worker:
 
         Like a task's own failure it is stored as its code: a commit error
         carries SQL with bound values.
+
+        Nobody is signed in for it. The job may have failed because whoever
+        queued it cannot be signed in any more (a revoked key, a disabled
+        principal, a removed person), and that must not keep the failure
+        from being written.
         """
         code = failure_code_for_exception(exc)
         try:

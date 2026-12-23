@@ -46,6 +46,7 @@ from eneo.assistants.reference_tags import (
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
 from eneo.authentication.auth_service import AuthService
+from eneo.authentication.principal import Principal
 from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
@@ -1137,7 +1138,9 @@ class AssistantService:
         space.add_assistant(assistant)
         if enable_model and model is not None:
             await self.space_repo.enable_completion_model(space.id, model.id)
-        await self.repo.add(assistant)
+        await self.repo.add(
+            assistant, creator=Principal.from_user(self.user).creator_columns()
+        )
 
     async def _create_from_template(
         self,
@@ -2203,17 +2206,11 @@ class AssistantService:
             # ``""`` as falsy here silently kept the previous prompt and
             # reverted the user's clear-and-save.
             #
-            # Attribute the prompt to the assistant's owner, not the
-            # caller. Keeps service-key edits FK-safe (synthetic id has
-            # no `users` row) and makes admin edits to others'
-            # assistants attribute correctly.
-            prompt_owner_id = (
-                assistant.user.id if assistant.user is not None else self.user.id
-            )
+            # The prompt records who wrote it: the caller, a person or the
+            # service principal behind a service key.
             prompt_obj = await self.prompt_service.create_prompt(
                 prompt.text,
                 prompt.description,
-                owner_user_id=prompt_owner_id,
             )
 
         completion_model = None
@@ -2940,8 +2937,8 @@ class AssistantService:
         if for_tenant:
             return await self.get_tenant_assistants(name)
 
-        return await self.repo.get_for_user(
-            self.user.id,
+        return await self.repo.get_for_creator(
+            Principal.from_user(self.user),
             search_query=name,
             space_id=space_id_filter,
             assistant_id=assistant_id_filter,

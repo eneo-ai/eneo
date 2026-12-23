@@ -13,6 +13,7 @@ from eneo.integration.infrastructure.connection_owner import SIGN_IN_STATES
 from eneo.integration.infrastructure.content_service.types import (
     SharePointTokenProtocol,
 )
+from eneo.jobs.task_models import task_actor
 from eneo.main.exceptions import (
     BadRequestException,
     NotFoundException,
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from eneo.integration.infrastructure.sharepoint_subscription_service import (
         SharePointSubscriptionService,
     )
+    from eneo.jobs.task_models import TaskParams
     from eneo.spaces.space import Space
     from eneo.users.user import UserInDB
 
@@ -108,8 +110,15 @@ class UserIntegrationService:
                 "You cannot import integrations into this space"
             )
 
-    def require_active_sync_user(self, user_id: "UUID") -> None:
-        if user_id != self.user.id or self.user.tenant.state != TenantState.ACTIVE:
+    def require_active_sync_user(self, request: "TaskParams") -> None:
+        """The worker is signed in as exactly whoever the job names (a person,
+        a service key or a space doing its own work), in an active tenant."""
+        actor = task_actor(self.user)
+        if (
+            request.acting_space_id != actor["acting_space_id"]
+            or not request.same_actor(actor["user_id"], actor["service_principal_id"])
+            or self.user.tenant.state != TenantState.ACTIVE
+        ):
             raise UnauthorizedException(
                 "SharePoint sync requires an active user in an active tenant"
             )
@@ -121,7 +130,8 @@ class UserIntegrationService:
     ) -> None:
         """Check the worker identity against the source loaded under its lease.
 
-        A background job runs as the personal owner or a current tenant admin.
+        A background job runs as the personal owner, as the space an
+        organisation's source is in, or as a current tenant admin.
         Space import rights belong to the initial interactive request.
         """
         connection = knowledge.user_integration
@@ -151,13 +161,21 @@ class UserIntegrationService:
             or request.token_id is not None
         ):
             raise UnauthorizedException(
-                "Organization SharePoint sync requires an administrator and the current app"
+                "Organization SharePoint sync requires the organization's current app"
             )
-        self.require_active_sync_user(request.user_id)
-        if (
-            connection.auth_type == "tenant_app"
-            and Permission.ADMIN not in self.user.permissions
-        ):
+        self.require_active_sync_user(request)
+        if connection.auth_type != "tenant_app":
+            return
+        # An organisation's source syncs as the space it is in. A job that a
+        # person queued (a manual sync, or one from an earlier release) still
+        # needs that person to be an administrator.
+        acting_space_id = request.acting_space_id
+        if acting_space_id is not None:
+            if acting_space_id != knowledge.space_id:
+                raise SharePointSyncUserUnavailable(
+                    "The organization sync belongs to the space its source is in"
+                )
+        elif Permission.ADMIN not in self.user.permissions:
             raise SharePointSyncUserUnavailable(
                 "The organization sync user is no longer an administrator"
             )

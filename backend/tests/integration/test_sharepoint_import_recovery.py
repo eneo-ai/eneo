@@ -32,6 +32,7 @@ from eneo.integration.infrastructure.content_service.sharepoint_content_service 
 )
 from eneo.integration.infrastructure.repo_impl.integration_knowledge_repo_impl import (
     fail_unstarted_sharepoint_imports,
+    unstarted_sharepoint_imports,
 )
 from eneo.integration.infrastructure.sharepoint_subscription_service import (
     SharePointSubscriptionService,
@@ -171,8 +172,13 @@ async def test_recover_import_after_commit(
         assert result.enqueued == 1
         await session.refresh(job)
         assert job.updated_at == before
+        # Who the job runs as and two stable references, nothing else.
         assert set(job.dispatch_envelope["params"]) == {
             "user_id",
+            "service_principal_id",
+            "api_key_id",
+            "tenant_id",
+            "acting_space_id",
             "id",
             "integration_knowledge_id",
         }
@@ -579,6 +585,42 @@ async def test_large_import_batch_keeps_source_identity_and_user_together(
         )
         await c.session().refresh(source)
         assert source.last_sync_status == "error"
+
+
+async def test_an_import_a_service_key_staged_is_bound_to_its_organisation(
+    db_container,
+):
+    """It names no person: the organisation and its own connection identify it."""
+    async with db_container() as c:
+        app_id = await catch_up._tenant_app(c, active=True)
+        org = await catch_up._source(c, auth_type="tenant_app", tenant_app_id=app_id)
+        personal = await catch_up._source(c)
+        connections = {}
+        for source_id in (org, personal):
+            source = await c.session().get(IntegrationKnowledge, source_id)
+            source.delta_token = None
+            source.last_synced_at = source.last_sync_attempted_at = None
+            source.last_sync_status = "never"
+            connections[source_id] = source.user_integration_id
+        await c.session().flush()
+
+        def staged(source_id, tenant_id):
+            return SharePointImport(
+                id=connections[source_id],
+                integration_knowledge_id=source_id,
+                service_principal_id=uuid4(),
+                api_key_id=uuid4(),
+                tenant_id=tenant_id,
+            )
+
+        async def unstarted(*imports):
+            return set(await c.session().scalars(unstarted_sharepoint_imports(imports)))
+
+        tenant_id = c.user().tenant_id
+        assert await unstarted(staged(org, tenant_id), staged(personal, tenant_id)) == {
+            org
+        }
+        assert not await unstarted(staged(org, uuid4()))
 
 
 async def test_stale_job_pages_progress_past_a_locked_source_and_leave_recent_jobs(

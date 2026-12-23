@@ -344,6 +344,19 @@
           }
         },
         {
+          "id": "scheduled-work-in-spaces",
+          "type": "improved",
+          "area": "knowledge",
+          "title": {
+            "en": "Keep scheduled crawls running when a colleague leaves",
+            "sv": "Fortsätt hämta webbsidor när en kollega slutar"
+          },
+          "body": {
+            "en": "Your scheduled website crawls and organization-wide SharePoint syncs keep running when the person who set them up leaves.",
+            "sv": "Schemalagda hämtningar av webbsidor och synkningar via organisationens SharePoint-anslutning fortsätter när den som ställde in dem slutar."
+          }
+        },
+        {
           "id": "sharepoint-credential-health",
           "aliases": ["sharepoint-webhook-recovery"],
           "type": "new",

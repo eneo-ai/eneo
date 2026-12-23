@@ -2,21 +2,14 @@ from datetime import datetime, timezone
 
 import pytest
 import sqlalchemy as sa
-from arq.worker import create_worker
 
 from eneo.completion_models.application.completion_model_usage_service import (
     CompletionModelUsageService,
 )
 from eneo.database.database import sessionmanager
 from eneo.database.tables.ai_models_table import CompletionModelUsageStats
-from eneo.database.tables.job_table import Jobs
 from eneo.database.tables.users_table import Users
-from eneo.jobs.job_manager import JobManager
-from eneo.jobs.job_models import Job, Task
-from eneo.jobs.task_models import UpdateUsageStatsTaskParams
 from eneo.main.container.container import Container
-from eneo.main.models import Status
-from eneo.worker.arq import WorkerSettings
 from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
 
 
@@ -90,43 +83,9 @@ async def test_active_tenant_with_only_the_system_account_can_recalculate(
         assert stats.total_usage == 0
 
 
-async def _run_partial_usage_job(db_container, user_id, tenant_id):
-    """Run the registered ARQ wrapper and observe the committed job from a new session."""
-    async with db_container() as container:
-        job = await container.job_repo().add_job(
-            Job(
-                user_id=user_id,
-                task=Task.UPDATE_MODEL_USAGE_STATS,
-                status=Status.QUEUED,
-            )
-        )
-    manager = JobManager()
-    await manager.init()
-    try:
-        worker = create_worker(
-            WorkerSettings,
-            redis_pool=manager._redis,
-            handle_signals=False,
-            max_jobs=1,
-        )
-        params = UpdateUsageStatsTaskParams(
-            tenant_id=tenant_id, user_id=user_id, full_recalc=True
-        )
-        await manager.enqueue(job.task, job.id, params)
-        await worker.start_jobs([str(job.id).encode()])
-        await worker.tasks[str(job.id)]
-        assert worker.jobs_failed == 1
-        assert worker.jobs_complete == 0
-    finally:
-        await manager.close()
-    async with db_container() as observer:
-        stored = await observer.session().get(Jobs, job.id)
-        assert stored is not None and stored.status == Status.FAILED
-
-
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("entrypoint", ["tenant", "sweep", "worker"])
+@pytest.mark.parametrize("entrypoint", ["tenant", "sweep"])
 async def test_failed_model_preserves_old_counts_and_next_model_commits(
     db_container,
     completion_model_factory,
@@ -164,19 +123,16 @@ async def test_failed_model_preserves_old_counts_and_next_model_commits(
     monkeypatch.setattr(
         CompletionModelUsageService, "_update_stats_counts", fail_after_reset
     )
-    if entrypoint == "worker":
-        await _run_partial_usage_job(db_container, admin_user.id, tenant_id)
-    else:
-        path = (
-            "system/usage-stats/recalculate-all"
-            if entrypoint == "sweep"
-            else f"tenants/{tenant_id}/usage-stats/recalculate"
-        )
-        response = await client.post(
-            f"/api/v1/sysadmin/{path}", headers={"X-API-Key": super_admin_token}
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["success"] is False
+    path = (
+        "system/usage-stats/recalculate-all"
+        if entrypoint == "sweep"
+        else f"tenants/{tenant_id}/usage-stats/recalculate"
+    )
+    response = await client.post(
+        f"/api/v1/sysadmin/{path}", headers={"X-API-Key": super_admin_token}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["success"] is False
     async with sessionmanager.session() as session, session.begin():
         result = await session.execute(
             sa.select(

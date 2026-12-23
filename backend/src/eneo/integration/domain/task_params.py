@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Optional, Self
 from uuid import UUID
 
-from eneo.jobs.task_models import ResourceTaskParams
+from eneo.jobs.task_models import ResourceTaskParams, TaskActor
 
 if TYPE_CHECKING:
     from eneo.integration.domain.entities.integration_knowledge import (
@@ -41,12 +41,13 @@ class SharepointContentTaskParam(ResourceTaskParams):
         cls,
         knowledge: "IntegrationKnowledge",
         *,
-        user_id: UUID,
+        actor: TaskActor,
         token_id: UUID | None,
         tenant_app_id: UUID | None,
     ) -> Self:
+        """The sync of one source, run as ``actor`` (see ``task_actor``)."""
         return cls(
-            user_id=user_id,
+            **actor,
             id=knowledge.user_integration.id,
             token_id=token_id,
             tenant_app_id=tenant_app_id,

@@ -161,7 +161,10 @@ class JobRepository:
     ):
         """Fail an active job. Store only the code since an error can quote
         the job's input. Use only_if_queued when the caller cannot confirm that
-        it owns an in-progress job."""
+        it owns an in-progress job.
+
+        It asks for nobody's sign-in: the worker records a failure also when
+        whoever queued the job can no longer be signed in."""
         job_update = JobUpdate(
             status=Status.FAILED,
             finished_at=datetime.now(timezone.utc),
@@ -365,16 +368,26 @@ class JobRepository:
             sa.update(Jobs)
             .where(Jobs.id.in_(candidates))
             .values(updated_at=sa.func.clock_timestamp())
-            .returning(Jobs.id, Jobs.user_id, Jobs.dispatch_envelope)
+            .returning(
+                Jobs.id,
+                Jobs.user_id,
+                Jobs.service_principal_id,
+                Jobs.acting_space_id,
+                Jobs.dispatch_envelope,
+            )
         )
         page: dict[UUID, SharePointImport | None] = {}
-        for job_id, user_id, payload in (
+        for job_id, user_id, service_principal_id, acting_space_id, payload in (
             await self.delegate.session.execute(stmt)
         ).tuples():
             page[job_id] = None
             try:
                 envelope = validate_dispatch_envelope(
-                    payload, task=Task.PULL_SHAREPOINT_CONTENT, user_id=user_id
+                    payload,
+                    task=Task.PULL_SHAREPOINT_CONTENT,
+                    user_id=user_id,
+                    service_principal_id=service_principal_id,
+                    acting_space_id=acting_space_id,
                 )
             except ValueError:
                 logger.warning("Invalid dispatch on expired job %s", job_id)
@@ -411,14 +424,24 @@ class JobRepository:
         await self.announce(*(id for id, _task in failed))
         return failed
 
-    async def get_running_jobs(self, user_id: UUID):
+    async def get_running_jobs(
+        self, *, user_id: UUID | None, service_principal_id: UUID | None
+    ):
+        """The owner's recent jobs. An owner is a person or a service
+        principal; a caller that is neither has none."""
+        if user_id is not None:
+            owned = Jobs.user_id == user_id
+        elif service_principal_id is not None:
+            owned = Jobs.service_principal_id == service_principal_id
+        else:
+            owned = sa.false()
         one_week_ago = datetime.now(timezone.utc) - timedelta(weeks=1)
         twenty_four_hours_ago = datetime.now(timezone.utc) - timedelta(hours=24)
         five_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=5)
 
         stmt = (
             sa.select(Jobs)
-            .where(Jobs.user_id == user_id)
+            .where(owned)
             .where(Jobs.created_at >= one_week_ago)
             .where(
                 # Include running, queued, recently failed, OR recently completed jobs
