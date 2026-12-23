@@ -697,7 +697,7 @@
       await eneo.audit.cancelExport({ job_id });
       if (step !== exportStep) return;
       exportStatus = "cancelled";
-      exportError = m.audit_export_cancelled();
+      exportError = m.audit_export_cancel_accepted();
       isExporting = false;
     } catch (err) {
       if (step !== exportStep || hasAccessEnded(err)) return;
