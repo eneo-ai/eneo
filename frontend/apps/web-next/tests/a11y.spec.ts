@@ -6,6 +6,7 @@ import { SIDE_NAV_COLLAPSED_COOKIE } from "../src/components/shell/side-nav-pref
 import { assertDocumented, AXE_PAGE_RULES, WCAG_22_AA_TAGS } from "../src/test/wcag";
 import { contrastIncomplete } from "./contrast-incomplete";
 import { expect, test } from "./csp";
+import { openDeactivatedOrganisation } from "./responsive-fixtures";
 import {
   activityPill,
   addActivityToAnswers,
@@ -320,6 +321,12 @@ for (const colorScheme of ["light", "dark"] as const) {
         });
       });
 
+      test("deactivated organisation", async ({ page }) => {
+        await openDeactivatedOrganisation(page);
+        await expectNoAxeViolations(page);
+        await expectShellHoldsStill(page);
+      });
+
       test("login failed", async ({ page }) => {
         await scan(page, "/login/failed", async () => {
           await expect(
@@ -368,14 +375,6 @@ for (const colorScheme of ["light", "dark"] as const) {
           "/"
         );
       });
-    });
-
-    test("deactivated organisation", () => {
-      test.skip(
-        true,
-        "/deactivated only renders for a suspended organisation (an active one is sent on into " +
-          "the app), and the e2e stack cannot suspend its tenant; its frame is scanned on /login."
-      );
     });
 
     test("personal chat", async ({ page }) => {

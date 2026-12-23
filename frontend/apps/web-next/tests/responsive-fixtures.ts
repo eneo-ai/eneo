@@ -1,6 +1,7 @@
-import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
+import type { Browser, BrowserContextOptions, Page, Route } from "@playwright/test";
 import { STORAGE_STATE } from "../playwright.config";
-import { watchCsp } from "./csp";
+import sv from "../src/lib/i18n/messages/sv.json";
+import { expect, watchCsp } from "./csp";
 import { apiPost, spaceWithWork, uniqueName } from "./helpers";
 import { ROUTES, type Fixtures } from "./responsive-routes";
 
@@ -149,9 +150,33 @@ export async function walkRoutes(
   return problems;
 }
 
+/** A signed-out visit alone would redirect to login and measure the wrong page. */
+export async function openDeactivatedOrganisation(page: Page) {
+  const session = "/api/v1/auth/session/";
+  const suspended = (route: Route) =>
+    route.fulfill({
+      status: 403,
+      headers: { "Eneo-Session-Generation": "suspended" },
+      json: { message: "Suspended", eneo_error_code: 9025 }
+    });
+  await page.route(session, suspended);
+  try {
+    await page.goto("/deactivated");
+    await expect(
+      page.getByRole("heading", { name: sv.organisation_deactivated, exact: true })
+    ).toBeVisible();
+  } finally {
+    // The signed-out page is reused for other public routes.
+    await page.unroute(session, suspended);
+  }
+}
+
 /** Opens a route and waits until it shows its content and has stopped loading. */
 export async function openRoute(page: Page, url: string, signedIn: boolean) {
-  await page.goto(url);
+  // The text-spacing fallback reopens the current page with an absolute URL.
+  const path = url.startsWith("/") ? url : new URL(url).pathname;
+  if (path === "/deactivated") await openDeactivatedOrganisation(page);
+  else await page.goto(url);
   await page.waitForSelector(signedIn ? "main#main-content" : "main, h1", {
     state: "visible",
     timeout: 15_000
