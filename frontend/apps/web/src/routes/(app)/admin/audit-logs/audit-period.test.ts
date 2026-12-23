@@ -38,7 +38,8 @@ test("either end can be left out, and other filters are untouched", () => {
   });
 });
 
-// Left out, they would show and export every entry instead of being refused.
+// Left out, they would show and export every entry. The server takes a point in
+// time and refuses the others.
 test.each(["2026-02-30", "igår", "2026-12-22T10:00:00Z"])(
   "%s reaches the server as it is",
   (text) => {
