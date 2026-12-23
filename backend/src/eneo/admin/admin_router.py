@@ -812,7 +812,8 @@ async def reactivate_user(username: str, container: AdminContainer):
     Reactivate a user account to restore full access.
 
     Path parameter:
-    - username: The username of the user to reactivate
+    - username: The username of the user to reactivate, or the email of a
+      user without one, as the user lists give it
 
     This operation:
     - Sets user state to ACTIVE
