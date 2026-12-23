@@ -2,7 +2,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ListError } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +27,7 @@ import { browserApi } from "@/lib/api/browser";
 import { EneoApiError, unwrap } from "@/lib/api/errors";
 import { pollWhile } from "@/lib/api/query";
 import { toastApiError } from "@/lib/api/toast";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { saveUrl } from "@/features/files/signed-file-url";
 import {
   AUDIT_LOGS_KEY,
@@ -138,9 +139,7 @@ export function ExportDialog({
     onError: onRefusal
   });
 
-  const running = status
-    ? RUNNING.has(status.status)
-    : start.isPending || (jobId !== null && !statusIsError);
+  const running = status ? RUNNING.has(status.status) : jobId !== null && !statusIsError;
   const complete = status?.status === "completed";
   const failed = status?.status === "failed";
   const cancelled = status?.status === "cancelled";
@@ -167,6 +166,17 @@ export function ExportDialog({
     if (jobId) announce(statusMessage);
   }, [jobId, statusMessage, announce]);
 
+  // A step takes its buttons with it when it ends. The title stays, and is where
+  // the dialog puts focus when it opens.
+  const step = jobId ? statusMessage : request ? "form" : "refused";
+  const lastStep = useRef(step);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const rescueFocus = useFocusRescue();
+  useEffect(() => {
+    if (open && step !== lastStep.current) rescueFocus(() => titleRef.current);
+    lastStep.current = step;
+  }, [open, step, rescueFocus]);
+
   function reset() {
     setJobId(null);
     onOpenChange(false);
@@ -182,7 +192,7 @@ export function ExportDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("export")}</DialogTitle>
+          <DialogTitle ref={titleRef}>{t("export")}</DialogTitle>
           <DialogDescription>{t("audit_logs_description")}</DialogDescription>
         </DialogHeader>
 
@@ -244,7 +254,6 @@ export function ExportDialog({
             // Busy, a button stays enabled so it keeps focus; a second press is ignored.
             <Button
               variant="destructive"
-              disabled={!jobId}
               aria-busy={cancel.isPending || undefined}
               onClick={() => cancel.mutate()}
             >

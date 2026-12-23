@@ -10,12 +10,34 @@ export function isoDate(date: Date): IsoDate {
   return `${date.getFullYear()}-${month}-${day}` as IsoDate;
 }
 
+/** The calendar date after `date`. */
+export function nextDay(date: IsoDate): IsoDate {
+  const day = new Date(`${date}T00:00:00`);
+  day.setDate(day.getDate() + 1);
+  return isoDate(day);
+}
+
+/** The instant a calendar date starts where the viewer is. */
+export function dayStart(date: IsoDate): string {
+  return new Date(`${date}T00:00:00`).toISOString();
+}
+
+/**
+ * The last instant of a calendar date where the viewer is, for a server that
+ * includes the end of a period: one microsecond before the next day, the
+ * precision its times have.
+ */
+export function dayEnd(date: IsoDate): string {
+  const next = new Date(`${nextDay(date)}T00:00:00`);
+  return new Date(next.getTime() - 1).toISOString().replace(".999Z", ".999999Z");
+}
+
 /** Validate a date-input/URL calendar date without normalizing impossible dates. */
-export function calendarDate(value: string | null | undefined): string | undefined {
+export function calendarDate(value: string | null | undefined): IsoDate | undefined {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
   const instant = new Date(`${value}T00:00:00Z`);
   return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === value
-    ? value
+    ? (value as IsoDate)
     : undefined;
 }
 

@@ -1,7 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatCalendarDate } from "./calendar-date";
+import { dayEnd, dayStart, formatCalendarDate, isoDate, nextDay } from "./calendar-date";
 
 afterEach(() => vi.unstubAllEnvs());
+
+it("writes local calendar dates and steps over month ends", () => {
+  expect(isoDate(new Date(2026, 9, 2))).toBe("2026-10-02");
+  expect(nextDay("2026-10-31")).toBe("2026-11-01");
+  expect(nextDay("2028-02-28")).toBe("2028-02-29");
+});
+
+describe("a calendar date as the instants a server compares", () => {
+  it.each([
+    ["Europe/Stockholm", "2026-12-22", "2026-12-21T23:00:00.000Z", "2026-12-22T22:59:59.999999Z"],
+    ["Europe/Stockholm", "2026-07-01", "2026-06-30T22:00:00.000Z", "2026-07-01T21:59:59.999999Z"],
+    // 23 and 25 hours long
+    ["Europe/Stockholm", "2026-03-29", "2026-03-28T23:00:00.000Z", "2026-03-29T21:59:59.999999Z"],
+    ["Europe/Stockholm", "2026-10-25", "2026-10-24T22:00:00.000Z", "2026-10-25T22:59:59.999999Z"],
+    ["America/New_York", "2026-12-22", "2026-12-22T05:00:00.000Z", "2026-12-23T04:59:59.999999Z"],
+    // Summer time starts at midnight there: the day starts at one.
+    ["Africa/Cairo", "2026-04-23", "2026-04-22T22:00:00.000Z", "2026-04-23T21:59:59.999999Z"],
+    ["Africa/Cairo", "2026-04-24", "2026-04-23T22:00:00.000Z", "2026-04-24T20:59:59.999999Z"]
+  ] as const)("in %s, %s", (zone, date, start, end) => {
+    vi.stubEnv("TZ", zone);
+    expect(dayStart(date)).toBe(start);
+    expect(dayEnd(date)).toBe(end);
+  });
+});
 
 describe("formatCalendarDate", () => {
   it.each(["America/Los_Angeles", "Pacific/Kiritimati"])(
