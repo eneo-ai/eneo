@@ -451,11 +451,11 @@ class MCPProxySession:
 
         server_prefix = self._sanitize_name(server.name.lower())
         after: set[str] = set()
-        unapproved = 0
+        left_out = 0
         for live_tool in live_tools:
             db_tool = approved_tools.get(live_tool["name"])
             if db_tool is None:
-                unapproved += 1
+                left_out += 1
                 continue
             prefixed = self._register_tool(
                 server=server,
@@ -468,13 +468,13 @@ class MCPProxySession:
             if prefixed is not None:
                 after.add(prefixed)
 
-        if unapproved:
+        if left_out:
             # Not their names: after a call, a server can name a tool after what
             # the call found.
             logger.warning(
-                "[MCPProxy] Ignoring %d unapproved live tool(s) from '%s'; "
-                "sync and approve them before exposure",
-                unapproved,
+                "[MCPProxy] %d live tool(s) from '%s' are not offered in this "
+                "session: not approved, turned off or not meant for this caller",
+                left_out,
                 server.name,
             )
         return before != after

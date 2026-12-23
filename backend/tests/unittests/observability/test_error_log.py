@@ -108,6 +108,18 @@ def test_failures_of_the_same_kind_are_each_described() -> None:
     )
 
 
+def test_a_failure_that_also_caused_its_group_is_described_once() -> None:
+    try:
+        try:
+            raise TimeoutError
+        except TimeoutError as error:
+            raise ExceptionGroup("in a TaskGroup", [error]) from error
+    except ExceptionGroup as group:
+        facts = error_facts(group)
+
+    assert facts["error_type"] == "ExceptionGroup <- TimeoutError"
+
+
 def test_a_failure_taken_out_of_its_group_is_described_once() -> None:
     """Raising a group's member while handling the group links the two in a ring."""
     group = _raised(ExceptionGroup("in a TaskGroup", [KeyError("private input")]))

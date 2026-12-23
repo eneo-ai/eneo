@@ -142,7 +142,7 @@ async def test_listing_tools_after_a_call_is_logged_without_what_it_quotes():
     ]
 
 
-async def test_a_tool_nobody_approved_is_logged_without_its_name():
+async def test_a_tool_that_is_not_offered_is_logged_without_its_name():
     """The name comes from the server, which can take it from what a call found."""
     client = _client()
     client.supports_tools_list_changed = True
@@ -166,7 +166,8 @@ async def test_a_tool_nobody_approved_is_logged_without_its_name():
 
     lines = [record.getMessage() for record in records]
     assert any(
-        "Ignoring 1 unapproved live tool(s) from 'Documents'" in line for line in lines
+        "1 live tool(s) from 'Documents' are not offered in this session" in line
+        for line in lines
     )
     assert SENTINEL not in repr([record.__dict__ for record in records])
 

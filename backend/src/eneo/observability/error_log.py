@@ -104,10 +104,14 @@ def _failures(error: BaseException) -> list[list[BaseException]]:
     pending = [[error]]
     while pending:
         failure = pending.pop()
-        inner = [each for each in _raised_from(failure[-1]) if id(each) not in seen]
+        inner: list[BaseException] = []
+        for each in _raised_from(failure[-1]):
+            # What a group holds can also be what it was raised from.
+            if id(each) not in seen:
+                seen.add(id(each))
+                inner.append(each)
         if not inner:
             failures.append(failure)
-        seen.update(id(each) for each in inner)
         pending.extend([*failure, each] for each in reversed(inner))
     return failures
 
