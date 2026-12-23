@@ -56,7 +56,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
 for (const vp of VIEWPORTS) {
   test(
     `every screen holds up at ${vp.name} (${vp.width} × ${vp.height})`,
-    { tag: walkTags("@contract", vp.name) },
+    { tag: [...walkTags("@contract", vp.name), `@size-${vp.width}x${vp.height}`] },
     async ({ browser, baseURL }) => {
       test.setTimeout(15 * 60_000);
       const problems: string[] = [];

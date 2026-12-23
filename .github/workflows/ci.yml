@@ -472,7 +472,11 @@ jobs:
         run: node ../.github/scripts/ci-web-next-e2e-legs.mjs
 
   frontend-web-next-tests:
-    name: Frontend Vitest (web-next)
+    name: Frontend Vitest (web-next) ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     needs: changes
     if: needs.changes.outputs.web_next == 'true'
     runs-on: ubuntu-24.04
@@ -488,7 +492,7 @@ jobs:
         uses: ./.github/actions/setup-frontend
 
       - name: Test
-        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test
+        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test --shard=${{ matrix.shard }}/2
 
   frontend-e2e:
     name: Svelte E2E
@@ -619,10 +623,8 @@ jobs:
         if: ${{ always() }}
         run: docker compose -f docker-compose.e2e.ci.yml down -v
 
-  # web-next end-to-end and page-level accessibility (tests/a11y.spec.ts: axe
-  # WCAG 2.2 A/AA scans in light and dark mode, plus the skip link) against the
-  # same isolated stack as "Frontend E2E". The scope job selects four stacks
-  # for focused develop PRs and eight for every full browser run.
+  # Three stacks for the develop PR sample. Eight stacks for full runs,
+  # including every merge candidate. Only pr-walks narrows the route list.
   frontend-web-next-e2e:
     name: Frontend E2E (web-next) ${{ matrix.leg }}
     needs: [changes, dependencies]
@@ -633,7 +635,7 @@ jobs:
     timeout-minutes: 60
     # ci-web-next-e2e-legs.mjs checks the disjoint selections against Playwright.
     env:
-      E2E_WALK_SCOPE: ${{ needs.changes.outputs.web_next_walk_scope }}
+      E2E_WALK_SCOPE: ${{ matrix.walk_scope }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.web_next_matrix) }}

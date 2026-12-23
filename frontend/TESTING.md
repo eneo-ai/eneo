@@ -2,11 +2,28 @@
 
 ## React development
 
-New features belong in `apps/web-next`. From `frontend/`, run
+The React beta lives in `apps/web-next`. From `frontend/`, run
 `bun run test:web-next` for Vitest or `bun run test:watch` while editing.
-Logic tests use Node and components opt into jsdom. See the
-[React browser suite](#react-vite-and-fastapi) for FastAPI and Playwright.
+CI splits the same suite across two parallel jobs. Both must pass. To reproduce
+one job, run `bun run --filter '@eneo/web-next' test --shard=1/2` or change the
+index to `2/2`. Local runs without a shard still cover the whole suite.
 `bun run test` checks the development lifecycle and both apps.
+
+Choose the least expensive layer that reproduces the failure. Confirm a
+regression test fails for the intended reason before relying on it.
+
+| Failure to catch | Where to test it |
+| --- | --- |
+| Incorrect conversion, validation or state transition | Vitest in Node with representative inputs and boundary cases. |
+| A form loses its draft, a filter stays active, a card shows the wrong count or the tablet renders the phone view | A React test in jsdom. Use `renderInApp`, `setViewport` and controlled API responses. Check the user action, request and resulting DOM. See the [admin user filter](apps/web-next/src/features/admin/users/users-page.test.tsx). |
+| CSS hides a control, the focus ring disappears, a touch target is too small or text overflows | Chromium with real styles and input. For measurement helpers use a standalone HTML fixture when it reproduces the bug. A simulated viewport only drives media queries in jsdom. |
+| A request fails under production CSP, login or permissions break, a streamed answer stops, or a worker never completes an upload | A [Playwright journey against FastAPI](#react-vite-and-fastapi). Verify the boundary that can fail, including persistence after reload where relevant. |
+
+For example, the React filter test checks the dialog, count and clear action.
+The browser test checks the real query and the list FastAPI returns. A React
+test can check which card renders while Chromium checks whether it fits on
+screen. When moving a case, retain evidence for each browser or server risk.
+See [Web-next browser checks](#web-next-browser-checks) for when CI runs each layer.
 
 ## Svelte maintenance
 
@@ -430,77 +447,77 @@ The dependency audit must pass before any browser job starts.
 
 ### Web-next browser checks
 
-The selection rules below apply to PRs targeting `develop`. The merge queue
-always runs the full suite on the candidate. A release PR keeps its normal
-path-based checks. Push, manual and publication runs retain full validation.
-Use **Run workflow** on the branch to request the full suite before queueing.
+The [planner](../.github/scripts/ci-change-scope.mjs) selects the web-next
+browser schedule for a PR targeting `develop`. The **merge queue always runs
+all eight groups** on the combined candidate. Push, manual and publication
+runs use the full browser schedule. Release PRs keep their existing path-based
+checks with all eight groups whenever web-next E2E is required. Use **Run
+workflow** on a branch for full validation before queueing.
 
-| PR inputs | Browser and image work |
+| Develop PR inputs | Browser and image work |
 | --- | --- |
-| Only isolated unit test modules | Existing shortcut. The owning test suites still run. |
-| Only Python files under `backend/tests/integration/` | No browser stacks or Docker builds. Backend quality, tests, migrations and schema checks still run. |
-| Only `ui-probes.spec.ts` and/or `responsive-measure.spec.ts` | Chromium renders the test HTML without a login or backend. Web-next checks still run. No image build. |
-| One mapped area and its permitted supporting files | Four parallel stacks. All functional specs and page-level axe scans run. Only the seven route walks use a smaller list. Other language, Svelte and image checks keep their usual scope. |
-| Other scoped changes requiring web-next E2E, including multiple areas, auth, shared components and styles | Eight parallel stacks with the complete suite. |
-| Full CI required, including changes to CI itself, unknown paths and missing diff information | The same eight stacks and checks as the merge queue. |
+| Only isolated unit test modules | The owning tests still run. No browser stack or image build. |
+| Only Python files under `backend/tests/integration/` | Backend quality, tests, migrations and schema checks still run. No browser stack or image build. |
+| Only `ui-probes.spec.ts` and/or `responsive-measure.spec.ts` | Chromium renders the test HTML without login or a backend. Web-next checks still run. No image build. |
+| Missing diff or unknown repository paths, shared styles and UI foundations, routing, authentication and build inputs | Full browser suite when required. |
+| Other changes that require web-next E2E | Three isolated stacks. Other language, Svelte and image checks keep their usual scope. |
 
-The [matrix](../.github/scripts/ci-web-next-matrix.mjs) assigns each test to a
-single group. Every group builds its own backend while installing frontend
-dependencies and Chromium. Each stack has one Playwright worker, one retry in
-CI and its own report. The upload worker starts on the last group only, after
-the pending-result tests have finished there.
+The minimal PR schedule has three groups.
 
-All full runs use the same groups. The two halves of the cold layout-shift
-measurement run alongside the iPad mini scan and the rotation checks,
-respectively. The keyboard group also checks text and runs the dark page-level
-axe scans. To rebalance, compare the slowest groups in several runs, including
-the time spent waiting for a runner and starting the stack. The jobs run in
-parallel, so adding their durations measures runner usage.
+- **pr-flows** covers production boot, login, session expiry, CSP, streaming
+  and stopping chat, drafts, editor creation and retry, role changes, widgets,
+  app results and migration contracts. The upload worker starts on this stack
+  only, after pending-result assertions. The native upload runs last.
+- **pr-phone** checks every testable route with axe in light mode and the
+  responsive contract at 390 × 844. It also runs the standalone Chromium probes.
+- **pr-walks** checks cold layout shift, keyboard focus, 200% text and spacing,
+  forced colours, dark phone axe and 667 × 300 landscape layout. Its ten core
+  screens cover login, dashboard, spaces list, chat, the assistant editor,
+  admin users, password, admin API keys, a knowledge collection and an app result.
 
-The text checks share a phone visit for each route. They measure 200% text
-and WCAG 1.4.12 spacing in separate Playwright steps. Between steps the test
-restores the original font setting and compares the page content, dimensions
-and measurements. If they differ, it reopens the route and takes a fresh
-baseline. Editor tests share a signed-in page for API setup only. Each test
-edits fresh records in its own browser context. Space creation flows still
-exercise the UI.
+The planner combines known feature areas across the diff. For example, a
+change to chat and Skills adds both sets of journeys and both sets of routes
+to the core. Knowledge changes also bring in SharePoint tests. Other domains
+get the core checks. The [matrix](../.github/scripts/ci-web-next-matrix.mjs)
+lists the flow files. Use `@pr-core` for a single critical journey in a larger
+file. Add the corresponding area in the [route inventory](apps/web-next/tests/responsive-routes.ts)
+and its tests when a new feature needs extra coverage. Only `pr-walks` sets
+`E2E_WALK_SCOPE`. A missing core route or an unknown scope fails validation.
 
-The focused plan keeps every viewport and theme for the chosen routes. Each walk
-includes login, dashboard, spaces list, chat, the assistant editor and admin users
-where applicable. It also visits the affected feature's routes. The checks cover
-axe, forced colours, keyboard focus, layout shift, responsive layout, text size
-and dialog resizing. Regressions on other routes may first surface in the merge
-queue. A PR changing these rules runs the full suite itself.
+Cases outside the sample can first fail in the queue, including dialog axe
+scans, motion, rotation and additional tablet, theme and phone variants.
+Keep a case in the PR sample when it covers a distinct, high-impact failure
+that cheaper tests miss. Track queue-only failures and retries as well as PR
+time. For timing, measure workflow creation through the final CI gate, including
+runner waits and setup. Sum job durations separately for runner consumption.
 
-[The planner](../.github/scripts/ci-change-scope.mjs) maps React changes in
-`account`, `assistants`, `chat`, `dashboard`, `knowledge`, `skills` or `whats-new`
-and selected Python modules to one area. The generic `backend` sample adds
-appearance, a knowledge collection and an app result. Isolated tests, integration
-tests, documentation and release data can accompany a mapped change. Translation
-catalogues require a mapped screen change. Changes to other inputs fall back to
-the usual plan. [The route inventory](apps/web-next/tests/responsive-routes.ts)
-defines the samples. A missing required route or an unknown sample fails the run.
+Each group installs dependencies and Chromium while its own backend builds.
+Each has one Playwright worker, one retry in CI and its own report. Full runs
+split cold layout checks between two groups. Each route's text checks share a
+phone visit with separate steps for 200% text and WCAG spacing. The test restores
+the original font setting and reopens the route if content, geometry or measured
+violations change. Editor tests share an authenticated page only for API setup
+and use separate browser contexts and fresh records.
 
-To inspect both schedules from the repository root with frontend dependencies
-installed, run
+From the repository root with frontend dependencies installed, inspect a diff
+and verify the schedules without starting a stack.
 
 ```bash
 GITHUB_BASE_REF=develop node .github/scripts/ci-change-scope.mjs frontend/apps/web-next/src/features/chat/composer.tsx
 node --test .github/scripts/ci-contract.test.mjs
 node .github/scripts/ci-web-next-e2e-legs.mjs
-E2E_WALK_SCOPE=chat node .github/scripts/ci-web-next-e2e-legs.mjs
+E2E_WALK_SCOPE=chat,skills node .github/scripts/ci-web-next-e2e-legs.mjs
 ```
 
-The last two commands check the full and focused schedules with Playwright.
-Each selected case must have exactly one owner. When adding a walk, update
-both schedules and the route selection tests. For local measurements, run the
-same command twice against the [isolated stack](#react-vite-and-fastapi) with
-the seeded credentials. Leave `E2E_WALK_SCOPE` unset for the first run.
+The last two commands list the full suite and the chosen PR sample with
+Playwright. Each required case must run in exactly one group or upload phase.
+For a local comparison against the [isolated stack](#react-vite-and-fastapi)
+with the seeded credentials, run
 
 ```bash
 cd frontend/apps/web-next
-time CONTRACT_VIEWPORTS=390x844 bun run test:e2e tests/responsive-contract.spec.ts
-time E2E_WALK_SCOPE=skills CONTRACT_VIEWPORTS=390x844 bun run test:e2e tests/responsive-contract.spec.ts
+time bun run test:e2e tests/responsive-contract.spec.ts --grep @size-667x300
+time E2E_WALK_SCOPE=minimal bun run test:e2e tests/responsive-contract.spec.ts --grep @size-667x300
 ```
 
 For the standalone probes, run the following from the app directory. The

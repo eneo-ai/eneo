@@ -200,38 +200,42 @@ test.describe("an editor on a phone (decision 21)", () => {
     await expect(page.locator(field!)).toBeFocused();
   });
 
-  test("keeps a failed draft on the phone until the user chooses Save again", async ({ page }) => {
-    const { editor } = await assistantEditor();
-    await page.goto(editor + "?section=instructions");
-    let writes = 0;
-    await page.route(/\/api\/v1\/assistants\/[^/]+\/$/, async (route) => {
-      if (route.request().method() === "POST" && ++writes === 1)
-        return route.fulfill({ status: 500, json: {} });
-      await route.fallback();
-    });
-    const field = page.locator("#assistant-prompt");
-    await field.fill("Svara kort.");
-    await field.blur();
-    expect(writes).toBe(0);
-    await page
-      .getByRole("region", { name: "Osparade ändringar" })
-      .getByRole("button", { name: "Spara", exact: true })
-      .click();
-    await expect(
-      page.getByRole("link", { name: "Kunde inte spara" }).filter({ visible: true })
-    ).toHaveCount(1);
-    await field.fill("Svara kort på svenska.");
-    await field.blur();
-    expect(writes).toBe(1);
-    await page
-      .getByRole("region", { name: "Osparade ändringar" })
-      .getByRole("button", { name: "Spara", exact: true })
-      .click();
-    await expect(page.getByRole("region", { name: "Osparade ändringar" })).toHaveCount(0);
-    expect(writes).toBe(2);
-    await page.reload();
-    await expect(field).toHaveValue("Svara kort på svenska.");
-  });
+  test(
+    "keeps a failed draft on the phone until the user chooses Save again",
+    { tag: "@pr-core" },
+    async ({ page }) => {
+      const { editor } = await assistantEditor();
+      await page.goto(editor + "?section=instructions");
+      let writes = 0;
+      await page.route(/\/api\/v1\/assistants\/[^/]+\/$/, async (route) => {
+        if (route.request().method() === "POST" && ++writes === 1)
+          return route.fulfill({ status: 500, json: {} });
+        await route.fallback();
+      });
+      const field = page.locator("#assistant-prompt");
+      await field.fill("Svara kort.");
+      await field.blur();
+      expect(writes).toBe(0);
+      await page
+        .getByRole("region", { name: "Osparade ändringar" })
+        .getByRole("button", { name: "Spara", exact: true })
+        .click();
+      await expect(
+        page.getByRole("link", { name: "Kunde inte spara" }).filter({ visible: true })
+      ).toHaveCount(1);
+      await field.fill("Svara kort på svenska.");
+      await field.blur();
+      expect(writes).toBe(1);
+      await page
+        .getByRole("region", { name: "Osparade ändringar" })
+        .getByRole("button", { name: "Spara", exact: true })
+        .click();
+      await expect(page.getByRole("region", { name: "Osparade ändringar" })).toHaveCount(0);
+      expect(writes).toBe(2);
+      await page.reload();
+      await expect(field).toHaveValue("Svara kort på svenska.");
+    }
+  );
 
   test("opens a section from its address, after a reload too", async ({ page }) => {
     const { editor } = await assistantEditor();
@@ -242,22 +246,26 @@ test.describe("an editor on a phone (decision 21)", () => {
     await expect(page.locator('[data-editor-section="ai"]')).toBeVisible();
   });
 
-  test("a new assistant opens on General with its name selected", async ({ page }) => {
-    const space = await createSpace(page, uniqueName("Create"));
-    await page.goto(`${space}/assistants`);
-    await page.getByRole("main").getByRole("button", { name: "Skapa assistent" }).click();
-    await page.waitForURL(/\/edit$/);
+  test(
+    "a new assistant opens on General with its name selected",
+    { tag: "@pr-core" },
+    async ({ page }) => {
+      const space = await createSpace(page, uniqueName("Create"));
+      await page.goto(`${space}/assistants`);
+      await page.getByRole("main").getByRole("button", { name: "Skapa assistent" }).click();
+      await page.waitForURL(/\/edit$/);
 
-    const name = page.locator("#assistant-name");
-    await expect(name).toBeVisible();
-    await expect(name).toBeFocused();
-    expect(
-      await name.evaluate(
-        (input: HTMLInputElement) =>
-          input.selectionStart === 0 && input.selectionEnd === input.value.length
-      )
-    ).toBe(true);
-  });
+      const name = page.locator("#assistant-name");
+      await expect(name).toBeVisible();
+      await expect(name).toBeFocused();
+      expect(
+        await name.evaluate(
+          (input: HTMLInputElement) =>
+            input.selectionStart === 0 && input.selectionEnd === input.value.length
+        )
+      ).toBe(true);
+    }
+  );
 });
 
 test.describe("an editor on a small phone", () => {

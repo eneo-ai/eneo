@@ -682,3 +682,27 @@ describe("AdminUsersPage row actions", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tabpanel")));
   });
 });
+
+it("restores users after clearing a phone filter with no matches", async () => {
+  setViewport("phone");
+  searchParams.value = "";
+  serve((q) => ({ items: q.search_name ? [] : users }));
+  renderUsers();
+  await screen.findByRole("list", { name: "Aktiva användare" });
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  const sheet = await screen.findByRole("dialog", { name: "Filter" });
+  fireEvent.change(within(sheet).getByRole("textbox", { name: "Användarnamn" }), {
+    target: { value: "ingen-sadan-anvandare" }
+  });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Klar" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filter" })).toBeNull());
+  await screen.findByText("Inga användare hittades");
+  expect(api.GET).toHaveBeenCalledWith(
+    "/api/v1/admin/users/",
+    usersQuery({ search_name: "ingen-sadan-anvandare" })
+  );
+  expect(screen.getByRole("button", { name: "Filter (1)" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Rensa filter" }));
+  await screen.findByText("anna.lind@kommun.se");
+  expect(screen.getByRole("list", { name: "Aktiva användare" })).toBeTruthy();
+});

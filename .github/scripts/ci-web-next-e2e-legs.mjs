@@ -1,21 +1,13 @@
-// Lists, with Playwright itself, the cases each web-next E2E leg of ci.yml selects, and
-// fails unless every case runs in exactly one leg (or the upload phase) and no case of a
-// walk the walk legs take runs in the screens or rest leg. A walk viewport of a device no
-// walk leg takes would otherwise slip into the rest leg unnoticed.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { webNextMatrix } from "./ci-web-next-matrix.mjs";
+import { prFlowSpecs, webNextMatrix } from "./ci-web-next-matrix.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const app = path.join(root, "frontend/apps/web-next");
-const legs = webNextMatrix(process.env.E2E_WALK_SCOPE).include;
-if (legs.filter(({ upload_worker }) => upload_worker).length !== 1) {
-  throw new Error("Expected one web-next upload worker");
-}
 
 /** The cases a selection holds, keyed by their title path, with their tags. */
-function list(...args) {
+function list(scope, ...args) {
   const playwright = path.join(app, "node_modules/.bin/playwright");
   const options = ["test", "--list", "--pass-with-no-tests", "--reporter=json", ...args];
   const run = spawnSync(playwright, options, {
@@ -23,7 +15,7 @@ function list(...args) {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     // The config refuses to start without a target; listing never reaches it.
-    env: { ...process.env, E2E_BASE_URL: process.env.E2E_BASE_URL ?? "http://localhost:8124" },
+    env: { ...process.env, E2E_WALK_SCOPE: scope, E2E_BASE_URL: process.env.E2E_BASE_URL ?? "http://localhost:8124" },
   });
   if (run.status !== 0) {
     // A spec that throws while loading (a viewport without a device group) is in the report.
@@ -39,7 +31,12 @@ function list(...args) {
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests) {
         if (test.projectName === "setup") continue;
-        cases.set([...titles, spec.title].join(" › "), spec.tags);
+        const key = [test.projectName, ...titles, spec.title].join(" › ");
+        if (cases.has(key)) throw new Error(`Duplicate Playwright case: ${key}`);
+        cases.set(key, {
+          file: path.basename(spec.file, ".spec.ts"),
+          tags: spec.tags.map((tag) => tag.replace(/^@/, "")),
+        });
       }
     }
     for (const child of suite.suites ?? []) visit(child, [...titles, child.title]);
@@ -48,30 +45,67 @@ function list(...args) {
   return cases;
 }
 
-const all = list();
-const selections = [
-  ...legs.map(({ leg, grep, grep_invert: invert }) => ({ leg, cases: list("--grep", grep, "--grep-invert", invert) })),
-  { leg: "upload phase", cases: list("--grep", "@upload-worker") },
-];
-// A group can combine tag selectors with individual file names.
-const walkTags = new Set(legs.flatMap(({ grep }) =>
-  [...grep.matchAll(/(?:^|\|)@([a-z0-9-]+)/g)].map((match) => match[1]),
-));
-
+// Compare the actual Playwright selections with their intended coverage. The
+// full inventory and the broad phone leg must never inherit the sampled scope.
+const all = list("");
+const upload = list("", "--grep", "@upload-worker");
 const problems = [];
-for (const [key, tags] of all) {
-  const owners = selections.filter(({ cases }) => cases.has(key)).map(({ leg }) => leg);
-  if (owners.length !== 1) problems.push(`${key}: runs in ${owners.length ? owners.join(", ") : "no leg"}`);
-  const walk = tags.map((tag) => tag.replace(/^@/, "")).find((tag) => walkTags.has(tag));
-  const { grep } = legs.find(({ leg }) => leg === owners[0]) ?? {};
-  if (walk && grep && !grep.startsWith("@")) problems.push(`${key}: a @${walk} case runs in ${owners[0]}`);
+
+function verify(scope, expected) {
+  const legs = webNextMatrix(scope).include;
+  if (legs.filter(({ upload_worker }) => upload_worker).length !== 1) {
+    throw new Error("Expected one web-next upload worker");
+  }
+  const selections = [
+    ...legs.map(({ leg, grep, grep_invert, walk_scope = "" }) => ({
+      leg, grep, cases: list(walk_scope, "--grep", grep, "--grep-invert", grep_invert),
+    })),
+    { leg: "upload phase", cases: upload },
+  ];
+  const walkTags = new Set(legs.flatMap(({ grep }) =>
+    [...grep.matchAll(/(?:^|\|)@([a-z0-9-]+)/g)].map((match) => match[1]),
+  ));
+  const seen = new Map();
+  for (const { leg, grep, cases } of selections) {
+    console.log(`${leg}: ${cases.size} cases`);
+    if (!cases.size) problems.push(leg + " selects no cases");
+    for (const [key, { tags }] of cases) {
+      if (!all.has(key) || !expected.has(key)) problems.push(`${key}: unexpected in ${leg}`);
+      if (seen.has(key)) problems.push(`${key}: runs in ${seen.get(key)} and ${leg}`);
+      seen.set(key, leg);
+      // A new device in a full walk must not silently fall through to rest.
+      const walk = tags.find((tag) => walkTags.has(tag));
+      if (!scope && walk && grep && !grep.startsWith("@")) problems.push(`${key}: a @${walk} case runs in ${leg}`);
+    }
+  }
+  for (const key of expected.keys()) {
+    if (!seen.has(key)) problems.push(`${key}: runs in no leg`);
+  }
+  console.log(`${scope || "full"}: ${seen.size} of ${all.size} cases`);
 }
-for (const { leg, cases } of selections) {
-  console.log(`${leg}: ${cases.size} cases`);
-  if (!cases.size) problems.push(leg + " selects no cases");
+
+function prCases(scope) {
+  // List the sampled routes independently of --grep. Only layout shift
+  // registers individual routes. Other walks check the list inside the test.
+  const sample = list(scope);
+  const files = [...prFlowSpecs(scope), "ui-probes", "responsive-measure"];
+  const required = ["pr-core", "upload-worker", "axe-phone-light", "size-390x844",
+    "axe-phone-dark", "size-667x300", "keyboard", "forced-colors", "text-size", "layout-shift"];
+  const expected = new Set();
+  const missing = new Set([...files, ...required]);
+  for (const [key, { file, tags }] of sample) {
+    missing.delete(file);
+    for (const tag of tags) missing.delete(tag);
+    if (files.includes(file) || tags.some((tag) => required.includes(tag))) expected.add(key);
+  }
+  for (const name of missing) problems.push(`PR selection missing ${name}`);
+  return expected;
 }
+
+verify("", all);
+const scope = process.env.E2E_WALK_SCOPE || "minimal";
+verify(scope, prCases(scope));
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
-console.log(`All ${all.size} cases run in exactly one leg.`);

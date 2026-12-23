@@ -792,3 +792,10 @@ it("counts only usable models in the provider summary while historical models st
     within(filteredMenu).getByRole("menuitem", { name: /^Ta bort leverantör/ }).textContent
   ).toContain("Ta bort dess 3 modeller först");
 });
+
+it("shows a model table and type segments on a portrait tablet", () => {
+  setViewport("tablet-portrait");
+  renderPage();
+  expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
+  expect(screen.getByRole("radiogroup", { name: "Modelltyp" })).toBeTruthy();
+});

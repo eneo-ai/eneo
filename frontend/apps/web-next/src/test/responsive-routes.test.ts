@@ -43,10 +43,37 @@ describe("PR route walks", () => {
     expect(() => routesForWalk("typo")).toThrow("Unknown E2E walk scope");
   });
 
+  it("adds affected screens to the ten core routes only on the sampled walks", () => {
+    const core = Object.keys(routesForWalk("minimal"));
+    expect(core).toHaveLength(10);
+    expect(core).toEqual(
+      expect.arrayContaining([
+        "/login",
+        "/dashboard",
+        "/spaces/list",
+        "/spaces/$/chat",
+        "/spaces/$/assistants/$/edit",
+        "/admin/users",
+        "/account/password",
+        "/admin/api-keys",
+        "/spaces/$/knowledge/collections/$",
+        "/dashboard/app/$/results/$"
+      ])
+    );
+    expect(Object.keys(routesForWalk("skills,chat"))).toEqual(
+      expect.arrayContaining([...core, "/admin/skills", "/dashboard/$/*"])
+    );
+    expect(() => routesForWalk("skills,typo")).toThrow("Unknown E2E walk scope");
+    expect(routesForWalk("")).toHaveProperty("/admin/modules");
+  });
+
   it.each([
     ["account", "/account/appearance"],
     ["assistants", "/spaces/$/assistants/$/widget"],
-    ["backend", "/dashboard/app/$/results/$"],
+    ["admin", "/admin/models"],
+    ["apps", "/spaces/$/apps/$/edit"],
+    ["spaces", "/spaces/$/settings"],
+    ["widget", "/embed/$"],
     ["chat", "/dashboard/$/*"],
     ["dashboard", "/dashboard/app/$/results/$"],
     ["knowledge", "/spaces/$/knowledge/collections/$"],
@@ -62,6 +89,6 @@ describe("PR route walks", () => {
     );
     expect(routes).not.toContain("/admin/modules");
     // Prevent an accidental prefix match from turning the sample into a full walk.
-    expect(routes.length).toBeLessThanOrEqual(12);
+    expect(routes.length).toBeLessThanOrEqual(16);
   });
 });

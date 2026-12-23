@@ -126,7 +126,7 @@ export const SKIP_BUDGET = 11;
 
 export const skipped = () => Object.entries(allRoutes).filter(([, entry]) => "skip" in entry);
 
-/** Exercise the same screens in every walk. Only the focused PR job sets this variable. */
+/** Exercise the same screens in every walk. Only the sampled PR walks set a scope. */
 export function routesForWalk(scope?: string): Record<string, Entry> {
   if (!scope) return allRoutes;
 
@@ -136,24 +136,30 @@ export function routesForWalk(scope?: string): Record<string, Entry> {
     "/spaces/list",
     "/spaces/$/chat",
     "/spaces/$/assistants/$/edit",
-    "/admin/users"
+    "/admin/users",
+    "/account/password",
+    "/admin/api-keys",
+    "/spaces/$/knowledge/collections/$",
+    "/dashboard/app/$/results/$"
   ];
   const areas: Record<string, string[]> = {
+    minimal: [],
     account: ["/account"],
+    admin: ["/admin/models", "/admin/roles", "/admin/settings"],
+    apps: ["/spaces/$/apps"],
     assistants: ["/spaces/$/assistants", "/dashboard/$/*", "/admin/help-assistants"],
-    backend: [
-      "/account/appearance",
-      "/spaces/$/knowledge/collections/$",
-      "/dashboard/app/$/results/$"
-    ],
     chat: ["/dashboard/$/*", "/spaces/$/group-chats/$/edit", "/spaces/$/apps/$/results/$"],
     dashboard: ["/dashboard"],
     knowledge: ["/spaces/$/knowledge"],
     skills: ["/spaces/$/skills", "/admin/skills"],
+    spaces: ["/spaces/$/members", "/spaces/$/overview", "/spaces/$/settings"],
+    widget: ["/admin/widgets", "/embed/$"],
     "whats-new": ["/whats-new"]
   };
-  const prefixes = Object.hasOwn(areas, scope) && areas[scope];
-  if (!prefixes) throw new Error(`Unknown E2E walk scope: ${scope}`);
+  const prefixes = scope.split(",").flatMap((area) => {
+    if (!Object.hasOwn(areas, area)) throw new Error(`Unknown E2E walk scope: ${area}`);
+    return areas[area]!;
+  });
   for (const route of [...core, ...prefixes]) {
     const entry = allRoutes[route];
     if (!entry || "skip" in entry) throw new Error(`Missing PR route: ${route}`);

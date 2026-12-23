@@ -27,13 +27,17 @@ const dockerImages = [
   { image: "devcontainer", context: "./.devcontainer", file: "./.devcontainer/Dockerfile" },
 ];
 
-// Each directory names the walk that covers it. Server-only changes still
-// run both consumers, every functional spec and the page-level axe scans.
-const backendAreas = new Map([
-  ["assistants", "assistants"], ["dashboard", "dashboard"], ["skills", "skills"],
-  ["collections", "knowledge"], ["websites", "knowledge"], ["whats_new", "whats-new"],
-  ...["apps", "data_retention", "integration", "jobs", "logging", "services", "spaces", "users", "worker"]
-    .map((domain) => [domain, "backend"]),
+// Paths may select multiple areas. The browser only sees names from this map.
+// Other backend and feature changes still get the core journeys and phone walks.
+const areas = new Map([
+  ["account", "account"], ["admin", "admin"], ["users", "admin"], ["ai-models", "admin"],
+  ["completion_models", "admin"], ["model_providers", "admin"], ["apps", "apps"],
+  ["assistants", "assistants"], ["help-assistants", "assistants"], ["document-templates", "assistants"],
+  ["chat", "chat"], ["conversations", "chat"], ["group-chats", "chat"], ["group_chat", "chat"],
+  ["dashboard", "dashboard"], ["knowledge", "knowledge"], ["collections", "knowledge"],
+  ["websites", "knowledge"], ["integration", "knowledge"], ["integrations", "knowledge"],
+  ["skills", "skills"], ["spaces", "spaces"], ["widget", "widget"], ["widgets", "widget"],
+  ["whats_new", "whats-new"], ["whats-new", "whats-new"],
 ]);
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -62,7 +66,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       `## CI scope\n\nEvent: \`${eventName}\`; ${plan.full ? "full validation" : `${files.length} changed paths`}.\n\n`
       + `Required jobs: ${jobs.map((job) => `\`${job}\``).join(", ")}.\n\n`
       + (plan.web_next_e2e ? `Web-next stacks: ${plan.web_next_matrix.include.length}.\n\n` : "")
-      + (plan.web_next_walk_scope ? `Route walks: core + \`${plan.web_next_walk_scope}\`.\n\n` : "")
+      + (plan.web_next_walk_scope ? `Sampled walks: \`${plan.web_next_walk_scope}\`.\n\n` : "")
       + `Docker images: ${plan.docker_matrix.include.map(({ image }) => image).join(", ") || "none"}.\n`);
   }
 }
@@ -95,7 +99,9 @@ export function planCi(files, eventName, { baseRef, publication = false } = {}) 
     scope.docker_backend = false;
   }
   // An empty scope runs every route, including on full CI and in the queue.
-  const walkScope = eligiblePr && scope.web_next_e2e ? focusedArea(paths) : "";
+  const knownPr = eventName === "pull_request" && baseRef === "develop" && !publication
+    && paths.length > 0 && paths.every((file) => isKnownScopeFile(file) || isFullCiFile(file));
+  const walkScope = knownPr && scope.web_next_e2e ? browserScope(paths) : "";
 
   // Publication builds and checks the backend and frontend images it publishes.
   const images = dockerImages.filter(({ image }) => scope[`docker_${image.replaceAll("-", "_")}`]
@@ -225,32 +231,20 @@ function isIntegrationTest(file) {
   return /^backend\/tests\/integration\/(?:[\w-]+\/)*[\w-]+\.py$/.test(file);
 }
 
-function focusedArea(files) {
-  const areas = new Set();
-  let messages = false;
-  let screenChanged = false;
+function browserScope(files) {
+  const selected = new Set();
   for (const file of files) {
-    if (file === "frontend/packages/whats-new/releases.json" || isIntegrationTest(file)
-      || isIsolatedUnitTest(file)
-      || /^frontend\/apps\/web-next\/src\/.+\.md$/.test(file)
-      || /^frontend\/apps\/docs-site\/src\/content\/.+\.mdx?$/.test(file)) continue;
-
-    if (/^frontend\/apps\/web-next\/src\/lib\/i18n\/(extra|messages)\/(en|sv)\.json$/.test(file)) {
-      messages = true;
-      continue;
-    }
-    const screen = file.match(/^frontend\/apps\/web-next\/src\/features\/(account|assistants|chat|dashboard|knowledge|skills|whats-new)\/(?:[\w-]+\/)*[\w.-]+\.tsx?$/);
-    if (screen) {
-      areas.add(screen[1]);
-      screenChanged = true;
-      continue;
-    }
-    const domain = file.match(/^backend\/src\/eneo\/(\w+)\/(?:[\w-]+\/)*[\w-]+\.py$/);
-    if (!domain || !backendAreas.has(domain[1])) return "";
-    areas.add(backendAreas.get(domain[1]));
+    if (isIsolatedUnitTest(file) || isIntegrationTest(file) || /\.mdx?$/i.test(file)) continue;
+    // Changes to shared layout, routing, authentication and build inputs can
+    // affect every screen, viewport or user. Keep the full browser schedule.
+    if (/^frontend\/(?:bun\.lock$|package\.json$|patches\/|packages\/ui\/)/.test(file)
+      || /^frontend\/apps\/web-next\/(?:[^/]+\.(?:[cm]?ts|json|html)|src\/(?:components\/(?:shell|ui|astryx)\/|styles\/|theme\/|main\.|routeTree\.gen|router\.|lib\/(?:auth|navigation)|routes\/|features\/(?:auth|shell)\/))/.test(file)
+      || /^backend\/src\/eneo\/(?:authentication|roles|server|sessions)\//.test(file)) return "";
+    const domain = file.match(/^(?:frontend\/apps\/web-next\/src\/features|backend\/src\/eneo)\/([^/]+)\//)?.[1];
+    const area = areas.get(domain);
+    if (area) selected.add(area);
   }
-  if (areas.size !== 1 || (messages && !screenChanged)) return "";
-  return [...areas][0];
+  return [...selected].sort().join(",") || "minimal";
 }
 
 function isBackendFile(file) {

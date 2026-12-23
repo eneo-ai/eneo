@@ -25,11 +25,17 @@ test.describe("the admin users list on a phone", () => {
     await expect(list.getByRole("listitem").first()).toBeVisible();
     await page.getByRole("button", { name: "Filter", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Filter" });
-    await sheet.getByRole("textbox", { name: "Användarnamn" }).fill("ingen-sadan-anvandare");
+    const username = "ingen-sadan-anvandare";
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/v1/admin/users/" && url.searchParams.get("search_name") === username
+      );
+    });
+    await sheet.getByRole("textbox", { name: "Användarnamn" }).fill(username);
     await sheet.getByRole("button", { name: "Klar" }).click();
-    await expect(sheet).toBeHidden();
+    expect((await filtered).ok()).toBe(true);
     await expect(page.getByText("Inga användare hittades")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Filter (1)", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Rensa filter" }).click();
     await expect(list.getByRole("listitem").first()).toBeVisible();
   });

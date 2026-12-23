@@ -888,8 +888,8 @@ test("a pull request is classified by its own diff, the merge queue runs everyth
     assert.match(run.stdout, /^web_next_e2e=true$/m);
     const matrix = JSON.parse(run.stdout.match(/^web_next_matrix=(.*)$/m)[1]);
     assert.deepEqual(matrix, developPr("backend/src/eneo/jobs/job_models.py").web_next_matrix);
-    assert.match(run.stdout, /^web_next_walk_scope=backend$/m);
-    assert.equal(matrix.include.length, 4);
+    assert.match(run.stdout, /^web_next_walk_scope=minimal$/m);
+    assert.equal(matrix.include.length, 3);
     // Moving production code into the tests cannot qualify as a test-only diff.
     fs.mkdirSync(path.join(cwd, path.dirname(integrationFile)), { recursive: true });
     git("mv", "backend/src/eneo/jobs/job_models.py", integrationFile);
@@ -917,39 +917,78 @@ test("develop PRs keep the owning checks for integration tests and standalone br
   }
 });
 
-test("one mapped area keeps functional, page, image and applicable backend gates", () => {
-  for (const [scope, file] of [
-    ["account", "frontend/apps/web-next/src/features/account/account.tsx"],
-    ["assistants", "backend/src/eneo/assistants/service.py"],
-    ["backend", "backend/src/eneo/jobs/job_models.py"],
-    ["chat", "frontend/apps/web-next/src/features/chat/composer.tsx"],
-    ["dashboard", "backend/src/eneo/dashboard/api/router.py"],
-    ["knowledge", "backend/src/eneo/collections/service.py"],
-    ["knowledge", "backend/src/eneo/websites/website.py"],
-    ["skills", skillsFile],
-    ["whats-new", "backend/src/eneo/whats_new/service.py"],
-  ]) {
-    const plan = developPr(file);
-    assert.equal(plan.web_next_walk_scope, scope, file);
-    assert.ok(plan.web_next_e2e && !plan.web_next_probes, file);
-    assert.equal(plan.web_next_matrix.include.length, 4);
-    assert.ok(plan.docker_backend, file);
-    assert.equal(plan.frontend_e2e, file.startsWith("backend/"));
-  }
-  const combined = developPr(skillsFile, "backend/src/eneo/skills/api/router.py", integrationFile,
-    "frontend/packages/whats-new/releases.json");
-  assert.equal(combined.web_next_walk_scope, "skills");
-  assert.ok(combined.web_next && combined.backend && combined.frontend && combined.frontend_e2e);
-  const messages = "frontend/apps/web-next/src/lib/i18n/messages/en.json";
-  assert.equal(developPr(skillsFile, messages).web_next_walk_scope, "skills");
-  for (const files of [[messages], [messages, "backend/src/eneo/skills/api/router.py"]]) {
-    const plan = developPr(...files);
-    assert.equal(plan.web_next_walk_scope, "");
-    assert.equal(plan.web_next_matrix.include.length, 8);
-  }
+test("both Vitest shards run to completion under the same required job", () => {
+  const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+  const unit = workflow.split("\n  frontend-web-next-tests:\n")[1].split("\n  frontend-e2e:\n")[0];
+  assert.match(unit, /fail-fast: false\n      matrix:\n        shard: \[1, 2\]/);
+  assert.ok(unit.includes("bun run --filter '@eneo/web-next' test --shard=${{ matrix.shard }}/2"));
+  assert.doesNotMatch(unit, /continue-on-error/);
 });
 
-test("unmapped paths, changes across areas, releases and merge candidates retain the full browser plan", () => {
+test("develop PRs keep the core and add affected flows and screens", () => {
+  const flow = (plan) => plan.web_next_matrix.include.find(({ leg }) => leg === "pr-flows");
+  for (const [area, file, extra] of [
+    ["minimal", "backend/src/eneo/jobs/job_models.py"],
+    ["account", "frontend/apps/web-next/src/features/account/account.tsx", "account"],
+    ["admin", "backend/src/eneo/users/service.py", "admin-users"],
+    ["apps", "backend/src/eneo/apps/service.py", "app-result-actions"],
+    ["assistants", "backend/src/eneo/assistants/service.py", "editor-sections"],
+    ["chat", "frontend/apps/web-next/src/features/chat/composer.tsx", "chat-parity"],
+    ["dashboard", "backend/src/eneo/dashboard/api/router.py", "assistant-discovery"],
+    ["knowledge", "backend/src/eneo/collections/service.py", "knowledge-parity"],
+    ["knowledge", "backend/src/eneo/integration/service.py", "sharepoint-parity"],
+    ["knowledge", "backend/src/eneo/websites/website.py", "space-knowledge"],
+    ["skills", skillsFile, "skills-parity"],
+    ["spaces", "backend/src/eneo/spaces/service.py", "space-members"],
+    ["widget", "frontend/apps/web-next/src/features/widget/settings.tsx", "widget-preview"],
+    ["whats-new", "backend/src/eneo/whats_new/service.py", "navigation"],
+  ]) {
+    const plan = developPr(file);
+    assert.equal(plan.web_next_walk_scope, area, file);
+    assert.ok(plan.web_next_e2e && !plan.web_next_probes, file);
+    assert.equal(plan.web_next_matrix.include.length, 3);
+    assert.ok(plan.docker_backend, file);
+    assert.equal(plan.frontend_e2e, file.startsWith("backend/"));
+    if (extra) assert.match(` smoke ${extra}.spec.ts `, new RegExp(flow(plan).grep), file);
+  }
+  const combined = developPr(skillsFile, "backend/src/eneo/skills/api/router.py", integrationFile,
+    "frontend/packages/whats-new/releases.json", "backend/src/eneo/collections/service.py");
+  assert.equal(combined.web_next_walk_scope, "knowledge,skills");
+  assert.ok(combined.web_next && combined.backend && combined.frontend && combined.frontend_e2e);
+  assert.match(flow(combined).grep, /skills-parity/);
+  assert.match(flow(combined).grep, /sharepoint-parity/);
+  const messages = "frontend/apps/web-next/src/lib/i18n/messages/en.json";
+  assert.equal(developPr(skillsFile, messages).web_next_walk_scope, "skills");
+  assert.equal(developPr(messages).web_next_walk_scope, "minimal");
+});
+
+test("only the sampled PR walks narrow routes and the upload worker follows pending results", () => {
+  const legs = developPr("backend/src/eneo/jobs/job_models.py").web_next_matrix.include;
+  assert.deepEqual(legs.map(({ leg }) => leg), ["pr-flows", "pr-phone", "pr-walks"]);
+  assert.deepEqual(legs.map(({ walk_scope }) => walk_scope), [undefined, undefined, "minimal"]);
+  assert.deepEqual(legs.filter(({ upload_worker }) => upload_worker).map(({ leg }) => leg), ["pr-flows"]);
+  const owners = (name, tags = "") => {
+    const title = `smoke ${name}.spec.ts test ${tags}`;
+    return legs.filter(({ grep, grep_invert }) =>
+      new RegExp(grep, "i").test(title) && !new RegExp(grep_invert, "i").test(title)).map(({ leg }) => leg);
+  };
+  for (const spec of ["smoke", "web-app", "auth-parity", "session-expiry", "csp", "chat", "chat-draft",
+    "admin-user-editor", "assistant-document-template-parity", "widget-embed", "app-result", "migration-contracts"]) {
+    assert.deepEqual(owners(spec), ["pr-flows"], spec);
+  }
+  assert.deepEqual(owners("editor-sections", "@pr-core"), ["pr-flows"]);
+  assert.deepEqual(owners("editor-sections"), []);
+  assert.deepEqual(owners("migration-contracts", "@upload-worker"), []);
+  assert.deepEqual(owners("skills-parity"), []);
+  assert.deepEqual(owners("a11y-routes", "@axe-phone-light"), ["pr-phone"]);
+  assert.deepEqual(owners("a11y-routes", "@axe-phone-dark"), ["pr-walks"]);
+  assert.deepEqual(owners("responsive-contract", "@size-390x844"), ["pr-phone"]);
+  assert.deepEqual(owners("responsive-contract", "@size-667x300"), ["pr-walks"]);
+  assert.deepEqual(owners("responsive-contract", "@size-320x568"), []);
+  for (const file of ["ui-probes", "responsive-measure"]) assert.deepEqual(owners(file), ["pr-phone"]);
+});
+
+test("unknown inputs, shared UI, authentication, releases and merge candidates retain the full browser plan", () => {
   const fullBrowser = (plan) => {
     assert.equal(plan.web_next_e2e, true);
     assert.deepEqual(plan.web_next_matrix, planCi([], "merge_group").web_next_matrix);
@@ -958,13 +997,10 @@ test("unmapped paths, changes across areas, releases and merge candidates retain
     assert.equal(plan.web_next_probes, false);
   };
   for (const file of [skillsFile, integrationFile, probeFile]) {
-    for (const extra of [backendFile, "backend/src/eneo/authentication/service.py", "backend/src/eneo/new_area/api.py",
-      "frontend/bun.lock", "frontend/apps/web-next/tests/ui-probes.ts",
-      "frontend/apps/web-next/src/routes/login.tsx", "frontend/apps/web-next/src/components/Button.tsx",
-      "backend/tests/integration/data.json"]) {
-      fullBrowser(developPr(file, extra));
-    }
-    for (const extra of [".github/workflows/ci.yml", ".github/scripts/ci-web-next-matrix.mjs", "unknown/path"]) {
+    for (const extra of [backendFile, "backend/src/eneo/authentication/service.py", "backend/src/eneo/roles/permissions.py",
+      "frontend/bun.lock", "frontend/apps/web-next/src/styles/globals.css", "frontend/apps/web-next/src/routeTree.gen.ts",
+      "frontend/apps/web-next/src/routes/login.tsx", "frontend/apps/web-next/src/components/astryx/button.tsx",
+      "frontend/apps/web-next/src/theme/eneo-theme.ts", "frontend/apps/web-next/playwright.config.ts", "unknown/path"]) {
       fullBrowser(developPr(file, extra));
     }
     for (const event of ["merge_group", "workflow_dispatch", "push", "workflow_call"]) {
@@ -975,9 +1011,6 @@ test("unmapped paths, changes across areas, releases and merge candidates retain
     fullBrowser(planCi([file], "pull_request"));
   }
   fullBrowser(developPr());
-  fullBrowser(developPr(skillsFile, "frontend/apps/web-next/src/features/account/page.tsx"));
-  fullBrowser(developPr(probeFile, integrationFile));
-  fullBrowser(developPr(probeFile, "frontend/apps/web-next/tests/login.spec.ts"));
 });
 
 test("the gate requires the selected browser job even after a successful audit", () => {
@@ -995,11 +1028,12 @@ test("the gate requires the selected browser job even after a successful audit",
   }
 });
 
-test("each web-next schedule owns every case exactly once, with upload in its own phase", () => {
+test("the full web-next schedule owns every case exactly once, with upload in its own phase", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
   const block = (name) => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
   const scope = "E2E_WALK_SCOPE: ${{ needs.changes.outputs.web_next_walk_scope }}";
-  assert.ok(block("frontend-web-next-e2e").includes(scope));
+  assert.ok(block("frontend-web-next-e2e").includes("E2E_WALK_SCOPE: ${{ matrix.walk_scope }}"));
+  assert.ok(!block("frontend-web-next-e2e").includes(scope));
   assert.ok(block("frontend-web-next").includes(scope));
   assert.ok(block("changes").includes("web_next_matrix: ${{ steps.scope.outputs.web_next_matrix }}"));
   const specs = fs.readdirSync(path.join(root, "frontend/apps/web-next/tests")).filter((file) => file.endsWith(".spec.ts"));
@@ -1014,8 +1048,10 @@ test("each web-next schedule owns every case exactly once, with upload in its ow
     ["a11y.spec.ts", ["@a11y-dark", "@a11y-light", ""]],
     ["motion.spec.ts", ["@motion"]],
   ]);
-  for (const [file, count] of [[skillsFile, 4], [backendFile, 8]]) {
-    const legs = developPr(file).web_next_matrix.include;
+  for (const event of ["merge_group", "workflow_dispatch", "push"]) {
+    const legs = planCi([skillsFile], event, { baseRef: "develop" }).web_next_matrix.include;
+    const count = 8;
+    assert.ok(legs.every((leg) => !leg.walk_scope));
     assert.equal(legs.length, count);
     assert.equal(new Set(legs.map(({ leg }) => leg)).size, count);
     assert.equal(legs.filter((leg) => leg.upload_worker).length, 1);
