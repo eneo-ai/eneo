@@ -202,6 +202,11 @@ async def test_demo_search_returns_knowledge_without_a_user_row(
             SimpleNamespace(get_adjacent_chunks=AsyncMock(return_value=[]))
         )
     )
+    tool_container.info_blob_repo.override(
+        providers.Object(
+            SimpleNamespace(find_titles_by_sources=AsyncMock(return_value=[]))
+        )
+    )
 
     content = await search_knowledge(
         "bryggning kaffe hemma metoder", _ctx(case.token())

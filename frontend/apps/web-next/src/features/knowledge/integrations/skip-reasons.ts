@@ -70,6 +70,18 @@ function describeLimit(params: SkipReason["params"], t: Translate): string {
   }
 }
 
+// The file itself is indexed; only its original is missing.
+function describeOriginalNotKept(params: SkipReason["params"], t: Translate): string {
+  switch (text(params, "cause")) {
+    case "file_size":
+      return t("skip_reason_original_file_size");
+    case "quota":
+      return t("skip_reason_original_quota");
+    default:
+      return t("skip_reason_original_storage");
+  }
+}
+
 // The backend names unsupported types in English; the names without words pass through.
 const TYPE_LABELS: Record<string, (t: Translate) => string> = {
   image: (t) => t("skip_reason_type_image"),
@@ -102,6 +114,7 @@ const DESCRIPTIONS: Record<SkipReasonCode, (params: SkipReason["params"], t: Tra
       t("skip_reason_listing_failed", { detail: describeErrorDetail(text(p, "detail"), t) }),
     scope_path_unavailable: (_p, t) => t("skip_reason_scope_path_unavailable"),
     missing_item_id: (_p, t) => t("skip_reason_missing_item_id"),
+    original_not_kept: describeOriginalNotKept,
     unchanged: (_p, t) => t("skip_reason_unchanged"),
     set_aside: (p, t) =>
       t("skip_reason_set_aside", {

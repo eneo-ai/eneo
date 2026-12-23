@@ -69,6 +69,18 @@ function describeLimit(params: SkipReason["params"]): string {
   }
 }
 
+// The file itself is indexed; only its original is missing.
+function describeOriginalNotKept(params: SkipReason["params"]): string {
+  switch (text(params, "cause")) {
+    case "file_size":
+      return m.skip_reason_original_file_size();
+    case "quota":
+      return m.skip_reason_original_quota();
+    default:
+      return m.skip_reason_original_storage();
+  }
+}
+
 // The backend names unsupported types in English; the names without words pass through.
 const TYPE_LABELS: Record<string, () => string> = {
   image: m.skip_reason_type_image,
@@ -99,6 +111,7 @@ const DESCRIPTIONS: Record<SkipReasonCode, (params: SkipReason["params"]) => str
     m.skip_reason_listing_failed({ detail: describeErrorDetail(text(p, "detail")) }),
   scope_path_unavailable: () => m.skip_reason_scope_path_unavailable(),
   missing_item_id: () => m.skip_reason_missing_item_id(),
+  original_not_kept: describeOriginalNotKept,
   unchanged: () => m.skip_reason_unchanged(),
   set_aside: (p) =>
     m.skip_reason_set_aside({

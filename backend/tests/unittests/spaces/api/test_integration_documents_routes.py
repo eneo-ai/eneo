@@ -888,6 +888,7 @@ async def test_a_rename_serves_the_item_with_its_permissions(
     api.knowledge.user_integration.auth_type = "user_oauth"
     api.knowledge_repo.one.return_value = api.knowledge
     api.knowledge_repo.get_by_ids.return_value = [api.knowledge]
+    api.container.audit_service.override(providers.Object(AsyncMock()))
 
     async with AsyncClient(
         transport=ASGITransport(app=api.app), base_url="http://test"

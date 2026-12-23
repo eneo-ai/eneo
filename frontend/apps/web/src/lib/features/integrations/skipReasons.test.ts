@@ -15,6 +15,10 @@ const EXAMPLES: Record<SkipReasonCode, [SkipReason, string]> = {
     m.skip_reason_unsupported_type({ label: m.skip_reason_type_legacy_word() })
   ],
   no_text_layer: [{ code: "no_text_layer", params: {} }, m.skip_reason_no_text_layer()],
+  original_not_kept: [
+    { code: "original_not_kept", params: { cause: "quota" } },
+    m.skip_reason_original_quota()
+  ],
   unchanged: [{ code: "unchanged", params: {} }, m.skip_reason_unchanged()],
   set_aside: [
     { code: "set_aside", params: { attempts: 3, detail: "HTTP 500" } },

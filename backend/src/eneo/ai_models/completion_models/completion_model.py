@@ -140,6 +140,10 @@ class ToolCallMetadata:
     # arguments are still being written.
     app_view: Optional[dict[str, Any]] = None
     generated_file_ids: list[UUID] | None = None
+    # Knowledge documents (and files) a tool result handed to the model as
+    # signed original links, admitted into this conversation's reference map
+    # and shown as handles. Persisted so a later turn can mint them again.
+    referenced_file_ids: Optional[list[UUID]] = None
     # Server-issued resource IDs for a step whose details may be shown
     # without the files grant. An empty tuple means it produced no sources.
     upload_free_reference_ids: tuple[UUID, ...] | None = None

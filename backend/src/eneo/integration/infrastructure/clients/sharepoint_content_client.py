@@ -16,7 +16,7 @@ from eneo.integration.infrastructure.content_service.sharepoint_metadata import 
 from eneo.integration.infrastructure.content_service.types import SharePointItem
 from eneo.integration.infrastructure.content_service.utils import (
     ExtractionResult,
-    extract_sharepoint_content,
+    extract_download,
 )
 from eneo.libs.clients import BaseClient
 from eneo.libs.clients.throttle_retry import (
@@ -528,9 +528,7 @@ class SharePointContentClient(BaseClient):
             retry_transport_errors=True,
         )
 
-        return await extract_sharepoint_content(
-            payload, content_type, file_name, charset=charset
-        )
+        return await extract_download(payload, content_type, file_name, charset=charset)
 
     async def get_sites(self) -> dict[str, Any]:
         endpoint = "v1.0/sites?search=*&$select=id,displayName,webUrl"

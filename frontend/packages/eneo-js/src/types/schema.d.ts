@@ -10418,6 +10418,7 @@ export interface components {
       | "integration_connected"
       | "integration_disconnected"
       | "integration_knowledge_created"
+      | "integration_knowledge_updated"
       | "integration_knowledge_deleted"
       | "integration_knowledge_synced"
       | "completion_model_created"
@@ -13839,6 +13840,8 @@ export interface components {
       } | null;
       /** Generated File Ids */
       generated_file_ids?: string[] | null;
+      /** Referenced File Ids */
+      referenced_file_ids?: string[] | null;
       /** Structured Content */
       structured_content?: {
         [key: string]: unknown;
@@ -17044,6 +17047,7 @@ export interface components {
         | "missing_item_id"
         | "unchanged"
         | "set_aside"
+        | "original_not_kept"
         | "error";
       /**
        * Params
@@ -17219,6 +17223,7 @@ export interface components {
             | "missing_item_id"
             | "unchanged"
             | "set_aside"
+            | "original_not_kept"
             | "error"
           )
         | null;
@@ -23573,6 +23578,7 @@ export interface components {
         | "missing_item_id"
         | "unchanged"
         | "set_aside"
+        | "original_not_kept"
         | "error";
       /** Params */
       params?: {
@@ -25374,6 +25380,8 @@ export interface components {
       } | null;
       /** Generated File Ids */
       generated_file_ids?: string[] | null;
+      /** Referenced File Ids */
+      referenced_file_ids?: string[] | null;
       /** Structured Content */
       structured_content?: {
         [key: string]: unknown;
@@ -31202,7 +31210,9 @@ export interface operations {
       query: {
         token: string;
       };
-      header?: never;
+      header?: {
+        "if-none-match"?: string | null;
+      };
       path: {
         id: string;
       };
@@ -31219,11 +31229,20 @@ export interface operations {
           "Content-Length"?: number;
           /** @description SHA-256 digest of the original representation */
           "Repr-Digest"?: string;
+          /** @description Content digest for If-None-Match revalidation */
+          ETag?: string;
           [name: string]: unknown;
         };
         content: {
           "*/*": string;
         };
+      };
+      /** @description Access revalidated; original content is unchanged */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Unauthorized */
       401: {
@@ -33041,6 +33060,8 @@ export interface operations {
                 } | null;
                 /** Generated File Ids */
                 generated_file_ids?: string[] | null;
+                /** Referenced File Ids */
+                referenced_file_ids?: string[] | null;
                 /** Structured Content */
                 structured_content?: {
                   [key: string]: unknown;
@@ -33656,6 +33677,8 @@ export interface operations {
                 } | null;
                 /** Generated File Ids */
                 generated_file_ids?: string[] | null;
+                /** Referenced File Ids */
+                referenced_file_ids?: string[] | null;
                 /** Structured Content */
                 structured_content?: {
                   [key: string]: unknown;
@@ -34874,6 +34897,8 @@ export interface operations {
                     } | null;
                     /** Generated File Ids */
                     generated_file_ids?: string[] | null;
+                    /** Referenced File Ids */
+                    referenced_file_ids?: string[] | null;
                     /** Structured Content */
                     structured_content?: {
                       [key: string]: unknown;
@@ -34956,6 +34981,8 @@ export interface operations {
                     } | null;
                     /** Generated File Ids */
                     generated_file_ids?: string[] | null;
+                    /** Referenced File Ids */
+                    referenced_file_ids?: string[] | null;
                     /** Structured Content */
                     structured_content?: {
                       [key: string]: unknown;
@@ -35027,6 +35054,8 @@ export interface operations {
                     } | null;
                     /** Generated File Ids */
                     generated_file_ids?: string[] | null;
+                    /** Referenced File Ids */
+                    referenced_file_ids?: string[] | null;
                     /** Structured Content */
                     structured_content?: {
                       [key: string]: unknown;
@@ -35363,6 +35392,8 @@ export interface operations {
                     } | null;
                     /** Generated File Ids */
                     generated_file_ids?: string[] | null;
+                    /** Referenced File Ids */
+                    referenced_file_ids?: string[] | null;
                     /** Structured Content */
                     structured_content?: {
                       [key: string]: unknown;
@@ -35738,6 +35769,8 @@ export interface operations {
                     } | null;
                     /** Generated File Ids */
                     generated_file_ids?: string[] | null;
+                    /** Referenced File Ids */
+                    referenced_file_ids?: string[] | null;
                     /** Structured Content */
                     structured_content?: {
                       [key: string]: unknown;
@@ -44070,6 +44103,8 @@ export interface operations {
                 } | null;
                 /** Generated File Ids */
                 generated_file_ids?: string[] | null;
+                /** Referenced File Ids */
+                referenced_file_ids?: string[] | null;
                 /** Structured Content */
                 structured_content?: {
                   [key: string]: unknown;

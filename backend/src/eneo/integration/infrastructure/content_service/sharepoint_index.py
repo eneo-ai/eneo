@@ -3,6 +3,7 @@
 Owns file extraction orchestration, content/metadata identity, upsert, deletion,
 size accounting and cache invalidation. Full sync, delta and reconciliation all use this writer. It does
 not decide folder membership, advance delta tokens or commit transactions.
+Whether a table's original can be kept is decided by SharePointOriginals.
 """
 
 import hashlib
@@ -14,7 +15,13 @@ from uuid import UUID
 import aiohttp
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from eneo.info_blobs.info_blob import InfoBlobAdd, InfoBlobUpdate, SourceMetadataEntry
+from eneo.info_blobs.info_blob import (
+    InfoBlobAdd,
+    InfoBlobInDB,
+    InfoBlobUpdate,
+    PreparedKnowledgeOriginal,
+    SourceMetadataEntry,
+)
 from eneo.integration.domain.skip_reasons import (
     SkipReasonCode,
     classify_skip_reason,
@@ -29,6 +36,9 @@ from eneo.integration.infrastructure.clients.sharepoint_content_client import (
 from eneo.integration.infrastructure.content_service import (
     sharepoint_results as sync_results,
 )
+from eneo.integration.infrastructure.content_service.originals import (
+    build_tabular_placeholder_text,
+)
 from eneo.integration.infrastructure.content_service.parsing import (
     safe_int,
     sanitize_text_for_db,
@@ -38,6 +48,11 @@ from eneo.integration.infrastructure.content_service.sharepoint_metadata import 
     SharePointColumnCatalog,
     extract_source_metadata,
     source_metadata_fingerprint,
+)
+from eneo.integration.infrastructure.content_service.sharepoint_originals import (
+    AttachedOriginal,
+    SharePointOriginals,
+    attached_original_state,
 )
 from eneo.integration.infrastructure.content_service.sharepoint_results import (
     BlobOutcome,
@@ -49,9 +64,10 @@ from eneo.integration.infrastructure.content_service.types import (
 from eneo.integration.infrastructure.content_service.utils import (
     EMPTY_CONTENT_REASON,
     NO_TEXT_REASONS,
+    ExtractionResult,
     error_reason,
+    extract_every_row,
     file_too_large_reason,
-    is_unextractable_content,
     unsupported_package_reason,
 )
 from eneo.integration.infrastructure.graph_errors import ITEM_LEVEL_HTTP_STATUSES
@@ -93,11 +109,13 @@ class SharePointIndex:
         knowledge_repo: "IntegrationKnowledgeRepository",
         user: "UserInDB",
         change_key_service: "OfficeChangeKeyService | None",
+        originals: SharePointOriginals | None = None,
     ) -> None:
         self.info_blob_service = info_blob_service
         self.integration_knowledge_repo = knowledge_repo
         self.user = user
         self.change_key_service = change_key_service
+        self._originals = originals or SharePointOriginals(info_blob_service, None)
         # None is a failed read; an empty catalog is a successful empty read.
         # Both are cached for the lifetime of this sync service, once per drive.
         self._column_catalogs: dict[str, SharePointColumnCatalog | None] = {}
@@ -294,8 +312,15 @@ class SharePointIndex:
         sharepoint_item_id: Optional[str] = None,
         source_metadata: Optional[list[SourceMetadataEntry]] = None,
         item_name: Optional[str] = None,
+        original: Optional[PreparedKnowledgeOriginal] = None,
+        incoming_sha: Optional[bytes] = None,
     ) -> BlobOutcome:
-        """Index one document; ``item_name`` (default ``title``) names a skip."""
+        """Index one document; ``item_name`` (default ``title``) names a skip.
+
+        ``original`` is kept with it. ``incoming_sha`` is the digest of the
+        downloaded bytes, given also when they could not be kept, so an
+        original that no longer matches the file is released.
+        """
         async with self._savepoint():
             return await self._upsert(
                 title,
@@ -306,6 +331,8 @@ class SharePointIndex:
                 sharepoint_item_id=sharepoint_item_id,
                 source_metadata=source_metadata,
                 item_name=item_name,
+                original=original,
+                incoming_sha=incoming_sha,
             )
 
     async def _upsert(
@@ -319,6 +346,8 @@ class SharePointIndex:
         sharepoint_item_id: Optional[str],
         source_metadata: Optional[list[SourceMetadataEntry]],
         item_name: Optional[str],
+        original: Optional[PreparedKnowledgeOriginal],
+        incoming_sha: Optional[bytes],
     ) -> BlobOutcome:
         sanitized_text = sanitize_text_for_db(text)
         if not sanitized_text.strip():
@@ -358,14 +387,25 @@ class SharePointIndex:
             )
         content_hash = self._content_hash(sanitized_text, source_metadata, title=title)
 
-        # Skip the (expensive) re-chunk + re-embed when the content is byte-for-byte
-        # unchanged. SharePoint emits delta changes for metadata edits, moves and
-        # co-author saves that do not alter the extracted text; re-embedding those
-        # wastes embedding cost for no retrieval benefit.
-        if (
+        unchanged_text = (
             existing_blob is not None
             and existing_blob.content_hash is not None
             and existing_blob.content_hash == content_hash
+        )
+        attached = None
+        if existing_blob is not None and unchanged_text and incoming_sha is not None:
+            attached = await self.info_blob_service.repo.get_original(existing_blob.id)
+        original_state = attached_original_state(attached, original, incoming_sha)
+
+        # Skip the (expensive) re-chunk + re-embed when the content is byte-for-byte
+        # unchanged. SharePoint emits delta changes for metadata edits, moves and
+        # co-author saves that do not alter the extracted text; re-embedding those
+        # wastes embedding cost for no retrieval benefit. A retained original that
+        # is not the attached one still goes through publication, which attaches it.
+        if (
+            existing_blob is not None
+            and unchanged_text
+            and original_state is not AttachedOriginal.REPLACE
         ):
             # Content is byte-for-byte unchanged: skip the expensive re-chunk +
             # re-embed. Still cheaply refresh title/url if they drifted (e.g. a
@@ -390,9 +430,17 @@ class SharePointIndex:
                 title,
                 sharepoint_item_id,
             )
+            if original_state is AttachedOriginal.STALE:
+                await self._release_stale_original(
+                    existing_blob, integration_knowledge, previous_blob_size
+                )
+                return "updated"
             return "unchanged"
 
         outcome: BlobOutcome = "added" if existing_blob is None else "updated"
+        if unchanged_text and (attached is None or not attached.usable):
+            # The file is as it was; only its original is new to the index.
+            outcome = "unchanged"
 
         info_blob_add = InfoBlobAdd(
             title=title,
@@ -411,6 +459,8 @@ class SharePointIndex:
         info_blob = await self.info_blob_service.publish_info_blob_without_validation(
             info_blob_add,
             embedding_model=integration_knowledge.embedding_model,
+            original=original,
+            attach_original_in_place=True,
         )
 
         if sharepoint_item_id and integration_knowledge.id in self._maybe_indexed:
@@ -420,6 +470,23 @@ class SharePointIndex:
             integration_knowledge, new_blob_size - previous_blob_size
         )
         return outcome
+
+    async def _release_stale_original(
+        self,
+        blob: InfoBlobInDB,
+        integration_knowledge: "IntegrationKnowledge",
+        previous_size: int,
+    ) -> None:
+        """The table changed but its new bytes were not kept: the attached
+        original would keep serving the previous table to the tools."""
+        updated = await self.info_blob_service.release_original_without_validation(
+            blob.id
+        )
+        await self._adjust_size(
+            integration_knowledge,
+            safe_int(getattr(updated, "size", 0)) - previous_size,
+        )
+        logger.info("Released the stale original of document %s", blob.id)
 
     async def _adjust_size(
         self, integration_knowledge: "IntegrationKnowledge", delta: int
@@ -688,10 +755,19 @@ class SharePointIndex:
                     return
 
             sync_results.count_attempt(stats)
-            content, skip_reason = await self._extract_file(
+            extraction = await self._extract_file(
                 client, drive_id, item_id, item_name, stats
             )
-            if not content or is_unextractable_content(content):
+            outcome, skip_reason = await self._publish_extraction(
+                extraction,
+                title=item_name,
+                url=item.get("webUrl", ""),
+                integration_knowledge=integration_knowledge,
+                sharepoint_item_id=item_id,
+                source_metadata=source_metadata,
+                stats=stats,
+            )
+            if outcome is None:
                 await self.record_unextractable(
                     item_id=item_id,
                     item_name=item_name,
@@ -702,15 +778,6 @@ class SharePointIndex:
                 )
                 return
 
-            outcome = await self.upsert(
-                title=item_name,
-                text=content,
-                url=item.get("webUrl", ""),
-                integration_knowledge=integration_knowledge,
-                sharepoint_item_id=item_id,
-                source_metadata=source_metadata,
-                stats=stats,
-            )
             sync_results.count_outcome(stats, outcome, item_name)
             if outcome != "failed":
                 sync_results.item_succeeded(stats)
@@ -746,6 +813,93 @@ class SharePointIndex:
             sync_results.count_failure(stats, detail, item_id=item_id)
             sync_results.item_failed_in_a_row(stats, detail)
 
+    async def _publish_extraction(
+        self,
+        extraction: ExtractionResult,
+        *,
+        title: str,
+        url: str,
+        integration_knowledge: "IntegrationKnowledge",
+        sharepoint_item_id: str,
+        source_metadata: Optional[list[SourceMetadataEntry]],
+        stats: SyncStats,
+    ) -> tuple[Optional[BlobOutcome], Optional[str]]:
+        """Index what a download yielded: ``(outcome, None)``, or ``(None, skip_reason)``
+        when there is nothing to index.
+
+        A table comes with its bytes, which are kept as the document's original
+        when storage and quota allow. Its text may then be a sample, since the
+        table tools read the rows from the original; without the original every
+        row is indexed instead. A table too heavy for the text extractor is
+        indexed by name, but only while its original is kept.
+        """
+
+        async def index(
+            text: str,
+            original: Optional[PreparedKnowledgeOriginal] = None,
+            incoming_sha: Optional[bytes] = None,
+        ) -> BlobOutcome:
+            return await self.upsert(
+                title=title,
+                text=text,
+                url=url,
+                integration_knowledge=integration_knowledge,
+                sharepoint_item_id=sharepoint_item_id,
+                source_metadata=source_metadata,
+                stats=stats,
+                original=original,
+                incoming_sha=incoming_sha,
+            )
+
+        text, skip_reason = extraction.text, extraction.skip_reason
+        download = extraction.original
+        if download is None:
+            if text is None:
+                return None, skip_reason
+            return await index(text), None
+
+        too_heavy = (
+            skip_reason is not None
+            and classify_skip_reason(skip_reason)[0] == "extraction_limit"
+        )
+        if text is None and not too_heavy:
+            return None, skip_reason
+
+        incoming_sha = hashlib.sha256(download.data).digest()
+        repo = self.info_blob_service.repo
+        existing = await repo.get_by_sharepoint_item_and_integration_knowledge(
+            sharepoint_item_id=sharepoint_item_id,
+            integration_knowledge_id=integration_knowledge.id,
+        )
+        attached = await repo.get_original(existing.id) if existing else None
+        if (
+            text is None
+            and attached is not None
+            and attached.usable
+            and attached.sha256 == incoming_sha
+        ):
+            # The same bytes were indexed before; a limit reached this time
+            # says nothing against that copy.
+            return "unchanged", None
+
+        kept_text = text or build_tabular_placeholder_text(download.file_name)
+        async with self._originals.prepared(download, stats=stats) as original:
+            if original is not None and await self._originals.fits_quota(
+                original,
+                text=kept_text,
+                filename=download.file_name,
+                stats=stats,
+                replaces=attached,
+            ):
+                return await index(kept_text, original, incoming_sha), None
+
+        if extraction.is_table_sample:
+            complete = await extract_every_row(download)
+            text, skip_reason = complete.text, complete.skip_reason
+        if text is None:
+            return None, skip_reason
+        return await index(text, None, incoming_sha), None
+
     async def _extract_file(
         self,
         client: SharePointContentClient,
@@ -753,8 +907,8 @@ class SharePointIndex:
         item_id: str,
         item_name: str,
         stats: SyncStats,
-    ) -> tuple[Optional[str], Optional[str]]:
-        """``(text, None)`` or ``(None, skip_reason)`` for an outcome of the file itself.
+    ) -> ExtractionResult:
+        """The text or the skip reason, for an outcome of the file itself.
 
         Graph or network trouble (5xx, throttling past its retries, connection
         and timeout errors, anything unexpected) propagates: it says nothing
@@ -773,11 +927,11 @@ class SharePointIndex:
                 "File %s (item_id=%s) has no download URL", item_name, item_id
             )
             sync_results.count_missing_download(stats)
-            return None, error_reason(NO_DOWNLOAD_REASON)
+            return ExtractionResult.skipped(error_reason(NO_DOWNLOAD_REASON))
         except ValueError as e:
             if "exceeds max download size" in str(e):
-                return None, file_too_large_reason(
-                    get_settings().sharepoint_max_download_bytes
+                return ExtractionResult.skipped(
+                    file_too_large_reason(get_settings().sharepoint_max_download_bytes)
                 )
             log_error(
                 logger,
@@ -786,7 +940,7 @@ class SharePointIndex:
                 item_name,
                 error=e,
             )
-            return None, error_reason(e)
+            return ExtractionResult.skipped(error_reason(e))
         except aiohttp.ClientResponseError as e:
             if e.status not in ITEM_LEVEL_HTTP_STATUSES:
                 raise
@@ -802,10 +956,8 @@ class SharePointIndex:
                 item_id,
                 error=e,
             )
-            return None, error_reason(e)
+            return ExtractionResult.skipped(error_reason(e))
 
-        if result.text is not None:
-            return result.text, None
         if result.failed:
             logger.warning(
                 "Extraction failed for %s (item_id=%s): %s",
@@ -813,4 +965,4 @@ class SharePointIndex:
                 item_id,
                 result.skip_reason,
             )
-        return None, result.skip_reason
+        return result

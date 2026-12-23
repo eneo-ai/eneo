@@ -18,6 +18,10 @@ const EXAMPLES: Record<SkipReasonCode, [SkipReason, string]> = {
     t("skip_reason_unsupported_type", { label: t("skip_reason_type_legacy_word") })
   ],
   no_text_layer: [{ code: "no_text_layer", params: {} }, t("skip_reason_no_text_layer")],
+  original_not_kept: [
+    { code: "original_not_kept", params: { cause: "quota" } },
+    t("skip_reason_original_quota")
+  ],
   unchanged: [{ code: "unchanged", params: {} }, "Redan indexerad och oförändrad"],
   set_aside: [
     { code: "set_aside", params: { attempts: 3, detail: "HTTP 500" } },

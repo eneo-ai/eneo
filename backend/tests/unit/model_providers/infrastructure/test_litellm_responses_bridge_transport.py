@@ -154,6 +154,9 @@ class _FakeMCPProxy:
     def model_result_text(self, text: str) -> str:
         return text
 
+    def verify_reference_link(self, uri: str) -> None:
+        return None
+
     def get_tools_for_llm(self) -> list[dict[str, Any]]:
         return [TOOL]
 
