@@ -84,6 +84,7 @@ async def _start_services():
         encryption=EncryptionService(encryption_key),
     )
     aiohttp_client.start()
+    refusal: Exception | None = None
     try:
         await object_content_runtime.validate_configuration()
     except ObjectStoreConnectionDatabaseUnavailable:
@@ -91,14 +92,18 @@ async def _start_services():
         # any other transient storage dependency failure and retry through
         # readiness and reconciliation after startup.
         pass
-    except (ObjectContentConfigurationError, ObjectStoreConnectionError):
-        await _close_after_refused_start()
-        raise
+    except (ObjectContentConfigurationError, ObjectStoreConnectionError) as error:
+        refusal = error
     except ObjectContentUnavailableError:
         # A transient database/store outage is a readiness failure. The process
         # remains live and retries the binding check on readiness and every
         # reconciliation attempt.
         pass
+    if refusal is not None:
+        # Not in the handler: an error while closing would be logged as if the
+        # refusal had caused it.
+        await _close_after_refused_start()
+        raise refusal
     await job_manager.init()
 
     # init predefined roles

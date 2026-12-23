@@ -78,9 +78,9 @@ def test_console_lines_follow_stdout_when_it_is_redirected():
     with redirect_stdout(result):
         with redirect_stdout(diagnostics):
             for logger in loggers:
-                logger.warning("while redirected")
+                logger.error("while redirected")
         for logger in loggers:
-            logger.warning("afterwards")
+            logger.error("afterwards")
 
     assert diagnostics.getvalue().count("while redirected") == 2
     assert result.getvalue().count("afterwards") == 2
@@ -140,12 +140,12 @@ def test_console_lines_follow_stdout_when_it_is_redirected():
 def test_a_maintenance_command_prints_nothing_but_its_json_result(
     command, argument, work, result, printed, exit_code, monkeypatch, capsys
 ):
-    async def warns_then_finishes(*_args, **_kwargs):
-        get_logger("eneo.app").warning("app diagnostic")
-        logging.getLogger("eneo.module").warning("module diagnostic")
+    async def logs_then_finishes(*_args, **_kwargs):
+        get_logger("eneo.app").error("app diagnostic")
+        logging.getLogger("eneo.module").error("module diagnostic")
         return result
 
-    monkeypatch.setattr(command, work, warns_then_finishes)
+    monkeypatch.setattr(command, work, logs_then_finishes)
     monkeypatch.setattr(sys, "argv", ["command", argument])
 
     try:

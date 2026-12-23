@@ -67,10 +67,8 @@ def error_facts(error: BaseException) -> dict[str, object]:
     began = [place for exception in reported for place in _places(exception)]
     return {
         "error_type": " | ".join(
-            dict.fromkeys(
-                " <- ".join(type(exception).__name__ for exception in failure)
-                for failure in failures
-            )
+            " <- ".join(type(exception).__name__ for exception in failure)
+            for failure in failures
         ),
         "error_status": status,
         "error_stack": [

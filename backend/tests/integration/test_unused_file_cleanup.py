@@ -752,6 +752,7 @@ async def test_the_run_command_prints_only_its_report(
     }
     environment |= {
         "ENCRYPTION_KEY": test_settings.encryption_key,
+        "LOGLEVEL": "INFO",
         "RETENTION_UNUSED_FILES_ENABLED": "false",
     }
 
