@@ -31,6 +31,7 @@ function setEnv(privateEnv: Record<string, string>, publicEnv: Record<string, st
 }
 
 const TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
+const PRIVATE = "patientlista.xlsx";
 const FAILURES = ["unhandledRejection", "uncaughtException"];
 
 /** Takes the test runner's own listeners away, so that failures end as they do in the server. */
@@ -55,11 +56,12 @@ const ended = () =>
 
 const failedRequest = () =>
   new EneoError(
-    "App not found",
+    // Of more lines than one, the last looking like a place in the code.
+    `${PRIVATE} was not found\n    at ${PRIVATE}:12:34`,
     "RESPONSE",
     404,
     9000,
-    { message: "App not found", input: "from the answer" },
+    { message: `${PRIVATE} was not found` },
     { endpoint: "/api/v1/apps/a1/" },
     new Headers({ "x-trace-id": TRACE_ID })
   );
@@ -113,13 +115,15 @@ describe("init", () => {
     void Promise.reject(failure);
 
     expect(await ended()).toBeUndefined();
+    // Where it failed, and nothing of what the answer said.
     expect(logged).toHaveBeenCalledExactlyOnceWith("unhandled request failure", {
+      stage: "RESPONSE",
       status: 404,
       code: 9000,
-      message: "App not found",
       traceId: TRACE_ID,
-      stack: failure.stack
+      stack: expect.stringMatching(/^\n {4}at .*hooks\.server\.init\.test\.ts/)
     });
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(PRIVATE);
   });
 
   it("ends the server, as Node does, for anything else that nothing handles", async () => {
