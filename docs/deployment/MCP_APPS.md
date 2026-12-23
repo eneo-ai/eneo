@@ -234,10 +234,11 @@ work and their views show a note that they cannot be displayed.
 
 ## Regression checks
 
-From the devcontainer, after installing the backend, frontend and tool-runtime
-dependencies and Chromium, run `bun run test:mcp-apps` in `frontend/apps/web`.
-This uses the production proxy, CSP and official SDKs in a real browser with
+Follow the [browser test instructions](../../frontend/TESTING.md#skills-functions-and-document-workflow-acceptance)
+to build the views and run the protocol and layout checks. The protocol suite
+uses the production proxy, CSP and official SDKs in a real browser with
 local test servers. It checks initialization, isolation, blocked early/late
 navigation, built-in table state, all four chart types, chart controls,
-localisation, safe labels and image fallback. Component tests in the normal frontend
+localisation, safe labels and image fallback. The layout check verifies that
+the chart and table remain scrollable in small panels. Component tests in the normal frontend
 suite also cover frame preservation and per-call approval.
