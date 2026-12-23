@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EneoApiError } from "@/lib/api/errors";
-import { renderInApp } from "@/test/render";
+import { flushAnnouncements, recordAnnouncements, renderInApp } from "@/test/render";
 import { replaceUrl } from "@/test/navigation";
 
 const state = vi.hoisted(() => ({
@@ -13,7 +13,9 @@ const state = vi.hoisted(() => ({
   exportStatus: null as object | null,
   heldList: null as Promise<void> | null,
   requested: [] as string[],
-  searches: [] as unknown[]
+  searches: [] as unknown[],
+  total: 1,
+  pages: [] as unknown[]
 }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/api/browser", () => ({
@@ -28,7 +30,10 @@ vi.mock("@/lib/api/browser", () => ({
         ? Promise.resolve({ data: { job_id: "job-1" }, response: new Response() })
         : Promise.reject(new EneoApiError("Session ended", { status: 401 }));
     },
-    GET: async (path: string, options?: { params?: { query?: { search?: string } } }) => {
+    GET: async (
+      path: string,
+      options?: { params?: { query?: { search?: string; page?: number } } }
+    ) => {
       state.requested.push(path);
       if (path.endsWith("/status")) {
         if (state.exportStatus && !state.failLogs)
@@ -36,7 +41,9 @@ vi.mock("@/lib/api/browser", () => ({
         return Promise.reject(new EneoApiError("Session ended", { status: 401 }));
       }
       if (path === "/api/v1/audit/logs") {
+        const page = options?.params?.query?.page ?? 1;
         state.searches.push(options?.params?.query?.search);
+        state.pages.push(page);
         await state.heldList;
         if (state.failLogs) {
           return Promise.reject(
@@ -65,10 +72,10 @@ vi.mock("@/lib/api/browser", () => ({
                 updated_at: "2026-09-25T08:30:00Z"
               }
             ],
-            page: 1,
+            page,
             page_size: 100,
-            total_pages: 1,
-            total_count: 1
+            total_pages: Math.ceil(state.total / 100),
+            total_count: state.total
           },
           response: new Response("{}")
         });
@@ -98,11 +105,62 @@ beforeEach(() => {
   state.heldList = null;
   state.requested = [];
   state.searches = [];
+  state.total = 1;
+  state.pages = [];
   window.history.replaceState(null, "", "/admin/audit");
 });
 afterEach(cleanup);
 
 describe("AuditPage", () => {
+  it("keeps the keyboard's place at the last page and the first, and says which page it is", async () => {
+    state.total = 150;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const pages = within(await screen.findByRole("navigation", { name: "Sidnumrering" }));
+    expect(pages.getByText("1–100 av 150")).toBeTruthy();
+    const next = pages.getByRole("button", { name: "Gå till nästa sida" });
+    const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
+    const said = recordAnnouncements();
+
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages.at(-1)).toBe(2));
+    expect(await pages.findByText("101–150 av 150")).toBeTruthy();
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+    await flushAnnouncements();
+    expect(said).toContain("Sida 2 av 2");
+    fireEvent.click(next);
+    expect(window.location.search).toBe("?page=2");
+
+    previous.focus();
+    fireEvent.click(previous);
+    expect(await pages.findByText("1–100 av 150")).toBeTruthy();
+    expect(previous.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(previous);
+  });
+
+  it("moves focus to the list when the pager leaves because a page could not be read", async () => {
+    state.total = 150;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    state.failLogs = true;
+    next.focus();
+    fireEvent.click(next);
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    expect(next.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(document.activeElement?.contains(retry)).toBe(true);
+  });
+
+  it("shows the last page for an address past the end", async () => {
+    state.total = 150;
+    window.history.replaceState(null, "", "/admin/audit?page=9");
+    renderInApp(<AuditPage />, { route: "/admin/audit?page=9" });
+    await waitFor(() => expect(state.pages).toEqual([9, 2]));
+    expect(await screen.findByText("101–150 av 150")).toBeTruthy();
+    expect(window.location.search).toBe("?page=2");
+  });
+
   it("keeps the raw search draft when its trimmed value commits", async () => {
     renderInApp(<AuditPage />, { route: "/admin/audit" });
     await screen.findByRole("table", { name: "Granskningsloggar" });
