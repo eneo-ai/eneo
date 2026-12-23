@@ -551,12 +551,16 @@ describe("an export that is over", () => {
     await exportButton().click();
     await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
     await press(m.audit_cancel());
-    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
 
     status.resolve(completed);
     await settled();
     expect(files.calls).toHaveLength(0);
-    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
   });
 
   test("is cancelled before it has an id, once it gets one", async () => {
@@ -570,7 +574,9 @@ describe("an export that is over", () => {
     expect(audit.cancelExport).not.toHaveBeenCalled();
 
     job.resolve({ job_id: "job-1" });
-    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
     expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
     expect(audit.exportStatus).not.toHaveBeenCalled();
   });
@@ -622,7 +628,9 @@ describe("an export that is over", () => {
     await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 1100));
     await press(m.audit_cancel());
-    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_cancelled());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
     expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-2" });
   });
 });
