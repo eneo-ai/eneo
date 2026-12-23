@@ -898,7 +898,7 @@ describe("ChatView with nobody to answer", () => {
 describe("ChatView when the estimate exceeds the context window", () => {
   const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
 
-  /** Types a draft and waits for the warning that it does not fit. */
+  /** Types a draft, reads the warning that it does not fit and closes it. */
   async function draftTooMuch(text: string) {
     spies.estimate = {
       input_tokens: 12_000,
@@ -912,7 +912,17 @@ describe("ChatView when the estimate exceeds the context window", () => {
       assistant_attachment_tokens: 0
     };
     fireEvent.change(field(), { target: { value: text } });
-    await screen.findByRole("button", { name: /^Kontextanvändning:/ }, { timeout: 2000 });
+    const meter = await screen.findByRole(
+      "button",
+      { name: /^Kontextanvändning:/, expanded: false },
+      { timeout: 2000 }
+    );
+    fireEvent.click(meter);
+    await screen.findByText(
+      /^Estimatet överskrider kontextfönstret\. Det går fortfarande att skicka/
+    );
+    fireEvent.click(meter);
+    await waitFor(() => expect(meter.getAttribute("aria-expanded")).toBe("false"));
   }
 
   // As the warning says: it is an estimate, and the provider decides.
