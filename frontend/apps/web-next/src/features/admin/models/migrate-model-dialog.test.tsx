@@ -227,7 +227,9 @@ it.each([
   ["none", "none", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (none)."],
   [null, "none", "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."],
   // Classified by someone else after the list was read.
-  [null, "Publik", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (Publik)."]
+  [null, "Publik", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (Publik)."],
+  // Its classification was removed after the list was read.
+  ["Publik", "none", "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."]
 ])(
   "with %s in the list and %s in the answer, tells what the target model lacks",
   async (classification, answered, text) => {

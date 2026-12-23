@@ -21,9 +21,10 @@ frontend uses (entity_types omitted → all surfaces in one call) latches at onc
 
 What a failure may say: a `ValidationException` is Eneo's own reason, written
 for the administrator or operator who asked, and is stored and answered as it
-is. Any other exception can carry statements and data, so history, event and
-answer get one fixed sentence with the migration ID that finds the log entry
-(see `_technical_failure`).
+is. Any other exception can carry statements and data, so the answer gets one
+fixed sentence with the migration ID that finds the log entry (see
+`_technical_failure`), and so do the history and the event when the attempt had
+been recorded.
 """
 
 import logging
@@ -434,8 +435,8 @@ class BaseModelMigrationService:
 
         Callers show a ValidationException's text to the person who asked, so
         every one raised here is a sentence of Eneo's own. The error's text can
-        quote SQL or data: the history, the event and the caller get a fixed
-        sentence instead, and its id finds the log entry.
+        quote SQL or data: whoever reads about the failure gets a fixed sentence
+        instead, and its id finds the log entry.
         """
         log_error(
             self.logger,
