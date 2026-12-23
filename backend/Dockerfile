@@ -11,9 +11,6 @@ FROM python:3.11-slim-bookworm AS builder
 # no longer follows uv releases.
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y ffmpeg libmagic1 && rm -rf /var/lib/apt/lists/*
-
 # Set uv optimizations
 ENV UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
@@ -78,8 +75,7 @@ FROM python:3.11-slim-bookworm
 RUN apt-get update && apt-get install -y ffmpeg libmagic1 && rm -rf /var/lib/apt/lists/* \
     && apt-get purge -y --allow-remove-essential --auto-remove apt
 
-# Copy venv and tiktoken from builder
-COPY --from=builder /app/.venv /app/.venv
+# /app already contains the installed virtual environment at /app/.venv.
 COPY --from=builder /tiktoken /tiktoken
 COPY --from=builder /app /app
 COPY --from=web-app /repo/apps/web-next/dist /app/web-dist

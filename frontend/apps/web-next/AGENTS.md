@@ -800,9 +800,10 @@ and with the text size at 130 %.
   app has mounted.
   Successful authenticated API fixtures use `sessionResponseHeaders(route)`
   from `tests/helpers.ts` to preserve the requesting document's session.
-  Local runs and CI use the complete suite against FastAPI. `E2E_BASE_URL` is
-  required; copy the asset map from the running backend image before testing.
-  Follow `frontend/TESTING.md` for the isolated stack. Vite development does not
+  The merge queue runs the complete suite against FastAPI. Develop PRs can run
+  a smaller sample. See `frontend/TESTING.md` for selection and the isolated stack.
+  Set `E2E_BASE_URL` and copy the asset map from the running backend image.
+  Vite development does not
   satisfy the suite's production CSP and built-asset contracts.
 - Check new UI in light and dark mode, with the keyboard, and at phone width
   (the full manual protocol is in ACCESSIBILITY.md).

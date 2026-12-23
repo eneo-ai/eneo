@@ -85,7 +85,7 @@ export async function createFixtures(
 
 /**
  * The device a walk's viewport stands for, named by its first word. CI splits each walk
- * over its legs by walk tag and device (".github/workflows/ci.yml" greps "@a11y-routes @ipad"),
+ * over its legs by walk tag and device ("ci-web-next-matrix.mjs" greps "@a11y-routes @ipad"),
  * so a viewport whose name starts with none of these has no leg: it fails here.
  */
 export const DEVICE_GROUPS = ["phone", "ipad", "desktop"] as const;

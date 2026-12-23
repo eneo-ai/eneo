@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./csp";
 import { measure, type Violation } from "./responsive-measure";
+import { checkText } from "./responsive-text";
 
 /*
  * The responsive contract's measure (tests/responsive-measure.ts) on small
@@ -188,5 +189,55 @@ test.describe("the responsive measure", () => {
     // Closed, the field is not on the screen; open, it is a target under 44 px.
     expect(small(await violationsOn(page, markup("")))).toEqual([]);
     expect(small(await violationsOn(page, markup("open")))).toEqual(["input:"]);
+  });
+});
+
+test.describe("text checks on a shared page", () => {
+  test("reports both failures independently and preserves an inline font override", async ({
+    page
+  }) => {
+    await page.setContent(`<html style="font-size:16px!important"><body style="margin:0">
+      <div style="width:20rem;height:26px;overflow:hidden;font:1rem/1 monospace">Size</div>
+      <div style="height:18px;overflow:hidden;font:16px/1 monospace">Spacing</div>
+      <div style="height:10px;overflow:hidden;font:16px/1 monospace">Already clipped</div>
+    </body></html>`);
+    const problems = await checkText(page, "/sample", async () => {
+      throw new Error("A reversible text change should only need one visit");
+    });
+    expect(problems).toEqual([
+      expect.stringContaining("scrolls sideways by 250 px at 200%"),
+      expect.stringContaining("at 200%: y div:size"),
+      expect.stringContaining("with WCAG spacing: y div:spacing")
+    ]);
+    const font = await page.evaluate(() => {
+      const style = document.documentElement.style;
+      return [style.fontSize, style.getPropertyPriority("font-size")];
+    });
+    expect(font).toEqual(["16px", "important"]);
+  });
+
+  test("reopens a changed screen and measures spacing against its fresh baseline", async ({
+    page
+  }) => {
+    await page.setContent(`<body style="margin:0"><div>Original</div></body>`);
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        document.querySelector("div")!.style.width = "800px";
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    });
+    let visits = 0;
+    const problems = await checkText(page, "/sample", async () => {
+      visits++;
+      expect(await page.evaluate(() => document.documentElement.style.fontSize)).toBe("");
+      await page.setContent(`<body style="margin:0">
+        <div style="height:10px;overflow:hidden;font:16px/1 monospace">Already clipped</div>
+        <div style="width:max-content;font:16px monospace">${"x".repeat(36)}</div>
+      </body>`);
+    });
+    expect(visits).toBe(1);
+    expect(problems).toEqual([
+      expect.stringContaining("at 200%"),
+      expect.stringMatching(/scrolls sideways by .* with WCAG spacing/)
+    ]);
   });
 });

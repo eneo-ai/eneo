@@ -23,6 +23,14 @@ observable result. Match the test to the mechanism that can fail.
 | Did the user receive the right feedback? | Exercise the actual editor or page. Check the request, visible value, leave warning, focus and accessible announcement where relevant. |
 | Do multiple consumers agree? | Test the shared rule once and a representative interaction through each affected adapter. |
 
+For web-next, cover rendering, filter state, drafts, errors and request parameters
+in React with controlled responses. Use Chromium for layout, CSS visibility,
+focus and touch. A standalone fixture can exercise a browser measurement helper.
+Keep the full stack for login, CSP, cross-document navigation, streaming and
+persistence through the real API or worker. When moving a case, verify which
+failure each layer still catches. See `frontend/TESTING.md` for the PR sample,
+affected areas and full merge-queue checks.
+
 ## Run the smallest decisive experiment
 
 - For a regression, run the new case before and after the change when feasible.

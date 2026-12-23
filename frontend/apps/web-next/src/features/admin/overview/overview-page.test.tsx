@@ -502,3 +502,12 @@ describe("AdminOverviewPage on a phone (decision 30)", () => {
     ).toBeTruthy();
   });
 });
+
+it("shows the active user card on a portrait tablet", async () => {
+  setViewport("tablet-portrait");
+  answer(ALL_OK);
+  renderOverview();
+  const card = await screen.findByRole("region", { name: "Aktiva användare" });
+  expect(await within(card).findByText("42")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Läget just nu" })).toBeNull();
+});
