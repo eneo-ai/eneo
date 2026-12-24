@@ -281,6 +281,13 @@ describe("query failure with data on screen", () => {
     ).toBe(false);
     expect(blockingError(query({ isPending: true, isFetching: true }))).toBe(false);
   });
+
+  it("does not take the rows of another page for an answer while a failed one is retried", () => {
+    const beside = { data: [], isPlaceholderData: true, isFetching: true };
+    expect(blockingError(query({ ...beside, errorUpdatedAt: 2 }))).toBe(true);
+    // They stand in for a page that has not failed.
+    expect(blockingError(query(beside))).toBe(false);
+  });
 });
 
 describe("LoadMore", () => {

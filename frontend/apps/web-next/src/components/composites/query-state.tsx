@@ -15,6 +15,8 @@ export type QueryLike<T = unknown> = {
   isFetching: boolean;
   errorUpdatedAt: number;
   dataUpdatedAt: number;
+  /** `data` stands in for what is still on its way (React Query's `placeholderData`). */
+  isPlaceholderData?: boolean;
   /** "paused": a request waits offline (React Query's `fetchStatus`). */
   fetchStatus?: "fetching" | "paused" | "idle";
   /** An infinite query's next page failed: `LoadMore` reports that, not the boundary. */
@@ -27,14 +29,18 @@ export type QueryLike<T = unknown> = {
  * it is retrying such a failure. React Query reports that retry as pending
  * (fetching, or paused while offline) and clears isError, so this reads
  * `errorUpdatedAt > dataUpdatedAt` to keep the retry button under the user's
- * focus instead of swapping in a skeleton. A failure with data on screen is
- * not blocking: the data stays.
+ * focus instead of swapping in a skeleton, or the rows of another page, which
+ * come back as placeholder data. A failure with data on screen is not blocking:
+ * the data stays.
  */
 export function blockingError(
-  query: Pick<QueryLike, "data" | "isError" | "isPending" | "errorUpdatedAt" | "dataUpdatedAt">
+  query: Pick<
+    QueryLike,
+    "data" | "isError" | "errorUpdatedAt" | "dataUpdatedAt" | "isPlaceholderData"
+  >
 ): boolean {
-  if (query.data !== undefined) return false;
-  return query.isError || (query.isPending && query.errorUpdatedAt > query.dataUpdatedAt);
+  if (query.data !== undefined && !query.isPlaceholderData) return false;
+  return query.isError || query.errorUpdatedAt > query.dataUpdatedAt;
 }
 
 export type ListErrorProps = {
