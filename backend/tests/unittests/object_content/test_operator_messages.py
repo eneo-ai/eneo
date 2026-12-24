@@ -21,9 +21,18 @@ LOGGED_ERRORS = frozenset(
         "ObjectStorePermissionError",
     }
 )
-# What a sentence may name besides fixed text: a bucket, a permission, a count.
+# What a sentence may name besides fixed text: a bucket, a permission, a count,
+# or what is wrong with a setting, without its value.
 NAMED_VALUES = frozenset(
-    {"bucket", "stale.bucket", "row.bucket", "permission", "missing", "expected_total"}
+    {
+        "bucket",
+        "stale.bucket",
+        "row.bucket",
+        "permission",
+        "missing",
+        "expected_total",
+        "problems",
+    }
 )
 
 

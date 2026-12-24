@@ -18,6 +18,9 @@ CONVERSATION_PATH = (
     "completion_models/infrastructure",
     "conversations",
     "help_assistants",
+    "mcp_servers/application/bundled_tools.py",
+    "mcp_servers/infrastructure/tool_approval.py",
+    "redis/rate_limit.py",
     "server/middleware/cors.py",
     "server/protocol",
     "server/websockets",
@@ -27,8 +30,8 @@ CONVERSATION_PATH = (
 # Deletes models, never sees a conversation, and names the constraint that
 # stopped a deletion.
 NOT_ON_THE_PATH = "completion_models/infrastructure/model_cleanup_worker.py"
-# Here only the functions that use a connection a tool was called on: what the
-# call sent can be a document. Connecting logs the server's reason.
+# Here only the functions that run once a tool was called: what the call sent
+# can be a document. Connecting logs the server's reason.
 TOOL_CALLS = {
     "mcp_servers/infrastructure/client/mcp_client.py": {
         "call_tool",
@@ -38,6 +41,7 @@ TOOL_CALLS = {
     "mcp_servers/infrastructure/proxy/mcp_proxy_session.py": {
         "call_tool",
         "call_tools_parallel",
+        "approved_app_view",
         "close",
         "refresh_tools",
     },
@@ -54,7 +58,13 @@ LOG_METHODS = frozenset(
 
 
 def _is_logger(node: ast.expr) -> bool:
-    return ast.unparse(node).rpartition(".")[2].lstrip("_") in {"log", "logger"}
+    """`logger`, `self._log`, the `logging` module, or `get_logger(...)` itself."""
+    if isinstance(node, ast.Call):
+        node = node.func
+        names = {"get_logger", "getLogger"}
+    else:
+        names = {"log", "logger", "logging"}
+    return ast.unparse(node).rpartition(".")[2].lstrip("_") in names
 
 
 def _quotes(node: ast.AST, texts: set[str]) -> bool:
@@ -109,13 +119,18 @@ def _errors(node: ast.AST) -> set[str]:
 def _texts(node: ast.AST) -> set[str]:
     """The errors held in `node` and every name assigned from their text."""
     texts = _errors(node)
-    assigned = [each for each in ast.walk(node) if isinstance(each, ast.Assign)]
+    assigned = [
+        (each.value, each.targets if isinstance(each, ast.Assign) else [each.target])
+        for each in ast.walk(node)
+        if isinstance(each, ast.Assign | ast.AnnAssign | ast.AugAssign | ast.NamedExpr)
+        and each.value is not None
+    ]
     while (
         added := {
             target.id
-            for each in assigned
-            if _quotes(each.value, texts)
-            for target in each.targets
+            for value, targets in assigned
+            if _quotes(value, texts)
+            for target in targets
             if isinstance(target, ast.Name)
         }
         - texts
@@ -217,6 +232,10 @@ except Exception as e:
     reason = describe(e)
     message = f"Could not answer: {reason}"
     logger.error(message)
+    detail: str = str(e)
+    logging.error("through the module: %s", detail)
+    if text := getattr(e, "message", None):
+        get_logger(__name__).error("not named first: %s", text)
     log_error(logger, logging.ERROR, "beside the facts: %s", e, error=e)
     approval.exception("not a log")
     logger.info("its kind: %s", type(e).__name__)
@@ -250,6 +269,8 @@ async def close(clients):
         "logger.error('as an argument: %s', e)",
         "logger.warning('in extra', extra={'error': str(e)})",
         "logger.error(message)",
+        "logging.error('through the module: %s', detail)",
+        "get_logger(__name__).error('not named first: %s', text)",
         "log_error(logger, logging.ERROR, 'beside the facts: %s', e, error=e)",
         'logger.warning("anyone\'s sentence: %s", mixed)',
         "logger.warning('a parameter: %s of %s', failure, server)",

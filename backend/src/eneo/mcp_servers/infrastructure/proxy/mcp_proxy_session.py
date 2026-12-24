@@ -560,10 +560,12 @@ class MCPProxySession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(
-                "[MCPProxy] Failed to stage live catalog from '%s': %s",
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed to stage live catalog from '%s'",
                 server.name,
-                exc,
+                error=exc,
             )
             return False
         if staged:
@@ -1716,8 +1718,14 @@ class MCPProxySession:
                 return await self.call_tool(tool_name, arguments)
             except ExecutionLimitReached:
                 raise
-            except Exception:
-                logger.error(f"[MCPProxy] Tool {tool_name} failed")
+            except Exception as exc:
+                log_error(
+                    logger,
+                    logging.ERROR,
+                    "[MCPProxy] Tool %s failed",
+                    tool_name,
+                    error=exc,
+                )
                 failed: dict[str, Any] = {
                     "content": [{"type": "text", "text": "Error executing tool."}],
                     "is_error": True,
@@ -1789,11 +1797,13 @@ class MCPProxySession:
                 content_hash=db_tool.ui_resource_sha256,
             )
         except Exception as exc:
-            logger.warning(
-                "[MCPProxy] Failed to look up app view %s of '%s': %s",
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed to look up app view %s of '%s'",
                 uri,
                 server.name,
-                exc,
+                error=exc,
             )
             return None
 

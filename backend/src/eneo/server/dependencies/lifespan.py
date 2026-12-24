@@ -2,13 +2,14 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from pydantic import ValidationError
 
 from eneo.database.database import sessionmanager
 from eneo.internal_mcp import internal_mcp_lifespan
 from eneo.jobs.job_manager import job_manager
 from eneo.main import process_scratch
 from eneo.main.aiohttp_client import aiohttp_client
-from eneo.main.config import get_settings
+from eneo.main.config import describe_configuration_errors, get_settings
 from eneo.main.logging import get_logger
 from eneo.main.stream_lifecycle import FINALIZATION_BUDGET_SECONDS
 from eneo.mcp_servers.infrastructure.client.mcp_client import (
@@ -80,9 +81,13 @@ async def _start_services():
     # be available before object-content imports or loads that configuration.
     # The root encryption key remains deployment bootstrap material.
     encryption_key = None if settings.testing else settings.encryption_key
-    object_content_runtime.start(
-        encryption=EncryptionService(encryption_key),
-    )
+    try:
+        object_content_runtime.start(encryption=EncryptionService(encryption_key))
+    except ValidationError as error:
+        problems = "; ".join(describe_configuration_errors(error, "OBJECT_CONTENT_"))
+        raise ObjectContentConfigurationError(
+            f"Object storage settings are not valid: {problems}"
+        ) from error
     aiohttp_client.start()
     refusal: Exception | None = None
     try:

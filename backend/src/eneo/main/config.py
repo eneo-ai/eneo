@@ -1613,14 +1613,16 @@ class InvalidConfiguration(SystemExit):
         super().__init__(1)
 
 
-def _describe_configuration_errors(error: ValidationError) -> list[str]:
+def describe_configuration_errors(
+    error: ValidationError, env_prefix: str = ""
+) -> list[str]:
     """One line per problem, naming the environment variable, never its value."""
     lines: list[str] = []
     for problem in error.errors(include_url=False, include_input=False):
-        variable = "_".join(str(part) for part in problem["loc"]).upper()
+        field = "_".join(str(part) for part in problem["loc"]).upper()
         message = problem["msg"].removeprefix("Value error, ")
         lines.append(
-            message if message.startswith(variable) else f"{variable}: {message}"
+            message if message.startswith(field) else f"{env_prefix}{field}: {message}"
         )
     return lines
 
@@ -1641,7 +1643,7 @@ def get_settings() -> Settings:
         except ValidationError as error:
             logging.error(
                 "Eneo cannot start until its configuration is corrected:\n  %s\nSee %s",
-                "\n  ".join(_describe_configuration_errors(error)),
+                "\n  ".join(describe_configuration_errors(error)),
                 UPGRADE_GUIDE_URL,
             )
             raise InvalidConfiguration() from None

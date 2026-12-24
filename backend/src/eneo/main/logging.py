@@ -158,11 +158,14 @@ class OTELJSONFormatter(logging.Formatter):
 ContextJSONFormatter = OTELJSONFormatter
 
 
+# Imported after this module, and print what they cannot read: the MCP SDK a
+# tool's answer, LiteLLM a model's.
+_QUOTING_LOGGERS = ("mcp", "LiteLLM", "LiteLLM Proxy", "LiteLLM Router")
+
 # Disable loggers from other packages if loglevel is INFO or above. This reaches
-# the loggers that exist by now; the MCP SDK is imported later, and prints a
-# tool's answer that it cannot read.
+# the loggers that exist by now and those named above.
 _others_quiet = get_loglevel() > logging.DEBUG
-for _logger in [*logging.root.manager.loggerDict, "mcp"]:
+for _logger in [*logging.root.manager.loggerDict, *_QUOTING_LOGGERS]:
     if _logger == "eneo" or _logger.startswith("eneo."):
         continue
     logging.getLogger(_logger).setLevel(

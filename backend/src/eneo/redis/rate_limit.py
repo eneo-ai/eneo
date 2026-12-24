@@ -13,6 +13,8 @@ import redis.asyncio as aioredis
 import redis.exceptions
 from fastapi import HTTPException, status
 
+from eneo.observability.error_log import log_error
+
 logger = logging.getLogger(__name__)
 
 # Atomic INCR, then the seconds left in the window, rounded up so a refusal
@@ -98,7 +100,9 @@ async def check_rate_limit(
             ),
         )
     except redis.exceptions.RedisError as e:
-        logger.error(f"Rate limit Redis error for key {key}: {e}", exc_info=True)
+        log_error(
+            logger, logging.ERROR, "Rate limit Redis error for key %s", key, error=e
+        )
         raise RateLimitServiceUnavailableError(e) from e
 
     return RateLimitResult(
