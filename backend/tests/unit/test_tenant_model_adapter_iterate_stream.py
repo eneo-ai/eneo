@@ -2726,15 +2726,59 @@ async def test_a_request_refused_when_its_stream_is_read_is_replaced_by_another(
 
 
 @pytest.mark.asyncio
-async def test_a_question_is_not_asked_again_once_the_model_has_begun():
+async def test_closing_a_refused_stream_leaves_the_turn_time_to_clean_up(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # The next stream can take longer to begin than cleaning up may take. The
+    # reader can leave meanwhile.
+    monkeypatch.setattr(stream_lifecycle, "FINALIZATION_BUDGET_SECONDS", 0.05)
+
+    class SlowStream(_AsyncChunkStream):
+        closed = False
+
+        async def __anext__(self):
+            await asyncio.sleep(60)
+
+        async def aclose(self) -> None:
+            await asyncio.sleep(0.01)
+            self.closed = True
+
+    slow = SlowStream([])
+    refused = _RefusedStream([])
+    answer = stream_lifecycle.OwnedAsyncGenerator(
+        _make_adapter().iterate_stream(
+            _prepared(refused), ask_again=AsyncMock(return_value=_prepared(slow))
+        ),
+        release=AsyncMock(),
+    )
+
+    reading = asyncio.ensure_future(answer.__anext__())
+    await asyncio.sleep(0.1)
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+
+    assert refused.closed
+    assert slow.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("given", "read"),
+    [("The permit", ["The permit", ""]), ("<think>The permit", [""])],
+    ids=["answering", "thinking"],
+)
+async def test_a_question_is_not_asked_again_once_the_model_has_begun(
+    given: str, read: list[str]
+):
     # The reader would get the beginning of two answers.
-    refused = _RefusedStream([_text_chunk("The permit")])
+    refused = _RefusedStream([_text_chunk(given)])
     ask_again = AsyncMock()
 
     output = await _collect(_make_adapter(), _prepared(refused), ask_again=ask_again)
 
     ask_again.assert_not_awaited()
-    assert [chunk.text for chunk in output] == ["The permit", ""]
+    assert [chunk.text for chunk in output] == read
     assert output[-1].error_reason == "provider_context_window_exceeded"
 
 
@@ -2946,6 +2990,54 @@ async def test_a_call_refused_in_its_stream_uses_none_of_a_widget_questions_toke
     refused, answered = tokens.calls
     assert (refused.input_tokens, refused.output_tokens) == (0, 0)
     assert answered.input_tokens > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("given", "used_none"),
+    [([], True), (["The permit"], False), (["<think>The"], False)],
+    ids=["before the model began", "after it had begun", "while it was thinking"],
+)
+async def test_a_request_refused_after_a_tool_uses_tokens_only_if_the_model_had_begun(
+    monkeypatch, given: list[str], used_none: bool
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(
+            side_effect=[
+                _AsyncChunkStream([_tool_call_chunk()]),
+                _RefusedStream([_text_chunk(text) for text in given]),
+            ]
+        ),
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    ask_again = AsyncMock()
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind():
+        stream = await _acompletion_call(
+            model="gpt-4", messages=messages, max_tokens=50
+        )
+        prepared = PreparedModelStream(
+            stream=stream,
+            messages=messages,
+            kwargs={"max_tokens": 50},
+            mcp_proxy=_FakeMCPProxy(),
+            has_tools=True,
+        )
+        output = await _collect(_make_adapter(), prepared, ask_again=ask_again)
+
+    assert output[-1].error_reason == "provider_context_window_exceeded"
+    # Its tool has run, so the turn is not started over.
+    ask_again.assert_not_awaited()
+    asked, refused = tokens.calls
+    assert asked.input_tokens > 0
+    assert (refused.input_tokens + refused.output_tokens == 0) is used_none
 
 
 @pytest.mark.asyncio

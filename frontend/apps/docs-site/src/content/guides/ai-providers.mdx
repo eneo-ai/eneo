@@ -452,9 +452,9 @@ The four outage reasons (`provider_unavailable`, `provider_timeout`, `provider_u
 
 The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The refused question stays in the conversation, and the conversation can go on with another one.
 
-**What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. Long texts in questions that never got an answer go first, then the oldest part of the conversation and the least relevant knowledge. The answer can therefore miss something that was said or attached earlier.
+**What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. Long texts in questions that never got an answer go first, then the oldest part of the conversation and some of the knowledge. The answer can therefore miss something that was said or attached earlier.
 
-Some things are always sent: the new question with its attachments, the assistant's instructions, and the latest question with its answer. Only a long text or a tool result in that latest question can be left out.
+Some things are always sent: the new question with its attachments, the assistant's instructions, and the latest question with its answer. Only a long text, a picture or a tool result in that latest question can be left out.
 
 The message is shown when nothing more can be left out, when no source would have room in an answer that should build on knowledge, or when the model has already begun to answer or to use its tools.
 
@@ -462,7 +462,7 @@ A question that was refused for its content (`provider_rejected_request`) stays 
 
 What was refused is still in the conversation, so each later question can be refused once before it is answered. A new conversation avoids that.
 
-Each time a provider refuses a question, Eneo logs the model, the reason and the number of tokens, but nothing of what was written. It is a warning when the question is sent again and an error when it is not:
+Each time a provider refuses a question before the model has begun, Eneo logs the model, the reason and the number of tokens, but nothing of what was written. It is a warning when the question is sent again and an error when it is not:
 
 ```text
 The provider refused a request to openai/my-model (provider_context_window_exceeded) of 29875 estimated tokens. The model's limit in Eneo is 32768. Sending it again with 15420.

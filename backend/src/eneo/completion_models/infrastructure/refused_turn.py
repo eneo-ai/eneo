@@ -33,10 +33,16 @@ class RefusedTurn:
     TIMES_SENT_AGAIN = 3
 
     def __init__(
-        self, build_context: Callable[..., Context], *, max_tokens: int, model: str
+        self,
+        build_context: Callable[..., Context],
+        *,
+        max_tokens: int,
+        model: str,
+        has_sources: bool,
     ) -> None:
         super().__init__()
         self._build_context = build_context
+        self._has_sources = has_sources
         self._limit = max_tokens
         self._max_tokens = max_tokens
         self._model = model
@@ -88,7 +94,7 @@ class RefusedTurn:
         leaner = self._build_context(max_tokens=self._max_tokens, refused=self._refused)
         if leaner == context:
             return None
-        if context.knowledge_token_count and not leaner.knowledge_token_count:
+        if self._has_sources and not leaner.knowledge_token_count:
             # No source has room, and without one the model would answer from
             # what it happens to know.
             return None

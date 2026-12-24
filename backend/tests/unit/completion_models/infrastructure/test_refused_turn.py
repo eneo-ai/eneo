@@ -215,12 +215,12 @@ def _looked_up(result: str) -> ToolCallInfo:
     )
 
 
-def _knowledge(chunks: int) -> list[InfoBlobChunkInDBWithScore]:
+def _knowledge(chunks: int, *, words: int = 200) -> list[InfoBlobChunkInDBWithScore]:
     """What was found for the question, the best match first."""
     return [
         InfoBlobChunkInDBWithScore(
             id=uuid4(),
-            text=f"stycke-{n} " + "regel " * 200,
+            text=f"stycke-{n} " + "regel " * words,
             chunk_no=n,
             info_blob_id=uuid4(),
             info_blob_title=f"Dokument {n}",
@@ -347,6 +347,18 @@ async def test_a_conversation_goes_on_after_a_question_refused_for_what_it_says(
 
     assert answer == _ANSWER
     assert "Ett tillstånd." in provider.last_prompt
+
+
+async def test_a_refused_question_gives_way_even_if_it_is_not_long(ask) -> None:
+    # The new question takes nearly all of the room.
+    provider = _Provider(words=3_600)
+
+    _, answer = await ask(
+        provider, _said("inklistrat " + "ord " * 400, ""), question="ord " * 3_400
+    )
+
+    assert answer == _ANSWER
+    assert "inklistrat" not in provider.last_prompt
 
 
 async def test_a_long_conversation_goes_on_when_the_provider_takes_in_less_than_eneo_thinks(
@@ -495,6 +507,25 @@ async def test_no_answer_is_asked_for_without_the_sources_it_should_build_on(
 
     assert refusal.value.code == TOO_LONG
     assert "stycke-0 " in provider.last_prompt
+
+
+async def test_no_answer_is_asked_for_without_sources_that_never_had_room(ask) -> None:
+    # The refused question took their room from the start. There is still not
+    # enough for them without it.
+    provider = _Provider(words=4_500)
+
+    with pytest.raises(ProviderRejectedRequestException) as refusal:
+        await ask(
+            provider,
+            _said("protokoll " * 1_000, ""),
+            question="ord " * 3_500,
+            info_blob_chunks=_knowledge(1, words=1_000),
+            version=2,
+            max_input_tokens=5_000,
+        )
+
+    assert refusal.value.code == TOO_LONG
+    assert len(provider.prompts) == 1
 
 
 async def test_nothing_is_left_out_until_the_provider_has_refused(ask) -> None:

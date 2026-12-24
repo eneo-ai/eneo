@@ -38,6 +38,7 @@ from eneo.completion_models.infrastructure.static_prompts import (
     ATTACHED_FILE_REFERENCES_INSTRUCTION,
     HALLUCINATION_GUARD,
     LEFT_OUT_NOTE,
+    LEFT_OUT_PICTURES_NOTE,
     SHOW_REFERENCES_PROMPT,
     TOOL_DELIVERABLE_INSTRUCTION,
     TOOL_NAMING_INSTRUCTION,
@@ -89,6 +90,8 @@ _WHOLE = _Longest()
 # The longest texts, in tokens, in the outline of a turn. What a person types is
 # seldom longer. Documents, pasted pages and what tools looked up are.
 _OUTLINE_TOKENS = 500
+# The same when even that has no room, as with many short files.
+_SHORT_OUTLINE_TOKENS = 100
 
 
 def _is_over(text: str, longest: int | None, model_name: str) -> bool:
@@ -329,7 +332,9 @@ def _ways_to_replay(turn: Question, refused: Refusal) -> list[_Longest]:
     if Refusal.TOO_LONG not in refused:
         return [longest(None)]
     outline = longest(_OUTLINE_TOKENS)
-    return [outline] if unanswered else [longest(None), outline]
+    if unanswered:
+        return [outline, longest(_SHORT_OUTLINE_TOKENS)]
+    return [longest(None), outline]
 
 
 def _turn_tokens(
@@ -901,8 +906,8 @@ class ContextBuilder:
         """A stored turn as the model is sent it again.
 
         Where ``longest`` limits what was asked, its pictures are left out too.
-        The model is still told that something was asked, that files came with
-        it, which tools ran and how that went.
+        The model is still told that something was asked, that files and pictures
+        came with it, which tools ran and how that went.
         """
         words, files = turn.question, turn.files
         if longest.asked is not None:
@@ -912,6 +917,8 @@ class ContextBuilder:
                 return LEFT_OUT_NOTE if is_long else text
 
             words = shown(words)
+            if vision and self._get_files_by_type(files, FileType.IMAGE):
+                words = _with_last_line(words, LEFT_OUT_PICTURES_NOTE)
             files = [
                 file.model_copy(
                     update={"name": shown(file.name), "text": shown(file.text or "")}
@@ -942,7 +949,8 @@ class ContextBuilder:
             inline_file_text=inline_file_text,
         )
         if longest.asked is not None and not question:
-            # Nothing but pictures. Providers refuse a message without content.
+            # Nothing but files that this model is never shown. Providers refuse
+            # a message without content.
             question = LEFT_OUT_NOTE
         return Message(
             question=question,
