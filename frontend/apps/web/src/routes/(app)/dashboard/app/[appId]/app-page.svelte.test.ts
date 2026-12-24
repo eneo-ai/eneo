@@ -7,7 +7,15 @@ import { expectNoAxeViolations } from "$lib/test/axe";
 
 const list = vi.hoisted(() => vi.fn());
 vi.mock("$lib/core/Eneo", () => ({ getEneo: () => ({ apps: { runs: { list } } }) }));
-vi.mock("$lib/core/EneoSocket", () => ({ getEneoSocket: () => ({ subscribe: () => () => {} }) }));
+const socket = vi.hoisted(() => ({ runChanged: (_: { app_id: string }) => {} }));
+vi.mock("$lib/core/EneoSocket", () => ({
+  getEneoSocket: () => ({
+    subscribe: (_: string, listener: typeof socket.runChanged) => {
+      socket.runChanged = listener;
+      return () => {};
+    }
+  })
+}));
 vi.mock("./DashboardAppRunView.svelte", () => ({ default: () => {} }));
 
 import AppPage from "./+page.svelte";
@@ -59,4 +67,17 @@ it("loads the results again when they could not be loaded", async () => {
 
   await vi.waitFor(() => expect(links()).toEqual(["a1/results/one"]));
   await expect.element(page.getByRole("region", { name: m.results() })).toHaveFocus();
+});
+
+it("says when the results that it shows could not be read again", async () => {
+  list.mockResolvedValueOnce([run("one")]);
+  render(AppPage, app("a1"));
+  await openResults();
+  await vi.waitFor(() => expect(links()).toEqual(["a1/results/one"]));
+  list.mockRejectedValueOnce(new Error("offline"));
+
+  socket.runChanged({ app_id: "a1" });
+
+  await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
+  expect(links()).toEqual(["a1/results/one"]);
 });

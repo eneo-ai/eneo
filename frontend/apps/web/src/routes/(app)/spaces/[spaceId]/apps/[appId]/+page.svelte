@@ -59,10 +59,7 @@
       {/key}
     </Page.Tab>
     <Page.Tab id="results">
-      {#if results.runs}
-        <AppResultsTable results={results.runs} app={data.app} onResultDeleted={results.remove}
-        ></AppResultsTable>
-      {:else if results.failed}
+      {#if results.failed}
         <div class="p-4">
           <LoadError
             message={m.app_results_load_failed()}
@@ -70,7 +67,11 @@
             onretry={results.retry}
           />
         </div>
-      {:else}
+      {/if}
+      {#if results.runs && (results.runs.length > 0 || !results.failed)}
+        <AppResultsTable results={results.runs} app={data.app} onResultDeleted={results.remove}
+        ></AppResultsTable>
+      {:else if !results.failed}
         <div class="absolute inset-0 flex items-center justify-center">
           <IconLoadingSpinner class="animate-spin"></IconLoadingSpinner>
         </div>
