@@ -61,8 +61,9 @@ graph LR
 This diagram shows the core deployable containers and their interactions. Note: Traefik reverse proxy shown here is part of the production deployment example (see [DEPLOYMENT.md](./DEPLOYMENT.md)) and can be replaced with other solutions like Nginx, Kubernetes Ingress, etc.
 
 The diagram shows the Svelte deployment. In the default React setup the backend
-container serves the web app too, and there is no frontend container. See
-[routing options](https://docs.eneo.ai/guides/deployment#choose-web-app).
+container serves the web app too. The reference deployment keeps the Svelte
+container beside it, so that the web app can be switched back. See
+[routing options](https://docs.eneo.ai/dev/guides/deployment#choose-web-app).
 
 <details>
 <summary>View complete system architecture</summary>
