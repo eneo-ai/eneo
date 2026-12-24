@@ -27,11 +27,13 @@ from eneo.completion_models.infrastructure.message_payload import (
 from eneo.completion_models.infrastructure.static_prompts import (
     ATTACHED_FILE_REFERENCES_INSTRUCTION,
     HALLUCINATION_GUARD,
+    LEFT_OUT_NOTE,
     SHOW_REFERENCES_PROMPT,
     TOOL_DELIVERABLE_INSTRUCTION,
     TOOL_NAMING_INSTRUCTION,
     TRANSCRIPTION_PROMPT,
     TURN_TIME_INSTRUCTION,
+    UNANSWERED_NOTE,
 )
 from eneo.completion_models.infrastructure.table_selection import parse_table_selection
 from eneo.files.file_models import File, FileType
@@ -43,7 +45,7 @@ from eneo.sessions.session import SessionInDB
 from eneo.tokens.token_utils import (
     count_image_tokens_from_blob,
     count_message_tokens,
-    count_tokens,  # noqa: F401 — re-exported for external callers
+    count_tokens,
     count_tool_tokens,
 )
 
@@ -264,6 +266,15 @@ def _turn_tokens(
 # enforces the same share as an aggregate admission cap on tool results
 # (see _ToolResultBudget in the tenant model adapter).
 MIN_PERCENTAGE_KNOWLEDGE = 0.5
+
+# How much of the room for the conversation a question without an answer may
+# take when it is replayed. One that the provider refused for its length filled
+# the whole room, and replaying it would get every later question refused too.
+# The share is this low because Eneo cannot tell that from its own count: the
+# provider's tokenizer, or a limit set higher than the provider's, can put a
+# refused question well below the room. A short question always fits in.
+UNANSWERED_TURN_SHARE = 0.25
+UNANSWERED_TURN_MIN_TOKENS = 500
 
 
 class _InfoBlobChunkLike(Protocol):
@@ -797,6 +808,28 @@ class ContextBuilder:
 
         return input_str.strip()
 
+    def _build_shortened_input(
+        self,
+        turn: Question,
+        *,
+        max_tokens: int,
+        model_name: str,
+        file_reference_urls: dict[UUID, str] | None,
+        inline_file_text: bool,
+    ) -> str:
+        """A stored question without what made it long: the text of its files,
+        and the person's own words when they alone exceed ``max_tokens``."""
+        words = turn.question
+        if count_tokens(words, model_name) > max_tokens:
+            words = LEFT_OUT_NOTE
+        return self._build_input(
+            words,
+            [file.model_copy(update={"text": LEFT_OUT_NOTE}) for file in turn.files],
+            model_name=model_name,
+            file_reference_urls=file_reference_urls,
+            inline_file_text=inline_file_text,
+        )
+
     @staticmethod
     def _get_files_by_type(files: list[File], file_type: FileType) -> list[File]:
         return [file for file in files if file.file_type == file_type]
@@ -820,6 +853,10 @@ class ContextBuilder:
         naming its day, so a conversation resumed later shows its age. The
         oldest turn replayed is measured against today instead: one held on a
         single day carries no such line at all.
+
+        A question that never got an answer is replayed whole only while it is
+        short. Of a longer one, what the person wrote and the names of the
+        files are left.
         """
         if session is None:
             return [], 0
@@ -829,6 +866,9 @@ class ContextBuilder:
         turns = session.questions
         oldest_question = ""
         oldest_tokens = 0
+        unanswered_limit = max(
+            int(max_tokens * UNANSWERED_TURN_SHARE), UNANSWERED_TURN_MIN_TOKENS
+        )
 
         for turns_back, message in enumerate(reversed(turns)):
             # History replays each turn's files through the same inline-vs-URL
@@ -841,14 +881,6 @@ class ContextBuilder:
                 file_reference_urls=file_reference_urls,
                 inline_file_text=inline_file_text,
             )
-            unmarked_question = question
-            if ambient is not None and turn_days is not None:
-                index = len(turns) - 1 - turns_back
-                day_before = turn_days[index - 1] if index > 0 else ambient.today
-                if turn_days[index] != day_before:
-                    question = _with_last_line(
-                        question, ambient.sent_marker(turn_days[index])
-                    )
             answer = message.answer
             # History can contain images (e.g. after a model switch) — never
             # replay them to a model without vision. Generated images replay
@@ -870,6 +902,37 @@ class ContextBuilder:
                 file_reference_urls,
                 generated_files=message.generated_files,
             )
+
+            # The provider refused the question or failed, or the reader
+            # stopped before the first word.
+            if not answer and not message.generated_files:
+                answer = UNANSWERED_NOTE
+                turn_tokens = _turn_tokens(
+                    question=question,
+                    answer=answer,
+                    images=images,
+                    tool_calls=tool_calls,
+                    model_name=model_name,
+                )
+                if turn_tokens > unanswered_limit:
+                    question = self._build_shortened_input(
+                        message,
+                        max_tokens=unanswered_limit,
+                        model_name=model_name,
+                        file_reference_urls=file_reference_urls,
+                        inline_file_text=inline_file_text,
+                    )
+                    images = []
+                    tool_calls = []
+
+            unmarked_question = question
+            if ambient is not None and turn_days is not None:
+                index = len(turns) - 1 - turns_back
+                day_before = turn_days[index - 1] if index > 0 else ambient.today
+                if turn_days[index] != day_before:
+                    question = _with_last_line(
+                        question, ambient.sent_marker(turn_days[index])
+                    )
 
             message_tokens = _turn_tokens(
                 question=question,
