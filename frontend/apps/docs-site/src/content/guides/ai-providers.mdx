@@ -438,12 +438,23 @@ When a call to a model provider fails, chat users see a message that names the c
 | `provider_connection_lost` | The connection broke before the answer was complete | Provider or network path | Yes |
 | `provider_rate_limited` | The provider refused the request with 429 | Provider quota or your usage tier | After a short wait |
 | `provider_model_not_found` | The provider answered 404 for the configured model | Model configuration: the model was removed or renamed, or the deployment name is wrong | No; correct the model under **Admin → Models** |
-| `provider_rejected_request` | The provider refused the request as invalid (400) | The request or the model configuration | No |
+| `provider_context_window_exceeded` | The provider refused the request because it is longer than the model can take in | The question, its attachments and the conversation so far; or the model's **Max Input Tokens** in Eneo is higher than what the provider serves | Not unchanged; see [Question Too Long for the Model](#question-too-long-for-the-model) |
+| `provider_rejected_request` | The provider refused the request as invalid for another reason (400) | The request or the model configuration | No |
 | `stream_error` | Eneo failed while handling the answer | Eneo | Report it with the time it happened |
 
 Anything else keeps the general `provider_error` message. `provider_unreachable` alone does not prove that the provider is down: if every provider fails this way at the same time, check the network between Eneo and the provider first.
 
 The four outage reasons (`provider_unavailable`, `provider_timeout`, `provider_unreachable`, `provider_connection_lost`) are logged by the backend with the reason as `error_code` and recorded as `error.type` on the request's trace.
+
+### Question Too Long for the Model
+
+**Symptoms**: Chat users see that their question is too long for the model. API clients get `provider_context_window_exceeded` with HTTP status 400.
+
+The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The conversation can also go on: when Eneo sends the next question, it leaves out the text of the refused one and of its attachments, and tells the model that they are left out. The question itself stays in the conversation.
+
+**Solutions** when users see this for questions the model should have room for:
+- Compare **Max Input Tokens** for the model in Eneo with what the provider serves. A self-hosted model is often started with a smaller context than the model supports, for example with `--max-model-len` in vLLM
+- Check how much of the context the assistant's instructions, attached files and Skills already use
 
 ### Invalid API Key (401 Errors)
 
