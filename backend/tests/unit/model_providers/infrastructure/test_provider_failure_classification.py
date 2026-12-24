@@ -25,6 +25,30 @@ from eneo.model_providers.infrastructure.litellm_transport import (
 
 _HANG_SECONDS = 5
 
+# What providers answer when the prompt is more than the model takes in: the
+# wording OpenAI, Azure and vLLM share, and a newer one that only its code
+# gives away.
+_TOO_LONG = {
+    "too-long": {
+        "message": (
+            "This model's maximum context length is 32768 tokens. However, your "
+            "request has 41210 input tokens. Please reduce the length of the "
+            "input messages."
+        ),
+        "type": "BadRequestError",
+        "code": 400,
+    },
+    "too-long-by-code": {
+        "message": (
+            "Your input exceeds the context window of this model. Please adjust "
+            "your input and try again."
+        ),
+        "type": "invalid_request_error",
+        "param": "messages",
+        "code": "context_length_exceeded",
+    },
+}
+
 
 class _StubProvider(BaseHTTPRequestHandler):
     """Answers /<mode>/v1/chat/completions according to <mode>."""
@@ -68,6 +92,10 @@ class _StubProvider(BaseHTTPRequestHandler):
                 return
             self.connection.shutdown(socket.SHUT_RDWR)
             return
+        if mode in _TOO_LONG:
+            body = json.dumps({"error": _TOO_LONG[mode]})
+            self._reply(400, body.encode(), "application/json")
+            return
         status = int(mode)
         if status == 502:
             self._reply(status, b"<html>502 Bad Gateway</html>", "text/html")
@@ -96,17 +124,23 @@ def _closed_port_url() -> str:
 
 
 async def _fail(
-    api_base: str, *, stream: bool, received_text: list[str] | None = None
+    api_base: str,
+    *,
+    stream: bool,
+    received_text: list[str] | None = None,
+    model: str = "openai/m",
+    **kwargs: str,
 ) -> BaseException:
     try:
         response = await litellm_transport.acompletion(
-            model="openai/m",
+            model=model,
             api_base=api_base,
             api_key="test-key",
             messages=[{"role": "user", "content": "hi"}],
             stream=stream,
             max_retries=0,
             timeout=httpx.Timeout(0.5, connect=0.5),
+            **kwargs,
         )
         if stream:
             async for chunk in response:
@@ -139,6 +173,32 @@ async def test_provider_answers_are_classified_by_what_the_provider_did(
     exc = await _fail(f"{provider_url}/{mode}/v1", stream=stream)
 
     assert classify_provider_failure(exc).code == code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("answer", sorted(_TOO_LONG))
+@pytest.mark.parametrize(
+    ("model", "kwargs"),
+    [
+        ("openai/m", {}),
+        ("hosted_vllm/m", {}),
+        ("azure/m", {"api_version": "2024-10-21"}),
+    ],
+)
+async def test_a_prompt_the_model_cannot_take_in_has_a_reason_of_its_own(
+    provider_url, model, kwargs, answer, stream
+):
+    exc = await _fail(
+        f"{provider_url}/{answer}/v1", stream=stream, model=model, **kwargs
+    )
+
+    failure = classify_provider_failure(exc)
+    assert failure.code == "provider_context_window_exceeded"
+    assert failure.status == 400
+    # Sending the same text again cannot help, and the provider is not down.
+    assert not failure.retryable
+    assert not failure.unavailable
 
 
 @pytest.mark.asyncio
@@ -196,6 +256,19 @@ def test_an_already_classified_failure_keeps_its_reason():
     exc = OpenAIException("x", code="provider_timeout")
 
     assert classify_provider_failure(exc).code == "provider_timeout"
+
+
+def test_a_prompt_that_is_too_long_is_a_rejected_request_with_its_own_reason():
+    too_long = litellm_transport.PROVIDER_CONTEXT_WINDOW_EXCEEDED.to_exception()
+
+    # The type decides the HTTP status and that no adapter tries again.
+    assert isinstance(too_long, ProviderRejectedRequestException)
+    assert isinstance(too_long, litellm_transport.NON_RETRYABLE_PROVIDER_ERRORS)
+    assert too_long.details == {
+        "reason": "provider_context_window_exceeded",
+        "retryable": False,
+    }
+    assert classify_provider_failure(too_long).code == too_long.code
 
 
 def test_public_errors_carry_the_reason_and_whether_a_retry_can_help():
