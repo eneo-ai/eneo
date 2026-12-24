@@ -465,6 +465,42 @@ async def test_the_last_answer_is_never_left_out_unseen(ask) -> None:
     assert turn.answer.strip() in provider.last_prompt
 
 
+async def test_the_conversation_goes_on_without_an_answer_that_is_too_long_itself(
+    ask,
+) -> None:
+    # As after a change to a smaller model. The person was told so at the
+    # question after it, which got no answer.
+    provider = _Provider(words=3_000)
+
+    _, answer = await ask(
+        provider,
+        _said("Skriv en rapport.", "rapport " * 4_000),
+        _said("Kortare, tack.", ""),
+    )
+
+    assert answer == _ANSWER
+    assert "rapport" not in provider.last_prompt
+    assert "Kortare, tack." in provider.last_prompt
+
+
+async def test_short_results_are_not_made_longer_next_to_a_long_answer(ask) -> None:
+    # There is room for the last answer with all that its tools returned, so
+    # the older question is all that has to go.
+    calls = [
+        _looked_up("OK").model_copy(update={"tool_call_id": f"call-{n}"})
+        for n in range(20)
+    ]
+    latest = _said("Skapa ärendena.", "klart " * 2_000, tool_calls=calls)
+    alone = _Provider()
+    await ask(alone, latest)
+    provider = _Provider(words=len(alone.last_prompt.split()))
+
+    _, answer = await ask(provider, _said("Hej!", "Hej!"), latest)
+
+    assert answer == _ANSWER
+    assert provider.last_prompt == alone.last_prompt
+
+
 async def test_a_conversation_goes_on_when_it_was_refused_for_two_reasons(ask) -> None:
     # What was refused for what it says stays out when the rest is cut.
     provider = _Provider(words=3_000, unwanted="vapen")

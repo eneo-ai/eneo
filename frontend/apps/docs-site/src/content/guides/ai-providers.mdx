@@ -454,11 +454,11 @@ The person can shorten the question, attach fewer files, start a new conversatio
 
 **What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. What was written and attached in questions that never got an answer goes first, apart from what is short, then the oldest part of the conversation and some of the knowledge. The answer can therefore miss something that was said or attached earlier.
 
-Some things are always sent: the new question with its attachments, the assistant's instructions, and the latest answer. The question it answered is shortened if there is no room for all of it: a note takes the place of long texts, pictures and tool results, or of the whole question.
+Some things are always sent: the new question with its attachments, the assistant's instructions, and the question before it with its answer, if it got one. That earlier question is shortened if there is no room for all of it: a note takes the place of long texts, files, pictures and tool results.
 
 The message is shown when nothing more can be left out, when no source would have room in an answer that should build on knowledge, or when the model has already begun to answer or to use its tools.
 
-A question that was refused for its content (`provider_rejected_request`) stays in the conversation too. If the provider then refuses the next question, Eneo sends that one again without anything that was written or attached in the questions that never got an answer, and without what tools returned earlier in the conversation.
+A question that was refused for its content (`provider_rejected_request`) stays in the conversation too. If the provider then refuses the next question, Eneo sends that one again without the text of the questions that never got an answer, including the names and contents of their files, and without what tools returned earlier in the conversation.
 
 What was refused is still in the conversation, so each later question can be refused once before it is answered. A new conversation avoids that.
 
