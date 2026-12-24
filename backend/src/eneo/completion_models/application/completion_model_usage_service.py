@@ -3,10 +3,10 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Optional, cast
+from typing import Any, Awaitable, Callable, Optional, Sequence, cast
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, true
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -534,57 +534,27 @@ class CompletionModelUsageService:
     async def update_usage_stats_incremental(
         self, tenant_id: UUID, model_id: UUID | None = None
     ) -> None:
-        """Update usage statistics incrementally for changes.
+        """Recount one model, or all of the tenant's, disabled ones included.
+
+        A failure is raised, and leaves the caller's transaction to roll back.
 
         TODO: For large tenants, this should be offloaded to a background job
         using ARQ worker system to avoid blocking API responses.
         """
         try:
-            self.logger.debug(
-                f"Starting update_usage_stats_incremental for tenant {tenant_id}, model {model_id}"
+            model_ids: Sequence[UUID] = (
+                [model_id]
+                if model_id
+                else (
+                    await self.session.scalars(
+                        select(CompletionModels.id)
+                        .where(CompletionModels.tenant_id == tenant_id)
+                        .order_by(CompletionModels.id)
+                    )
+                ).all()
             )
-
-            if model_id:
-                # Update specific model
-                self.logger.debug(
-                    f"Updating specific model {model_id} for tenant {tenant_id}"
-                )
-                await self._update_single_model_stats(model_id, tenant_id)
-            else:
-                # Update all models for tenant
-                self.logger.debug(f"Updating all models for tenant {tenant_id}")
-                stmt = select(CompletionModels.id, CompletionModels.name).where(
-                    CompletionModels.tenant_id == tenant_id
-                )
-                self.logger.debug(f"Query for completion models: {stmt}")
-
-                result = await self.session.execute(stmt)
-                model_rows: list[Any] = list(result.fetchall())
-
-                self.logger.debug(
-                    f"Found {len(model_rows)} completion models for tenant {tenant_id}"
-                )
-
-                # Log details of each model
-                for model_row in model_rows:
-                    self.logger.debug(
-                        f"  - Model ID: {model_row.id}, Name: {model_row.name}"
-                    )
-
-                model_ids = [row.id for row in model_rows]
-
-                if not model_ids:
-                    self.logger.warning(
-                        f"No completion models found for tenant {tenant_id}"
-                    )
-                    return
-
-                for i, mid in enumerate(model_ids, 1):
-                    self.logger.debug(f"Processing model {i}/{len(model_ids)}: {mid}")
-                    await self._update_single_model_stats(mid, tenant_id)
-                    self.logger.debug(
-                        f"Completed processing model {i}/{len(model_ids)}: {mid}"
-                    )
+            for counted_id in model_ids:
+                await self._recalculate_model_stats(counted_id, tenant_id)
 
             self.logger.info(
                 "Incremental usage stats update completed successfully",
@@ -619,20 +589,28 @@ class CompletionModelUsageService:
             )
             raise
 
-    async def recalculate_all_usage_stats(self, tenant_id: UUID) -> UsageRecalculation:
-        """Recount enabled models in the caller's transaction.
+    async def recalculate_all_usage_stats(
+        self, tenant_id: UUID, *, including: UUID | None = None
+    ) -> UsageRecalculation:
+        """Recount enabled models, and ``including`` even when it is disabled,
+        in the caller's transaction.
+
+        Every recount takes the models in the order of their ids and keeps
+        their rows until it commits. Of two at the same time (the nightly run
+        and a migration) one then waits for the other to finish; a model counted
+        out of order would let them deadlock.
 
         A savepoint covers both the upsert and the counts. Otherwise a failed
         count could leave zeroes behind or abort every subsequent model.
         """
         await self.session.flush()
+        counted = CompletionModels.is_enabled.is_(True)
+        if including is not None:
+            counted = or_(counted, CompletionModels.id == including)
         model_ids = (
             await self.session.scalars(
                 select(CompletionModels.id)
-                .where(
-                    CompletionModels.tenant_id == tenant_id,
-                    CompletionModels.is_enabled.is_(True),
-                )
+                .where(CompletionModels.tenant_id == tenant_id, counted)
                 .order_by(CompletionModels.id)
             )
         ).all()
@@ -659,44 +637,12 @@ class CompletionModelUsageService:
                 )
         return UsageRecalculation(updated=len(model_ids) - failed, failed=failed)
 
-    async def _update_single_model_stats(self, model_id: UUID, tenant_id: UUID) -> None:
-        """Update statistics for a single model."""
-        self.logger.debug(
-            f"Starting _update_single_model_stats for model {model_id}, tenant {tenant_id}"
-        )
-
-        # Check if stats record exists
-        stmt = select(CompletionModelUsageStats).where(
-            and_(
-                CompletionModelUsageStats.model_id == model_id,
-                CompletionModelUsageStats.tenant_id == tenant_id,
-            )
-        )
-        result = await self.session.execute(stmt)
-        stats = result.scalar_one_or_none()
-
-        if not stats:
-            # Create new stats record
-            self.logger.debug(
-                f"No existing stats found for model {model_id}, creating new record"
-            )
-            stats = CompletionModelUsageStats(
-                **dict(  # type: ignore[call-arg]
-                    model_id=model_id,
-                    tenant_id=tenant_id,
-                )
-            )
-            self.session.add(stats)
-        else:
-            self.logger.debug(f"Found existing stats for model {model_id}, updating")
-
-        # Update counts
-        self.logger.debug(f"Starting count updates for model {model_id}")
-        await self._update_stats_counts(stats, model_id, tenant_id)
-        self.logger.debug(f"Completed _update_single_model_stats for model {model_id}")
-
     async def _recalculate_model_stats(self, model_id: UUID, tenant_id: UUID) -> None:
-        """Recalculate statistics for a single model from scratch."""
+        """Recalculate statistics for a single model from scratch.
+
+        The upsert comes first because it locks the row: a recount that had to
+        wait for another then counts what the other has committed.
+        """
         self.logger.debug(
             f"Starting _recalculate_model_stats for model {model_id}, tenant {tenant_id}"
         )

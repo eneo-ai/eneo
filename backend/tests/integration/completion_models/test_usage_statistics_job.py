@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -9,6 +10,7 @@ from eneo.completion_models.application.completion_model_usage_service import (
 )
 from eneo.database.database import sessionmanager
 from eneo.database.tables.ai_models_table import CompletionModelUsageStats
+from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.job_table import Jobs
 from eneo.database.tables.users_table import Users
 from eneo.jobs.job_manager import JobManager
@@ -18,6 +20,7 @@ from eneo.main.container.container import Container
 from eneo.main.models import Status
 from eneo.worker.arq import WorkerSettings
 from eneo.worker.usage_stats_tasks import recalculate_all_tenants_usage_stats
+from tests.integration.fixtures.locks import settle, waits_for
 
 
 @pytest.mark.integration
@@ -187,42 +190,210 @@ async def test_failed_model_preserves_old_counts_and_next_model_commits(
         assert dict(result.all()) == {first: 1, second: 1}
 
 
+async def _assistant_counts(*model_ids) -> dict:
+    """The committed count per model, read in a session of its own."""
+    async with sessionmanager.session() as session, session.begin():
+        result = await session.execute(
+            sa.select(
+                CompletionModelUsageStats.model_id,
+                CompletionModelUsageStats.assistants_count,
+            ).where(CompletionModelUsageStats.model_id.in_(model_ids))
+        )
+        return dict(result.all())
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fail_during_full_recount", [True, False])
+@pytest.mark.parametrize("small", [True, False], ids=["small", "above-threshold"])
 async def test_migration_survives_statistics_failure_and_requests_manual_recalculation(
     db_container,
     completion_model_factory,
     assistant_factory,
+    space_factory,
     admin_user,
     monkeypatch,
-    fail_during_full_recount,
+    small,
 ):
     async with db_container() as container:
         session = container.session()
-        source = await completion_model_factory(session, "gpt-3.5-turbo")
-        target = await completion_model_factory(session, "gpt-4")
-        assistant = await assistant_factory(session, "Assistant", source.id)
+        source = (await completion_model_factory(session, "gpt-3.5-turbo")).id
+        target = (await completion_model_factory(session, "gpt-4")).id
+        space = await space_factory(session, "Space")
+        assistant = await assistant_factory(
+            session, "Assistant", source, space_id=space.id
+        )
+        assistant_id = assistant.id
+        await container.completion_model_usage_service().recalculate_all_usage_stats(
+            admin_user.tenant_id
+        )
+
+    # A small migration counts every model, a large one only its source.
+    failing = target if small else source
+    async with db_container() as container:
         service = container.completion_model_migration_service()
-        original_count = service.usage_service._update_stats_counts
+        monkeypatch.setattr(
+            service.settings, "migration_auto_recalc_threshold", 30 if small else 0
+        )
+        count = service.usage_service._update_stats_counts
+        failed = []
 
         async def fail_one_model(stats, model_id, tenant_id):
-            failing = target.id if fail_during_full_recount else source.id
             if model_id == failing:
-                await session.execute(sa.text("SELECT 1 / 0"))
-            await original_count(stats, model_id, tenant_id)
+                failed.append(model_id)
+                await container.session().execute(sa.text("SELECT 1 / 0"))
+            await count(stats, model_id, tenant_id)
 
         monkeypatch.setattr(
             service.usage_service, "_update_stats_counts", fail_one_model
         )
         result = await service.migrate_model_usage(
-            from_model_id=source.id,
-            to_model_id=target.id,
+            from_model_id=source,
+            to_model_id=target,
             user=admin_user,
             confirm_migration=True,
         )
-        assert result.success
-        assert result.requires_manual_recalculation
-        assert not result.auto_recalculated
-        await session.refresh(assistant)
-        assert assistant.completion_model_id == target.id
+
+    assert failed == [failing]
+    assert result.success
+    assert result.requires_manual_recalculation
+    assert not result.auto_recalculated
+    # The assistant has moved; the model that failed keeps its last count.
+    async with db_container() as container:
+        assert target == await container.session().scalar(
+            sa.select(Assistants.completion_model_id).where(
+                Assistants.id == assistant_id
+            )
+        )
+    assert await _assistant_counts(source, target) == {
+        source: 0 if small else 1,
+        target: 0,
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("small", [True, False], ids=["small", "above-threshold"])
+async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
+    db_container,
+    completion_model_factory,
+    assistant_factory,
+    space_factory,
+    admin_user,
+    monkeypatch,
+    small,
+):
+    async with db_container() as container:
+        session = container.session()
+        models = [
+            await completion_model_factory(session, name)
+            for name in ("gpt-4", "gpt-4o")
+        ]
+        # The recount takes the source last. A migration that counts it first
+        # holds the row the recount needs next, and needs the one it holds.
+        target, source = sorted(model.id for model in models)
+        await container.completion_model_usage_service().recalculate_all_usage_stats(
+            admin_user.tenant_id
+        )
+        space = await space_factory(session, "Space")
+        await assistant_factory(session, "Assistant", source, space_id=space.id)
+
+    # A large migration counts only its source. The number stored before is 0,
+    # as after the move, but the recount has just written a 1.
+    let_in_after = target if small else source
+    migration_pid = asyncio.get_running_loop().create_future()
+
+    async def migrate():
+        async with db_container() as container:
+            migration_pid.set_result(
+                await container.session().scalar(sa.text("SELECT pg_backend_pid()"))
+            )
+            service = container.completion_model_migration_service()
+            monkeypatch.setattr(
+                service.settings, "migration_auto_recalc_threshold", 30 if small else 0
+            )
+            return await service.migrate_model_usage(
+                from_model_id=source,
+                to_model_id=target,
+                user=admin_user,
+                confirm_migration=True,
+            )
+
+    migrations: list[asyncio.Task] = []
+    waited: list[bool] = []
+    try:
+        async with db_container() as container:
+            usage = container.completion_model_usage_service()
+            count = usage._update_stats_counts
+
+            async def let_the_migration_in(stats, model_id, tenant_id):
+                await count(stats, model_id, tenant_id)
+                if model_id == let_in_after:
+                    migrations.append(asyncio.create_task(migrate()))
+                    waited.append(
+                        await waits_for(
+                            container.session(), migrations[0], migration_pid
+                        )
+                    )
+
+            monkeypatch.setattr(usage, "_update_stats_counts", let_the_migration_in)
+            recount = await usage.recalculate_all_usage_stats(admin_user.tenant_id)
+        moved = await migrations[0]
+    finally:
+        await settle(*migrations)
+
+    assert recount.success
+    assert (moved.auto_recalculated, moved.requires_manual_recalculation) == (
+        small,
+        not small,
+    )
+    assert await _assistant_counts(source, target) == {
+        source: 0,
+        target: 1 if small else 0,
+    }
+    assert waited == [True]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("small", [True, False], ids=["small", "above-threshold"])
+async def test_a_disabled_source_is_counted_after_a_migration(
+    db_container,
+    completion_model_factory,
+    assistant_factory,
+    space_factory,
+    admin_user,
+    monkeypatch,
+    small,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = (
+            await completion_model_factory(session, "gpt-3.5-turbo", is_enabled=False)
+        ).id
+        target = (await completion_model_factory(session, "gpt-4")).id
+        space = await space_factory(session, "Space")
+        await assistant_factory(session, "Assistant", source, space_id=space.id)
+        # Every model, the disabled one too.
+        await container.completion_model_usage_service().update_usage_stats_incremental(
+            admin_user.tenant_id
+        )
+    assert await _assistant_counts(source, target) == {source: 1, target: 0}
+
+    async with db_container() as container:
+        service = container.completion_model_migration_service()
+        monkeypatch.setattr(
+            service.settings, "migration_auto_recalc_threshold", 30 if small else 0
+        )
+        moved = await service.migrate_model_usage(
+            from_model_id=source,
+            to_model_id=target,
+            user=admin_user,
+            confirm_migration=True,
+        )
+
+    assert moved.requires_manual_recalculation is not small
+    # A large migration leaves the target for the recount it asks for.
+    assert await _assistant_counts(source, target) == {
+        source: 0,
+        target: 1 if small else 0,
+    }
