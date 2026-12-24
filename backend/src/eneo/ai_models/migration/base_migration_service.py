@@ -1,9 +1,9 @@
 """Generic model-migration engine shared by completion and transcription.
 
-The orchestration (validate → history → events → savepoint execute → history →
-events), the per-entity repoint logic, spaces many-to-many handling, counting
-and tenant filtering are all identical across model types and live here. Each
-model type subclasses and supplies only its specifics:
+The orchestration (validate → history → events → the attempt in a savepoint →
+history → events), the per-entity repoint logic, spaces many-to-many handling,
+counting and tenant filtering are all identical across model types and live
+here. Each model type subclasses and supplies only its specifics:
 
   - the model table, the FK column name, the spaces link table, the entity map
     and migratable entity-type list (instance attributes set in `__init__`)
@@ -29,7 +29,7 @@ been recorded.
 
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, delete, func, select, true, update
@@ -56,6 +56,11 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import ValidationException
 from eneo.observability.error_log import log_error
 from eneo.users.user import UserInDB
+
+if TYPE_CHECKING:
+    from eneo.security_classifications.domain.entities.security_classification import (
+        SecurityClassification,
+    )
 
 
 class MigrationFailedError(ValidationException):
@@ -301,131 +306,88 @@ class BaseModelMigrationService:
             )
         )
 
+        validation: ValidationResult | None = None
         try:
-            validation_result = await self._validate_migration_compatibility(
-                from_model_id, to_model_id, user.tenant_id
-            )
-
-            # Security blockers cannot be overridden with confirm_migration —
-            # only the explicit force_override escape hatch bypasses them.
-            has_blockers = any(
-                self._is_blocker_code(code) for code in validation_result.warning_codes
-            )
-
-            if has_blockers and not force_override:
-                duration = (datetime.now(timezone.utc) - start_time).total_seconds()
+            # One savepoint for the whole attempt: what goes wrong anywhere in it
+            # undoes the move and leaves a transaction that can record the failure.
+            async with self.session.begin_nested():
+                validation = await self._validate_migration_compatibility(
+                    from_model_id, to_model_id, user.tenant_id
+                )
+                self._refuse_unless_accepted(
+                    validation,
+                    migration_id=migration_id,
+                    confirm_migration=confirm_migration,
+                    force_override=force_override,
+                )
+                details = await self._migrate_references(
+                    from_model_id, to_model_id, final_entity_types, user.tenant_id
+                )
+                migrated_count = details["total"]
+                (
+                    auto_recalculated,
+                    requires_manual_recalculation,
+                ) = await self._after_execute(
+                    migration_id, migrated_count, user.tenant_id, from_model_id
+                )
+                completed_at = datetime.now(timezone.utc)
+                duration = (completed_at - start_time).total_seconds()
                 await self.history_repo.update_migration_history(
                     migration_id=migration_id,
                     tenant_id=user.tenant_id,
-                    status="failed",
-                    migrated_count=0,
+                    status="completed",
+                    migrated_count=migrated_count,
                     failed_count=0,
                     duration_seconds=duration,
-                    completed_at=datetime.now(timezone.utc),
-                    error_message=f"Migration blocked: {', '.join(validation_result.warnings)}",
-                    warnings=validation_result.warnings,
+                    completed_at=completed_at,
+                    warnings=validation.warnings or None,
+                    migration_details=details,
                 )
-                raise ValidationException(
-                    f"Migration blocked by security classification: {', '.join(validation_result.warnings)}"
-                )
-
-            if not validation_result.compatible and not confirm_migration:
-                duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-                await self.history_repo.update_migration_history(
-                    migration_id=migration_id,
-                    tenant_id=user.tenant_id,
-                    status="failed",
-                    migrated_count=0,
-                    failed_count=0,
-                    duration_seconds=duration,
-                    completed_at=datetime.now(timezone.utc),
-                    error_message=f"Migration has compatibility issues: {', '.join(validation_result.warnings)}. Set confirm_migration=true to proceed anyway.",
-                    warnings=validation_result.warnings,
-                )
-                raise ValidationException(
-                    f"Migration has compatibility issues: {', '.join(validation_result.warnings)}. Set confirm_migration=true to proceed anyway."
-                )
-
-            if has_blockers and force_override:
-                self.logger.warning(
-                    f"User force-overrode security classification blocker: {', '.join(validation_result.warnings)}",
-                    extra={
-                        "migration_id": str(migration_id),
-                        "from_model_id": str(from_model_id),
-                        "to_model_id": str(to_model_id),
-                        "force_override": True,
-                        "warnings": validation_result.warnings,
-                    },
-                )
-
-            if not validation_result.compatible and confirm_migration:
-                self.logger.warning(
-                    f"User confirmed migration despite compatibility issues: {', '.join(validation_result.warnings)}",
-                    extra={"migration_id": str(migration_id)},
-                )
-
-            result = await self._execute_migration_transactionally(
-                from_model_id, to_model_id, final_entity_types, user.tenant_id
-            )
-
-            migrated_count = result["total"]
-            (
-                auto_recalculated,
-                requires_manual_recalculation,
-            ) = await self._after_execute(
-                migration_id, migrated_count, user.tenant_id, from_model_id
-            )
-
-            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-
-            await self.history_repo.update_migration_history(
+        except ValidationException as refusal:
+            await self._record_failure(
+                refusal,
                 migration_id=migration_id,
                 tenant_id=user.tenant_id,
-                status="completed",
-                migrated_count=result["total"],
-                failed_count=0,
-                duration_seconds=duration,
-                completed_at=datetime.now(timezone.utc),
-                warnings=validation_result.warnings
-                if validation_result.warnings
-                else None,
-                migration_details=result,
+                start_time=start_time,
+                warnings=validation.warnings if validation else None,
             )
-
-            completed = ModelMigrationCompleted(
-                migration_id=migration_id,
-                migrated_count=result["total"],
-                duration_seconds=duration,
-                timestamp=datetime.now(timezone.utc),
-            )
-            # A commit that fails undoes the migration.
-            after_outer_transaction(
-                self.session.sync_session,
-                on_commit=lambda: self.event_publisher.publish(completed),
-            )
-
-            return MigrationResult(
-                success=True,
-                migrated_count=result["total"],
-                failed_count=0,
-                details=result,
-                duration=duration,
-                migration_id=migration_id,
-                warnings=validation_result.warnings,
-                auto_recalculated=auto_recalculated,
-                requires_manual_recalculation=requires_manual_recalculation,
-            )
-
-        except ValidationException:
             raise
         except Exception as error:
-            raise await self._record_technical_failure(
-                error,
+            failure = self._technical_failure(
+                error, migration_id=migration_id, tenant_id=user.tenant_id
+            )
+            await self._record_failure(
+                failure,
                 migration_id=migration_id,
                 tenant_id=user.tenant_id,
-                affected_count=affected_count,
                 start_time=start_time,
-            ) from error
+                failed_count=affected_count,
+            )
+            raise failure from error
+
+        completed = ModelMigrationCompleted(
+            migration_id=migration_id,
+            migrated_count=migrated_count,
+            duration_seconds=duration,
+            timestamp=completed_at,
+        )
+        # A commit that fails undoes the migration.
+        after_outer_transaction(
+            self.session.sync_session,
+            on_commit=lambda: self.event_publisher.publish(completed),
+        )
+
+        return MigrationResult(
+            success=True,
+            migrated_count=migrated_count,
+            failed_count=0,
+            details=details,
+            duration=duration,
+            migration_id=migration_id,
+            warnings=validation.warnings,
+            auto_recalculated=auto_recalculated,
+            requires_manual_recalculation=requires_manual_recalculation,
+        )
 
     # --------------------------------------------------------------- internals
     def _technical_failure(
@@ -456,34 +418,28 @@ class BaseModelMigrationService:
             f"details under migration ID {migration_id}."
         )
 
-    async def _record_technical_failure(
+    async def _record_failure(
         self,
-        error: Exception,
+        failure: ValidationException,
         *,
         migration_id: UUID,
         tenant_id: UUID,
-        affected_count: int,
         start_time: datetime,
-    ) -> MigrationFailedError:
-        """Mark the attempt as failed and return what to raise."""
-        failure = self._technical_failure(
-            error, migration_id=migration_id, tenant_id=tenant_id
-        )
+        failed_count: int = 0,
+        warnings: list[str] | None = None,
+    ) -> None:
+        """Note in the history why the attempt moved nothing, in the answer's words."""
         now = datetime.now(timezone.utc)
-        # Known gap: if the error aborted the surrounding transaction, this
-        # "failed" history UPDATE runs in a poisoned session and itself
-        # raises InFailedSqlTransactionError, so the failure row may not
-        # persist. Fixing it properly needs a separate session for the
-        # failure write; tracked as a follow-up.
         await self.history_repo.update_migration_history(
             migration_id=migration_id,
             tenant_id=tenant_id,
             status="failed",
             migrated_count=0,
-            failed_count=affected_count,
+            failed_count=failed_count,
             duration_seconds=(now - start_time).total_seconds(),
             completed_at=now,
             error_message=str(failure),
+            warnings=warnings,
         )
         await self.event_publisher.publish(
             ModelMigrationFailed(
@@ -492,7 +448,45 @@ class BaseModelMigrationService:
                 timestamp=now,
             )
         )
-        return failure
+
+    def _refuse_unless_accepted(
+        self,
+        validation: ValidationResult,
+        *,
+        migration_id: UUID,
+        confirm_migration: bool,
+        force_override: bool,
+    ) -> None:
+        """A security blocker needs `force_override`, and every issue, a blocker
+        included, `confirm_migration`."""
+        blockers = [
+            warning
+            for warning, code in zip(validation.warnings, validation.warning_codes)
+            if self._is_blocker_code(code)
+        ]
+        if blockers and not force_override:
+            raise ValidationException(
+                f"Migration blocked by security classification: {', '.join(blockers)}"
+            )
+        warnings = ", ".join(validation.warnings)
+        if not validation.compatible and not confirm_migration:
+            raise ValidationException(
+                f"Migration has compatibility issues: {warnings}. "
+                "Set confirm_migration=true to proceed anyway."
+            )
+        extra = {"migration_id": str(migration_id)}
+        if blockers:
+            self.logger.warning(
+                "User force-overrode security classification blocker: %s",
+                ", ".join(blockers),
+                extra=extra | {"force_override": True},
+            )
+        if not validation.compatible:
+            self.logger.warning(
+                "User confirmed migration despite compatibility issues: %s",
+                warnings,
+                extra=extra,
+            )
 
     @staticmethod
     def _ensure_source_model_not_already_migrated(from_model: Any) -> None:
@@ -506,16 +500,14 @@ class BaseModelMigrationService:
         self, from_model_id: UUID, to_model: Any, tenant_id: UUID
     ) -> tuple[str, str] | None:
         """The blocker's (message, code) when spaces holding the source model
-        require a higher classification than the target has, else None. Shared
-        by subclass compat checks.
+        would refuse the target for its classification, else None. Shared by
+        subclass compat checks.
 
         Those spaces can require different levels, so the text and the code
         name the target's own classification ("none" without one).
         """
         target = to_model.security_classification
-        spaces = await self._count_spaces_with_insufficient_classification(
-            from_model_id, target.security_level if target else 0, tenant_id
-        )
+        spaces = await self._count_spaces_refusing(from_model_id, target, tenant_id)
         if spaces == 0:
             return None
         verb = "space requires" if spaces == 1 else "spaces require"
@@ -531,15 +523,23 @@ class BaseModelMigrationService:
             f"{target.name if target else 'none'}",
         )
 
-    async def _count_spaces_with_insufficient_classification(
-        self, from_model_id: UUID, target_level: int, tenant_id: UUID
+    async def _count_spaces_refusing(
+        self,
+        from_model_id: UUID,
+        target: "SecurityClassification | None",
+        tenant_id: UUID,
     ) -> int:
-        """Count spaces holding the source model whose required security level
-        exceeds the target model's level."""
+        """Count spaces holding the source model that could not use the target.
+
+        `SecurityClassification.is_greater_than` in SQL: no requirement applies
+        while the organization has classifications turned off, and any of them,
+        the lowest at level 0 too, is more than a model without one.
+        """
         from eneo.database.tables.security_classifications_table import (
             SecurityClassification as SecurityClassifications,
         )
         from eneo.database.tables.spaces_table import Spaces
+        from eneo.database.tables.tenant_table import Tenants
 
         link = self._spaces_link_table
         link_fk = getattr(link, self._fk_column)
@@ -550,16 +550,18 @@ class BaseModelMigrationService:
             .join(
                 SecurityClassifications,
                 SecurityClassifications.id == Spaces.security_classification_id,
-                isouter=False,
             )
+            .join(Tenants, Tenants.id == Spaces.tenant_id)
             .where(
-                and_(
-                    link_fk == from_model_id,
-                    Spaces.tenant_id == tenant_id,
-                    SecurityClassifications.security_level > target_level,
-                )
+                link_fk == from_model_id,
+                Spaces.tenant_id == tenant_id,
+                Tenants.security_enabled,
             )
         )
+        if target is not None:
+            stmt = stmt.where(
+                SecurityClassifications.security_level > target.security_level
+            )
         result = await self.session.execute(stmt)
         return result.scalar_one()
 
@@ -614,7 +616,7 @@ class BaseModelMigrationService:
         result = await self.session.execute(stmt)
         return result.scalar_one()
 
-    async def _execute_migration_transactionally(
+    async def _migrate_references(
         self,
         from_model_id: UUID,
         to_model_id: UUID,
@@ -622,28 +624,19 @@ class BaseModelMigrationService:
         tenant_id: UUID,
     ) -> dict[str, int]:
         results: dict[str, int] = {}
-        async with self.session.begin_nested() as savepoint:
-            try:
-                for entity_type in entity_types:
-                    results[entity_type] = await self._migrate_entity_type(
-                        entity_type, from_model_id, to_model_id, tenant_id
-                    )
-                results["total"] = sum(results.values())
+        for entity_type in entity_types:
+            results[entity_type] = await self._migrate_entity_type(
+                entity_type, from_model_id, to_model_id, tenant_id
+            )
+        results["total"] = sum(results.values())
 
-                # `migrated_to_model_id` is a one-way latch. Full migrations
-                # usually clear everything in one call; deliberate partial API
-                # calls may clear the source over several calls. Latch only when
-                # no migratable surface still references the source.
-                if not await self._has_remaining_source_references(
-                    from_model_id, tenant_id
-                ):
-                    await self._mark_source_migrated(from_model_id, to_model_id)
-
-                await savepoint.commit()
-                return results
-            except Exception as e:
-                await savepoint.rollback()
-                raise e
+        # `migrated_to_model_id` is a one-way latch. Full migrations usually
+        # clear everything in one call; deliberate partial API calls may clear
+        # the source over several calls. Latch only when no migratable surface
+        # still references the source.
+        if not await self._has_remaining_source_references(from_model_id, tenant_id):
+            await self._mark_source_migrated(from_model_id, to_model_id)
+        return results
 
     def _build_tenant_filter_condition(
         self, table: Any, entity_type: str, tenant_id: UUID

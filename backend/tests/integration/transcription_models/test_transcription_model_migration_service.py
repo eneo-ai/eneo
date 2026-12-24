@@ -14,12 +14,21 @@ These tests lock in:
 """
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import select
 
+from eneo.ai_models.migration.base_migration_service import MigrationFailedError
+from eneo.ai_models.migration.model_migration_history_repo import (
+    ModelMigrationHistoryRepo,
+)
 from eneo.database.tables.ai_models_table import TranscriptionModels
 from eneo.database.tables.app_table import Apps
 from eneo.database.tables.security_classifications_table import SecurityClassification
 from eneo.database.tables.spaces_table import SpacesTranscriptionModels
+from eneo.database.tables.tenant_table import Tenants
+from eneo.database.tables.transcription_model_migration_history_table import (
+    TranscriptionModelMigrationHistory,
+)
 from eneo.main.exceptions import ValidationException
 
 
@@ -226,50 +235,142 @@ class TestTranscriptionModelMigration:
             assert new_model.id in links
             assert old_model.id not in links
 
-    async def test_a_classified_space_blocks_a_lower_target(
+    @pytest.mark.parametrize("enabled", [True, False], ids=["on", "off"])
+    async def test_a_target_is_blocked_by_the_spaces_that_would_refuse_it(
         self,
         db_container,
         transcription_model_factory,
         space_factory,
         admin_user,
+        enabled,
     ):
         async with db_container() as container:
             session = container.session()
+            tenant = await session.get_one(Tenants, admin_user.tenant_id)
+            tenant.security_enabled = enabled
+            # Numbered from 0, as Eneo does: the lowest is a requirement too.
             levels = [
                 SecurityClassification(
                     tenant_id=admin_user.tenant_id, name=name, security_level=level
                 )
-                for level, name in enumerate(("Public", "Internal", "Secret"), 1)
+                for level, name in enumerate(("Public", "Internal", "Secret"))
             ]
             session.add_all(levels)
             await session.flush()
-            public, internal, secret = levels
             old_model = await transcription_model_factory(session, "whisper-old")
             new_model = await transcription_model_factory(session, "whisper-new")
-            new_model.security_classification_id = public.id
-            for required in (public, internal, secret):
+            space_ids = []
+            for required in (None, *levels):
                 space = await space_factory(
                     session,
-                    f"{required.name} space",
-                    security_classification_id=required.id,
+                    f"{required.name if required else 'Open'} space",
+                    security_classification_id=required.id if required else None,
                 )
+                space_ids.append(space.id)
                 session.add(
                     SpacesTranscriptionModels(
                         space_id=space.id, transcription_model_id=old_model.id
                     )
                 )
-            await session.flush()
+            spaces = [await container.space_repo().one(id) for id in space_ids]
 
-            result = await container.transcription_model_migration_service().validate_migration(
-                old_model.id, new_model.id, admin_user.tenant_id
+            found = []
+            for target in (None, *levels):
+                new_model.security_classification_id = target.id if target else None
+                await session.flush()
+                await session.refresh(new_model, ["security_classification"])
+                service = container.transcription_model_migration_service()
+                result = await service.validate_migration(
+                    old_model.id, new_model.id, admin_user.tenant_id
+                )
+                found.append(list(zip(result.warning_codes, result.warnings)))
+                # Those that will not use the model once it is theirs.
+                model = await container.transcription_model_repo().one(new_model.id)
+                refusing = [
+                    space
+                    for space in spaces
+                    if space.security_classification is not None
+                    and space.security_classification.is_greater_than(
+                        model.security_classification
+                    )
+                ]
+                blocked = [code.split(":")[1] for code in result.warning_codes]
+                assert blocked == ([str(len(refusing))] if refusing else [])
+
+        code = "security_classification_insufficient"
+        higher = "a higher security classification than the target model has"
+        assert found == (
+            [
+                [
+                    (
+                        f"{code}:3:none",
+                        "3 spaces require a security classification, and the target "
+                        "model has none",
+                    )
+                ],
+                [(f"{code}:2:Public", f"2 spaces require {higher} (Public)")],
+                [(f"{code}:1:Internal", f"1 space requires {higher} (Internal)")],
+                [],
+            ]
+            if enabled
+            else [[], [], [], []]
+        )
+
+    async def test_a_technical_failure_undoes_the_move_and_is_recorded(
+        self,
+        db_container,
+        transcription_model_factory,
+        space_factory,
+        admin_user,
+        monkeypatch,
+    ):
+        """After the references have moved, before the move is noted as done."""
+        update_history = ModelMigrationHistoryRepo.update_migration_history
+
+        async def fail_on_completed(self, *args, **values):
+            if values["status"] == "completed":
+                await self.session.execute(sa.text("SELECT 1 / 0"))
+            return await update_history(self, *args, **values)
+
+        async with db_container() as container:
+            session = container.session()
+            old_model = await transcription_model_factory(session, "whisper-old")
+            new_model = await transcription_model_factory(session, "whisper-new")
+            space = await space_factory(session, "Transcription Space")
+            session.add(
+                SpacesTranscriptionModels(
+                    space_id=space.id, transcription_model_id=old_model.id
+                )
             )
+            await session.flush()
+            old_id, new_id, space_id = old_model.id, new_model.id, space.id
+            monkeypatch.setattr(
+                ModelMigrationHistoryRepo, "update_migration_history", fail_on_completed
+            )
+            service = container.transcription_model_migration_service()
+            with pytest.raises(MigrationFailedError) as failure:
+                await service.migrate_model_usage(
+                    from_model_id=old_id,
+                    to_model_id=new_id,
+                    user=admin_user,
+                    confirm_migration=True,
+                )
 
-        # A space at the target's own level is not in the way.
-        assert result.warning_codes == ["security_classification_insufficient:2:Public"]
-        assert result.warnings == [
-            "2 spaces require a higher security classification than the target "
-            "model has (Public)"
-        ]
+        history = TranscriptionModelMigrationHistory
+        async with db_container() as container:
+            session = container.session()
+            [attempt] = await session.scalars(select(history))
+            assert (attempt.status, attempt.error_message) == (
+                "failed",
+                str(failure.value),
+            )
+            assert str(attempt.migration_id) in str(failure.value)
+            links = await session.scalars(
+                select(SpacesTranscriptionModels.transcription_model_id).where(
+                    SpacesTranscriptionModels.space_id == space_id
+                )
+            )
+            assert list(links) == [old_id]
 
     async def test_source_marked_and_double_migration_rejected(
         self,
