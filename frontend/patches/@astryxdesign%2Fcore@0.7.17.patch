@@ -35,6 +35,186 @@ index ccb45e75c47e9b754f151f026c792b830db64a82..0d7e5229c3edd37285a6ee2933f4a624
    doc.head.appendChild(style);
  }
 \ No newline at end of file
+diff --git a/dist/NumberInput/NumberInput.d.ts b/dist/NumberInput/NumberInput.d.ts
+index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..5f1da7241690cc39e50b7edaa556eebb89e49895 100644
+--- a/dist/NumberInput/NumberInput.d.ts
++++ b/dist/NumberInput/NumberInput.d.ts
+@@ -46,7 +46,8 @@ export interface NumberInputEntryError {
+      * The reason, independent of the locale:
+      * - `'unreadable'`: text that is not a number
+      * - `'fractional'`: a number with a fraction in an `isIntegerOnly` field
+-     * - `'outOfRange'`: any number while `min` is above `max`, so no number fits
++     * - `'outOfRange'`: any number while `min` is above `max`, so no number
++     *   fits, and with `outOfRange="reject"` one outside them
+      */
+     kind: 'unreadable' | 'fractional' | 'outOfRange';
+     /** The typed text. */
+@@ -145,7 +146,8 @@ interface NumberInputPropsBase extends Omit<FieldInputBaseProps, 'onChange' | 'd
+      * fraction in an `isIntegerOnly` field), or `'outOfRange'` (any number
+      * while `min` is above `max`). `text` is the typed text, and `value` is the
+      * number it names, for `'fractional'` and `'outOfRange'`. A number outside
+-     * an ordinary range clamps at commit, so it is not a rejection.
++     * an ordinary range clamps at commit, so it is not a rejection unless
++     * `outOfRange` is `'reject'`.
+      *
+      * It also runs when an edit makes the text valid or empty, when a new
+      * `value`, `min`, `max`, or `isIntegerOnly` changes or ends the rejection,
+@@ -238,14 +240,27 @@ interface NumberInputPropsBase extends Omit<FieldInputBaseProps, 'onChange' | 'd
+     autoComplete?: string;
+     /**
+      * The minimum value allowed.
+-     * A smaller entry commits at this value on blur or Enter.
++     * A smaller entry commits at this value on blur or Enter, unless
++     * `outOfRange` is `'reject'`.
+      */
+     min?: number | null;
+     /**
+      * The maximum value allowed.
+-     * A larger entry commits at this value on blur or Enter.
++     * A larger entry commits at this value on blur or Enter, unless
++     * `outOfRange` is `'reject'`.
+      */
+     max?: number | null;
++    /**
++     * Eneo patch: what Enter or blur does with a number outside `min` and `max`.
++     * - 'clamp': commits the nearest bound in its place
++     * - 'reject': keeps the text in the field as an entry error of the kind
++     *   `'outOfRange'`, and commits nothing. The error follows the text while it
++     *   is edited, and stays when a new `min` or `max` allows the number: another
++     *   Enter or blur commits it. An `isIntegerOnly` field also refuses decimals
++     *   that are zeros: where the comma is the decimal sign, "128,000" is 128
++     * @default 'clamp'
++     */
++    outOfRange?: 'clamp' | 'reject';
+     /**
+      * The step increment for the input.
+      * @default 1
+diff --git a/dist/NumberInput/NumberInput.js b/dist/NumberInput/NumberInput.js
+index 9f76b144a5f0bf63b09be33b1bc8650acd875609..a1bdc0e1a2b37c1c4dc2624831be49888340c9bd 100644
+--- a/dist/NumberInput/NumberInput.js
++++ b/dist/NumberInput/NumberInput.js
+@@ -278,6 +278,7 @@ export function NumberInput({
+   autoComplete,
+   min,
+   max,
++  outOfRange = 'clamp',
+   step,
+   formatValue,
+   isWheelEnabled = true,
+@@ -352,8 +353,9 @@ export function NumberInput({
+     min,
+     max,
+     isIntegerOnly,
+-    locale
+-  }), [isIntegerOnly, locale, max, min]);
++    locale,
++    outOfRange
++  }), [isIntegerOnly, locale, max, min, outOfRange]);
+   // A field that turns disabled drops its draft during render, so no
+   // rejection shows or returns once it is editable again.
+   if (isDisabled && (pendingInput !== null || shownRejection !== null || isDraftKeptAtBlur)) {
+@@ -379,7 +381,9 @@ export function NumberInput({
+     setJudgedRules(rejectionRules);
+     if (!isDraftReplaced && shownRejection !== null && pendingInput !== null) {
+       const rejection = toEntryError(pendingInput, getNumberInputRejection(pendingInput, rejectionRules));
+-      if (!isSameEntryError(rejection, shownRejection)) {
++      // Eneo patch: a number that was refused is not used before it is confirmed.
++      const isUnconfirmed = outOfRange === 'reject' && rejection === null;
++      if (!isUnconfirmed && !isSameEntryError(rejection, shownRejection)) {
+         setShownRejection(rejection);
+       }
+     }
+@@ -490,11 +494,15 @@ export function NumberInput({
+     setIsDraftKeptAtBlur(false);
+     // A shown rejection stays while the draft stays wrong, and ends once
+     // the draft is valid or empty.
+-    if (shownRejection !== null && getNumberInputRejection(text, rejectionRules) === null) {
+-      setShownRejection(null);
+-      reportEntryError(null);
++    if (shownRejection !== null) {
++      const rejection = toEntryError(text, getNumberInputRejection(text, rejectionRules));
++      // Eneo patch: a refused number stays described as the one in the field.
++      if (rejection === null || outOfRange === 'reject') {
++        setShownRejection(rejection);
++        reportEntryError(rejection);
++      }
+     }
+-  }, [isDisabled, isReadOnly, rejectionRules, reportEntryError, shownRejection]);
++  }, [isDisabled, isReadOnly, outOfRange, rejectionRules, reportEntryError, shownRejection]);
+ 
+   // Handle focus
+   // Tab into the field selects its text so typing replaces it. With
+diff --git a/dist/NumberInput/numberInputCommit.d.ts b/dist/NumberInput/numberInputCommit.d.ts
+index 9a613d4fcd2eccb9961f6028e70ff391e6a1020f..8756c5d648e05643d5ae44195c65ee33b52aba48 100644
+--- a/dist/NumberInput/numberInputCommit.d.ts
++++ b/dist/NumberInput/numberInputCommit.d.ts
+@@ -17,10 +17,12 @@ interface NumberInputValidationOptions {
+     max?: number | null;
+     isIntegerOnly?: boolean;
+     locale?: Locale;
++    outOfRange?: 'clamp' | 'reject';
+ }
+ /**
+  * Why a draft cannot commit: text that is not a number, a fraction in an
+- * integer-only field, or any number while no number fits the range.
++ * integer-only field, or any number while no number fits the range. With
++ * `outOfRange: 'reject'` also a number outside the range.
+  */
+ export type NumberInputRejection = {
+     kind: 'unreadable';
+@@ -41,7 +43,7 @@ export declare function parseNumberInput(input: string, options: NumberInputVali
+ /**
+  * The rejection of a draft that cannot commit, or null for a draft that can,
+  * an empty draft included. A number outside an ordinary range clamps, so it
+- * is not a rejection.
++ * is not a rejection unless `outOfRange` is `'reject'`.
+  */
+ export declare function getNumberInputRejection(input: string, options: NumberInputValidationOptions): NumberInputRejection | null;
+ export declare function resolveNumberInputCommit(input: string, options: NumberInputValidationOptions & {
+diff --git a/dist/NumberInput/numberInputCommit.js b/dist/NumberInput/numberInputCommit.js
+index 492403b6a1606da8eecfe546d842a44a0f026bed..ab65dbab5107a5f140217e1c95e08fad92a7b97d 100644
+--- a/dist/NumberInput/numberInputCommit.js
++++ b/dist/NumberInput/numberInputCommit.js
+@@ -59,10 +59,19 @@ function resolveCommitRange(options) {
+   };
+ }
+ 
++/**
++ * Eneo patch: whether the text has decimals, zeros included. One more digit is
++ * a decimal after a decimal sign, and belongs to the whole number elsewhere.
++ */
++function hasDecimals(text, locale) {
++  const longer = parseLocaleNumber(`${text}1`, locale);
++  return longer != null && !Number.isInteger(longer);
++}
++
+ /**
+  * The rejection of a draft that cannot commit, or null for a draft that can,
+  * an empty draft included. A number outside an ordinary range clamps, so it
+- * is not a rejection.
++ * is not a rejection unless `outOfRange` is `'reject'`.
+  */
+ export function getNumberInputRejection(input, options) {
+   const trimmed = input.trim();
+@@ -75,7 +84,7 @@ export function getNumberInputRejection(input, options) {
+       kind: 'unreadable'
+     };
+   }
+-  if (options.isIntegerOnly && !Number.isInteger(value)) {
++  if (options.isIntegerOnly && (!Number.isInteger(value) || options.outOfRange === 'reject' && hasDecimals(trimmed, options.locale))) {
+     return {
+       kind: 'fractional',
+       value
+@@ -85,7 +94,8 @@ export function getNumberInputRejection(input, options) {
+     min,
+     max
+   } = resolveCommitRange(options);
+-  if (min != null && max != null && min > max) {
++  // Eneo patch: 'reject' makes a number outside the range a rejection.
++  if (min != null && max != null && min > max || options.outOfRange === 'reject' && (min != null && value < min || max != null && value > max)) {
+     return {
+       kind: 'outOfRange',
+       value
 diff --git a/src/CommandPalette/CommandPaletteItem.tsx b/src/CommandPalette/CommandPaletteItem.tsx
 index 7afe8def723f6658ca52701e20ccf5dd8ab184df..aab710eb4c69c209099ab745c83e1c49876655f4 100644
 --- a/src/CommandPalette/CommandPaletteItem.tsx
@@ -73,3 +253,184 @@ index 017dd4d1892de175dc7e29c518e7da8242c37f18..6895b519d48f05e7a869efdd8fb1ad8d
    style.textContent = slideRulesCss();
    doc.head.appendChild(style);
  }
+diff --git a/src/NumberInput/NumberInput.tsx b/src/NumberInput/NumberInput.tsx
+index b4efc7082161077b9c1eba16e1ac4666122be200..39663d05f2dff2bedaf4ddb515b3b25fb686feb1 100644
+--- a/src/NumberInput/NumberInput.tsx
++++ b/src/NumberInput/NumberInput.tsx
+@@ -272,7 +272,8 @@ export interface NumberInputEntryError {
+    * The reason, independent of the locale:
+    * - `'unreadable'`: text that is not a number
+    * - `'fractional'`: a number with a fraction in an `isIntegerOnly` field
+-   * - `'outOfRange'`: any number while `min` is above `max`, so no number fits
++   * - `'outOfRange'`: any number while `min` is above `max`, so no number
++   *   fits, and with `outOfRange="reject"` one outside them
+    */
+   kind: 'unreadable' | 'fractional' | 'outOfRange';
+   /** The typed text. */
+@@ -387,7 +388,8 @@ interface NumberInputPropsBase extends Omit<
+    * fraction in an `isIntegerOnly` field), or `'outOfRange'` (any number
+    * while `min` is above `max`). `text` is the typed text, and `value` is the
+    * number it names, for `'fractional'` and `'outOfRange'`. A number outside
+-   * an ordinary range clamps at commit, so it is not a rejection.
++   * an ordinary range clamps at commit, so it is not a rejection unless
++   * `outOfRange` is `'reject'`.
+    *
+    * It also runs when an edit makes the text valid or empty, when a new
+    * `value`, `min`, `max`, or `isIntegerOnly` changes or ends the rejection,
+@@ -481,14 +483,27 @@ interface NumberInputPropsBase extends Omit<
+   autoComplete?: string;
+   /**
+    * The minimum value allowed.
+-   * A smaller entry commits at this value on blur or Enter.
++   * A smaller entry commits at this value on blur or Enter, unless
++   * `outOfRange` is `'reject'`.
+    */
+   min?: number | null;
+   /**
+    * The maximum value allowed.
+-   * A larger entry commits at this value on blur or Enter.
++   * A larger entry commits at this value on blur or Enter, unless
++   * `outOfRange` is `'reject'`.
+    */
+   max?: number | null;
++  /**
++   * Eneo patch: what Enter or blur does with a number outside `min` and `max`.
++   * - 'clamp': commits the nearest bound in its place
++   * - 'reject': keeps the text in the field as an entry error of the kind
++   *   `'outOfRange'`, and commits nothing. The error follows the text while it
++   *   is edited, and stays when a new `min` or `max` allows the number: another
++   *   Enter or blur commits it. An `isIntegerOnly` field also refuses decimals
++   *   that are zeros: where the comma is the decimal sign, "128,000" is 128
++   * @default 'clamp'
++   */
++  outOfRange?: 'clamp' | 'reject';
+   /**
+    * The step increment for the input.
+    * @default 1
+@@ -712,6 +727,7 @@ export function NumberInput({
+   autoComplete,
+   min,
+   max,
++  outOfRange = 'clamp',
+   step,
+   formatValue,
+   isWheelEnabled = true,
+@@ -778,8 +794,8 @@ export function NumberInput({
+   // number, so the form value does not change.
+   const [isDraftKeptAtBlur, setIsDraftKeptAtBlur] = useState(false);
+   const rejectionRules = useMemo(
+-    () => ({min, max, isIntegerOnly, locale}),
+-    [isIntegerOnly, locale, max, min],
++    () => ({min, max, isIntegerOnly, locale, outOfRange}),
++    [isIntegerOnly, locale, max, min, outOfRange],
+   );
+   // A field that turns disabled drops its draft during render, so no
+   // rejection shows or returns once it is editable again.
+@@ -812,7 +828,9 @@ export function NumberInput({
+         pendingInput,
+         getNumberInputRejection(pendingInput, rejectionRules),
+       );
+-      if (!isSameEntryError(rejection, shownRejection)) {
++      // Eneo patch: a number that was refused is not used before it is confirmed.
++      const isUnconfirmed = outOfRange === 'reject' && rejection === null;
++      if (!isUnconfirmed && !isSameEntryError(rejection, shownRejection)) {
+         setShownRejection(rejection);
+       }
+     }
+@@ -936,15 +954,26 @@ export function NumberInput({
+       setIsDraftKeptAtBlur(false);
+       // A shown rejection stays while the draft stays wrong, and ends once
+       // the draft is valid or empty.
+-      if (
+-        shownRejection !== null &&
+-        getNumberInputRejection(text, rejectionRules) === null
+-      ) {
+-        setShownRejection(null);
+-        reportEntryError(null);
++      if (shownRejection !== null) {
++        const rejection = toEntryError(
++          text,
++          getNumberInputRejection(text, rejectionRules),
++        );
++        // Eneo patch: a refused number stays described as the one in the field.
++        if (rejection === null || outOfRange === 'reject') {
++          setShownRejection(rejection);
++          reportEntryError(rejection);
++        }
+       }
+     },
+-    [isDisabled, isReadOnly, rejectionRules, reportEntryError, shownRejection],
++    [
++      isDisabled,
++      isReadOnly,
++      outOfRange,
++      rejectionRules,
++      reportEntryError,
++      shownRejection,
++    ],
+   );
+ 
+   // Handle focus
+diff --git a/src/NumberInput/numberInputCommit.ts b/src/NumberInput/numberInputCommit.ts
+index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..6f06ce4687b297dba8525d5d5b1c848b75f6e857 100644
+--- a/src/NumberInput/numberInputCommit.ts
++++ b/src/NumberInput/numberInputCommit.ts
+@@ -22,11 +22,14 @@ interface NumberInputValidationOptions {
+   max?: number | null;
+   isIntegerOnly?: boolean;
+   locale?: Locale;
++  // Eneo patch: 'reject' makes a number outside the range a rejection.
++  outOfRange?: 'clamp' | 'reject';
+ }
+ 
+ /**
+  * Why a draft cannot commit: text that is not a number, a fraction in an
+- * integer-only field, or any number while no number fits the range.
++ * integer-only field, or any number while no number fits the range. With
++ * `outOfRange: 'reject'` also a number outside the range.
+  */
+ export type NumberInputRejection =
+   {kind: 'unreadable'} | {kind: 'fractional' | 'outOfRange'; value: number};
+@@ -92,10 +95,19 @@ function resolveCommitRange(options: NumberInputValidationOptions): {
+   return {min, max};
+ }
+ 
++/**
++ * Eneo patch: whether the text has decimals, zeros included. One more digit is
++ * a decimal after a decimal sign, and belongs to the whole number elsewhere.
++ */
++function hasDecimals(text: string, locale?: Locale): boolean {
++  const longer = parseLocaleNumber(`${text}1`, locale);
++  return longer != null && !Number.isInteger(longer);
++}
++
+ /**
+  * The rejection of a draft that cannot commit, or null for a draft that can,
+  * an empty draft included. A number outside an ordinary range clamps, so it
+- * is not a rejection.
++ * is not a rejection unless `outOfRange` is `'reject'`.
+  */
+ export function getNumberInputRejection(
+   input: string,
+@@ -109,11 +121,19 @@ export function getNumberInputRejection(
+   if (value == null || !Number.isFinite(value)) {
+     return {kind: 'unreadable'};
+   }
+-  if (options.isIntegerOnly && !Number.isInteger(value)) {
++  if (
++    options.isIntegerOnly &&
++    (!Number.isInteger(value) ||
++      (options.outOfRange === 'reject' && hasDecimals(trimmed, options.locale)))
++  ) {
+     return {kind: 'fractional', value};
+   }
+   const {min, max} = resolveCommitRange(options);
+-  if (min != null && max != null && min > max) {
++  if (
++    (min != null && max != null && min > max) ||
++    (options.outOfRange === 'reject' &&
++      ((min != null && value < min) || (max != null && value > max)))
++  ) {
+     return {kind: 'outOfRange', value};
+   }
+   return null;

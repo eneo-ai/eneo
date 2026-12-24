@@ -3,9 +3,9 @@ import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
+import { NumberInput } from "@/components/astryx/number-input";
 import { TextInput } from "@/components/astryx/text-input";
 import { Token } from "@astryxdesign/core/Token";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -115,12 +115,26 @@ function createdName(model: CatalogModel): string {
   return model.display_name?.trim() || model.name;
 }
 
+const TOKEN_LIMITS = ["max_input_tokens", "max_output_tokens"] as const;
+type TokenLimit = (typeof TOKEN_LIMITS)[number];
+
 /** A completion model needs both token limits before it can be created. */
-function missingTokenLimits(model: CatalogModel, mode: ModelKind): boolean {
-  return (
-    mode === "completion" && (!(model.max_input_tokens ?? 0) || !(model.max_output_tokens ?? 0))
-  );
+function missingTokenLimits(model: CatalogModel, mode: ModelKind): TokenLimit[] {
+  return mode === "completion" ? TOKEN_LIMITS.filter((limit) => !(model[limit] ?? 0)) : [];
 }
+
+const limitField = (model: CatalogModel, limit: TokenLimit) => `${model.name}:${limit}`;
+
+/**
+ * `asksLimits` is decided when the model is picked: neither the limits typed in
+ * nor a list that is loaded again may take the fields for them away.
+ */
+type PickedModel = CatalogModel & { asksLimits: boolean };
+
+const pick = (model: CatalogModel, mode: ModelKind): PickedModel => ({
+  ...model,
+  asksLimits: missingTokenLimits(model, mode).length > 0
+});
 
 /**
  * The wizard's model step: the provider's live model list (`/models`), else
@@ -194,14 +208,19 @@ export function ModelCatalogStep({
   const usedFallback = liveModels.length === 0 && Boolean(liveQuery.data?.error);
   const loading = liveQuery.isLoading || capsQuery.isLoading || modelsQuery.isLoading;
 
-  const [selected, setSelected] = useState<Map<string, CatalogModel>>(new Map());
-  /** What was known of each model added by id, before anything was typed in for it. */
-  const [manualSources, setManualSources] = useState<Map<string, CatalogModel>>(new Map());
+  const [selected, setSelected] = useState<Map<string, PickedModel>>(new Map());
+  /** The picks as they are once a lookup is done: more can be ticked while it runs. */
+  const latestSelected = useRef(selected);
+  useLayoutEffect(() => {
+    latestSelected.current = selected;
+  }, [selected]);
   /** The reasoning levels set by hand, for the models that have any. */
   const [ownLevels, setOwnLevels] = useState<Map<string, ReasoningLevel[]>>(new Map());
   const [search, setSearch] = useState("");
   const [manualName, setManualName] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
+  /** Counts the lookups by id: only the answer to the latest one is used. */
+  const lookup = useRef(0);
   /** An id typed in that the provider has already. */
   const [manualTaken, setManualTaken] = useState<string | null>(null);
   const [hosting, setHosting] = useState(() => defaultModelHosting(providerType));
@@ -210,6 +229,8 @@ export function ModelCatalogStep({
   const [validating, setValidating] = useState(false);
   const [createAnyway, setCreateAnyway] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  /** The limit fields that hold text they reject; the model keeps its last limit. */
+  const [rejectedLimits, setRejectedLimits] = useState<ReadonlySet<string>>(new Set());
   const [validationFailures, setValidationFailures] = useState<
     { model: string; message: string }[]
   >([]);
@@ -246,19 +267,25 @@ export function ModelCatalogStep({
       const shown = new Set(listed.map((model) => model.name));
       const next = new Map([...previous].filter(([name]) => !shown.has(name)));
       for (const name of names) {
-        const model = previous.get(name) ?? listed.find((item) => item.name === name);
-        if (model) next.set(name, model);
+        const model = listed.find((item) => item.name === name);
+        if (model) next.set(name, previous.get(name) ?? pick(model, mode));
       }
       return next;
     });
     resetOutcome();
   }
 
-  function setTokenLimit(
-    name: string,
-    key: "max_input_tokens" | "max_output_tokens",
-    value: number
-  ) {
+  function markRejected(field: string, rejected: boolean) {
+    setRejectedLimits((previous) => {
+      if (previous.has(field) === rejected) return previous;
+      const next = new Set(previous);
+      if (rejected) next.add(field);
+      else next.delete(field);
+      return next;
+    });
+  }
+
+  function setTokenLimit(name: string, key: TokenLimit, value: number) {
     setSelected((previous) => {
       const model = previous.get(name);
       if (!model) return previous;
@@ -305,33 +332,34 @@ export function ModelCatalogStep({
       return;
     }
     if (!model) {
+      const turn = ++lookup.current;
       setManualBusy(true);
       const defaults = await getModelDefaults(browserApi, name, providerType);
+      if (turn !== lookup.current) return;
       setManualBusy(false);
-      const source = { ...(defaults ?? NO_CAPABILITIES), name };
-      model = source;
-      setManualSources((previous) => new Map(previous).set(name, source));
+      model = { ...(defaults ?? NO_CAPABILITIES), name };
     }
-    const next = new Map(selected).set(name, model);
+    const next = new Map(latestSelected.current);
+    if (!next.has(name)) next.set(name, pick(model, mode));
     setSelected(next);
-    setManualName("");
+    // The next id can be on its way in already.
+    setManualName((current) => (current.trim() === name ? "" : current));
     // Focus stays in the field; the list shows the pick at the top.
     announce(t("models_selected_count", { count: next.size }));
     resetOutcome();
   }
 
   const selectedModels = useMemo(() => [...selected.values()], [selected]);
-  const needsLimits = selectedModels.filter((model) => missingTokenLimits(model, mode));
-  // Judged by what was known when the model was picked: the limits typed in must
-  // not take its fields away.
-  const lackedLimits = (model: CatalogModel) =>
-    missingTokenLimits(
-      manualSources.get(model.name) ?? catalog.find((item) => item.name === model.name) ?? model,
-      mode
-    );
+  /** The fields of the limits to put right, in the order they stand. */
+  const limitProblems = selectedModels.flatMap((model) => {
+    const missing = missingTokenLimits(model, mode);
+    return TOKEN_LIMITS.filter(
+      (limit) => missing.includes(limit) || rejectedLimits.has(limitField(model, limit))
+    ).map((limit) => limitField(model, limit));
+  });
   // A model that reasons has levels to set, whatever else is known of it.
   const ownDetailModels = selectedModels.filter(
-    (model) => lackedLimits(model) || (mode === "completion" && model.supports_reasoning)
+    (model) => model.asksLimits || (mode === "completion" && model.supports_reasoning)
   );
   const selectedClassification =
     classificationId === NO_CLASSIFICATION ? null : { id: classificationId };
@@ -361,8 +389,7 @@ export function ModelCatalogStep({
   }
 
   const create = useMutation({
-    mutationFn: async () => {
-      const models = selectedModels;
+    mutationFn: async (models: CatalogModel[]) => {
       const results = await Promise.allSettled(
         models.map((model) => {
           const displayName = createdName(model);
@@ -461,6 +488,7 @@ export function ModelCatalogStep({
     onError: (error) => toastApiError(error, t)
   });
 
+  // What the provider checks is what is created, so nothing can change until both are done.
   const busy = create.isPending || validating;
   // Closing during validation can still lead to a write; release the parent's
   // close guard when this step leaves, including after a failed operation.
@@ -479,16 +507,13 @@ export function ModelCatalogStep({
   /** Moves focus to the first problem, shown at its field (WCAG 3.3.1). */
   function focusFirstProblem(): boolean {
     if (selected.size === 0) return focus.focus("list") || focus.focus("manual");
-    const model = needsLimits[0];
-    if (!model) return false;
-    return focus.focus(
-      `${model.name}:${model.max_input_tokens ? "max_output_tokens" : "max_input_tokens"}`
-    );
+    return limitProblems[0] !== undefined && focus.focus(limitProblems[0]);
   }
 
   async function handleCreate() {
-    if (busy) return;
-    if (selected.size === 0 || needsLimits.length > 0) {
+    // A model that is being looked up is not among the picks yet.
+    if (busy || manualBusy) return;
+    if (selected.size === 0 || limitProblems.length > 0) {
       flushSync(() => setSubmitted(true));
       focusFirstProblem();
       return;
@@ -517,20 +542,26 @@ export function ModelCatalogStep({
       }
       setValidating(false);
     }
-    create.mutate();
+    create.mutate(selectedModels);
   }
 
   const noSelection = submitted && selected.size === 0;
 
   const content = (
-    <div className="flex flex-col gap-5">
+    // Each field is told as well: to look locked, and since a Selector still
+    // takes clicks around its disabled button.
+    <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
       {modes.length > 1 && onModeChange && (
         <Selector
           label={t("model_type")}
+          isDisabled={busy}
           options={modes.map((value) => ({ value, label: typeLabel(value) }))}
           value={mode}
           onChange={(value) => {
             onModeChange(value as ModelKind);
+            // The picks were of the other type, also one that is still looked up.
+            lookup.current += 1;
+            setManualBusy(false);
             setSelected(new Map());
             setSubmitted(false);
             resetOutcome();
@@ -540,6 +571,7 @@ export function ModelCatalogStep({
 
       <Selector
         label={t("hosting_region")}
+        isDisabled={busy}
         options={HOSTING_REGIONS.map((value) => ({ value, label: t(`hosting_${value}`) }))}
         value={hosting}
         onChange={(value) => {
@@ -549,6 +581,7 @@ export function ModelCatalogStep({
       {mode === "embedding" && (
         <Selector
           label={t("model_family")}
+          isDisabled={busy}
           description={t("model_family_help")}
           options={EMBEDDING_FAMILIES.map((value) => ({
             value,
@@ -564,6 +597,7 @@ export function ModelCatalogStep({
       {securityQuery.data?.security_enabled && (
         <Selector
           label={t("security_classification")}
+          isDisabled={busy}
           options={[
             { value: NO_CLASSIFICATION, label: t("none") },
             ...securityQuery.data.security_classifications.map((classification) => ({
@@ -586,6 +620,7 @@ export function ModelCatalogStep({
                 placeholder={t("filter_catalog")}
                 startIcon={Search}
                 {...KEYBOARD.search}
+                isDisabled={busy}
                 value={search}
                 onChange={setSearch}
                 hasClear
@@ -594,6 +629,8 @@ export function ModelCatalogStep({
             <Button
               label={t("provider_form_refetch_models")}
               icon={<RefreshCw className="size-4" aria-hidden="true" />}
+              // eslint-disable-next-line eneo/no-busy-disabled-button -- the create button has the focus meanwhile
+              isDisabled={busy}
               // Keeps focus while the list reloads; a second press is ignored.
               isLoading={liveQuery.isFetching}
               isInterruptible
@@ -616,6 +653,7 @@ export function ModelCatalogStep({
                   ref={focus.ref("list")}
                   label={t("provider_form_catalog_label")}
                   isLabelHidden
+                  isDisabled={busy}
                   value={listed.map((model) => model.name).filter((name) => selected.has(name))}
                   onChange={selectListed}
                   density="compact"
@@ -678,6 +716,7 @@ export function ModelCatalogStep({
             ref={focus.ref("manual")}
             label={canList ? t("model_not_listed") : t("enter_model_id")}
             placeholder={t("model_identifier")}
+            isDisabled={busy}
             value={manualName}
             onChange={(value) => {
               setManualName(value);
@@ -700,6 +739,8 @@ export function ModelCatalogStep({
         <Button
           label={t("provider_form_add_model_id")}
           icon={<Plus className="size-4" aria-hidden="true" />}
+          // eslint-disable-next-line eneo/no-busy-disabled-button -- the create button has the focus meanwhile
+          isDisabled={busy}
           isLoading={manualBusy}
           isInterruptible
           onClick={() => void addManual()}
@@ -713,16 +754,20 @@ export function ModelCatalogStep({
           <legend className="text-ax-text mb-1 text-sm font-semibold">
             {model.display_name ?? model.name}
           </legend>
-          {lackedLimits(model) && (
+          {model.asksLimits && (
             <>
               <Text type="supporting">{t("provider_form_token_limits_description")}</Text>
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["max_input_tokens", "max_output_tokens"] as const).map((key) => (
+                {TOKEN_LIMITS.map((key) => (
                   <NumberInput
                     key={key}
-                    ref={focus.ref(`${model.name}:${key}`)}
+                    ref={focus.ref(limitField(model, key))}
                     label={t(key)}
+                    isDisabled={busy}
                     value={model[key] ?? null}
+                    onEntryErrorChange={(error) =>
+                      markRejected(limitField(model, key), error !== null)
+                    }
                     onChange={(value) => setTokenLimit(model.name, key, value)}
                     isRequired
                     isIntegerOnly
@@ -737,6 +782,7 @@ export function ModelCatalogStep({
               </div>
               <CheckboxInput
                 label={t("model_reasoning_can")}
+                isDisabled={busy}
                 value={model.supports_reasoning}
                 onChange={(on) => setReasoning(model.name, on)}
               />
@@ -747,6 +793,7 @@ export function ModelCatalogStep({
               <CheckboxInput
                 label={t("model_reasoning_levels_own")}
                 description={ownLevels.has(model.name) ? undefined : levelsLeftToEneo(model)}
+                isDisabled={busy}
                 value={ownLevels.has(model.name)}
                 // Ticked from the start with the levels the registry lists for
                 // the model, and none for a model it lists none of.
@@ -759,6 +806,7 @@ export function ModelCatalogStep({
               />
               {ownLevels.has(model.name) && (
                 <ReasoningLevelList
+                  isDisabled={busy}
                   value={ownLevels.get(model.name) ?? []}
                   onChange={(levels) => setOwnLevelsFor(model.name, levels)}
                 />
@@ -796,12 +844,13 @@ export function ModelCatalogStep({
           <CheckboxInput
             ref={acknowledgeRef}
             label={t("model_validation_create_anyway_ack")}
+            isDisabled={busy}
             value={createAnyway}
             onChange={setCreateAnyway}
           />
         </div>
       )}
-    </div>
+    </fieldset>
   );
 
   const footer = (
@@ -815,7 +864,7 @@ export function ModelCatalogStep({
             : t("add_n_models", { count: selected.size })
         }
         // Keeps focus while models are validated and created.
-        isLoading={busy}
+        isLoading={busy || manualBusy}
         isInterruptible
         onClick={() => void handleCreate()}
       />

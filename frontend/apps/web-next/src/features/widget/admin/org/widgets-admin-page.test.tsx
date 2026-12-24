@@ -547,12 +547,15 @@ describe("WidgetsAdminPage policy", () => {
     expect(queryClient.getQueryData(["widget-policy"])).toMatchObject({
       max_daily_token_budget: 2_000_000_000
     });
-    // Beyond the ceiling clamps to it, which is what is already saved.
-    fireEvent.change(budget, { target: { value: "2000000001" } });
-    fireEvent.blur(budget);
+    // Beyond the ceiling, or below the floor, it stays in the field, unsaved.
+    for (const outside of ["2000000001", "500"]) {
+      fireEvent.change(budget, { target: { value: outside } });
+      fireEvent.blur(budget);
+      expect(budget.value).toBe(outside);
+      expect(budget.getAttribute("aria-invalid")).toBe("true");
+    }
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(api.PATCH).toHaveBeenCalledTimes(1);
-    expect(budget.value.replace(/\D/g, "")).toBe("2000000000");
   });
 
   it("holds a minimum above the maximum until the pair is valid, then saves both", async () => {
@@ -581,6 +584,50 @@ describe("WidgetsAdminPage policy", () => {
     expect(
       within(screen.getByRole("tabpanel")).queryByText(/Minsta lagringstid får inte vara längre/)
     ).toBeNull();
+  });
+
+  describe("a retention bound that its field rejects", () => {
+    async function showRetention() {
+      api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
+        ok({ ...policy, ...init.body })
+      );
+      showPage({ route: "/admin/widgets?tab=policy" });
+      const min = await screen.findByRole<HTMLInputElement>("spinbutton", { name: /Minst dagar/ });
+      const max = screen.getByRole<HTMLInputElement>("spinbutton", { name: /Högst dagar/ });
+      const enter = (field: HTMLInputElement, value: string) => {
+        fireEvent.change(field, { target: { value } });
+        fireEvent.blur(field);
+      };
+      const sent = () => api.PATCH.mock.calls.map(([, init]) => init.body);
+      return { min, max, enter, sent };
+    }
+
+    it("is not sent with the other bound, nor is the number it replaced", async () => {
+      const { min, max, enter, sent } = await showRetention();
+      enter(min, "400");
+      enter(min, "4000");
+      enter(max, "500");
+      await waitFor(() => expect(sent()).toEqual([{ max_retention_days: 500 }]), { timeout: 2000 });
+      expect(min.value).toBe("4000");
+      expect(min.getAttribute("aria-invalid")).toBe("true");
+
+      enter(min, "400");
+      await waitFor(
+        () => expect(sent()).toEqual([{ max_retention_days: 500 }, { min_retention_days: 400 }]),
+        { timeout: 2000 }
+      );
+    });
+
+    it("no longer holds back a bound that is valid without it", async () => {
+      const { min, max, enter, sent } = await showRetention();
+      enter(min, "400");
+      enter(max, "390");
+      expect(max.getAttribute("aria-invalid")).toBe("true");
+      enter(min, "abc");
+      expect(max.getAttribute("aria-invalid")).not.toBe("true");
+      await waitFor(() => expect(sent()).toEqual([{ max_retention_days: 390 }]), { timeout: 2000 });
+      expect(min.value).toBe("abc");
+    });
   });
 });
 
