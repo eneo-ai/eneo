@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from uuid import UUID
 
 from typing_extensions import TypedDict
@@ -15,7 +18,18 @@ from eneo.authentication.auth_models import (
     ApiKeyV2InDB,
     ResourcePermissions,
 )
+from eneo.authentication.browser_session_service import store_transaction
+from eneo.database.database import sessionmanager
 from eneo.main.config import get_settings
+from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
+
+logger = get_logger(__name__)
+
+# How long a sign-in waits to store something about its key, from taking a
+# connection to the commit. The request holds one connection already, so a pool
+# that is full of such requests waits for itself until then.
+_KEY_WRITE_SECONDS = 2.0
 
 
 class ResourceDenialContext(TypedDict, total=False):
@@ -198,35 +212,17 @@ class ApiKeyAuthResolver:
     ) -> ResolvedApiKey | None:
         hmac_hash = self._hash_hmac(plain_key)
         record = await self.api_key_repo.get_by_hash(
-            key_hash=hmac_hash,
-            hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+            {
+                ApiKeyHashVersion.HMAC_SHA256.value: hmac_hash,
+                ApiKeyHashVersion.SHA256.value: self._hash_sha256(plain_key),
+            },
             key_prefix=prefix,
             tenant_id=expected_tenant_id,
         )
         if record is None:
-            sha_hash = self._hash_sha256(plain_key)
-            record = await self.api_key_repo.get_by_hash(
-                key_hash=sha_hash,
-                hash_version=ApiKeyHashVersion.SHA256.value,
-                key_prefix=prefix,
-                tenant_id=expected_tenant_id,
-            )
-            if record is None:
-                return None
-
-            if record.hash_version == ApiKeyHashVersion.SHA256.value:
-                await self.api_key_repo.update(
-                    key_id=record.id,
-                    tenant_id=record.tenant_id,
-                    key_hash=hmac_hash,
-                    hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
-                )
-                record = await self.api_key_repo.get(
-                    key_id=record.id, tenant_id=record.tenant_id
-                )
-
-        if record is None:
             return None
+        if record.hash_version == ApiKeyHashVersion.SHA256.value:
+            record = await self._replace_sha256(record, hmac_hash) or record
 
         if expected_tenant_id is not None and record.tenant_id != expected_tenant_id:
             return None
@@ -247,6 +243,71 @@ class ApiKeyAuthResolver:
                 return None
 
         return ResolvedApiKey(key=record, plain_key=plain_key, prefix=prefix)
+
+    async def record_use(self, key: ApiKeyV2InDB) -> None:
+        """Store that ``key`` is used now, at most once per interval."""
+        interval = get_settings().api_key_last_used_min_interval_seconds
+        now = datetime.now(timezone.utc)
+        if ApiKeysV2Repository.last_used_is_due(
+            key.last_used_at, at=now, min_interval_seconds=interval
+        ):
+            await self._write_apart(
+                "record the use",
+                key,
+                lambda keys: keys.update_last_used_at(
+                    key=key, last_used_at=now, min_interval_seconds=interval
+                ),
+            )
+
+    async def _replace_sha256(
+        self, key: ApiKeyV2InDB, hmac_hash: str
+    ) -> ApiKeyV2InDB | None:
+        """Store the HMAC of a key that an older version stored as SHA-256. The
+        key is valid with either."""
+        return await self._write_apart(
+            "replace the SHA-256",
+            key,
+            lambda keys: keys.replace_hash(
+                key=key,
+                key_hash=hmac_hash,
+                hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+            ),
+        )
+
+    async def _write_apart(
+        self,
+        what: str,
+        key: ApiKeyV2InDB,
+        write: Callable[[ApiKeysV2Repository], Awaitable[ApiKeyV2InDB | None]],
+    ) -> ApiKeyV2InDB | None:
+        """Change the row of a key that signs in, in a short transaction of its own.
+
+        Returns the key as it is stored then, or None when it was left as it is.
+
+        Never on the request's own session: that one can keep its transaction
+        open until the request ends, which may take as long as a model's answer.
+        With the row locked there, other requests with the key would wait for it,
+        and so would the request itself where it signs in or changes the key on a
+        second session. Signing in does not need the change, so what fails here,
+        or finds the row locked, is left to the key's next use.
+        """
+        try:
+            async with (
+                sessionmanager.session() as session,
+                store_transaction(session, seconds=_KEY_WRITE_SECONDS),
+            ):
+                return await write(ApiKeysV2Repository(session))
+        except Exception as error:
+            # Also what the driver itself raises when it cannot connect.
+            log_error(
+                logger,
+                logging.WARNING,
+                "Could not %s of API key %s",
+                what,
+                key.id,
+                error=error,
+            )
+            return None
 
     def _extract_prefix(self, plain_key: str) -> str | None:
         settings = get_settings()

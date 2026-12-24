@@ -1372,13 +1372,11 @@ class UserService:
         user.active_api_key = resolved.key
         user.credential = CredentialFacts(kind="api_key")
 
-        # A route can compose multiple authentication dependencies. They all share
-        # one Request, but each dependency may own a separate database session. Do
-        # request-level side effects only on the first successful resolution of a
-        # key; otherwise a later session can wait on the first session's uncommitted
-        # last_used_at row lock and deadlock the request. Authorization checks below
-        # still run on every pass because sibling dependencies may add stricter
-        # route guards to request.state between resolutions.
+        # A route can compose multiple authentication dependencies, which share one
+        # Request. The rate limit and the recorded use count the request, so only
+        # the first successful resolution of a key takes them. Authorization checks
+        # below still run on every pass because sibling dependencies may add
+        # stricter route guards to request.state between resolutions.
         authenticated_request_key = (
             getattr(request.state, "api_key", None) if request is not None else None
         )
@@ -1418,17 +1416,7 @@ class UserService:
             raise
 
         if not is_repeated_request_authentication:
-            min_interval = get_settings().api_key_last_used_min_interval_seconds
-            now = datetime.now(timezone.utc)
-            if ApiKeysV2Repository.last_used_is_due(
-                resolved.key.last_used_at, at=now, min_interval_seconds=min_interval
-            ):
-                await self.api_key_v2_repo.update_last_used_at(
-                    key_id=resolved.key.id,
-                    tenant_id=resolved.key.tenant_id,
-                    last_used_at=now,
-                    min_interval_seconds=min_interval,
-                )
+            await self.api_key_auth_resolver.record_use(resolved.key)
 
         if request is None:
             raise ApiKeyValidationError(

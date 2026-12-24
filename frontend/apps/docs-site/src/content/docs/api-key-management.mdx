@@ -97,7 +97,7 @@ The plain key is extracted from the header and hashed. The system supports two h
 - **HMAC-SHA256** (current standard) using a server-side secret
 - **SHA256** (legacy) as a fallback
 
-The key hash is looked up against the `api_keys_v2` table using the `idx_api_keys_v2_key_hash` index. Existing v2 keys found via the legacy SHA256 hash are upgraded to HMAC-SHA256 on use. Keys that were migrated from the retired v1 system keep their original `inp_`/`ina_` prefixes and resolve like any other v2 key. A key that does not resolve returns `401` with `code: "invalid_api_key"`.
+The key hash is looked up against the `api_keys_v2` table using the `idx_api_keys_v2_key_hash` index. Existing v2 keys found via the legacy SHA256 hash are upgraded to HMAC-SHA256 on use. If that cannot be stored at once, the key works as before and its next use tries again. Keys that were migrated from the retired v1 system keep their original `inp_`/`ina_` prefixes and resolve like any other v2 key. A key that does not resolve returns `401` with `code: "invalid_api_key"`.
 
 ### 2. Ownership Resolution
 
@@ -433,7 +433,7 @@ No. The plain secret is shown exactly once when the key is created or rotated. I
 
 ### Storage
 
-API key secrets are **never stored in plaintext**. They are hashed with HMAC-SHA256 using a server-side secret (`api_key_hash_secret`). Existing v2 SHA256-hashed keys are upgraded when they resolve through the v2 lookup path.
+API key secrets are **never stored in plaintext**. They are hashed with HMAC-SHA256 using a server-side secret (`api_key_hash_secret`). Existing v2 SHA256-hashed keys are upgraded on use.
 
 ### Guardrails
 

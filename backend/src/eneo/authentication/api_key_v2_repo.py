@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional, cast
 from uuid import UUID
@@ -21,6 +22,9 @@ from eneo.authentication.auth_models import (
 from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.users_table import Users
+
+# The columns of the table's unique indexes: writing one locks the row FOR UPDATE.
+_KEY_COLUMNS = frozenset({"id", "key_hash", "hash_version"})
 
 
 class ApiKeysV2Repository:
@@ -48,15 +52,14 @@ class ApiKeysV2Repository:
         and then reads the key as this transaction left it.
 
         ``"no_key"`` takes FOR NO KEY UPDATE, for a change that keeps the row
-        and does not write its key columns (``id``, ``key_hash``,
-        ``hash_version``). Rows that point to the key can still be written in
-        the meantime: their foreign key check only takes FOR KEY SHARE.
-        ``True`` takes FOR UPDATE, which also makes such rows wait until the
-        transaction ends; deleting the key needs it, so that no new row points
-        to the key between the read and the delete. Neither lock keeps other
-        transactions from reading the key, so a request that signed in with
-        the key before a change can still finish after it. Recording a use
-        (``last_used_at``) writes the row and waits for either lock.
+        and does not write its ``_KEY_COLUMNS``. Rows that point to the key can
+        still be written in the meantime: their foreign key check only takes FOR
+        KEY SHARE. ``True`` takes FOR UPDATE, which also makes such rows wait
+        until the transaction ends; deleting the key needs it, so that no new
+        row points to the key between the read and the delete. Neither lock keeps
+        other transactions from reading the key, so a request that signed in
+        with the key before a change can still finish after it. A use
+        (``last_used_at``) is not recorded while either lock is held.
         """
         query = (
             sa.select(self.table)
@@ -74,25 +77,33 @@ class ApiKeysV2Repository:
 
     async def get_by_hash(
         self,
+        key_hashes: Mapping[str, str],
         *,
-        key_hash: str,
-        hash_version: Optional[str] = None,
-        key_prefix: Optional[str] = None,
+        key_prefix: str,
         tenant_id: UUID | None = None,
     ) -> Optional[ApiKeyV2InDB]:
-        query = sa.select(self.table).where(self.table.key_hash == key_hash)
-        if hash_version is not None:
-            query = query.where(self.table.hash_version == hash_version)
-        if key_prefix is not None:
-            query = query.where(self.table.key_prefix == key_prefix)
+        """The key stored with one of its hashes, ``{hash version: hash}``, the
+        version named first preferred.
+
+        One statement looks for them all. With one each, a key whose hash is
+        replaced in between has neither when it is looked for.
+        """
+        query = (
+            sa.select(self.table)
+            .where(
+                sa.tuple_(self.table.hash_version, self.table.key_hash).in_(
+                    list(key_hashes.items())
+                )
+            )
+            .where(self.table.key_prefix == key_prefix)
+        )
         if tenant_id is not None:
             query = query.where(self.table.tenant_id == tenant_id)
-        record = await self.session.scalar(query)
-
-        if record is None:
-            return None
-
-        return ApiKeyV2InDB.model_validate(record)
+        stored = {key.hash_version: key for key in await self.session.scalars(query)}
+        for version in key_hashes:
+            if version in stored:
+                return ApiKeyV2InDB.model_validate(stored[version])
+        return None
 
     async def tenant_requires_allowed_origin(self, tenant_id: UUID) -> bool:
         policy = await self.session.scalar(
@@ -487,32 +498,21 @@ class ApiKeysV2Repository:
     async def update_last_used_at(
         self,
         *,
-        key_id: UUID,
-        tenant_id: UUID,
+        key: ApiKeyV2InDB,
         last_used_at: datetime,
         min_interval_seconds: int,
     ) -> Optional[ApiKeyV2InDB]:
+        """Record a use of ``key``; None when one is recorded within the
+        interval, or another transaction holds the row."""
         cutoff = last_used_at - timedelta(seconds=min_interval_seconds)
-
-        query = (
-            sa.update(self.table)
-            .where(self.table.id == key_id)
-            .where(self.table.tenant_id == tenant_id)
-            .where(
-                sa.or_(
-                    self.table.last_used_at.is_(None),
-                    self.table.last_used_at < cutoff,
-                )
-            )
-            .values(last_used_at=last_used_at)
-            .returning(self.table)
+        return await self._update_matching(
+            sa.or_(
+                self.table.last_used_at.is_(None),
+                self.table.last_used_at < cutoff,
+            ),
+            key=key,
+            last_used_at=last_used_at,
         )
-        record = await self.session.scalar(query)
-
-        if record is None:
-            return None
-
-        return ApiKeyV2InDB.model_validate(record)
 
     async def list_expiring_soon(
         self,
@@ -711,6 +711,19 @@ class ApiKeysV2Repository:
             condition, key=key, state=ApiKeyState.REVOKED.value, **values
         )
 
+    async def replace_hash(
+        self, *, key: ApiKeyV2InDB, key_hash: str, hash_version: str
+    ) -> Optional[ApiKeyV2InDB]:
+        """Replace the hash ``key`` was read with; None when it has another
+        since, or another transaction holds the row."""
+        return await self._update_matching(
+            self.table.key_hash == key.key_hash,
+            self.table.hash_version == key.hash_version,
+            key=key,
+            key_hash=key_hash,
+            hash_version=hash_version,
+        )
+
     async def _update_matching(
         self,
         *conditions: sa.ColumnElement[bool],
@@ -718,17 +731,22 @@ class ApiKeysV2Repository:
         **values: object,
     ) -> Optional[ApiKeyV2InDB]:
         # Take the row's lock under the same conditions as the update, skipping
-        # the row when another transaction holds it: the job never waits for a
-        # revocation, use or edit in progress, which may take the job's keys in
-        # another order. Such a key is left as it is (None) by this selection's
-        # write; a later selection in the same run, or a later run, can take it.
-        # The conditions in the lock keep the job from locking a row that
+        # the row when another transaction holds it: a sign-in never waits here,
+        # and nor does the maintenance job for a revocation, use or edit in
+        # progress, which may take the job's keys in another order. Such a key is
+        # left as it is (None) by this write; the key's next use, or a later
+        # selection of the job, can take it.
+        # The conditions in the lock keep the caller from locking a row that
         # already fails them in the statement's snapshot; a change committed
         # between that snapshot and the lock can still leave the row unchanged
-        # but locked until the job commits, as Postgres keeps a lock it took
+        # but locked until the caller commits, as Postgres keeps a lock it took
         # before rechecking the row.
         # The update keeps the same filter, so Postgres checks it again on the
         # committed row if it changed while the statement ran (READ COMMITTED).
+        # Writing a key column needs the stronger lock (see ``get``): under the
+        # weaker one the update itself would wait for a new row that points to
+        # the key.
+        writes_key_column = not _KEY_COLUMNS.isdisjoint(values)
         matching = (
             self.table.id == key.id,
             self.table.tenant_id == key.tenant_id,
@@ -737,7 +755,7 @@ class ApiKeysV2Repository:
         locked = (
             sa.select(self.table.id)
             .where(*matching)
-            .with_for_update(key_share=True, skip_locked=True)
+            .with_for_update(key_share=not writes_key_column, skip_locked=True)
             .cte("locked_key")
         )
         record = await self.session.scalar(
