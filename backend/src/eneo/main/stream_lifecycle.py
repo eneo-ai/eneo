@@ -28,7 +28,8 @@ exit, so a task may finalize any number of turns. A step outside any frame is
 its own owner. Ownership is per task: a task created inside a frame (an MCP
 connection host, a gathered disconnect, the partial-answer save) inherits the
 context but not the ownership, and starts a budget of its own should it ever
-finalize anything.
+finalize anything. What is released while the turn goes on must not use up the
+turn's budget, and gets its own too (``separate_finalization_budget``).
 
 Cancel scopes may only be entered here, on the task doing the cleanup, after
 no task-bound scope (an MCP connection's) remains on it; the connection host
@@ -132,6 +133,21 @@ def finalizing(step: str) -> Generator[None, None, None]:
             yield
     if scope.cancelled_caught:
         _log_finalization_timeout(step, spent_on_entry=spent_on_entry)
+
+
+@contextmanager
+def separate_finalization_budget() -> Generator[None, None, None]:
+    """Release something in the middle of a turn, on a budget of its own.
+
+    The step that does it goes on and can wait long for the provider. A deadline
+    fixed here would be past when the turn itself is to be cleaned up.
+    """
+    deadline = _finalization_deadline.get()
+    _finalization_deadline.set(None)
+    try:
+        yield
+    finally:
+        _finalization_deadline.set(deadline)
 
 
 def _log_finalization_timeout(step: str, *, spent_on_entry: bool) -> None:

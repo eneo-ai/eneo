@@ -1678,7 +1678,7 @@
   "audit_retention_warning_desc": "Logs older than {date} will be deleted during the next daily cleanup. Previously deleted logs cannot be recovered.",
   "chat_composer_empty": "Write a question first.",
   "chat_composer_empty_with_attachments": "Write a message or attach a file.",
-  "chat_context_draft_preserved": "Your draft has been preserved. You can edit it or start a new conversation.",
+  "chat_context_draft_preserved": "What you wrote is still in the text field.",
   "chat_context_rejection_counts": "{used} / {limit} tokens ({excess} over the limit).",
   "chat_header_space_tail": "In {space}",
   "chat_header_switch": "Switch assistant",

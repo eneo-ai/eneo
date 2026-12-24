@@ -578,7 +578,7 @@
   "context_usage_section_cumulative": "Konversationens totala kostnad",
   "context_usage_cumulative_average": "≈ {average} tokens per tur i snitt",
   "context_usage_cumulative_hint": "Detta summerar alla modellbegäranden. När en Skill aktiveras vid behov kan en tur innehålla både en aktiveringsbegäran och ett slutsvar. Kontextfältet ovan visar bara den senaste begäran.",
-  "context_window_exceeded": "Din input är för stor för denna modell. Prova ett kortare meddelande, färre bilagor, eller en modell med större kontextfönster.",
+  "context_window_exceeded": "Det här är mer än modellen klarar, räknat med bilagor och det som redan sagts i konversationen. Korta frågan, ta bort bilagor, börja en ny konversation eller välj en modell med större kontextfönster.",
   "context_window_input_preserved": "Ditt meddelande och dina bilagor ligger kvar i inputfältet och har inte rensats.",
   "content": "Innehåll",
   "conversations_started": "Konversationer startade",

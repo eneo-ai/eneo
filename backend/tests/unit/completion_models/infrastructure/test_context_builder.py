@@ -8,8 +8,10 @@ fresh reference URL per generated image, so the model can pass any earlier
 image back to an image tool. Uploaded images follow the vision gate as before.
 """
 
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,7 +20,15 @@ from eneo.completion_models.domain.ambient_context import AmbientContext
 from eneo.completion_models.infrastructure import context_builder
 from eneo.completion_models.infrastructure.context_builder import (
     ContextBuilder,
+    Refusal,
     current_user_revisions,
+)
+from eneo.completion_models.infrastructure.message_payload import build_turn_messages
+from eneo.completion_models.infrastructure.static_prompts import (
+    LEFT_OUT_FILES_NOTE,
+    LEFT_OUT_NOTE,
+    LEFT_OUT_PICTURES_NOTE,
+    UNANSWERED_NOTE,
 )
 from eneo.files.file_models import File, FileType
 from eneo.files.model_file_references import file_handle
@@ -459,6 +469,634 @@ def test_material_to_process_carries_no_time_of_its_own():
     assert context.input == "och nu?"
     assert TURN_TIME_INSTRUCTION not in context.prompt
     assert "Current date: Friday 2026-11-27" in context.prompt
+
+
+def _unanswered(question: str, *, sent: datetime = _NOW, **turn) -> SimpleNamespace:
+    """A stored question without an answer: the provider refused it or failed,
+    or the reader stopped before the first word."""
+    fields = {"answer": "", "files": [], "generated_files": [], "tool_calls": []}
+    return SimpleNamespace(
+        question=question, created_at=sent - timedelta(minutes=1), **{**fields, **turn}
+    )
+
+
+def _ask_after(*turns: SimpleNamespace, max_tokens: int = 10_000, **kwargs):
+    """The next, short question in the conversation."""
+    return ContextBuilder().build_context(
+        input_str="Ta bara första sidan.",
+        max_tokens=max_tokens,
+        model_name="gpt-4o",
+        session=SimpleNamespace(questions=list(turns)),
+        **kwargs,
+    )
+
+
+def _sent_to_the_model(context) -> list[dict[str, Any]]:
+    """The replayed messages as the provider gets them."""
+    return [
+        message
+        for turn in context.messages
+        for message in build_turn_messages(
+            question=turn.question,
+            answer=turn.answer,
+            images=turn.images,
+            tool_calls=turn.tool_calls,
+        )
+    ]
+
+
+def _text(tokens: int) -> str:
+    return " ".join(["ord"] * tokens)
+
+
+def _text_file(name: str, text: str) -> File:
+    return _document(name).model_copy(update={"text": text})
+
+
+def _tool_call(result: str, **fields) -> ToolCallInfo:
+    names = {"server_name": "files", "tool_name": "read_file", "tool_call_id": "call-1"}
+    return ToolCallInfo(
+        result=result, mcp_tool_name="files__read_file", **{**names, **fields}
+    )
+
+
+def test_nothing_is_left_out_until_the_provider_has_refused():
+    # Eneo's count is an estimate, and the answer can have been stopped before
+    # its first word or lost to an outage: "answer that, but shorter" has to
+    # work.
+    answered = _sent(_text(6_000), _NOW)
+    pasted = _unanswered(_text(12_000), files=[_text_file("a.pdf", _text(2_000))])
+
+    context = _ask_after(answered, pasted)
+
+    assert context.token_count > 10_000
+    assert context.messages[0].question == answered.question
+    assert pasted.question in context.messages[1].question
+    assert LEFT_OUT_NOTE not in context.messages[1].question
+
+
+def test_a_question_without_an_answer_gives_way_to_the_rest_of_the_conversation():
+    # Neither is too long on its own. Together they were, so the second one was
+    # refused, and every later question would be.
+    document = _sent(_text(4_000), _NOW)
+
+    context = _ask_after(document, _unanswered(_text(3_000)), refused=Refusal.TOO_LONG)
+
+    answered, refused = context.messages
+    assert (answered.question, answered.answer) == (document.question, document.answer)
+    assert refused.question == LEFT_OUT_NOTE
+    assert refused.answer == UNANSWERED_NOTE
+
+
+def test_only_the_long_texts_of_a_question_are_left_out():
+    context = _ask_after(
+        _unanswered(
+            "Jämför protokollen.",
+            files=[
+                _text_file("nämnden.pdf", _text(12_000)),
+                _text_file("dagordning.pdf", "1. Mötets öppnande"),
+            ],
+        ),
+        refused=Refusal.TOO_LONG,
+    )
+
+    question = context.messages[0].question
+    assert "Jämför protokollen." in question
+    # The model knows which file it has not read.
+    assert f"FILE: nämnden.pdf (text/markdown)\n{LEFT_OUT_NOTE}" in question
+    assert "1. Mötets öppnande" in question
+    assert context.token_count < 1_000
+
+
+@pytest.mark.parametrize("tokens", [400, 80])
+@pytest.mark.parametrize("answer", ["De är lika.", ""], ids=["answered", "not"])
+def test_many_short_files_give_way_when_they_do_not_fit_together(answer, tokens):
+    files = [_text_file(f"bilaga-{n}.pdf", _text(tokens)) for n in range(20)]
+
+    context = _ask_after(
+        _unanswered("Jämför bilagorna.", files=files, answer=answer),
+        max_tokens=1_500,
+        refused=Refusal.TOO_LONG,
+    )
+
+    question = context.messages[0].question
+    assert context.token_count <= 1_500
+    # The model still knows what was asked, and about which files.
+    assert question.endswith("Jämför bilagorna.")
+    assert all(f"FILE: {file.name}" in question for file in files)
+    assert question.count(LEFT_OUT_NOTE) > 15
+
+
+def test_what_tools_returned_gives_way_when_it_does_not_fit_together():
+    turn = _sent("Vad beslutade nämnden?", _NOW)
+    names = [f"beslut-{n}.pdf" for n in range(10)]
+    turn.tool_calls = [
+        _tool_call(_text(300), arguments={"name": name}, tool_call_id=name)
+        for name in names
+    ]
+
+    context = _ask_after(turn, max_tokens=1_500, refused=Refusal.TOO_LONG)
+
+    (message,) = context.messages
+    assert context.token_count <= 1_500
+    assert (message.question, message.answer) == (turn.question, turn.answer)
+    assert [call.arguments["name"] for call in message.tool_calls] == names
+
+
+def test_what_is_no_longer_than_the_note_for_it_is_not_left_out():
+    # The note would only make the request longer, and tell the model less.
+    files = [_text_file(f"bilaga-{n}.pdf", _text(400)) for n in range(5)]
+    calls = [
+        _tool_call(_text(490), arguments={"text": _text(400)}),
+        _tool_call("Ärende 17 är skapat.", tool_call_id="call-2", arguments={"id": 17}),
+    ]
+
+    context = _ask_after(
+        _unanswered("Jämför. " + _text(480), files=files, tool_calls=calls),
+        refused=Refusal.TOO_LONG,
+    )
+
+    (message,) = context.messages
+    assert all(f"FILE: {file.name}" in message.question for file in files)
+    assert message.question.count(LEFT_OUT_NOTE) == 5
+    first, second = message.tool_calls
+    assert (first.arguments, first.result) == (None, calls[0].result)
+    assert (second.arguments, second.result) == ({"id": 17}, calls[1].result)
+
+
+@pytest.mark.parametrize("answer", ["De är skapade.", ""], ids=["answered", "not"])
+def test_a_turn_never_gets_longer_when_something_is_left_out_of_it(answer):
+    # The provider would refuse it once more, for being longer than before.
+    results = ["OK", "Ärende 17 är skapat hos byggnadsnämnden och väntar på svar."]
+    turn = _unanswered(
+        "Skapa ärendena.",
+        answer=answer,
+        files=[_text_file("a.txt", "Två altaner.")],
+        tool_calls=[
+            _tool_call(result, tool_call_id=f"call-{n}", result_status="succeeded")
+            for n, result in enumerate(results * 30)
+        ],
+    )
+
+    sizes = [_ask_after(turn).token_count] + [
+        _ask_after(turn, max_tokens=room, refused=Refusal.TOO_LONG).token_count
+        for room in (10_000, 3_000, 1_500, 0)
+    ]
+
+    assert sizes == sorted(sizes, reverse=True)
+
+
+def test_the_names_of_pictures_that_are_not_shown_take_no_room():
+    # As those of the pages of a document, for a model that takes no pictures.
+    document = _text_file("protokoll.pdf", _text(400))
+    pages = [_image(f"protokoll-sida-{n}") for n in range(50)]
+
+    with_pages, without = (
+        _ask_after(
+            _unanswered("Sammanfatta protokollet.", files=files),
+            vision=False,
+            refused=Refusal.TOO_LONG,
+        )
+        for files in ([document, *pages], [document])
+    )
+
+    assert with_pages == without
+    assert document.text in with_pages.messages[0].question
+
+
+@pytest.mark.parametrize(
+    ("answer", "replayed"),
+    [("De är lika.", "De är lika."), ("", UNANSWERED_NOTE)],
+    ids=["answered", "not"],
+)
+def test_files_are_only_mentioned_when_there_is_no_room_to_name_them(answer, replayed):
+    # The names would take several thousand tokens.
+    before = _sent("Vad är ett bygglov?", _NOW)
+    files = [_text_file(f"bilaga-{n}.pdf", "Bilaga.") for n in range(200)]
+    turn = _unanswered(
+        "Jämför bilagorna.\n", files=[*files, _image("karta")], answer=answer
+    )
+
+    context = _ask_after(
+        before, turn, vision=True, max_tokens=1_000, refused=Refusal.TOO_LONG
+    )
+
+    assert _sent_to_the_model(context) == [
+        {"role": "user", "content": before.question},
+        {"role": "assistant", "content": before.answer},
+        {
+            "role": "user",
+            "content": f"Jämför bilagorna.\n\n{LEFT_OUT_FILES_NOTE}"
+            f"\n\n{LEFT_OUT_PICTURES_NOTE}",
+        },
+        {"role": "assistant", "content": replayed},
+    ]
+
+
+def test_a_workbook_is_not_shown_instead_of_the_rows_that_were_selected_in_it():
+    # A table tool looks the rows up. Where they are goes with the long words.
+    workbook = _text_file("budget.xlsx", f"Förskola {_text(400)}")
+    other = _text_file("direktiv.pdf", _text(480))
+    selected = f'> (budget.xlsx, file {workbook.id}; sheet "Blad1", source rows [4])'
+
+    context = _ask_after(
+        _unanswered(f"{selected}\n\n{_text(1_000)}", files=[workbook, other]),
+        file_reference_urls={workbook.id: "https://eneo.test/budget.xlsx"},
+        refused=Refusal.TOO_LONG,
+    )
+
+    question = context.messages[0].question
+    assert question.endswith(LEFT_OUT_NOTE)
+    assert "Förskola" not in question
+    assert file_handle(workbook.id) in question
+    # Nor does it take room from what is shown.
+    assert other.text in question
+
+
+def test_a_file_whose_text_is_left_out_can_still_be_opened_with_a_tool():
+    attached = _text_file("nämnden.pdf", _text(12_000))
+
+    context = _ask_after(
+        _unanswered("Sammanfatta protokollet.", files=[attached]),
+        file_reference_urls={attached.id: "https://eneo.test/nämnden.pdf"},
+        refused=Refusal.TOO_LONG,
+    )
+
+    assert file_handle(attached.id) in context.messages[0].question
+    assert context.token_count < 1_000
+
+
+def test_the_model_still_knows_what_its_tools_did_for_a_question_it_did_not_answer():
+    looked_up = _tool_call(
+        _text(12_000),
+        arguments={"name": "beslut.pdf"},
+        result_status="succeeded",
+    )
+    written = _tool_call(
+        "Ärende 17 är skapat.",
+        tool_call_id="call-2",
+        arguments={"text": _text(1_000)},
+    )
+
+    context = _ask_after(
+        _unanswered("Skapa ärendet.", tool_calls=[looked_up, written]),
+        refused=Refusal.TOO_LONG,
+    )
+
+    assert context.messages[0].question == "Skapa ärendet."
+    first, second = context.messages[0].tool_calls
+    assert first.arguments == {"name": "beslut.pdf"}
+    assert json.loads(first.result) == {"status": "succeeded", "result": LEFT_OUT_NOTE}
+    assert (second.arguments, second.result) == (None, "Ärende 17 är skapat.")
+    assert context.token_count < 1_000
+
+
+@pytest.mark.parametrize(
+    ("call", "told"),
+    [
+        ({"result_status": "failed"}, "failed"),
+        ({"result_status": "denied", "approved": False}, "denied"),
+        # Stored before the status was.
+        ({"approved": False}, "denied"),
+    ],
+)
+@pytest.mark.parametrize("refused", list(Refusal))
+def test_how_a_call_went_is_told_when_what_it_returned_is_left_out(refused, call, told):
+    # Without this the model could take the call for done, do the same thing
+    # twice, or ask again for what the reader has said no to.
+    returned = json.dumps({"denied": True, "user_reason": _text(1_000)})
+    turn = _unanswered("Skapa ärendet.", tool_calls=[_tool_call(returned, **call)])
+
+    context = _ask_after(turn, refused=refused)
+
+    (replayed,) = context.messages[0].tool_calls
+    assert json.loads(replayed.result) == {"status": told, "result": LEFT_OUT_NOTE}
+
+
+def test_a_call_that_never_got_a_result_is_still_not_replayed():
+    waiting = _tool_call("").model_copy(update={"result": None})
+
+    context = _ask_after(
+        _unanswered("Skapa ärendet.", tool_calls=[waiting]), refused=Refusal.OTHER
+    )
+
+    assert context.messages[0].tool_calls == []
+
+
+def test_a_document_a_tool_made_keeps_its_label_when_the_rest_is_left_out():
+    made = _document("beslut.docx")
+    call = _tool_call(
+        "[File 1 (beslut.docx) saved]\n" + _text(1_000),
+        generated_file_ids=[made.id],
+        result_status="succeeded",
+    )
+
+    context = _ask_after(
+        _unanswered("Skriv beslutet.", generated_files=[made], tool_calls=[call]),
+        file_reference_urls={made.id: "https://eneo.test/beslut.docx"},
+        refused=Refusal.OTHER,
+    )
+
+    outcome, reference = context.messages[0].tool_calls[0].result.split("\n")
+    assert json.loads(outcome) == {"status": "succeeded", "result": LEFT_OUT_NOTE}
+    assert reference == f"File reference for File 1: {file_handle(made.id)}"
+
+
+@pytest.mark.parametrize(
+    ("vision", "note"), [(True, LEFT_OUT_PICTURES_NOTE), (False, LEFT_OUT_NOTE)]
+)
+def test_a_question_of_nothing_but_pictures_still_says_something(
+    monkeypatch, vision: bool, note: str
+):
+    # A message without content is refused, with every question after it.
+    monkeypatch.setattr(
+        context_builder, "_image_files_tokens", lambda images, _m: 12_000 * len(images)
+    )
+
+    context = _ask_after(
+        _unanswered("", files=[_image("karta")]),
+        vision=vision,
+        refused=Refusal.TOO_LONG,
+    )
+
+    assert [message["content"] for message in _sent_to_the_model(context)] == [
+        note,
+        UNANSWERED_NOTE,
+    ]
+
+
+@pytest.mark.parametrize("answer", ["Det är en lönn.", ""], ids=["answered", "not"])
+def test_the_model_is_told_when_the_pictures_of_a_question_are_left_out(
+    monkeypatch, answer: str
+):
+    # Without this it could take the next question for one about nothing, or
+    # describe a picture it has not seen.
+    monkeypatch.setattr(
+        context_builder, "_image_files_tokens", lambda images, _m: 12_000 * len(images)
+    )
+    turn = _unanswered(
+        "Vad är det här för träd?", files=[_image("träd")], answer=answer
+    )
+
+    context = _ask_after(turn, vision=True, refused=Refusal.TOO_LONG)
+
+    (message,) = context.messages
+    assert message.images == []
+    assert message.question == f"Vad är det här för träd?\n\n{LEFT_OUT_PICTURES_NOTE}"
+
+
+def test_nothing_is_said_of_pictures_that_the_model_was_not_shown_before_either():
+    # It would only make the request longer, and get it sent again for nothing.
+    turn = _unanswered("Vad är det här för träd?", files=[_image("träd")])
+
+    after_refusal = _ask_after(turn, vision=False, refused=Refusal.TOO_LONG)
+
+    assert after_refusal == _ask_after(turn, vision=False)
+
+
+def test_a_question_of_nothing_but_files_claims_no_words_that_were_left_out():
+    context = _ask_after(
+        _unanswered("", files=[_text_file("nämnden.pdf", _text(12_000))]),
+        refused=Refusal.TOO_LONG,
+    )
+
+    assert context.messages[0].question.count(LEFT_OUT_NOTE) == 1
+
+
+@pytest.mark.parametrize("refused", [Refusal.NONE, Refusal.TOO_LONG])
+def test_a_short_question_without_an_answer_stays_in_the_conversation(refused):
+    context = _ask_after(
+        _unanswered("Hur många semesterdagar har jag?"), refused=refused
+    )
+
+    # The model is told the truth: it neither answered nor made an image.
+    assert _sent_to_the_model(context) == [
+        {"role": "user", "content": "Hur många semesterdagar har jag?"},
+        {"role": "assistant", "content": UNANSWERED_NOTE},
+    ]
+
+
+def test_an_answer_that_was_only_an_image_is_still_told_as_one():
+    context = _ask_after(
+        _unanswered("Rita en älg.", generated_files=[_image("älg")]), vision=False
+    )
+
+    assert _sent_to_the_model(context) == [
+        {"role": "user", "content": "Rita en älg."},
+        {"role": "assistant", "content": "[image generated]"},
+    ]
+
+
+def test_the_days_stay_right_when_the_latest_question_is_left_out():
+    context = _chat(
+        _sent("mötet är i morgon", datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)),
+        _unanswered(_text(120_000)),
+        refused=Refusal.TOO_LONG,
+    )
+
+    first, refused = _questions(context)
+    assert first == "mötet är i morgon\n\n[Sent Tuesday 2026-11-03]"
+    assert refused == f"{LEFT_OUT_NOTE}\n\n[Sent Friday 2026-11-27]"
+    assert context.input == "och nu?\n\n[Local time: 14:32]"
+
+
+def test_a_conversation_the_provider_found_too_long_is_cut_until_it_fits():
+    # Seven documents of 1,500 tokens, each with an answer of 1,000.
+    turns = [_sent(f"dokument {n} " + _text(1_500), _NOW) for n in range(7)]
+    for n, turn in enumerate(turns):
+        turn.answer = f"svar {n} " + _text(1_000)
+
+    context = _ask_after(*turns, max_tokens=7_000, refused=Refusal.TOO_LONG)
+
+    assert context.token_count <= 7_000
+    # The newest are whole. Of the ones before them the answers are left, and
+    # the oldest are gone.
+    assert [
+        (message.question.split(" ord")[0], message.answer.split(" ord")[0])
+        for message in context.messages
+    ] == [
+        (LEFT_OUT_NOTE, "svar 4"),
+        ("dokument 5", "svar 5"),
+        ("dokument 6", "svar 6"),
+    ]
+
+
+def test_the_latest_question_and_its_answer_are_there_whatever_there_is_room_for():
+    # The new question can be about them: "shorter, please" means nothing alone.
+    older = _sent("Vad är ett bygglov?", _NOW)
+    latest = _sent("Skriv en rapport om det här. " + _text(1_000), _NOW)
+    latest.answer = _text(3_000)
+
+    context = _ask_after(older, latest, max_tokens=2_000, refused=Refusal.TOO_LONG)
+
+    (message,) = context.messages
+    assert (message.question, message.answer) == (LEFT_OUT_NOTE, latest.answer)
+
+
+def test_what_tools_returned_goes_before_the_answer_that_was_built_on_it():
+    turn = _sent("Vad beslutade nämnden?", _NOW)
+    turn.tool_calls = [_tool_call(_text(3_000), arguments={"name": "beslut.pdf"})]
+
+    context = _ask_after(turn, max_tokens=2_000, refused=Refusal.TOO_LONG)
+
+    (message,) = context.messages
+    assert (message.question, message.answer) == (turn.question, turn.answer)
+    assert message.tool_calls[0].arguments == {"name": "beslut.pdf"}
+    # Stored before the status was, so nothing is said of how it went.
+    assert message.tool_calls[0].result == LEFT_OUT_NOTE
+
+
+def test_nothing_of_a_question_refused_for_what_it_says_is_sent_again():
+    # Any part of it can be what the provider refused.
+    files = [_text_file("vapen.pdf", "Vapen."), _image("vapen.png")]
+    refused = _unanswered(
+        "Får jag förvara vapen i boden?",
+        files=files,
+        tool_calls=[_tool_call("Vapen.", arguments={"query": "vapen"})],
+    )
+    answered = _sent("Vad är ett bygglov?", _NOW)
+
+    context = _ask_after(
+        answered,
+        refused,
+        vision=True,
+        file_reference_urls={file.id: "https://eneo.test/fil" for file in files},
+        refused=Refusal.OTHER,
+    )
+
+    first, second = context.messages
+    assert (first.question, first.answer) == (answered.question, answered.answer)
+    assert "vapen" not in second.model_dump_json().lower()
+    # What can be told is that something was asked, with files that a tool can
+    # still open.
+    assert second.question.endswith(f"{LEFT_OUT_NOTE}\n\n{LEFT_OUT_PICTURES_NOTE}")
+    assert second.answer == UNANSWERED_NOTE
+    assert all(file_handle(file.id) in second.question for file in files)
+
+
+@pytest.mark.parametrize("refused", [Refusal.OTHER, Refusal.OTHER | Refusal.TOO_LONG])
+def test_nothing_of_it_is_sent_again_when_its_tokens_cannot_be_counted(
+    monkeypatch, refused
+):
+    # Three letters are then taken for no tokens at all.
+    monkeypatch.setattr(
+        context_builder, "count_tokens", lambda text, _model: len(text) // 4
+    )
+    turn = _unanswered(
+        "kpt",
+        files=[_text_file("kpt", "kpt")],
+        tool_calls=[_tool_call("kpt", arguments={"q": "kpt"})],
+    )
+
+    assert "kpt" not in _ask_after(turn, refused=refused).model_dump_json()
+
+
+def test_what_tools_returned_is_left_out_after_a_refusal_for_what_was_said():
+    # The model had begun its answer when the provider refused what a tool
+    # returned. Nothing tells that turn from one that was answered to its end.
+    picture = _image("karta")
+    turn = _sent("Vad beslutade nämnden?", _NOW)
+    turn.files = [_text_file("kallelse.pdf", "Kallelse till möte.")]
+    turn.generated_files = [picture]
+    turn.tool_calls = [
+        _tool_call(
+            "Vapen.", arguments={"name": "beslut.pdf"}, result_status="succeeded"
+        )
+    ]
+
+    context = _ask_after(turn, vision=True, refused=Refusal.OTHER)
+
+    (message,) = context.messages
+    assert "Kallelse till möte." in message.question
+    assert message.question.endswith(turn.question)
+    assert message.answer == turn.answer
+    (call,) = message.tool_calls
+    assert call.arguments == {"name": "beslut.pdf"}
+    assert json.loads(call.result) == {"status": "succeeded", "result": LEFT_OUT_NOTE}
+    assert message.generated_images == []
+
+
+def test_what_was_refused_for_what_it_says_stays_out_when_the_rest_is_cut():
+    # First refused for that, and then for its length as well.
+    refused = _unanswered("Får jag förvara vapen i boden?")
+    answered = _sent(_text(1_500), _NOW)
+    answered.answer = "Ett tillstånd."
+    answered.tool_calls = [_tool_call("Vapen.", result_status="succeeded")]
+
+    context = _ask_after(
+        answered,
+        refused,
+        max_tokens=1_000,
+        refused=Refusal.TOO_LONG | Refusal.OTHER,
+    )
+
+    first, second = context.messages
+    assert (first.question, first.answer) == (LEFT_OUT_NOTE, answered.answer)
+    assert second.question == LEFT_OUT_NOTE
+    assert "vapen" not in context.model_dump_json().lower()
+
+
+def _found(chunks: int) -> list[SimpleNamespace]:
+    """What was found for the question, the best match first."""
+    return [
+        SimpleNamespace(
+            text=f"stycke {n} " + _text(200),
+            chunk_no=n,
+            info_blob_id=uuid4(),
+            info_blob_title="Dokument",
+            info_blob_source_metadata=[],
+        )
+        for n in range(chunks)
+    ]
+
+
+def test_what_is_left_after_the_question_is_shared_with_what_was_found_for_it():
+    # The question and the instructions take most of the smaller budget. Neither
+    # the conversation nor the knowledge has to give way for the other.
+    turns = [_sent(f"fråga {n} " + _text(200), _NOW) for n in range(10)]
+
+    context = _ask_after(
+        *turns,
+        prompt=_text(5_000),
+        info_blob_chunks=_found(10),
+        version=2,
+        max_tokens=7_500,
+        refused=Refusal.TOO_LONG,
+    )
+
+    history = (
+        context.token_count
+        - context.required_token_count
+        - context.knowledge_token_count
+    )
+    assert context.token_count <= 7_500
+    assert history > 800
+    assert context.knowledge_token_count > 800
+    assert "stycke 0 " in context.prompt
+    assert context.messages[-1].question == turns[-1].question
+
+
+@pytest.mark.parametrize("refused", list(Refusal))
+def test_a_refused_conversation_is_the_same_when_nothing_can_be_left_out(refused):
+    turns = [_sent("Vad är ett bygglov?", _NOW), _sent("Vad kostar det?", _NOW)]
+
+    assert _ask_after(*turns, refused=refused) == _ask_after(*turns)
+
+
+def test_older_questions_do_not_take_the_place_of_what_was_refused():
+    # Next to the knowledge there is no room for the whole conversation. With
+    # more of it than before, the same request would only be refused again.
+    turns = [_sent(f"fråga {n} " + _text(200), _NOW) for n in range(10)]
+    request = {
+        "prompt": _text(5_000),
+        "info_blob_chunks": _found(10),
+        "version": 2,
+        "max_tokens": 13_000,
+    }
+
+    refused = _ask_after(*turns, **request, refused=Refusal.OTHER)
+
+    assert refused == _ask_after(*turns, **request)
 
 
 @pytest.mark.parametrize("has_files", [False, True])

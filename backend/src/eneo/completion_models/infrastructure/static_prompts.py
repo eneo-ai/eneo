@@ -81,6 +81,14 @@ ATTACHED_FILE_REFERENCES_INSTRUCTION = (
 )
 
 
+# Stand in for what a stored turn lacks when the conversation is replayed. The
+# model reads them as what was said, so they state only what is so.
+UNANSWERED_NOTE = "[This question got no answer.]"
+LEFT_OUT_NOTE = "[Left out here, so you cannot see it.]"
+LEFT_OUT_FILES_NOTE = "[Files left out here, so you cannot see them.]"
+LEFT_OUT_PICTURES_NOTE = "[Pictures left out here, so you cannot see them.]"
+
+
 # Appended to the system prompt on chat turns, where each user message can end
 # with a line saying when it was sent (rendered by AmbientContext). The times
 # themselves ride on the messages: a clock in the system prompt would change it

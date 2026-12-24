@@ -888,6 +888,22 @@ describe("ChatView with nobody to answer", () => {
   );
 });
 
+const TEXT_KEPT = "Det du skrev finns kvar i textfältet.";
+
+/** Once the answer has begun, the provider finds the question too long. */
+async function refuseAsTooLong() {
+  await waitFor(() => expect(spies.contextStream).not.toBeNull());
+  await act(async () => {
+    spies.contextStream!.enqueue({
+      type: "data-error",
+      data: { code: 400, reason: "provider_context_window_exceeded" }
+    });
+    spies.contextStream!.enqueue({ type: "error", errorText: "Backend text" });
+    spies.contextStream!.close();
+  });
+  await screen.findByText(/^Det här är mer än modellen klarar/);
+}
+
 describe("ChatView when generation fails", () => {
   it("says the session expired when the request is refused, with status and trace id for support", async () => {
     spies.mode = "refused";
@@ -1033,16 +1049,11 @@ describe("ChatView when generation fails", () => {
     });
     await waitFor(() => expect(screen.queryByText("Laddar upp…")).toBeNull());
     ask("Sammanfatta policyn");
-    await waitFor(() => expect(spies.contextStream).not.toBeNull());
-    await act(async () => {
-      spies.contextStream!.enqueue({ type: "data-error", data: { code: 9003 } });
-      spies.contextStream!.enqueue({ type: "error", errorText: "Context window exceeded" });
-      spies.contextStream!.close();
-    });
-    await screen.findByText(/Din input är för stor för denna modell/);
+    await refuseAsTooLong();
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe(
       "Sammanfatta policyn"
     );
+    expect(screen.getByText(TEXT_KEPT)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Ta bort Policy.pdf" })).toBeNull();
     spies.mode = "answer";
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
@@ -1051,6 +1062,18 @@ describe("ChatView when generation fails", () => {
     expect(uploadCount()).toBe(uploadsBefore + 1);
     view.unmount();
     expect(vi.mocked(browserApi.DELETE).mock.calls.length).toBe(deleteCount);
+  });
+
+  it("claims no kept text when the question was only a file", async () => {
+    spies.mode = "late-context";
+    const attachments = await renderPdfChat()();
+    await waitFor(() => expect(within(attachments).queryByText("Laddar upp…")).toBeNull());
+    const field = screen.getByRole("textbox", { name: /^Fråga / });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await refuseAsTooLong();
+    expect(screen.queryByText(TEXT_KEPT)).toBeNull();
+    fireEvent.change(field, { target: { value: "Vad står det i filen?" } });
+    expect(screen.queryByText(TEXT_KEPT)).toBeNull();
   });
 
   it("clears the empty draft error when a file is attached and sends it alone on Enter", async () => {
