@@ -7,12 +7,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
 import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
-import { QueryStateBoundary } from "@/components/composites/query-state";
+import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { useLastAnswer } from "@/lib/hooks/use-last-answer";
 import { useSearchDraft } from "@/lib/hooks/use-search-draft";
 import { showListTop } from "@/lib/show-list-top";
 import { cn } from "@/lib/utils";
@@ -50,6 +51,7 @@ function LogsTab() {
     placeholderData: keepPreviousData
   });
   const { data, error, isPlaceholderData } = logsQuery;
+  const failed = blockingError(logsQuery);
 
   // 401 = no active access session; show the justification gate instead. When
   // the session ends while the log is open, focus follows to the gate.
@@ -71,8 +73,10 @@ function LogsTab() {
     replaceUrl(query ? `${pathname}?${query}` : pathname);
   }
 
+  const counted = useLastAnswer({ ...filters, page: undefined }, logsQuery);
+  const lastPage = Math.max(1, counted?.total_pages ?? 1);
+  const shownPage = data && !failed ? data.page : filters.page;
   // A page past the end (its entries were removed, or an old link): show the last page.
-  const lastPage = Math.max(1, data?.total_pages ?? 1);
   useEffect(() => {
     if (!data || isPlaceholderData || filters.page <= lastPage) return;
     const query = auditFiltersSearchParams({ ...filters, page: lastPage }).toString();
@@ -104,11 +108,11 @@ function LogsTab() {
             ref={listRef}
             tabIndex={-1}
             aria-busy={isPlaceholderData || undefined}
-            className={cn(isPlaceholderData && "opacity-60 transition-opacity")}
+            className={cn(isPlaceholderData && !failed && "opacity-60 transition-opacity")}
           >
             <QueryStateBoundary query={logsQuery} rows={5}>
               {(page) =>
-                page.page > lastPage ? (
+                page.page > Math.max(1, page.total_pages) ? (
                   <LoadingState rows={5} />
                 ) : page.logs.length === 0 ? (
                   <EmptyState title={t("audit_no_logs_found")} />
@@ -119,11 +123,11 @@ function LogsTab() {
             </QueryStateBoundary>
           </div>
 
-          {data && lastPage > 1 && (
+          {counted && lastPage > 1 && (
             <div className="flex items-center justify-between">
               {/* The page in view: while the next one loads, still the one before it. */}
               <span className="text-muted-foreground text-sm">
-                {t("page")} {Math.min(data.page, lastPage)} / {lastPage} · {data.total_count}
+                {t("page")} {Math.min(shownPage, lastPage)} / {lastPage} · {counted.total_count}
               </span>
               <Pagination
                 variant="none"
@@ -132,7 +136,7 @@ function LogsTab() {
                 onChange={(page) => {
                   showListTop(listRef.current);
                   patchFilters({ page });
-                  // Should the pager leave (the page could not be read), focus moves to the list.
+                  // Should the pager leave (one page is left), focus moves to the list.
                   rescueFocus(listRef.current);
                 }}
               />

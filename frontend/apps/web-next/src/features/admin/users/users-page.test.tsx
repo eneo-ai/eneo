@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EneoApiError } from "@/lib/api/errors";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -558,6 +559,60 @@ describe("AdminUsersPage paging", () => {
     expect(next.getAttribute("aria-disabled")).toBe("true");
     expect(next.hasAttribute("disabled")).toBe(false);
     expect(document.activeElement).toBe(next);
+  });
+
+  /** The users cannot be read until `mend` is called. */
+  function breakUsers() {
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, init: unknown) =>
+      path === "/api/v1/admin/users/"
+        ? Promise.reject(new EneoApiError("away", { status: 503 }))
+        : answer(path, init)
+    );
+    return () => api.GET.mockImplementation(answer);
+  }
+
+  it("says that the users could not be read, not that there are none", async () => {
+    serve(() => ({ items: users }));
+    const mend = breakUsers();
+    renderUsers();
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    expect(screen.queryByText("Inga användare hittades")).toBeNull();
+    mend();
+    fireEvent.click(retry);
+    expect(await screen.findByText("anna.lind@kommun.se")).toBeTruthy();
+  });
+
+  it("keeps the pager, and the keyboard's place, when a page cannot be read", async () => {
+    serve((query) => ({ items: [user({ email: `sida${query.page}@kommun.se` })], totalPages: 2 }));
+    renderUsers();
+    await screen.findByText("sida1@kommun.se");
+    breakUsers();
+    const next = screen.getByRole("button", { name: "Gå till nästa sida" });
+    next.focus();
+    fireEvent.click(next);
+    await screen.findByRole("button", { name: "Försök igen" });
+    expect(document.activeElement).toBe(next);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByText("sida1@kommun.se")).toBeTruthy();
+  });
+
+  it("offers no pages of another list until that list has been read", async () => {
+    serve((query) => ({ items: [user({ email: `sida${query.page}@kommun.se` })], totalPages: 3 }));
+    renderUsers();
+    await screen.findByText("sida1@kommun.se");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    const serveNow = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (path: string, init: unknown) => {
+      if (path === "/api/v1/admin/users/") await pending;
+      return serveNow(path, init);
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /^Inaktiva/ }));
+    expect(screen.getByText("sida1@kommun.se")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gå till nästa sida" })).toBeNull();
+    await act(async () => release());
+    expect(await screen.findByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
   });
 
   it("shows the last page instead of an empty one when the page runs past the end", async () => {

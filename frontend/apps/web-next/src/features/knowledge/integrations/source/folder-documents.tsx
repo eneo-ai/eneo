@@ -18,13 +18,14 @@ import { useEffect, useRef, useState } from "react";
 import { Table } from "@/components/astryx/table";
 import { TextInput } from "@/components/astryx/text-input";
 import { ClientTime, useClientTimeText } from "@/components/composites/client-time";
-import { QueryStateBoundary } from "@/components/composites/query-state";
+import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
 import { LoadingState } from "@/components/composites/loading-state";
 import { browserApi } from "@/lib/api/browser";
 import { MEDIA } from "@/lib/breakpoints";
 import { formatBytes } from "@/lib/format";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useLastAnswer } from "@/lib/hooks/use-last-answer";
 import { useSpace } from "@/features/spaces/use-space";
 import type { IntegrationKnowledge } from "../../knowledge";
 import { BlobPreviewDialog } from "../../blobs";
@@ -279,7 +280,8 @@ export function FolderDocuments({
   const data = documents.data;
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
-  const lastPage = data ? Math.max(1, Math.ceil(data.total_count / DOCUMENTS_PAGE_SIZE)) : 1;
+  const counted = useLastAnswer([item.id, q], documents);
+  const lastPage = Math.max(1, Math.ceil((counted?.total_count ?? 0) / DOCUMENTS_PAGE_SIZE));
   // A sync that shrank the folder under the current page: show its last page.
   if (data && !documents.isPlaceholderData && page > lastPage) setPage(lastPage);
   // An empty page of a folder that has documents: one past the end, on its way to the last page.
@@ -306,7 +308,7 @@ export function FolderDocuments({
           ? t("integration_documents_empty_never_synced")
           : t("integration_documents_empty_synced");
   const rangeText =
-    data && data.items.length > 0
+    data && data.items.length > 0 && !blockingError(documents)
       ? t("integration_documents_showing_range", {
           from: data.offset + 1,
           to: data.offset + data.items.length,
@@ -466,45 +468,48 @@ export function FolderDocuments({
             >
               {(data) =>
                 data.items.length > 0 ? (
-                  <>
-                    <div aria-busy={documents.isFetching || undefined}>
-                      <Table
-                        data={data.items}
-                        columns={columns}
-                        idKey="id"
-                        aria-label={t("integration_documents_table_label", { name: item.name })}
-                        pinnedColumn="name"
-                        className="[--table-sticky-background:var(--color-ax-surface)]"
-                        plugins={{ sort: sortPlugin }}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                      <p className="text-ax-text-secondary">
-                        {rangeText} ·{" "}
-                        {t("integration_documents_total_size", {
-                          size: formatBytes(data.total_size, locale)
-                        })}
-                      </p>
-                      {/* Never disabled while a page loads: that would take focus from the
-                    pressed button. The previous page stays visible (aria-busy). */}
-                      {lastPage > 1 ? (
-                        <Pagination
-                          page={Math.min(page, lastPage)}
-                          totalPages={lastPage}
-                          onChange={changePage}
-                          variant={isNarrow ? "compact" : "pages"}
-                          size="sm"
-                          label={t("integration_documents_pagination_label", { name: item.name })}
-                        />
-                      ) : null}
-                    </div>
-                  </>
+                  <div aria-busy={documents.isFetching || undefined}>
+                    <Table
+                      data={data.items}
+                      columns={columns}
+                      idKey="id"
+                      aria-label={t("integration_documents_table_label", { name: item.name })}
+                      pinnedColumn="name"
+                      className="[--table-sticky-background:var(--color-ax-surface)]"
+                      plugins={{ sort: sortPlugin }}
+                    />
+                  </div>
                 ) : (
                   <p className="text-ax-text-secondary py-8 text-sm">{emptyText}</p>
                 )
               }
             </QueryStateBoundary>
           )}
+
+          {rangeText !== null || lastPage > 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <p className="text-ax-text-secondary">
+                {data && rangeText !== null
+                  ? `${rangeText} · ${t("integration_documents_total_size", {
+                      size: formatBytes(data.total_size, locale)
+                    })}`
+                  : null}
+              </p>
+              {/* Never disabled while a page loads: that would take focus from the
+                  pressed button. The previous page stays visible (aria-busy).
+                  Outside the boundary: it stays when a page cannot be read. */}
+              {lastPage > 1 ? (
+                <Pagination
+                  page={Math.min(page, lastPage)}
+                  totalPages={lastPage}
+                  onChange={changePage}
+                  variant={isNarrow ? "compact" : "pages"}
+                  size="sm"
+                  label={t("integration_documents_pagination_label", { name: item.name })}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </>
       )}
     </section>
