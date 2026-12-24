@@ -171,6 +171,23 @@ class QuestionRepository:
     async def _add_references(
         self, question_id: int, chunks: list[InfoBlobChunkInDBWithScore]
     ) -> list[InfoBlobReferences]:
+        """Store the sources of an answer.
+
+        One that was deleted while the answer was written is left out, or its
+        foreign key would refuse the whole answer. The lock holds the others
+        until the answer is saved.
+        """
+        if not chunks:
+            return []
+        kept = set(
+            await self.session.scalars(
+                sa.select(InfoBlobs.id)
+                .where(InfoBlobs.id.in_([chunk.info_blob_id for chunk in chunks]))
+                .order_by(InfoBlobs.id)
+                .with_for_update(read=True, key_share=True)
+            )
+        )
+        chunks = [chunk for chunk in chunks if chunk.info_blob_id in kept]
         if not chunks:
             return []
 

@@ -22,6 +22,30 @@ import { EneoError } from "../client/client.js";
  */
 
 /**
+ * The backend reports a failed answer as its own `error` event and then ends
+ * the stream normally. Throw this for it, so the caller does not treat a
+ * truncated answer as a completed one.
+ *
+ * The conversation keeps what the answer held, and `response.session_id` names
+ * it: a new conversation that fails before any text has not told its id yet.
+ * @param {{ error?: unknown, code?: unknown, error_code?: unknown, session_id?: unknown }} data
+ */
+export function failedAnswer(data) {
+  return new EneoError(
+    typeof data.error === "string" && data.error ? data.error : "The answer failed.",
+    "SERVER",
+    200,
+    0,
+    {
+      session_id: data.session_id,
+      error_code: data.error_code,
+      code: typeof data.code === "string" && data.code ? data.code : "stream_error",
+      message: data.error
+    }
+  );
+}
+
+/**
  * Consume one conversation stream and return the assembled message.
  * @param {import('../client/client').Client} client
  * @param {Parameters<import('../client/client').Client["stream"]>[0]} endpoint
@@ -122,19 +146,7 @@ export async function readConversationStream(client, endpoint, args, callbacks, 
               break;
 
             case "error":
-              // The backend reports a failed answer as its own event and then
-              // ends the stream normally; surface it so the caller does not
-              // treat a truncated answer as a completed one.
-              throw new EneoError(
-                typeof data.error === "string" && data.error ? data.error : "The answer failed.",
-                "SERVER",
-                200,
-                0,
-                {
-                  code: typeof data.code === "string" && data.code ? data.code : "stream_error",
-                  message: data.error
-                }
-              );
+              throw failedAnswer(data);
           }
         }
       }

@@ -383,6 +383,18 @@ def raise_provider_unavailable(exc: BaseException) -> NoReturn:
     raise classify_provider_failure(exc).to_exception() from exc
 
 
+def refused_credentials(
+    exc: BaseException, *, provider_type: str
+) -> APIKeyNotConfiguredException | None:
+    """The answer when a provider refuses the credentials it is configured with."""
+    if not isinstance(exc, AuthenticationError):
+        return None
+    return APIKeyNotConfiguredException(
+        f"Invalid API credentials for provider '{provider_type}'. "
+        "Please verify the provider configuration."
+    )
+
+
 def raise_public_litellm_error(
     exc: BaseException,
     *,
@@ -397,10 +409,8 @@ def raise_public_litellm_error(
     if is_unavailable(exc):
         raise_unavailable(exc)
 
-    if isinstance(exc, AuthenticationError):
-        raise APIKeyNotConfiguredException(
-            f"Invalid API credentials for provider '{provider_type}'. "
-            "Please verify the provider configuration."
-        ) from exc
+    refused = refused_credentials(exc, provider_type=provider_type)
+    if refused is not None:
+        raise refused from exc
 
     raise classify_provider_failure(exc).to_exception() from exc

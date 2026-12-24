@@ -131,6 +131,8 @@ async def persist_partial_question_answer(
     generated_files: Sequence[File] | None = None,
     tool_calls: list[ToolCallInfo] | None = None,
     consultations: list[ConsultationInfo] | None = None,
+    info_blob_chunks: list[InfoBlobChunkInDBWithScore] | None = None,
+    mcp_tool_references: list["McpToolReference"] | None = None,
 ) -> None:
     """Persist the answer text on a previously-created placeholder question using a fresh
     DB session.
@@ -160,6 +162,8 @@ async def persist_partial_question_answer(
                 generated_files=list(generated_files) if generated_files else None,
                 tool_calls=tool_calls or None,
                 consultations=consultations,
+                info_blob_chunks=info_blob_chunks,
+                mcp_tool_references=mcp_tool_references,
             )
         logger.info(
             "Persisted partial chat answer on stream abort",
