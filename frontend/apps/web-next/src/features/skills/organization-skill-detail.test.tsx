@@ -680,6 +680,55 @@ describe("organisation skill detail", () => {
       );
     });
 
+    it.each([
+      // Version 3 is approved, and nothing uses it yet.
+      { behind: 2, usedBy: currentRevision.id, says: "skills_rollout_publication_changed" },
+      // Version 3 is approved, and everything uses it already.
+      { behind: 0, usedBy: "rev-3", says: "organization_skills_rollout_none_left" }
+    ])(
+      "starts nothing when another version was approved meanwhile, and $behind use an older one",
+      async ({ behind, usedBy, says }) => {
+        const { first, answerWith } = await updateOnce();
+        fireEvent.click(first);
+        await waitFor(() => expect(advanced()).toEqual(["apps"]));
+        const again = await offer();
+        const receipt = screen.getByRole("table");
+        answerWith(() =>
+          ok({
+            ...adoptionPage,
+            summary: {
+              ...adoptionPage.summary!,
+              behind_published_count: behind,
+              revision_counts: [
+                { ...adoptionPage.summary!.revision_counts[0]!, revision_id: usedBy }
+              ]
+            }
+          })
+        );
+        fireEvent.click(again);
+
+        await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1));
+        expect(toast.info).toHaveBeenCalledWith(says);
+        expect(advanced()).toEqual(["apps"]);
+        expect(receipt.isConnected).toBe(true);
+      }
+    );
+
+    it("says when the bindings could not be counted again, and counts again on request", async () => {
+      let answer: () => unknown = () => ok(usage({ assistants: 0, apps: 0 }));
+      get.mockImplementation((path: string) => (path.endsWith("/adoption/") ? answer() : ok({})));
+      const client = show(<OrganizationSkillPublication skill={publishedSkill} unsaved={false} />);
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      answer = () => Promise.reject(new EneoApiError("Tjänsten svarar inte", { status: 503 }));
+      await act(() => client.refetchQueries({ queryKey: ORGANIZATION_SKILLS_KEY }));
+      expect(await screen.findByText("organization_skills_rollout_count_error_title")).toBeTruthy();
+
+      answer = () => ok(usage({ assistants: 1, apps: 0 }));
+      fireEvent.click(screen.getByRole("button", { name: "query_error_retry_named" }));
+      expect(await offer()).toBeTruthy();
+      expect(screen.queryByText("organization_skills_rollout_count_error_title")).toBeNull();
+    });
+
     it("keeps the receipt and the button, and says why, when the bindings cannot be counted", async () => {
       const { first, answerWith } = await updateOnce();
       let left = { assistants: 1, apps: 1 };
@@ -692,7 +741,7 @@ describe("organisation skill detail", () => {
       again.focus();
       fireEvent.click(again);
 
-      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(await screen.findByText("organization_skills_rollout_count_error_title")).toBeTruthy();
       expect(advanced()).toEqual(["assistants", "apps"]);
       expect(updated()).toHaveLength(1);
       expect(document.activeElement).toBe(again);
