@@ -552,7 +552,7 @@
   "config_attachment_meter_summary": "≈ {used} / {limit} tokens ({percent}%)",
   "config_attachment_meter_aria": "Uppskattad fast kontext",
   "config_attachment_meter_over_budget": "Prompten och bilagorna får inte plats i den här modellens context window. Ta bort något eller välj en modell med större kontext — annars går assistenten inte att spara.",
-  "context_usage_will_exceed_estimate": "Estimatet överskrider kontextfönstret. Det går fortfarande att skicka eftersom modellleverantören kontrollerar den slutliga förfrågan.",
+  "context_usage_will_exceed_estimate": "Estimatet överskrider kontextfönstret. Det går fortfarande att skicka eftersom modelleverantören kontrollerar den slutliga förfrågan.",
   "context_usage_section_baseline": "Assistentens fasta kontext",
   "context_usage_section_locked": "Senaste modellbegäran",
   "context_usage_section_pending": "Beräknad väntande input",
