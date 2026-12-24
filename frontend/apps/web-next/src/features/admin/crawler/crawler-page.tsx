@@ -324,6 +324,8 @@ export function CrawlerPage() {
   const fetchedAt = useClientTimeText(data?.as_of, "date_time");
   const rows = isSchedule ? schedule : overview;
   const pages = pager(rows);
+  // Also while it is retried: the retry button stays under focus.
+  const failed = blockingError(rows);
   const filtered =
     Boolean(search) || status !== "all" || interval !== "all" || scheduleState !== "all";
   const loading = overview.isFetching || (isSchedule && schedule.isFetching);
@@ -632,18 +634,17 @@ export function CrawlerPage() {
               ) : null}
             </form>
 
-            {/* The page's own copy for a failed poll (data kept) and a failed first read;
-              blockingError keeps the retry under focus while a first read retries. */}
-            {rows.isError || blockingError(rows) ? (
+            {/* The page's own copy for a failed poll (data kept) and a failed first read. */}
+            {rows.isError || failed ? (
               <ListError
                 error={rows.error}
-                title={data ? t("admin_crawler_refresh_error") : t("admin_crawler_error")}
+                title={failed ? t("admin_crawler_error") : t("admin_crawler_refresh_error")}
                 isRetrying={rows.isFetching}
                 onRetry={() => void rows.refetch()}
               />
             ) : null}
 
-            {rows.isPending && !blockingError(rows) ? (
+            {failed ? null : rows.isPending ? (
               <LoadingState rows={3} />
             ) : isSchedule && schedule.data ? (
               <ScheduleTable

@@ -456,6 +456,56 @@ describe("CrawlerPage", () => {
       expect(state.requests.at(-1)?.query?.cursor).toBe("2");
     });
 
+    it("keeps the retry button of a page under the keyboard until the page has come", async () => {
+      const history = twoPages((name) => ({ items: [run({ id: name })], total_count: 2 }));
+      let answer: (cursor: unknown) => unknown = history.answer;
+      state.history = (cursor) => answer(cursor);
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Intranätet" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Intranätet" }));
+      fireEvent.click(await dialog.findByRole("tab", { name: "Historik" }));
+      const next = await dialog.findByRole("button", { name: "Gå till nästa sida" });
+      answer = () => Promise.reject(new Error("away"));
+      fireEvent.click(next);
+      const retry = await dialog.findByRole("button", { name: /^Försök igen/ });
+
+      let fail!: () => void;
+      answer = () => new Promise((_, reject) => (fail = () => reject(new Error("away"))));
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      expect(document.activeElement).toBe(retry);
+      expect(dialog.queryByRole("table", { name: "Historik" })).toBeNull();
+      fail();
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBeNull());
+      expect(document.activeElement).toBe(retry);
+
+      answer = history.answer;
+      fireEvent.click(retry);
+      expect(await dialog.findByRole("table", { name: "Historik" })).toBeTruthy();
+      expect(retry.isConnected).toBe(false);
+    });
+
+    it("keeps the retry button of the crawler's own list too", async () => {
+      const list = twoPages(overview);
+      let answer: (cursor: unknown) => unknown = list.answer;
+      state.overview = () => answer(lastOverviewQuery()?.cursor);
+      show();
+      await screen.findByRole("button", { name: "Intranätet" });
+      answer = () => Promise.reject(new Error("away"));
+      fireEvent.click(button("nästa"));
+      const failure = await screen.findByText("Kunde inte hämta crawleröversikten.");
+      const retry = screen.getByRole("button", { name: /^Försök igen/ });
+
+      answer = () => new Promise(() => {});
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      expect(document.activeElement).toBe(retry);
+      expect(failure.isConnected).toBe(true);
+      expect(screen.queryByRole("button", { name: "Intranätet" })).toBeNull();
+    });
+
     it("never shows one website's history under another's name", async () => {
       const [first] = overview().items;
       state.overview = () => ({
