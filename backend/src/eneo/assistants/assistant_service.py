@@ -82,6 +82,7 @@ from eneo.help_assistants.infrastructure.org_space_assistant_role_repo import (
     OrgSpaceAssistantRoleRepo,
 )
 from eneo.icons.icon_repo import IconRepository
+from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.internal_mcp import (
     build_files_mcp_server,
     build_knowledge_mcp_server,
@@ -98,7 +99,6 @@ from eneo.main.exceptions import (
     NotFoundException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
-    mapped_answer,
 )
 from eneo.main.logging import get_logger
 from eneo.main.models import (
@@ -483,6 +483,8 @@ def _failed_turn(exc: Exception, *, question_id: UUID) -> Completion:
     It says what the HTTP API would have answered before that. An unexpected
     failure is not explained to the reader.
     """
+    from eneo.server.exception_handlers import mapped_answer
+
     status_code, message = mapped_answer(exc) or (500, "")
     log_error(
         logger,
@@ -3095,6 +3097,25 @@ class AssistantService:
                 ),
             )
 
+        def _sources(
+            answer: str, mcp_references: Sequence[McpToolReference]
+        ) -> tuple[list[InfoBlobChunkInDBWithScore], list[McpToolReference]]:
+            """The knowledge and the tool results to store with an answer, also
+            with one that was cut off."""
+            return (
+                get_references(
+                    response_string=answer,
+                    info_blobs=datastore_result.no_duplicate_chunks,
+                    version=version,
+                    get_id_func=lambda chunk: chunk.info_blob_id,
+                ),
+                filter_mcp_tool_references(
+                    response_string=answer,
+                    references=mcp_references,
+                    version=version,
+                ),
+            )
+
         if stream:
 
             async def response_stream() -> AsyncGenerator[Completion, None]:
@@ -3242,12 +3263,8 @@ class AssistantService:
                             # a cut-off answer from a finished one.
                             yield chunk
 
-                    # Get the references for the whole response
-                    reference_chunks = get_references(
-                        response_string=response_string,
-                        info_blobs=datastore_result.no_duplicate_chunks,
-                        version=version,
-                        get_id_func=lambda chunk: chunk.info_blob_id,
+                    reference_chunks, stored_mcp_references = _sources(
+                        response_string, mcp_tool_references
                     )
                     # Prefer actual provider token counts, fall back to litellm estimates
                     if stream_usage and stream_usage.prompt_tokens is not None:
@@ -3334,12 +3351,7 @@ class AssistantService:
                         history_revision=session.history_revision,
                         tool_calls=tool_calls if tool_calls else None,
                         consultations=list(consultations.values()) or None,
-                        mcp_tool_references=filter_mcp_tool_references(
-                            response_string=response_string,
-                            references=mcp_tool_references,
-                            version=version,
-                        )
-                        or None,
+                        mcp_tool_references=stored_mcp_references or None,
                         reasoning=reasoning_string or None,
                         skill_provenance=skill_provenance,
                         skill_activation=skill_activation,
@@ -3435,6 +3447,9 @@ class AssistantService:
                         _attach_generated_file_ids(
                             tool_calls, generated_file_ids_by_call
                         )
+                        reference_chunks, stored_mcp_references = _sources(
+                            response_string, mcp_tool_references
+                        )
                         schedule_background_save(
                             persist_partial_question_answer(
                                 tenant_id=tenant_id,
@@ -3453,6 +3468,8 @@ class AssistantService:
                                 generated_files=list(generated_files),
                                 tool_calls=tool_calls or None,
                                 consultations=list(consultations.values()) or None,
+                                info_blob_chunks=reference_chunks,
+                                mcp_tool_references=stored_mcp_references or None,
                             )
                         )
                         logger.info(
@@ -3517,17 +3534,8 @@ class AssistantService:
                         non_streaming_tool_calls, generated_file_ids_by_call
                     )
 
-            non_streaming_mcp_refs = filter_mcp_tool_references(
-                response_string=final_answer,
-                references=non_streaming_mcp_refs,
-                version=version,
-            )
-
-            reference_chunks = get_references(
-                response_string=final_answer,
-                info_blobs=datastore_result.no_duplicate_chunks,
-                version=version,
-                get_id_func=lambda chunk: chunk.info_blob_id,
+            reference_chunks, non_streaming_mcp_refs = _sources(
+                final_answer, non_streaming_mcp_refs
             )
             # Prefer actual provider token counts, fall back to litellm estimates
             if response.usage and response.usage.prompt_tokens is not None:

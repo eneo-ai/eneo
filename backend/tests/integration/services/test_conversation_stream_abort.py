@@ -10,10 +10,12 @@ file focuses on the DB-level behavior that those unit tests can't validate with 
 3. The abort-path `persist_partial_question_answer` works through a fresh sessionmanager
    session and refuses to write across tenants (defense-in-depth on the WHERE clause).
 4. What a failed turn stored while it answered stays, through every endpoint that asks.
+5. An older endpoint tells a client that streams when an answer broke off.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
@@ -27,20 +29,26 @@ from eneo.ai_models.completion_models.completion_model import (
     McpToolReference,
     ResponseType,
 )
+from eneo.completion_models.domain.execution_budget import ExecutionLimitReached
 from eneo.completion_models.domain.skill_activation import (
     SKILL_ACTIVATION_TOOL_NAME,
     ProviderToolCall,
 )
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.database.database import sessionmanager
+from eneo.database.tables.ai_models_table import EmbeddingModels
 from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
+from eneo.database.tables.collections_table import CollectionsTable
+from eneo.database.tables.info_blobs_table import InfoBlobs, InfoBlobVersionState
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
 from eneo.questions.question import ToolCallInfo
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions.session_service import (
+    drain_background_saves,
     persist_final_skill_runtime_state,
     persist_partial_question_answer,
 )
@@ -318,6 +326,95 @@ async def test_persist_partial_question_answer_writes_via_fresh_session(
             "Recorded policy",
             None,
         ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finished", [True, False], ids=["finished", "partial"])
+async def test_an_answer_is_saved_without_a_source_that_was_deleted_meanwhile(
+    client, db_container, default_user, default_user_token, finished
+):
+    """A crawl or an editor can delete a document while an answer cites it."""
+    space_id = await _create_space(client, default_user_token)
+    assistant_id = await _create_assistant(client, default_user_token, space_id)
+
+    async with db_container() as container:
+        db = container.session()
+        embedding_model = (await db.scalars(sa.select(EmbeddingModels).limit(1))).one()
+        collection = CollectionsTable(
+            name="Opening hours",
+            size=0,
+            user_id=default_user.id,
+            tenant_id=default_user.tenant_id,
+            embedding_model_id=embedding_model.id,
+            space_id=UUID(space_id),
+        )
+        db.add(collection)
+        await db.flush()
+        document = InfoBlobs(
+            title="hours.txt",
+            text="Open 8-16",
+            size=9,
+            source_id=uuid4(),
+            version_state=InfoBlobVersionState.ACTIVE.value,
+            user_id=default_user.id,
+            tenant_id=default_user.tenant_id,
+            group_id=collection.id,
+            embedding_model_id=embedding_model.id,
+        )
+        db.add(document)
+        await db.flush()
+        document_id = document.id
+        session_service = container.session_service()
+        question_id, _ = await session_service.create_question_placeholder(
+            question="When are you open?",
+            session=await session_service.create_session(
+                name="abort-test", assistant_id=UUID(assistant_id)
+            ),
+            files=None,
+            assistant_id=UUID(assistant_id),
+            completion_model=None,
+        )
+
+    deleted_id = uuid4()
+    sources = [
+        InfoBlobChunkInDBWithScore(
+            id=uuid4(),
+            text="Open 8-16",
+            chunk_no=0,
+            info_blob_id=info_blob_id,
+            info_blob_title="hours.txt",
+            tenant_id=default_user.tenant_id,
+            score=0.9,
+        )
+        for info_blob_id in (deleted_id, document_id)
+    ]
+    if finished:
+        async with db_container() as container:
+            await container.session_service().complete_question_with_answer(
+                question_id=question_id,
+                answer="We are open 8-16",
+                num_tokens_question=4,
+                num_tokens_answer=6,
+                info_blob_chunks=sources,
+            )
+    else:
+        await persist_partial_question_answer(
+            tenant_id=default_user.tenant_id,
+            question_id=question_id,
+            answer="We are open 8-16",
+            num_tokens_answer=6,
+            info_blob_chunks=sources,
+        )
+
+    async with db_container() as container:
+        repo = QuestionRepository(container.session(), include_user_uploads=False)
+        saved = await repo.get_for_tenant(
+            id=question_id, tenant_id=default_user.tenant_id
+        )
+    assert saved is not None
+    assert saved.answer == "We are open 8-16"
+    assert [source.id for source in saved.info_blobs] == [document_id]
 
 
 @pytest.mark.integration
@@ -808,8 +905,8 @@ _FAILURE = Completion(
     error_reason="provider_unreachable",
     stop=True,
 )
-
-
+# Stops the turn where it stands; what it had is saved in the background.
+_LIMIT = ExecutionLimitReached("tool_calls")
 _SOURCE = "https://example.test/opening-hours"
 
 
@@ -840,13 +937,15 @@ def _generated_image() -> Completion:
 
 
 @pytest.fixture
-async def answer(monkeypatch) -> list[Completion]:
-    """What the model gives for the next question."""
-    chunks: list[Completion] = []
+async def answer(monkeypatch) -> list[Completion | Exception]:
+    """What the model gives for the next question; an exception is raised."""
+    chunks: list[Completion | Exception] = []
 
     async def get_response(self: CompletionService, *, model, **kwargs):
         async def stream():
             for chunk in chunks:
+                if isinstance(chunk, Exception):
+                    raise chunk
                 yield replace(chunk)
 
         return CompletionModelResponse(
@@ -898,12 +997,21 @@ async def assistant_with_specialist(
     "endpoint", ["assistant", "assistant-follow-up", "conversation"]
 )
 @pytest.mark.parametrize(
-    ("text", "file", "failed"),
+    ("text", "file", "failure", "status", "code"),
     [
-        pytest.param(True, True, True, id="text-file-failure"),
-        pytest.param(False, True, True, id="file-failure"),
-        pytest.param(True, False, True, id="text-failure"),
-        pytest.param(True, True, False, id="success"),
+        pytest.param(
+            True, True, _FAILURE, 503, "provider_unreachable", id="text-file-failure"
+        ),
+        pytest.param(
+            False, True, _FAILURE, 503, "provider_unreachable", id="file-failure"
+        ),
+        pytest.param(
+            True, False, _FAILURE, 503, "provider_unreachable", id="text-failure"
+        ),
+        pytest.param(
+            True, True, _LIMIT, 422, "execution_limit_tool_calls", id="text-file-limit"
+        ),
+        pytest.param(True, True, None, 200, None, id="success"),
     ],
 )
 async def test_a_failed_turn_keeps_what_it_had_answered(
@@ -915,7 +1023,9 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     stream,
     text,
     file,
-    failed,
+    failure,
+    status,
+    code,
 ):
     headers = {"Authorization": f"Bearer {default_user_token}"}
     asked = f"/api/v1/assistants/{assistant_with_specialist}/sessions/"
@@ -932,16 +1042,17 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     answer[:] = [
         *([_tool_call_with_a_source(), _TEXT] if text else []),
         *([_generated_image()] if file else []),
-        *([_FAILURE] if failed else []),
+        *([failure] if failure else []),
     ]
     response = await client.post(asked, json=question, headers=headers)
 
     if stream:
         assert response.status_code == 200, response.text
-        assert ("event: error" in response.text) is failed
+        assert ("event: error" in response.text) is (failure is not None)
     else:
-        assert response.status_code == (503 if failed else 200), response.text
-        assert (response.json().get("code") == "provider_unreachable") is failed
+        assert response.status_code == status, response.text
+        assert response.json().get("code") == code
+    await drain_background_saves(timeout=10)
 
     [conversation] = (
         await client.get(
@@ -969,3 +1080,67 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
         )
         assert link.status_code == 200, link.text
         assert (await client.get(link.json()["url"])).content == _IMAGE
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("follow_up", [False, True], ids=["first", "follow-up"])
+async def test_an_integration_that_streams_is_told_that_the_answer_broke_off(
+    client,
+    db_container,
+    default_user_token,
+    completion_model_factory,
+    answer,
+    follow_up,
+):
+    """The older endpoints' own audience: an API key and an ordinary assistant."""
+    space_id = await _create_space(client, default_user_token)
+    assistant_id = await _create_assistant(client, default_user_token, space_id)
+    async with db_container() as container:
+        db = container.session()
+        model = await completion_model_factory(db, f"model-{uuid4().hex[:8]}")
+        db.add(
+            SpacesCompletionModels(
+                space_id=UUID(space_id), completion_model_id=model.id
+            )
+        )
+        await db.execute(
+            sa.update(Assistants)
+            .where(Assistants.id == UUID(assistant_id))
+            .values(completion_model_id=model.id, published=True)
+        )
+    created = await client.post(
+        "/api/v1/api-keys",
+        json={
+            "name": "Integration",
+            "key_type": "sk_",
+            "permission": "write",
+            "scope_type": "assistant",
+            "scope_id": assistant_id,
+        },
+        headers={"Authorization": f"Bearer {default_user_token}"},
+    )
+    assert created.status_code == 201, created.text
+    headers = {"X-API-Key": created.json()["secret"]}
+    asked = f"/api/v1/assistants/{assistant_id}/sessions/"
+    if follow_up:
+        answer[:] = [_TEXT]
+        first = await client.post(
+            asked, json={"question": "Hello", "stream": True}, headers=headers
+        )
+        assert first.status_code == 200, first.text
+        event = first.text.split("data: ", 1)[1].splitlines()[0]
+        asked = f"{asked}{json.loads(event)['session_id']}/"
+
+    answer[:] = [_TEXT, _FAILURE]
+    response = await client.post(
+        asked, json={"question": "Summarise.", "stream": True}, headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    [text, error] = [
+        event for event in response.text.replace("\r\n", "\n").split("\n\n") if event
+    ]
+    assert _TEXT.text in text
+    assert error.startswith("event: error\n")
+    assert _FAILURE.error in error

@@ -25,7 +25,7 @@ from eneo.ai_models.completion_models.completion_model import (
     ResponseType,
     ToolCallMetadata,
 )
-from eneo.assistants import delegation
+from eneo.assistants import assistant_service, delegation
 from eneo.assistants.api.assistant_protocol import (
     to_conversation_response,
     to_response,
@@ -70,7 +70,10 @@ from eneo.model_providers.infrastructure.litellm_transport import (
     PROVIDER_REJECTED_REQUEST,
     PROVIDER_UNREACHABLE,
 )
-from eneo.object_content.content import ObjectContentUnavailableError
+from eneo.object_content.content import (
+    ContentTooLargeError,
+    ObjectContentUnavailableError,
+)
 from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
 from eneo.server.exception_handlers import add_exception_handlers
@@ -2358,7 +2361,7 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
     """Headers are already sent when execution starts: no raw exception may escape."""
     reply = await _failing_turn(turn, monkeypatch, failure)
 
-    with emitted() as records:
+    with emitted(assistant_service.logger) as records:
         events = [event async for event in reply.answer]
 
     (error,) = events
@@ -2366,7 +2369,11 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
     assert (error.error_code, error.error_reason) == (status, reason)
     assert error.error == message
     assert error.stop is True
-    logged_errors(records)
+    # A limit and lost access are outcomes of a turn, not failures.
+    outcome = isinstance(failure, (UnauthorizedException, ExecutionLimitReached))
+    assert [
+        record.levelno for record in logged_errors(records, type(failure).__name__)
+    ] == ([] if outcome else [logging.ERROR if status >= 500 else logging.WARNING])
 
 
 @pytest.mark.parametrize(
@@ -2385,6 +2392,9 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
         ),
         pytest.param(NotFoundException("The model row is gone."), id="not-found"),
         pytest.param(MCPClientError("upstream said no"), id="mcp"),
+        # The server has an answer of its own for these.
+        pytest.param(ObjectContentUnavailableError("No storage."), id="storage"),
+        pytest.param(ContentTooLargeError(1024), id="file-too-large"),
     ],
 )
 async def test_a_failed_turn_is_answered_as_an_assistant_without_specialists_would(
