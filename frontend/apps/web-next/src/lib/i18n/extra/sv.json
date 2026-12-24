@@ -1734,7 +1734,7 @@
   "editor_summary_space_retention": "Ytans gallring",
   "form_problem_confirm_migration_warning": "Bekräfta att du vill fortsätta trots kompatibilitetsvarningarna.",
   "form_problem_number_between": "Ange ett tal från {min} till {max}.",
-  "form_problem_number_allowed_now": "Talet är tillåtet nu. Tryck på Enter i fältet för att använda det.",
+  "form_problem_number_allowed_now": "Talet är tillåtet nu. Gå till fältet och tryck på Enter eller lämna det för att använda talet.",
   "help_about": "Hjälp: {topic}",
   "insights_chart_grouping": "Gruppera aktivitet",
   "insights_chart_metric": "Visa aktivitet",
