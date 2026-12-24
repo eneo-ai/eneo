@@ -302,6 +302,38 @@
           }
         },
         {
+          "id": "assistant-switch-starts-new-chat",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Get a new conversation when you switch assistant",
+            "sv": "Börja en ny konversation när du byter assistent"
+          },
+          "body": {
+            "en": "If you had reloaded the page or followed a link to a conversation, that conversation used to stay open when you chose another assistant, and the first assistant went on answering. Now the assistant you choose opens with a new conversation.",
+            "sv": "Om du hade laddat om sidan eller följt en länk till en konversation blev den kvar när du valde en annan assistent, och den första assistenten fortsatte att svara. Nu öppnas den assistent du väljer med en ny konversation."
+          }
+        },
+        {
+          "id": "chat-history-shows-every-conversation",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Find your oldest conversations in the history",
+            "sv": "Hitta dina äldsta konversationer i historiken"
+          },
+          "body": {
+            "en": "Pressing Load more conversations several times in a row could show the same conversations twice and leave out the oldest ones. Now each conversation is there once, and the button stays until all of them are shown.",
+            "sv": "Om du tryckte på Ladda fler konversationer flera gånger i rad kunde samma konversationer visas två gånger, medan de äldsta inte gick att nå. Nu finns varje konversation med en gång, och knappen finns kvar tills alla visas."
+          }
+        },
+        {
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",
