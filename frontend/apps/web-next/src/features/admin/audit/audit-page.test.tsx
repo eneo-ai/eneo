@@ -165,17 +165,37 @@ describe("AuditPage", () => {
     expect(document.activeElement).toBe(next);
   });
 
-  it("moves focus to the list when the pager leaves because a page could not be read", async () => {
+  it("keeps the pager, and the keyboard's place, when a page cannot be read", async () => {
     state.total = 150;
     renderInApp(<AuditPage />, { route: "/admin/audit" });
     const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
     state.failLogs = true;
     next.focus();
     fireEvent.click(next);
-    const retry = await screen.findByRole("button", { name: "Försök igen" });
-    expect(next.isConnected).toBe(false);
-    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
-    expect(document.activeElement?.contains(retry)).toBe(true);
+    await screen.findByRole("button", { name: "Försök igen" });
+    expect(document.activeElement).toBe(next);
+    expect(screen.getByText("Sida 2 / 2 · 150")).toBeTruthy();
+
+    // The way back leads to the page that could be read.
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByText(/skapades \(sida 1\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 2 · 150")).toBeTruthy();
+  });
+
+  it("offers no pages of another list until that list has been read", async () => {
+    state.total = 250;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("button", { name: "Gå till nästa sida" });
+    let deliver!: () => void;
+    state.heldList = new Promise((resolve) => (deliver = resolve));
+    act(() => replaceUrl("/admin/audit?actions=user_created"));
+    await waitFor(() => expect(state.pages).toEqual([1, 1]));
+    // The entries of the list before are in view meanwhile: how many they are says nothing here.
+    expect(screen.getByText(/skapades \(sida 1\)/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gå till nästa sida" })).toBeNull();
+    deliver();
+    expect(await screen.findByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 3 · 250")).toBeTruthy();
   });
 
   it("shows the last page for an address past the end", async () => {

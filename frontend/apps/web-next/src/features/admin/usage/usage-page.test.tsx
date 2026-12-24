@@ -413,6 +413,18 @@ describe("UsagePage", () => {
     );
   });
 
+  it("keeps the pager, and the keyboard's place, when a page of users cannot be read", async () => {
+    await openUsers();
+    apiState.failingPaths.add("/api/v1/token-usage/users");
+    const last = screen.getByRole("button", { name: "Gå till sista sidan" });
+    last.focus();
+    fireEvent.click(last);
+    await findError();
+    expect(document.activeElement).toBe(last);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByText("1–25 av 30")).toBeTruthy();
+  });
+
   it("shows a page past the end as the last page", async () => {
     renderInApp(<UsagePage />, { route: "/admin/usage?tab=users&page=9" });
 
