@@ -236,8 +236,8 @@ def main() -> None:
     )
     parser.add_argument("command", choices=("status", "run"))
     arguments = parser.parse_args()
-    # App loggers bind their console stream on import. Keep diagnostics on
-    # stderr and reserve stdout for one complete JSON result.
+    # App loggers write to the current stdout. Send them to stderr and reserve
+    # stdout for one complete JSON result.
     with redirect_stdout(sys.stderr):
         try:
             result, exit_code = asyncio.run(_run(arguments.command))

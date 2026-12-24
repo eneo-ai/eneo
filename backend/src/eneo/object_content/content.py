@@ -71,6 +71,12 @@ class ObjectContentUnavailableError(ObjectContentError):
 
 
 class ObjectContentConfigurationError(ObjectContentUnavailableError):
+    """The deployment has to change something before content can be stored.
+
+    The message is Eneo's own sentence for the operator, and it is logged:
+    never build it from another error's text.
+    """
+
     code = "object_content_configuration_required"
 
 

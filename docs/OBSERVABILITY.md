@@ -70,7 +70,7 @@ All behavior is controlled via environment variables. No code change is required
 | `OTEL_SERVICE_NAME` | `eneo` | `resource.service.name` | Used as the log stream label in most aggregation systems. |
 | `OTEL_SERVICE_VERSION` | `unknown` | `resource.service.version` | Set at build time (e.g. git SHA). Logs from an `unknown` version are not useful in incident triage. |
 | `OTEL_DEPLOYMENT_ENVIRONMENT` | `production` | `resource.deployment.environment.name` | OTel semantic conventions ≥ 1.24 use the `.name` suffix. Set to `development`, `staging`, etc. as appropriate. |
-| `LOGLEVEL` | `INFO` | Python logging threshold | Existing variable, retained. |
+| `LOGLEVEL` | `INFO` | Python logging threshold | Existing variable, retained. `DEBUG` also lets other packages log, and their lines can quote conversations: not for production. |
 | `JSON_LOGS` | `true` | Output format toggle | Set to `false` for human-readable output during local development. |
 
 Variables are read once at process start. To pin `service.version` for a build:
@@ -177,12 +177,18 @@ That line has severity `ERROR` and says which exception was raised and where, no
 |---|---|
 | `error_id` | The identifier the person was given. |
 | `method`, `path` | The request that failed. |
-| `error_type` | The exception and its causes, outermost first, such as `RuntimeError <- ValueError`. |
-| `error_at` | File, line and function where the failure began. |
+| `error_type` | The exception and its causes, outermost first, such as `RuntimeError <- ValueError`. An exception group has one such chain for each exception it holds, with a vertical bar between them. |
+| `error_at` | File, line and function where the failure began. In an exception group, that of the exception `error_status` comes from, or else the first. |
 | `error_stack` | The same for every step on the way there. |
 | `error_status` | The HTTP status code in that chain, if any. |
 
 `error_id` is written at every `LOGLEVEL` up to and including `ERROR`. The line is one JSON object with `JSON_LOGS=true` (the default) and one plain text line, without the attributes other than `error_type` and `error_at`, with `JSON_LOGS=false`.
+
+### Logging an error
+
+Code that handles conversations logs an error with `log_error` from [backend/src/eneo/observability/error_log.py](../backend/src/eneo/observability/error_log.py), which writes the same `error_*` attributes. A provider, a parser or a database can quote a question, an answer or a document in its error, and deleting the conversation does not reach the log. [test_conversation_error_logs.py](../backend/tests/unittests/observability/test_conversation_error_logs.py) fails on a traceback or an error's text in those modules.
+
+Prefer `log_error` in other modules too. Log an error's own text only when it is a sentence of Eneo's.
 
 ---
 

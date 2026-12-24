@@ -65,7 +65,9 @@ class DatabaseSessionManager:
             autobegin=False,
             class_=SafeAsyncSession,
         )
-        logger.debug(f"Database connected to {host}")
+        # Without the URL: hide_password masks what it parsed as the password,
+        # and a password with an "@" in it is parsed as part of the host.
+        logger.debug("Database pool initialized")
 
     async def close(self):
         if self._engine is None:

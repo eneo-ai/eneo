@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Annotated, Any, NoReturn, Optional, cast
@@ -72,6 +73,7 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalDecision,
     get_approval_manager,
 )
+from eneo.observability.error_log import log_error
 from eneo.questions.question import MessageFeedback
 from eneo.redis.rate_limit import (
     RateLimitConfig,
@@ -198,12 +200,14 @@ async def _validate_conversation_scope(
             _raise_conversation_scope_denied(
                 http_request, "Unable to verify API key scope for this session."
             )
-        except Exception as e:
+        except Exception as error:
             # DB error or unexpected failure — fail-closed: deny access
-            logger.error(
+            log_error(
+                logger,
+                logging.ERROR,
                 "Failed to resolve session for scope validation",
-                extra={"session_id": str(session_id), "error_type": type(e).__name__},
-                exc_info=True,
+                error=error,
+                extra={"session_id": str(session_id)},
             )
             _raise_conversation_scope_denied(
                 http_request, "Unable to verify API key scope for this session."
@@ -574,9 +578,11 @@ async def preflight_tokens(
         raise_rate_limited(
             exc.result, "Too many preflight requests. Please retry shortly."
         )
-    except RateLimitServiceUnavailableError:
+    except RateLimitServiceUnavailableError as exc:
         # Fail-open: preflight is best-effort UX, not a security-critical path.
-        logger.warning("Preflight rate limiter unavailable", exc_info=True)
+        log_error(
+            logger, logging.WARNING, "Preflight rate limiter unavailable", error=exc
+        )
 
     session = cast(AsyncSession, container.session())
     async with session.begin():
@@ -1489,9 +1495,11 @@ async def approve_tools(
         raise_rate_limited(
             exc.result, "Too many tool approval submissions. Please retry shortly."
         )
-    except RateLimitServiceUnavailableError:
+    except RateLimitServiceUnavailableError as exc:
         # Fail-open on limiter outages to avoid breaking approval flows.
-        logger.warning("Tool approval rate limiter unavailable", exc_info=True)
+        log_error(
+            logger, logging.WARNING, "Tool approval rate limiter unavailable", error=exc
+        )
 
     approval_manager = get_approval_manager(redis_client=redis_client)
     context_result = await approval_manager.get_approval_context(

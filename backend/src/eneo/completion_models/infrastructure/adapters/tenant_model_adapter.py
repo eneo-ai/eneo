@@ -869,10 +869,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                 )
 
             return dropped
-        except Exception as e:
+        except Exception as exc:
             # Don't fail the request if we can't check params
-            logger.debug(
-                f"Could not check supported params for {self.litellm_model}: {e}"
+            log_error(
+                logger,
+                logging.DEBUG,
+                "Could not check supported params for %s",
+                self.litellm_model,
+                error=exc,
             )
             return set()
 
@@ -1321,7 +1325,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         try:
             tools_changed = await mcp_proxy.refresh_tools(touched_tool_names=tool_names)
         except Exception as exc:
-            logger.warning(f"[MCP] Tool refresh failed: {exc}")
+            log_error(logger, logging.WARNING, "[MCP] Tool refresh failed", error=exc)
             return
 
         if not tools_changed:
@@ -1441,13 +1445,15 @@ class TenantModelAdapter(CompletionModelAdapter):
                     is not True
                 ):
                     return {}
-            except Exception:
+            except Exception as exc:
                 # Legacy models without a snapshot need explicit confirmation
                 # before sending literal `none` instead of provider defaults.
-                logger.debug(
+                log_error(
+                    logger,
+                    logging.DEBUG,
                     "Could not confirm literal none reasoning support",
+                    error=exc,
                     extra={"model_route": self.litellm_model},
-                    exc_info=True,
                 )
                 return {}
         return {"reasoning_effort": effort}

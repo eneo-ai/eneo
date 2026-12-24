@@ -1013,6 +1013,10 @@ docker compose restart backend
 docker compose logs -f backend
 ```
 
+<Callout type="warning">
+  `DEBUG` lets other packages write to the log, and their lines can quote conversations and documents. Use it only while you troubleshoot. Then set `LOGLEVEL=INFO` again and delete that log.
+</Callout>
+
 ### Service Health Checks
 
 The backend is not published on a host port in the reference stack, so run
@@ -1061,10 +1065,12 @@ docker compose logs -f backend
 docker compose logs --tail=100 backend worker
 ```
 
-If the backend stops during startup, look for `Startup failed:` in its log.
-The line identifies the type and location of the failure. For example,
-`ObjectStoreKeepsVersionsError` means the bucket keeps old versions.
-The log entry omits exception messages because they can contain query parameters.
+If the backend or a worker stops during startup, look for `Startup failed:` in
+its log. When Eneo refuses the configured object storage, the line says why, for
+example that a setting is not valid, that the bucket has versioning enabled or
+that the credentials lack a permission. For any other failure it names only the
+type and location, because an error message can contain query parameters. In a
+worker's log, Python's own traceback follows, with the message.
 
 ---
 

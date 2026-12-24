@@ -39,6 +39,7 @@ from eneo.sessions.session_service import (
     SessionService,
     persist_partial_question_answer,
 )
+from tests.log_capture import chained_error, emitted, logged_errors
 
 # ----- Helpers --------------------------------------------------------------
 
@@ -326,17 +327,22 @@ async def test_persist_partial_question_answer_uses_fresh_session():
 
 @pytest.mark.asyncio
 async def test_persist_partial_question_answer_swallows_db_errors():
-    """Best-effort cleanup — must not raise even if the DB is unreachable."""
+    """Best-effort cleanup — must not raise even if the DB is unreachable.
+
+    A database error quotes the parameters, here the answer itself."""
 
     @asynccontextmanager
     async def broken_session() -> AsyncIterator[object]:
-        raise RuntimeError("db down")
+        raise chained_error()
         yield None  # pragma: no cover  (unreachable, keeps generator a generator)
 
-    with patch.object(
-        session_service_module,
-        "sessionmanager",
-        SimpleNamespace(session=broken_session),
+    with (
+        patch.object(
+            session_service_module,
+            "sessionmanager",
+            SimpleNamespace(session=broken_session),
+        ),
+        emitted(session_service_module.logger) as records,
     ):
         # Must not raise — broken DB is logged, not propagated
         await persist_partial_question_answer(
@@ -345,6 +351,8 @@ async def test_persist_partial_question_answer_swallows_db_errors():
             answer="x",
             num_tokens_answer=1,
         )
+
+    assert len(logged_errors(records)) == 1
 
 
 # ----- _handle_response streaming abort path --------------------------------
