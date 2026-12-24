@@ -452,9 +452,9 @@ The four outage reasons (`provider_unavailable`, `provider_timeout`, `provider_u
 
 The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The refused question stays in the conversation, and the conversation can go on with another one.
 
-**What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. Long texts in questions that never got an answer go first, then the oldest part of the conversation and some of the knowledge. The answer can therefore miss something that was said or attached earlier.
+**What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. What was written and attached in questions that never got an answer goes first, apart from what is short, then the oldest part of the conversation and some of the knowledge. The answer can therefore miss something that was said or attached earlier.
 
-Some things are always sent: the new question with its attachments, the assistant's instructions, and the latest question with its answer. Only a long text, a picture or a tool result in that latest question can be left out.
+Some things are always sent: the new question with its attachments, the assistant's instructions, and the latest answer. The question it answered is shortened if there is no room for all of it: a note takes the place of long texts, pictures and tool results, or of the whole question.
 
 The message is shown when nothing more can be left out, when no source would have room in an answer that should build on knowledge, or when the model has already begun to answer or to use its tools.
 

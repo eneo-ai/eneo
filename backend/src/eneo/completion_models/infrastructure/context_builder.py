@@ -74,28 +74,49 @@ class Refusal(Flag):
     OTHER = auto()
 
 
-class _Longest(NamedTuple):
-    """The longest texts, in tokens, that a stored turn is sent again with.
+class _Limits(NamedTuple):
+    """How many tokens the texts of a stored turn share when it is sent again.
 
-    A note stands in for a longer one. None is no limit.
+    A note stands in for each one that has no room. None is no limit.
     """
 
     # The question, its files and what the tools were asked.
     asked: int | None = None
     # What the tools returned.
     returned: int | None = None
+    # Whether the files that came with the question are named at all.
+    names_files: bool = True
 
 
-_WHOLE = _Longest()
-# The longest texts, in tokens, in the outline of a turn. What a person types is
-# seldom longer. Documents, pasted pages and what tools looked up are.
+# In the outline of a turn. What a person types is seldom longer. Documents,
+# pasted pages and what tools looked up are.
 _OUTLINE_TOKENS = 500
-# The same when even that has no room, as with many short files.
-_SHORT_OUTLINE_TOKENS = 100
+_ONLY_THAT_IT_WAS_ASKED = _Limits(asked=0, returned=0, names_files=False)
 
 
-def _is_over(text: str, longest: int | None, model_name: str) -> bool:
-    return longest is not None and count_tokens(text, model_name) > longest
+class _Room:
+    """Takes texts for as long as they fit together. None is no limit."""
+
+    def __init__(self, tokens: int | None, model_name: str) -> None:
+        super().__init__()
+        self._left = tokens
+        # What is no longer than the note for it always has room, unless nothing
+        # is to be shown at all.
+        self._always = count_tokens(LEFT_OUT_NOTE, model_name) if tokens else 0
+        self._model_name = model_name
+
+    def takes(self, text: str) -> bool:
+        """Whether the text fits next to the earlier ones, and so takes its part."""
+        if self._left is None:
+            return True
+        tokens = count_tokens(text, self._model_name)
+        if tokens > max(self._left, self._always):
+            return False
+        self._left -= tokens
+        return True
+
+    def shown(self, text: str) -> str:
+        return text if self.takes(text) else LEFT_OUT_NOTE
 
 
 def replayable_tool_call_id(step: ToolCallInfo) -> str | None:
@@ -120,10 +141,10 @@ def history_may_contain_uploads(history: Sequence[Question]) -> bool:
 
 def _replayable_tool_calls(
     tool_calls: Optional[list[ToolCallInfo]],
-    file_reference_urls: Optional[dict[UUID, str]] = None,
-    generated_files: Sequence[File] = (),
-    longest: _Longest = _WHOLE,
-    model_name: str = "",
+    file_reference_urls: Optional[dict[UUID, str]],
+    generated_files: Sequence[File],
+    asked: _Room,
+    returned: _Room,
 ) -> list[MessageToolCall]:
     """Filter persisted tool calls down to those that can be replayed to the LLM.
 
@@ -159,9 +180,7 @@ def _replayable_tool_calls(
             continue
         # Legacy URLs become credential-free handles on replay, too.
         arguments = model_file_references(tc.arguments, file_reference_urls or {})
-        if longest.asked is not None and _is_over(
-            json.dumps(tc.arguments), longest.asked, model_name
-        ):
+        if not asked.takes(json.dumps(tc.arguments)):
             arguments = None
         replayable.append(
             MessageToolCall(
@@ -172,7 +191,7 @@ def _replayable_tool_calls(
                     tc,
                     file_reference_urls,
                     revisions,
-                    left_out=_is_over(tc.result or "", longest.returned, model_name),
+                    left_out=not returned.takes(tc.result or ""),
                 ),
             )
         )
@@ -318,23 +337,22 @@ def _is_unanswered(turn: Question) -> bool:
     return not turn.answer and not turn.generated_files
 
 
-def _ways_to_replay(turn: Question, refused: Refusal) -> list[_Longest]:
+def _ways_to_replay(turn: Question, refused: Refusal) -> list[_Limits]:
     """How a stored turn can be sent again, in the order to try until it fits."""
     unanswered = _is_unanswered(turn)
 
-    def longest(others: int | None) -> _Longest:
+    def limits(others: int | None) -> _Limits:
         if Refusal.OTHER not in refused:
-            return _Longest(asked=others, returned=others)
+            return _Limits(asked=others, returned=others)
         # The provider took what was asked in a turn that has an answer. What a
         # tool returned can still have ended that answer: the turn does not tell.
-        return _Longest(asked=0 if unanswered else others, returned=0)
+        return _Limits(asked=0 if unanswered else others, returned=0)
 
     if Refusal.TOO_LONG not in refused:
-        return [longest(None)]
-    outline = longest(_OUTLINE_TOKENS)
-    if unanswered:
-        return [outline, longest(_SHORT_OUTLINE_TOKENS)]
-    return [longest(None), outline]
+        return [limits(None)]
+    # Whatever came with a question, it must not stop the next one.
+    shortened = [limits(_OUTLINE_TOKENS), _ONLY_THAT_IT_WAS_ASKED]
+    return shortened if unanswered else [limits(None), *shortened]
 
 
 def _turn_tokens(
@@ -842,6 +860,7 @@ class ContextBuilder:
         model_name: str = "",
         file_reference_urls: dict[UUID, str] | None = None,
         inline_file_text: bool = True,
+        room: _Room | None = None,
     ) -> str:
         if files is None:
             files = []
@@ -869,6 +888,16 @@ class ContextBuilder:
             )
         if not inline_file_text and file_reference_urls:
             text_files = [f for f in text_files if f.id not in file_reference_urls]
+        if room is not None:
+            # Not before: the whole question decides which files go with their text.
+            inlined = {file.id for file in text_files}
+            input_str = room.shown(input_str)
+            files = [f.model_copy(update={"name": room.shown(f.name)}) for f in files]
+            text_files = [
+                file.model_copy(update={"text": room.shown(file.text or "")})
+                for file in files
+                if file.id in inlined
+            ]
         if text_files:
             files_string = build_files_string(text_files, model_name=model_name)
             input_str = f"{files_string}\n\n{input_str}"
@@ -897,7 +926,7 @@ class ContextBuilder:
         turn: Question,
         *,
         latest: bool,
-        longest: _Longest,
+        limits: _Limits,
         model_name: str,
         vision: bool,
         file_reference_urls: dict[UUID, str] | None,
@@ -905,28 +934,12 @@ class ContextBuilder:
     ) -> Message:
         """A stored turn as the model is sent it again.
 
-        Where ``longest`` limits what was asked, its pictures are left out too.
-        The model is still told that something was asked, that files and pictures
-        came with it, which tools ran and how that went.
+        Where there is a limit to what was asked, its pictures are left out too.
+        The model is still told that something was asked, which tools ran and how
+        that went, and with ``names_files`` that files and pictures came with it.
         """
-        words, files = turn.question, turn.files
-        if longest.asked is not None:
-
-            def shown(text: str) -> str:
-                is_long = _is_over(text, longest.asked, model_name)
-                return LEFT_OUT_NOTE if is_long else text
-
-            words = shown(words)
-            if vision and self._get_files_by_type(files, FileType.IMAGE):
-                words = _with_last_line(words, LEFT_OUT_PICTURES_NOTE)
-            files = [
-                file.model_copy(
-                    update={"name": shown(file.name), "text": shown(file.text or "")}
-                )
-                for file in files
-            ]
-            vision = False
-
+        asked = _Room(limits.asked, model_name)
+        files = turn.files if limits.names_files else []
         # History can contain images (e.g. after a model switch) — never
         # replay them to a model without vision. Generated images replay
         # only from the latest turn: that keeps "change this image" flows
@@ -935,23 +948,27 @@ class ContextBuilder:
         images = self._get_files_by_type(files, FileType.IMAGE) if vision else []
         generated_images = (
             self._get_files_by_type(turn.generated_files, FileType.IMAGE)
-            if vision and latest and longest.returned is None
+            if vision and latest and limits.returned is None
             else []
         )
         # History replays each turn's files through the same inline-vs-URL
         # rules as the current turn: URL-only files must not have their
         # text re-inlined on follow-ups.
         question = self._build_input(
-            words,
+            turn.question,
             files,
             model_name=model_name,
             file_reference_urls=file_reference_urls,
             inline_file_text=inline_file_text,
+            room=asked if limits.asked is not None else None,
         )
-        if longest.asked is not None and not question:
+        if limits.asked is not None:
+            if images:
+                question = _with_last_line(question, LEFT_OUT_PICTURES_NOTE)
+                images = []
             # Nothing but files that this model is never shown. Providers refuse
             # a message without content.
-            question = LEFT_OUT_NOTE
+            question = question or LEFT_OUT_NOTE
         return Message(
             question=question,
             answer=UNANSWERED_NOTE if _is_unanswered(turn) else turn.answer,
@@ -961,8 +978,8 @@ class ContextBuilder:
                 turn.tool_calls,
                 file_reference_urls,
                 generated_files=turn.generated_files,
-                longest=longest,
-                model_name=model_name,
+                asked=asked,
+                returned=_Room(limits.returned, model_name),
             ),
         )
 
@@ -993,12 +1010,12 @@ class ContextBuilder:
 
         The newest turns are replayed whole even if they do not fit, since the
         count is an estimate. That changes once the provider has ``refused``
-        them. If it was for their length, only the outline is left of a question
-        without an answer and of a turn that does not fit, and the history ends
-        where not even that fits: after the newest turn at the earliest, as the
-        new question can be about it. If it was for anything else, nothing
-        written in a question without an answer is sent again, nor what tools
-        returned in any turn.
+        them. If it was for their length, a question without an answer and one
+        that does not fit are replayed in outline, or as a single note when not
+        even that fits. The history ends where the note and the answer do not
+        fit: after the newest turn at the earliest, as the new question can be
+        about it. If it was for anything else, nothing written in a question
+        without an answer is sent again, nor what tools returned in any turn.
         """
         if session is None:
             return [], 0
@@ -1023,7 +1040,7 @@ class ContextBuilder:
                 message = self._replay_turn(
                     turn,
                     latest=turns_back == 0,
-                    longest=ways.pop(0),
+                    limits=ways.pop(0),
                     model_name=model_name,
                     vision=vision,
                     file_reference_urls=file_reference_urls,

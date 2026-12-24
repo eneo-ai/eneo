@@ -33,6 +33,7 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 )
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.completion_models.infrastructure.context_builder import ContextBuilder
+from eneo.files.file_models import File, FileType
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.main.exceptions import ProviderRejectedRequestException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
@@ -215,6 +216,23 @@ def _looked_up(result: str) -> ToolCallInfo:
     )
 
 
+def _file(name: str, text: str) -> File:
+    now = datetime.now(timezone.utc)
+    return File(
+        id=uuid4(),
+        created_at=now,
+        updated_at=now,
+        name=name,
+        checksum="0",
+        size=1,
+        mimetype="application/pdf",
+        file_type=FileType.TEXT,
+        text=text,
+        user_id=uuid4(),
+        tenant_id=uuid4(),
+    )
+
+
 def _knowledge(chunks: int, *, words: int = 200) -> list[InfoBlobChunkInDBWithScore]:
     """What was found for the question, the best match first."""
     return [
@@ -359,6 +377,19 @@ async def test_a_refused_question_gives_way_even_if_it_is_not_long(ask) -> None:
 
     assert answer == _ANSWER
     assert "inklistrat" not in provider.last_prompt
+
+
+@pytest.mark.parametrize("answer", ["De är lika.", ""], ids=["answered", "refused"])
+async def test_many_short_files_do_not_block_the_conversation(ask, answer: str) -> None:
+    # None of them is long. Together they are more than the provider takes in.
+    provider = _Provider(words=3_000)
+    files = [_file(f"bilaga-{n}.pdf", "ord " * 80) for n in range(40)]
+
+    _, reply = await ask(provider, _said("Jämför bilagorna.", answer, files=files))
+
+    assert reply == _ANSWER
+    assert "Jämför bilagorna." in provider.last_prompt
+    assert all(file.name in provider.last_prompt for file in files)
 
 
 async def test_a_long_conversation_goes_on_when_the_provider_takes_in_less_than_eneo_thinks(

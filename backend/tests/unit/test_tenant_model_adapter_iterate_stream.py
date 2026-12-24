@@ -2731,17 +2731,18 @@ async def test_closing_a_refused_stream_leaves_the_turn_time_to_clean_up(
 ):
     # The next stream can take longer to begin than cleaning up may take. The
     # reader can leave meanwhile.
-    monkeypatch.setattr(stream_lifecycle, "FINALIZATION_BUDGET_SECONDS", 0.05)
+    budget = 0.2
+    monkeypatch.setattr(stream_lifecycle, "FINALIZATION_BUDGET_SECONDS", budget)
+    waits_for_the_next = asyncio.Event()
 
-    class SlowStream(_AsyncChunkStream):
-        closed = False
-
+    class SlowStream(_ClosableChunkStream):
         async def __anext__(self):
+            waits_for_the_next.set()
             await asyncio.sleep(60)
 
         async def aclose(self) -> None:
-            await asyncio.sleep(0.01)
-            self.closed = True
+            await asyncio.sleep(0)
+            await super().aclose()
 
     slow = SlowStream([])
     refused = _RefusedStream([])
@@ -2753,7 +2754,8 @@ async def test_closing_a_refused_stream_leaves_the_turn_time_to_clean_up(
     )
 
     reading = asyncio.ensure_future(answer.__anext__())
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(waits_for_the_next.wait(), timeout=5)
+    await asyncio.sleep(budget)
     reading.cancel()
     with pytest.raises(asyncio.CancelledError):
         await reading
