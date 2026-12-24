@@ -650,6 +650,31 @@ describe("the add-model wizard's catalog", () => {
       await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     });
 
+    // The model stays picked. Its fields went, and the limit from before was used.
+    it.each([
+      ["without the model", []],
+      ["with its limits", [{ max_input_tokens: 8192, max_output_tokens: 1024 }]]
+    ])("stays when the list is loaded again %s", async (_, known) => {
+      const { dialog, input, enter, create } = await withLimits();
+      enter(input, "0");
+      const answer = api.GET.getMockImplementation()!;
+      const reload = vi.fn(() =>
+        ok([liveModels[0], ...known.map((limits) => ({ ...liveModels[1], ...limits }))])
+      );
+      api.GET.mockImplementation((path: string, options: unknown) =>
+        path.endsWith("/models/") ? reload() : answer(path, options)
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Hämta om modellistan" }));
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+      await act(async () => {});
+
+      expect(input.isConnected).toBe(true);
+      expect(input.value).toBe("0");
+      create();
+      expect(document.activeElement).toBe(input);
+      expect(api.POST).not.toHaveBeenCalled();
+    });
+
     it("cannot come in while the provider checks the models, or over its refusal", async () => {
       const { dialog, input, enter, create } = await withLimits();
       let answer!: (response: unknown) => void;
@@ -797,6 +822,8 @@ describe("the add-model wizard's catalog", () => {
     fireEvent.change(id, { target: { value: "kommun-mistral" } });
     fireEvent.keyDown(id, { key: "Enter" });
 
+    // The next id is already on its way in.
+    fireEvent.change(id, { target: { value: "kommun-mist" } });
     const other = within(dialog).getByRole<HTMLInputElement>("checkbox", { name: /gpt-5/ });
     fireEvent.click(other);
     // Without the model that is on its way, this would create only the other.
@@ -810,6 +837,7 @@ describe("the add-model wizard's catalog", () => {
       name: /kommun-mistral/
     });
     expect([added.checked, other.checked]).toEqual([true, true]);
+    expect((id as HTMLInputElement).value).toBe("kommun-mist");
     expect(within(dialog).getByRole("button", { name: "Lägg till 2 modeller" })).toBeTruthy();
     await waitFor(() =>
       expect(document.querySelector("[data-astryx-live-region='polite']")?.textContent).toBe(
@@ -830,9 +858,10 @@ describe("the add-model wizard's catalog", () => {
     fireEvent.click(create);
 
     const other = within(dialog).getByRole("checkbox", { name: /kommun-llama/ });
+    const region = within(dialog).getByRole("combobox", { name: /^Hosting-region/ });
     const fields = [
       other,
-      within(dialog).getByRole("combobox", { name: /^Hosting-region/ }),
+      region,
       within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" }),
       within(dialog).getByRole("button", { name: "Lägg till modell-id" })
     ];
@@ -841,6 +870,9 @@ describe("the add-model wizard's catalog", () => {
 
     // Not even a click that comes through adds a model that nobody has checked.
     fireEvent.click(other);
+    // The arrow and the edge of the box take clicks too, around the disabled button.
+    fireEvent.click(region.parentElement!);
+    expect(region.getAttribute("aria-expanded")).toBe("false");
     await act(async () => checked({ data: { success: true }, response: new Response("{}") }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     const created = api.POST.mock.calls.filter(([path]) => path.includes("/tenant-models/"));
