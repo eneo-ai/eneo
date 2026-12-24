@@ -233,6 +233,22 @@
           }
         },
         {
+          "id": "chat-goes-on-after-a-long-question",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Keep chatting after a question that was too long",
+            "sv": "Fortsätt chatta efter en för lång fråga"
+          },
+          "body": {
+            "en": "When a question is too long for the model, the chat now says so and what you can do about it. Your text is kept so that you can shorten it, and the conversation goes on with your next question. Earlier, the questions that followed were refused too.",
+            "sv": "När en fråga är för lång för modellen säger chatten nu det och vad du kan göra åt det. Din text finns kvar så att du kan korta den, och samtalet fortsätter med nästa fråga. Tidigare nekades även frågorna som följde."
+          }
+        },
+        {
           "id": "conversation-names-follow-retention",
           "type": "improved",
           "area": "chat",
