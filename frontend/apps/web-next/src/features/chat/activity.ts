@@ -3,7 +3,12 @@ import type { Schema } from "@/lib/api/models";
 import { citedSourceIndices } from "@/lib/chat/inref";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, KnowledgeOrigin, StatedContext } from "@/lib/chat/types";
-import { mcpReferencesFromParts, mergeSources, type SourceChip } from "./message-parts";
+import {
+  mcpReferencesFromParts,
+  mergeSources,
+  sessionDataFromParts,
+  type SourceChip
+} from "./message-parts";
 import { eneoToolMetadata, isSkillCall, type AttachedFile } from "./tool-presentation";
 
 /**
@@ -29,8 +34,11 @@ export type ActivityStep =
       kind: "knowledge";
       key: string;
       status: StepStatus;
-      /** Number of retrieved documents. */
-      hits: number;
+      /**
+       * Number of retrieved documents. Null for an answer that was opened
+       * again: only the documents it cites are saved.
+       */
+      hits: number | null;
       /** The collections/websites the hits came from (only those we can name). */
       origins: KnowledgeOrigin[];
     }
@@ -191,6 +199,11 @@ function sourceDocumentOrigin(part: Extract<Part, { type: "source-document" }>):
   return { groupId: asString(eneo.group_id), websiteId: asString(eneo.website_id) };
 }
 
+/** Whether the answer came with this visit's stream; otherwise it was opened again. */
+function isStreamed(parts: Part[]): boolean {
+  return sessionDataFromParts(parts) !== null;
+}
+
 function knowledgeStep(
   parts: Part[],
   knowledge: KnowledgeOrigin[]
@@ -212,7 +225,8 @@ function knowledgeStep(
       }
     }
   }
-  return { kind: "knowledge", key: "knowledge", status: "done", hits: documents.length, origins };
+  const hits = isStreamed(parts) ? documents.length : null;
+  return { kind: "knowledge", key: "knowledge", status: "done", hits, origins };
 }
 
 /** From a live answer's session data, else what was saved with the answer. */
@@ -249,7 +263,8 @@ export function modelName(message: EneoUIMessage): string | null {
 function activitySources(
   message: EneoUIMessage,
   knowledge: KnowledgeOrigin[],
-  answerText: string
+  answerText: string,
+  streaming: boolean
 ): ActivitySource[] {
   const mcpReferences = mcpReferencesFromParts(message.parts, message.metadata?.mcpToolReferences);
   const chips = mergeSources(message.parts, message.metadata?.webSearchReferences, mcpReferences);
@@ -258,9 +273,12 @@ function activitySources(
     chips.map((chip) => chip.sourceId)
   );
   // The stream includes every retrieved source; history stores only cited ones.
-  // Number both views by first citation, while still showing retrievals when
-  // the answer has no resolved citations yet.
-  const visibleChips = citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : chips;
+  // Number both views by first citation. An answer that is being written shows
+  // what was retrieved until it cites something. Once it is finished, a
+  // retrieved source that it never cites is not one of its sources.
+  const uncited = streaming || !isStreamed(message.parts) ? chips : [];
+  const visibleChips =
+    citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : uncited;
   const byId = new Map(knowledge.map((origin) => [origin.id, origin.name]));
   const documents = new Map(
     message.parts
@@ -407,7 +425,7 @@ export function deriveActivity(
     }
   }
 
-  const sources = activitySources(message, knowledge, text);
+  const sources = activitySources(message, knowledge, text, streaming);
   const files = [
     ...knownFiles,
     ...conversationFiles([message]).filter((file) => !knownFiles.some((k) => k.id === file.id))

@@ -31,6 +31,18 @@ const tool = (id: string, state: string, extra: Record<string, unknown> = {}) =>
     ...extra
   }) as Part;
 
+/** The stream opens with it, so an answer without it was opened again. */
+const session: Part = {
+  type: "data-session",
+  data: {
+    session_id: "session-1",
+    completion_model: null,
+    files: [],
+    web_search_references: [],
+    mcp_tool_references: []
+  }
+};
+
 function assistant(parts: Part[], metadata: EneoUIMessage["metadata"] = {}): EneoUIMessage {
   return { id: "a-1", role: "assistant", parts, metadata };
 }
@@ -62,7 +74,7 @@ describe("deriveActivity", () => {
       "answer"
     ]);
     const retrieval = activity.steps[0]!;
-    expect(retrieval).toMatchObject({ kind: "knowledge", hits: 3 });
+    expect(retrieval).toMatchObject({ kind: "knowledge" });
     if (retrieval.kind === "knowledge") {
       expect(retrieval.origins.map((origin) => origin.name)).toEqual([
         "Upphandlingspolicy",
@@ -97,7 +109,13 @@ describe("deriveActivity", () => {
     const answer =
       'Smak<inref id="aaaaaaaa"/>. Rostning<inref id="cccccccc"/>. Espresso<inref id="aaaaaaaa"/>.';
     const live = deriveActivity(
-      assistant([first, unused, third, { type: "text", text: answer, state: "streaming" }]),
+      assistant([
+        session,
+        first,
+        unused,
+        third,
+        { type: "text", text: answer, state: "streaming" }
+      ]),
       { streaming: true }
     );
     const saved = deriveActivity(
@@ -105,6 +123,8 @@ describe("deriveActivity", () => {
     );
 
     expect(live.steps[0]).toMatchObject({ kind: "knowledge", hits: 3 });
+    // Two are saved. How many were found is not known any more.
+    expect(saved.steps[0]).toMatchObject({ kind: "knowledge", hits: null });
     expect(live.sources.map((source) => source.sourceId)).toEqual([
       "aaaaaaaa-1111",
       "cccccccc-3333"
@@ -187,6 +207,51 @@ describe("deriveActivity", () => {
       "aaaaaaaa-1111",
       "bbbbbbbb-2222"
     ]);
+  });
+
+  it("lists no sources for a finished answer that cites none, as when it is opened again", () => {
+    const retrieved = [
+      doc("aaaaaaaa-1111", "Kaffe", {}),
+      doc("bbbbbbbb-2222", "Te", {}),
+      {
+        type: "data-mcp-tool-references",
+        data: {
+          mcp_tool_references: [
+            {
+              id: "cccccccc-3333-4333-8333-333333333333",
+              uri: "eneo://info-blob/11111111-1111-1111-1111-111111111111#chunk-0",
+              mime_type: "text/plain",
+              content: "Excerpt",
+              meta: { title: "Choklad" },
+              tool_call_id: "knowledge-call"
+            }
+          ]
+        }
+      } as Part
+    ];
+    const greeting: Part = {
+      type: "text",
+      text: "Hej! Vad kan jag hjälpa dig med?",
+      state: "done"
+    };
+
+    const live = deriveActivity(assistant([session, ...retrieved, greeting]));
+    const openedAgain = deriveActivity(assistant([greeting]));
+
+    expect(live.sources).toEqual(openedAgain.sources);
+    // What the search found is still told as a step.
+    expect(live.steps[0]).toMatchObject({ kind: "knowledge", hits: 2 });
+  });
+
+  it("lists what is saved with an answer that has no citation marks", () => {
+    // Answers from before inline citations were saved with everything they were given.
+    const saved = deriveActivity(
+      assistant([
+        doc("aaaaaaaa-1111", "Kaffe", {}),
+        { type: "text", text: "Koka upp vattnet.", state: "done" }
+      ])
+    );
+    expect(saved.sources.map((source) => source.title)).toEqual(["Kaffe"]);
   });
 
   it("records approvals from persisted calls and the stream's approval parts", () => {

@@ -106,7 +106,7 @@ class ConversationService:
             file_ids: List of file IDs to attach to the question
             stream: Whether to stream the response
             tool_assistant_id: Optional ID of a specific assistant to target (for tools.assistants)
-            version: API version
+            version: Retrieval and generation version, 1 or 2
 
         Returns:
             The response from the appropriate service
