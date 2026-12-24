@@ -7,6 +7,7 @@ import { replaceUrl } from "@/test/navigation";
 
 const state = vi.hoisted(() => ({
   failLogs: false,
+  failAfterReason: false,
   logsStatus: 500,
   exportStarts: false,
   exports: [] as unknown[],
@@ -20,7 +21,7 @@ vi.mock("@/lib/api/browser", () => ({
   browserApi: {
     POST: (path: string, options: { body: unknown }) => {
       if (path.endsWith("/access-session")) {
-        state.failLogs = false;
+        state.failLogs = state.failAfterReason;
         return Promise.resolve({ data: {}, response: new Response() });
       }
       state.exports.push(options.body);
@@ -91,6 +92,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   state.failLogs = false;
+  state.failAfterReason = false;
   state.logsStatus = 500;
   state.exportStarts = false;
   state.exports = [];
@@ -189,6 +191,40 @@ describe("AuditPage", () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
+  /** Fill in the gate and send it from its button, as a keyboard does. */
+  async function giveReason() {
+    const reason = await screen.findByRole("combobox", { name: "Åtkomstskäl" });
+    fireEvent.keyDown(reason, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Säkerhetsutredning" }));
+    fireEvent.change(screen.getByLabelText("Detaljerad motivering"), {
+      target: { value: "Undersöker en testhändelse" }
+    });
+    const submit = screen.getByRole("button", { name: "Få åtkomst till loggar" });
+    submit.focus();
+    fireEvent.click(submit);
+  }
+
+  it.each([
+    ["opens", 200],
+    ["cannot be read", 500]
+  ])("moves focus to the page's heading when the log %s after the gate", async (_how, status) => {
+    state.failLogs = true;
+    state.logsStatus = 401;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("button", { name: "Få åtkomst till loggar" });
+    // What the page opened with leaves focus alone.
+    expect(document.activeElement).toBe(document.body);
+    if (status === 500) {
+      state.failAfterReason = true;
+      state.logsStatus = 500;
+    }
+    await giveReason();
+    if (status === 200) await screen.findByRole("table");
+    else await screen.findByText("Innehållet kunde inte hämtas");
+    const heading = screen.getByRole("heading", { name: "Granskningsloggar", level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
   it("returns to the export that was running once a new reason is given", async () => {
     state.exportStarts = true;
     renderInApp(<AuditPage />, { route: "/admin/audit" });
@@ -198,18 +234,22 @@ describe("AuditPage", () => {
     state.logsStatus = 401;
     fireEvent.click(await screen.findByRole("button", { name: "Exportera" }));
 
-    const reason = await screen.findByRole("combobox", { name: "Åtkomstskäl" });
+    await screen.findByRole("combobox", { name: "Åtkomstskäl" });
     state.exportStatus = { job_id: "job-1", status: "completed", progress: 100 };
-    fireEvent.keyDown(reason, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "Säkerhetsutredning" }));
-    fireEvent.change(screen.getByLabelText("Detaljerad motivering"), {
-      target: { value: "Undersöker en testhändelse" }
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Få åtkomst till loggar" }));
+    await giveReason();
 
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByRole("button", { name: "Ladda ner" })).toBeTruthy();
     expect(state.exports).toHaveLength(1);
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Exportera" }));
+
+    // The button that opened it went with the first log; its successor has focus.
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Stäng" })[0]!);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Exportera till CSV" })
+      )
+    );
   });
 
   it("starts an export only once the list shows the filters it is made with", async () => {

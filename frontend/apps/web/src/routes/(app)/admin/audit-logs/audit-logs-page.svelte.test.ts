@@ -1,7 +1,8 @@
 import { EneoError } from "@eneo/eneo-js";
+import { resetLocalTimeZone, setLocalTimeZone } from "@internationalized/date";
 import { page, userEvent } from "@vitest/browser/context";
 import { render } from "vitest-browser-svelte";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import "../../../../app.css";
 import { m } from "$lib/paraglide/messages";
 
@@ -9,6 +10,7 @@ const audit = vi.hoisted(() => ({
   list: vi.fn(),
   requestExport: vi.fn(),
   exportStatus: vi.fn(),
+  cancelExport: vi.fn(),
   createAccessSession: vi.fn()
 }));
 const users = vi.hoisted(() => ({ list: vi.fn() }));
@@ -76,18 +78,47 @@ function openPage(
     error,
     retentionPolicy
   };
-  const { container, rerender } = render(AuditLogsPage, { data } as never);
+  const { container, rerender, unmount } = render(AuditLogsPage, { data } as never);
   container.style.cssText =
     "position: relative; z-index: 10; display: flex; height: 100dvh; width: 100%;";
-  return (change: object) => rerender({ data: { ...data, ...change } } as never);
+  return {
+    reload: (change: object) => rerender({ data: { ...data, ...change } } as never),
+    leave: unmount
+  };
+}
+
+const accessHasEnded = () => new EneoError("Session ended", "SERVER", 401, 0);
+const refused = (status: number) => new EneoError("Refused", "SERVER", status, 0);
+
+/** An answer that arrives when the test says so. */
+function later() {
+  let resolve = (_: object) => {};
+  let reject = (_: Error) => {};
+  const answer = new Promise<object>((yes, no) => ([resolve, reject] = [yes, no]));
+  return { answer, resolve, reject };
+}
+const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+/** The clicks on links, which would take the test away from its page. */
+function downloads() {
+  const clicks = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  onTestFinished(() => clicks.mockRestore());
+  return clicks.mock;
 }
 
 const searchField = () => page.getByRole("textbox", { name: m.audit_search_placeholder_entity() });
+const userField = () => page.getByRole("textbox", { name: m.audit_search_placeholder_user() });
+async function searchUsers(text: string) {
+  await press(m.audit_search_scope_aria({ scope: m.audit_search_scope_entity() }));
+  await page.getByRole("option", { name: m.audit_search_scope_user() }).click();
+  await userEvent.fill(userField(), text);
+}
 const chip = (name: string) =>
   page.getByRole("button", { name: m.audit_remove_filter({ filter: name }) });
 const searchChip = () => page.getByRole("button", { name: /faktura/ });
 const exportButton = () =>
   page.getByRole("button", { name: m.audit_export_with_count({ count: 250 }) });
+const applyButton = () => page.getByRole("button", { name: m.audit_apply_filters(), exact: true });
 const press = (name: string) => page.getByRole("button", { name, exact: true }).first().click();
 
 beforeEach(async () => {
@@ -101,7 +132,9 @@ beforeEach(async () => {
   });
   audit.requestExport.mockReset().mockResolvedValue({ job_id: "job-1", status: "pending" });
   audit.exportStatus.mockReset().mockResolvedValue({ status: "processing", progress: 10 });
+  audit.cancelExport.mockReset().mockResolvedValue({});
   audit.createAccessSession.mockReset().mockResolvedValue({});
+  users.list.mockReset().mockResolvedValue({ items: [] });
   goto.mockReset().mockResolvedValue(undefined);
   opened.search = "";
 });
@@ -145,6 +178,18 @@ describe("the filters in use", () => {
     expect(audit.requestExport).toHaveBeenCalledExactlyOnceWith({ ...applied, format: "csv" });
   });
 
+  test("a text that turns into a search for a user names nobody yet", async () => {
+    users.list.mockReturnValue(later().answer);
+    opened.search = "?actor_id=user-1";
+    openPage({ ...noFilters, actor_id: "user-1" });
+    await userEvent.fill(searchField(), "faktura");
+    await press(m.audit_search_scope_aria({ scope: m.audit_search_scope_entity() }));
+    await page.getByRole("option", { name: m.audit_search_scope_user() }).click();
+    await press(m.audit_apply_filters());
+
+    expect(audit.list).toHaveBeenCalledExactlyOnceWith({ page: 1, page_size: 100, ...noFilters });
+  });
+
   test("the user in the address stays when another filter goes or is added", async () => {
     opened.search = "?actor_id=user-1&actions=user_created";
     const filters = { ...noFilters, actor_id: "user-1", actions: ["user_created"] };
@@ -167,12 +212,7 @@ describe("the filters in use", () => {
     users.list.mockResolvedValue({ items: [{ id: "user-2", email: "bo@example.com" }] });
     opened.search = "?actor_id=user-1";
     openPage({ ...noFilters, actor_id: "user-1" }, []);
-    await press(m.audit_search_scope_aria({ scope: m.audit_search_scope_entity() }));
-    await page.getByRole("option", { name: m.audit_search_scope_user() }).click();
-    await userEvent.fill(
-      page.getByRole("textbox", { name: m.audit_search_placeholder_user() }),
-      "bo@"
-    );
+    await searchUsers("bo@");
     await page.getByRole("option", { name: "bo@example.com" }).click();
     await expect.element(chip("user-1")).toBeVisible();
 
@@ -183,6 +223,122 @@ describe("the filters in use", () => {
 
     await press(m.audit_apply_filters());
     await expect.element(chip("bo@example.com")).toBeVisible();
+  });
+
+  test.each([
+    ["cleared", () => press(m.audit_search_clear())],
+    ["changed", () => userEvent.fill(userField(), "anna@")]
+  ])("a user whose address is %s in the search is no longer chosen", async (_how, letGo) => {
+    users.list
+      .mockResolvedValueOnce({ items: [{ id: "user-2", email: "bo@example.com" }] })
+      .mockReturnValue(later().answer);
+    openPage();
+    await searchUsers("bo@");
+    await page.getByRole("option", { name: "bo@example.com" }).click();
+    await press(m.audit_apply_filters());
+    await expect.element(chip("bo@example.com")).toBeVisible();
+    expect(location.search).toContain("actor_id=user-2");
+
+    // The list, and so the export, stays as it is until the filters are applied.
+    await letGo();
+    await expect.element(chip("bo@example.com")).toBeVisible();
+
+    await press(m.audit_apply_filters());
+    await expect.element(chip("bo@example.com")).not.toBeInTheDocument();
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
+    expect(location.search).not.toContain("actor_id");
+    await exportButton().click();
+    expect(audit.requestExport).toHaveBeenCalledExactlyOnceWith({ ...noFilters, format: "csv" });
+  });
+
+  test("users are suggested for the text in the field, never for an earlier one", async () => {
+    const lookup = later();
+    users.list.mockReturnValueOnce(lookup.answer);
+    openPage();
+    await searchUsers("bo@");
+    await expect.poll(() => users.list.mock.calls.length).toBe(1);
+    await press(m.audit_search_clear());
+    lookup.resolve({ items: [{ id: "user-2", email: "bo@example.com" }] });
+    await settled();
+    expect(page.getByRole("option", { name: "bo@example.com" }).query()).toBeNull();
+
+    // Too short again before the lookup has started
+    const field = userField().element() as HTMLInputElement;
+    for (const text of ["bo@", "bo"]) {
+      field.value = text;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(users.list).toHaveBeenCalledOnce();
+  });
+
+  test("a suggestion goes as soon as the text no longer fits it", async () => {
+    const bo = page.getByRole("option", { name: "bo@example.com" });
+    users.list
+      .mockResolvedValueOnce({ items: [{ id: "user-2", email: "bo@example.com" }] })
+      .mockReturnValue(later().answer);
+    openPage();
+    await searchUsers("BO@");
+    await expect.element(bo).toBeVisible();
+
+    await userEvent.fill(userField(), "bo@ex");
+    await expect.element(bo).toBeVisible();
+    await userEvent.fill(userField(), "anna@");
+    await expect.element(bo).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["nobody", "a click"],
+    ["nobody", "the keyboard"],
+    ["a user", "a click"],
+    ["a user", "the keyboard"]
+  ])("a search that found %s gives the filters back to %s", async (found, how) => {
+    const bo = { id: "user-2", email: "bo@example.com" };
+    users.list.mockResolvedValue({ items: found === "nobody" ? [] : [bo] });
+    openPage();
+    await searchUsers("bo@");
+    // It lies over the other filters and the button that applies them.
+    const answer =
+      found === "nobody"
+        ? page.getByText(m.audit_no_users_found())
+        : page.getByRole("option", { name: bo.email });
+    await expect.element(answer).toBeVisible();
+
+    if (how === "a click") await page.getByText(log.description).click();
+    else applyButton().element().focus();
+    await expect.element(answer).not.toBeInTheDocument();
+    await press(m.audit_apply_filters());
+    expect(audit.list).toHaveBeenCalledExactlyOnceWith({ page: 1, page_size: 100, ...noFilters });
+
+    await userField().click();
+    await expect.element(answer).toBeVisible();
+  });
+
+  test("the list, the export and the address hold the same day", async () => {
+    setLocalTimeZone("Europe/Stockholm");
+    onTestFinished(resetLocalTimeZone);
+    const files = downloads();
+    audit.exportStatus.mockResolvedValue({ status: "completed", signed_download_url: "/file" });
+    opened.search = "?from_date=2026-12-22&to_date=2026-12-23";
+    openPage({ ...noFilters, from_date: "2026-12-22", to_date: "2026-12-23" });
+    await expect.element(chip("2026-12-22 – 2026-12-22")).toBeVisible();
+
+    await press(m.audit_next());
+    const day = {
+      ...noFilters,
+      from_date: "2026-12-21T23:00:00.000Z",
+      to_date: "2026-12-22T22:59:59.999999Z"
+    };
+    expect(audit.list).toHaveBeenLastCalledWith({ page: 3, page_size: 100, ...day });
+    await expect
+      .poll(() => location.search)
+      .toBe("?page=3&page_size=100&from_date=2026-12-22&to_date=2026-12-23");
+
+    await exportButton().click();
+    expect(audit.requestExport).toHaveBeenCalledExactlyOnceWith({ ...day, format: "csv" });
+    await expect.poll(() => files.calls.length).toBe(1);
+    const [link] = files.contexts as HTMLAnchorElement[];
+    expect(link.download).toBe("audit_logs_2026-12-22_to_2026-12-22.csv");
   });
 
   test("a cross leaves a search and a period that are chosen but not applied", async () => {
@@ -299,7 +455,7 @@ async function giveReason() {
 }
 
 test("an export that runs when access ends goes on after a new reason", async () => {
-  audit.exportStatus.mockRejectedValueOnce(new EneoError("Session ended", "SERVER", 401, 0));
+  audit.exportStatus.mockRejectedValueOnce(accessHasEnded());
   openPage();
   await exportButton().click();
   await giveReason();
@@ -310,7 +466,7 @@ test("an export that runs when access ends goes on after a new reason", async ()
 });
 
 test("a retention period that cannot be read is neither guessed nor edited", async () => {
-  const reload = openPage(noFilters, [log], null, null);
+  const { reload } = openPage(noFilters, [log], null, null);
 
   await expect.element(page.getByText(m.audit_retention_unavailable())).toBeVisible();
   await expect.element(page.getByText(log.description)).toBeVisible();
@@ -337,16 +493,15 @@ describe("an export that is refused", () => {
   test.each(["export", "list"])(
     "asks for a new reason when access has ended before the %s, and keeps the filters",
     async (request) => {
-      const ended = new EneoError("Session ended", "SERVER", 401, 0);
       openPage();
       await userEvent.fill(searchField(), "faktura");
       if (request === "export") {
         await press(m.audit_apply_filters());
         await expect.element(searchChip()).toBeVisible();
-        audit.requestExport.mockRejectedValueOnce(ended);
+        audit.requestExport.mockRejectedValueOnce(accessHasEnded());
         await exportButton().click();
       } else {
-        audit.list.mockRejectedValueOnce(ended);
+        audit.list.mockRejectedValueOnce(accessHasEnded());
         await press(m.audit_apply_filters());
       }
 
@@ -358,4 +513,341 @@ describe("an export that is refused", () => {
       );
     }
   );
+});
+
+describe("access that ends while the log is open", () => {
+  const heading = () => page.getByRole("heading", { name: m.audit_access_ended_title() });
+  const said = () => page.getByRole("status").element().textContent;
+
+  test("is not ended again by a list that was asked for before it", async () => {
+    const [status, list] = [later(), later()];
+    audit.exportStatus.mockReturnValueOnce(status.answer);
+    audit.list.mockReturnValueOnce(list.answer);
+    openPage();
+    await exportButton().click();
+    await press(m.audit_next());
+    status.reject(accessHasEnded());
+    await giveReason();
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+
+    list.reject(accessHasEnded());
+    await settled();
+    expect(heading().query()).toBeNull();
+    const next = page.getByRole("button", { name: m.audit_next(), exact: true }).first();
+    await expect.element(next).toBeEnabled();
+  });
+
+  test("is not ended again by an export that was asked for before it", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    openPage();
+    await exportButton().click();
+    await press(m.audit_next());
+    await giveReason();
+    await expect.element(heading()).not.toBeInTheDocument();
+
+    job.reject(accessHasEnded());
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(heading().query()).toBeNull();
+    await press(m.dismiss());
+    await expect.element(exportButton()).toBeEnabled();
+  });
+
+  test("lets an export that was on its way go on after a new reason", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    openPage();
+    await exportButton().click();
+    await press(m.audit_next());
+    await expect.element(heading()).toBeVisible();
+
+    job.resolve({ job_id: "job-1" });
+    await settled();
+    expect(audit.exportStatus).not.toHaveBeenCalled();
+    await giveReason();
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    expect(audit.exportStatus).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
+  });
+
+  test("cancels an export that was being cancelled, and does not download it", async () => {
+    const files = downloads();
+    audit.cancelExport.mockRejectedValueOnce(accessHasEnded());
+    openPage();
+    await exportButton().click();
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+    audit.exportStatus.mockResolvedValue({ status: "completed", signed_download_url: "/file" });
+    await press(m.audit_cancel());
+    await giveReason();
+
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    expect(audit.cancelExport.mock.calls).toEqual([[{ job_id: "job-1" }], [{ job_id: "job-1" }]]);
+    expect(files.calls).toHaveLength(0);
+  });
+
+  test("leaves whoever gives a new reason in the log", async () => {
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    openPage();
+    await press(m.audit_next());
+    await giveReason();
+    await expect.element(page.getByRole("region", { name: m.audit_logs() })).toHaveFocus();
+  });
+
+  test("leaves whoever worked in the log at the form", async () => {
+    openPage();
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    (page.getByRole("button", { name: m.audit_apply_filters() }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(heading()).toHaveFocus();
+    expect(said()).toBe("");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByLabelText(m.audit_access_reason_label())).toHaveFocus();
+  });
+
+  test("is told to anyone elsewhere, who stays there", async () => {
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    onTestFinished(() => elsewhere.remove());
+    const status = later();
+    audit.exportStatus.mockReturnValueOnce(status.answer);
+    openPage();
+    await exportButton().click();
+    elsewhere.focus();
+    status.reject(accessHasEnded());
+
+    await expect.element(heading()).toBeVisible();
+    expect(said()).toBe(m.audit_access_ended_title());
+    expect(document.activeElement).toBe(elsewhere);
+
+    await giveReason();
+    await expect.element(heading()).not.toBeInTheDocument();
+    expect(said()).toBe("");
+  });
+});
+
+describe("an export that is over", () => {
+  const completed = { status: "completed", progress: 100, signed_download_url: "/file" };
+
+  test("stays cancelled when an earlier question about it is answered", async () => {
+    const files = downloads();
+    const status = later();
+    audit.exportStatus.mockReturnValueOnce(status.answer);
+    openPage();
+    await exportButton().click();
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+    await press(m.audit_cancel());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+
+    status.resolve(completed);
+    await settled();
+    expect(files.calls).toHaveLength(0);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+  });
+
+  test("is cancelled before it has an id, once it gets one", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    openPage();
+    await exportButton().click();
+    await press(m.audit_cancel());
+    await expect.element(page.getByRole("status")).toHaveTextContent(m.audit_export_cancelling());
+    await expect.element(page.getByText(m.audit_export_cancelling()).last()).toBeVisible();
+    await press(m.audit_cancel());
+    expect(audit.cancelExport).not.toHaveBeenCalled();
+
+    job.resolve({ job_id: "job-1" });
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
+    expect(audit.exportStatus).not.toHaveBeenCalled();
+  });
+
+  test.each([400, 404])("stays cancelled when the server says it was over (%i)", async (status) => {
+    const files = downloads();
+    audit.exportStatus.mockReturnValueOnce(later().answer).mockResolvedValue(completed);
+    openPage();
+    await exportButton().click();
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+    audit.cancelExport.mockRejectedValueOnce(refused(status));
+    await press(m.audit_cancel());
+
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    await settled();
+    expect(files.calls).toHaveLength(0);
+    expect(audit.exportStatus).toHaveBeenCalledOnce();
+  });
+
+  test.each(["before", "after"])(
+    "goes on when it cannot be cancelled, asked %s it has an id",
+    async (when) => {
+      const files = downloads();
+      const job = later();
+      audit.requestExport.mockReturnValueOnce(job.answer);
+      audit.cancelExport.mockRejectedValueOnce(refused(503));
+      openPage();
+      await exportButton().click();
+      if (when === "after") {
+        audit.exportStatus.mockReturnValueOnce(later().answer);
+        job.resolve({ job_id: "job-1" });
+        await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+      }
+      audit.exportStatus.mockResolvedValue(completed);
+      await press(m.audit_cancel());
+      job.resolve({ job_id: "job-1" });
+      await expect.poll(() => files.calls.length).toBe(1);
+      await expect.element(exportButton()).toBeEnabled();
+    }
+  );
+
+  test("says so when it never began, also after it was cancelled", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    openPage();
+    await exportButton().click();
+    await press(m.audit_cancel());
+    job.reject(new Error("offline"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_failed());
+    expect(audit.cancelExport).not.toHaveBeenCalled();
+    await press(m.dismiss());
+    await expect.element(exportButton()).toBeEnabled();
+  });
+
+  test("leaves the next one alone, which can be cancelled", async () => {
+    const files = downloads();
+    audit.requestExport.mockResolvedValueOnce({ job_id: "job-1" });
+    audit.exportStatus.mockResolvedValueOnce(completed);
+    openPage();
+    await exportButton().click();
+    await expect.poll(() => files.calls.length).toBe(1);
+
+    audit.requestExport.mockResolvedValueOnce({ job_id: "job-2" });
+    await exportButton().click();
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await press(m.audit_cancel());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-2" });
+  });
+});
+
+describe("the export's buttons, progress and result, which replace each other", () => {
+  const exports = () => page.getByRole("group", { name: m.audit_export_area() });
+  async function pressEnter(name: string) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect.element(button).toBeEnabled();
+    (button.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+  }
+
+  test("keep the place of whoever uses the keyboard there", async () => {
+    openPage();
+    await pressEnter(m.audit_export_with_count({ count: 250 }));
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    await expect.element(exports()).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}{Enter}");
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    await expect.element(exports()).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}{Enter}");
+    await expect.element(exportButton()).toBeVisible();
+    await expect.element(exports()).toHaveFocus();
+  });
+
+  test("keep it for an export started from the menu", async () => {
+    openPage();
+    await pressEnter(m.audit_export_format_options());
+    await page.getByRole("menuitem", { name: m.audit_download_json() }).click();
+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    await expect.element(exports()).toHaveFocus();
+  });
+
+  test("leave anyone elsewhere alone when the export ends by itself", async () => {
+    const status = later();
+    audit.exportStatus.mockReturnValueOnce(status.answer);
+    openPage();
+    await exportButton().click();
+    (searchField().element() as HTMLElement).focus();
+    status.resolve({ status: "failed", progress: 40, error_message: "Disken är full" });
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Disken är full");
+    await settled();
+    await expect.element(searchField()).toHaveFocus();
+  });
+});
+
+describe("an answer that arrives after the page was left", () => {
+  test.each(["shown", "refused"])("a list that is %s does not touch the address", async (how) => {
+    const list = later();
+    audit.list.mockReturnValueOnce(list.answer);
+    const { leave } = openPage();
+    await press(m.audit_next());
+    leave();
+    history.replaceState(history.state, "", "/spaces");
+    if (how === "shown") list.resolve({ logs: [log], page: 3 });
+    else list.reject(accessHasEnded());
+    await settled();
+    expect(location.pathname).toBe("/spaces");
+  });
+
+  test("a reason does not open the log again", async () => {
+    const access = later();
+    audit.createAccessSession.mockReturnValueOnce(access.answer);
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    const { leave } = openPage();
+    await press(m.audit_next());
+    await giveReason();
+    leave();
+    access.resolve({});
+    await settled();
+    expect(goto).not.toHaveBeenCalled();
+  });
+
+  test("an export is neither followed nor downloaded", async () => {
+    const files = downloads();
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    const first = openPage();
+    await exportButton().click();
+    first.leave();
+    job.resolve({ job_id: "job-1" });
+    await settled();
+    expect(audit.exportStatus).not.toHaveBeenCalled();
+    // It goes on without the page, as one that has an id does
+    expect(audit.cancelExport).not.toHaveBeenCalled();
+
+    const status = later();
+    audit.exportStatus.mockReturnValueOnce(status.answer);
+    const second = openPage();
+    await exportButton().click();
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+    second.leave();
+    status.resolve({ status: "completed", signed_download_url: "/file" });
+    await settled();
+    expect(files.calls).toHaveLength(0);
+  });
+
+  test("an export that was cancelled before it had an id does not go on", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    const { leave } = openPage();
+    await exportButton().click();
+    await press(m.audit_cancel());
+    leave();
+    job.resolve({ job_id: "job-1" });
+    await expect.poll(() => audit.cancelExport.mock.calls).toEqual([[{ job_id: "job-1" }]]);
+  });
 });
