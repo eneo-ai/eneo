@@ -548,7 +548,8 @@ export function ModelCatalogStep({
   const noSelection = submitted && selected.size === 0;
 
   const content = (
-    // Around its disabled button a Selector still takes clicks: each is told by itself.
+    // Each field is told as well: to look locked, and since a Selector still
+    // takes clicks around its disabled button.
     <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
       {modes.length > 1 && onModeChange && (
         <Selector
@@ -619,6 +620,7 @@ export function ModelCatalogStep({
                 placeholder={t("filter_catalog")}
                 startIcon={Search}
                 {...KEYBOARD.search}
+                isDisabled={busy}
                 value={search}
                 onChange={setSearch}
                 hasClear
@@ -627,6 +629,8 @@ export function ModelCatalogStep({
             <Button
               label={t("provider_form_refetch_models")}
               icon={<RefreshCw className="size-4" aria-hidden="true" />}
+              // eslint-disable-next-line eneo/no-busy-disabled-button -- the create button has the focus meanwhile
+              isDisabled={busy}
               // Keeps focus while the list reloads; a second press is ignored.
               isLoading={liveQuery.isFetching}
               isInterruptible
@@ -649,6 +653,7 @@ export function ModelCatalogStep({
                   ref={focus.ref("list")}
                   label={t("provider_form_catalog_label")}
                   isLabelHidden
+                  isDisabled={busy}
                   value={listed.map((model) => model.name).filter((name) => selected.has(name))}
                   onChange={selectListed}
                   density="compact"
@@ -711,6 +716,7 @@ export function ModelCatalogStep({
             ref={focus.ref("manual")}
             label={canList ? t("model_not_listed") : t("enter_model_id")}
             placeholder={t("model_identifier")}
+            isDisabled={busy}
             value={manualName}
             onChange={(value) => {
               setManualName(value);
@@ -733,6 +739,8 @@ export function ModelCatalogStep({
         <Button
           label={t("provider_form_add_model_id")}
           icon={<Plus className="size-4" aria-hidden="true" />}
+          // eslint-disable-next-line eneo/no-busy-disabled-button -- the create button has the focus meanwhile
+          isDisabled={busy}
           isLoading={manualBusy}
           isInterruptible
           onClick={() => void addManual()}
@@ -755,6 +763,7 @@ export function ModelCatalogStep({
                     key={key}
                     ref={focus.ref(limitField(model, key))}
                     label={t(key)}
+                    isDisabled={busy}
                     value={model[key] ?? null}
                     onEntryErrorChange={(error) =>
                       markRejected(limitField(model, key), error !== null)
@@ -773,6 +782,7 @@ export function ModelCatalogStep({
               </div>
               <CheckboxInput
                 label={t("model_reasoning_can")}
+                isDisabled={busy}
                 value={model.supports_reasoning}
                 onChange={(on) => setReasoning(model.name, on)}
               />
@@ -783,6 +793,7 @@ export function ModelCatalogStep({
               <CheckboxInput
                 label={t("model_reasoning_levels_own")}
                 description={ownLevels.has(model.name) ? undefined : levelsLeftToEneo(model)}
+                isDisabled={busy}
                 value={ownLevels.has(model.name)}
                 // Ticked from the start with the levels the registry lists for
                 // the model, and none for a model it lists none of.
@@ -795,6 +806,7 @@ export function ModelCatalogStep({
               />
               {ownLevels.has(model.name) && (
                 <ReasoningLevelList
+                  isDisabled={busy}
                   value={ownLevels.get(model.name) ?? []}
                   onChange={(levels) => setOwnLevelsFor(model.name, levels)}
                 />
@@ -832,6 +844,7 @@ export function ModelCatalogStep({
           <CheckboxInput
             ref={acknowledgeRef}
             label={t("model_validation_create_anyway_ack")}
+            isDisabled={busy}
             value={createAnyway}
             onChange={setCreateAnyway}
           />
