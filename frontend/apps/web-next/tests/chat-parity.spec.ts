@@ -169,12 +169,14 @@ test("baseline counts, and a question the model cannot take in keeps the draft a
   await composer.fill("Behåll min fråga");
   await composer.press("Control+Enter");
   const error = conversationLog(page).getByText(
-    "Din fråga är för lång för den här modellen, räknat med bilagor och det som redan sagts i konversationen. Korta frågan, ta bort bilagor, börja en ny konversation eller välj en modell med större kontextfönster.",
+    "Det här är mer än modellen klarar, räknat med bilagor och det som redan sagts i konversationen. Korta frågan, ta bort bilagor, börja en ny konversation eller välj en modell med större kontextfönster.",
     { exact: true }
   );
   await expect(error).toBeVisible();
   await expect(composer).toHaveValue("Behåll min fråga");
-  await expect(page.getByText("Ditt utkast har bevarats.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Det du skrev finns kvar i textfältet.", { exact: true })
+  ).toBeVisible();
   await page
     .getByRole("log", { name: "Konversation", exact: true })
     .getByRole("button", { name: "Ny konversation", exact: true })

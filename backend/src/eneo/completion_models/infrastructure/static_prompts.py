@@ -82,9 +82,9 @@ ATTACHED_FILE_REFERENCES_INSTRUCTION = (
 
 
 # Stand in for what a stored turn lacks when the conversation is replayed. The
-# model reads them as what was said, so they state only what happened.
+# model reads them as what was said, so they state only what is so.
 UNANSWERED_NOTE = "[This question got no answer.]"
-LEFT_OUT_NOTE = "[Too long to repeat, so it is left out here.]"
+LEFT_OUT_NOTE = "[Left out here, so you cannot see it.]"
 
 
 # Appended to the system prompt on chat turns, where each user message can end

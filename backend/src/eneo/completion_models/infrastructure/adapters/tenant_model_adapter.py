@@ -83,6 +83,7 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     APIKeyNotConfiguredException,
     OpenAIException,
+    ProviderRejectedRequestException,
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
@@ -1562,6 +1563,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             f"with {len(messages)} messages, params: {self._get_effective_params(litellm_kwargs, dropped)}"
         )
 
+        answered = False
         try:
             cumulative_input_tokens = 0
             used_input_estimate = False
@@ -1580,6 +1582,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     **litellm_kwargs,
                 ),
             )
+            answered = True
             request_input_tokens, request_was_estimated = (
                 self._resolve_request_input_tokens(
                     response=response,
@@ -1955,19 +1958,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                     "operation": "completion",
                 },
             )
-            if isinstance(
-                exc,
-                (OpenAIException, APIKeyNotConfiguredException),
-            ):
+            try:
+                litellm_transport.raise_public_litellm_error(
+                    exc,
+                    provider_type=self.provider_type,
+                    is_unavailable=_is_provider_unavailable_error,
+                    raise_unavailable=lambda error: self._raise_provider_unavailable(
+                        phase="completion", exc=error
+                    ),
+                )
+            except ProviderRejectedRequestException as refusal:
+                refusal.turn_started = answered
                 raise
-            litellm_transport.raise_public_litellm_error(
-                exc,
-                provider_type=self.provider_type,
-                is_unavailable=_is_provider_unavailable_error,
-                raise_unavailable=lambda error: self._raise_provider_unavailable(
-                    phase="completion", exc=error
-                ),
-            )
 
     @override
     async def prepare_streaming(
