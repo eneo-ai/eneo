@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
+from functools import partial
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional, TypeVar
 from uuid import UUID
 
 import redis.asyncio as aioredis
@@ -11,6 +12,7 @@ from eneo.ai_models.completion_models.completion_model import (
     Completion,
     CompletionModel,
     CompletionModelResponse,
+    Context,
     ModelKwargs,
     ResponseType,
     function_definition_to_tool,
@@ -28,6 +30,7 @@ from eneo.completion_models.domain.skill_activation import SkillActivationRuntim
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
 from eneo.completion_models.infrastructure.context_builder import (
     ContextBuilder,
+    Refusal,
     history_may_contain_uploads,
 )
 from eneo.files.file_models import File
@@ -36,8 +39,12 @@ from eneo.files.file_reference import (
     reference_url_file_ids,
 )
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
+from eneo.logging.logging import LoggingDetails
 from eneo.main.config import SETTINGS, Settings
-from eneo.main.exceptions import ProviderInactiveException
+from eneo.main.exceptions import (
+    ProviderInactiveException,
+    ProviderRejectedRequestException,
+)
 from eneo.main.logging import get_logger
 from eneo.main.stream_lifecycle import (
     OwnedAsyncGenerator,
@@ -79,6 +86,8 @@ if TYPE_CHECKING:
     from eneo.users.user import UserInDB
 
 logger = get_logger(__name__)
+
+_Sent = TypeVar("_Sent")
 
 
 async def _name_app_views(completion: Completion, mcp_proxy: Any | None) -> None:
@@ -437,6 +446,37 @@ class CompletionService:
                         continue
                 yield chunk
 
+    @staticmethod
+    def _leaner_context(
+        refusal: ProviderRejectedRequestException,
+        refused: Context,
+        *,
+        build_context: Callable[..., Context],
+        max_tokens: int,
+    ) -> Context | None:
+        """The turn for a provider that has refused it, or None when there is
+        nothing to leave out or no reason to ask again."""
+        from eneo.model_providers.infrastructure.litellm_transport import (
+            PROVIDER_CONTEXT_WINDOW_EXCEEDED,
+            PROVIDER_REJECTED_REQUEST,
+        )
+
+        if refusal.turn_started:
+            return None
+        if refusal.code == PROVIDER_CONTEXT_WINDOW_EXCEEDED.code:
+            leaner = build_context(
+                # The provider takes in less than Eneo counts with, and does not
+                # say in Eneo's own tokens how much less.
+                max_tokens=min(refused.token_count, max_tokens) // 2,
+                refused=Refusal.TOO_LONG,
+            )
+        elif refusal.code == PROVIDER_REJECTED_REQUEST.code:
+            leaner = build_context(max_tokens=max_tokens, refused=Refusal.OTHER)
+        else:
+            # Eneo stopped the request itself.
+            return None
+        return None if leaner == refused else leaner
+
     async def get_response(
         self,
         model: CompletionModel,
@@ -552,6 +592,13 @@ class CompletionService:
             session=session,
         )
 
+        def details_of(context: Context) -> LoggingDetails | None:
+            if not extended_logging:
+                return None
+            return model_adapter.get_logging_details(
+                context=context, model_kwargs=model_kwargs
+            )
+
         # Create MCP proxy session before building the context, so the tool
         # definitions it will register can be counted toward the token budget.
         mcp_proxy: MCPProxySession | None = None
@@ -618,9 +665,9 @@ class CompletionService:
                     function_definition_to_tool(tool)
                     for tool in delegation.tool_definitions
                 )
-            context = self.context_builder.build_context(
+            build_context = partial(
+                self.context_builder.build_context,
                 input_str=text_input,
-                max_tokens=max_tokens,
                 model_name=model_adapter.get_model_route(),
                 files=files,
                 prompt=prompt,
@@ -651,13 +698,8 @@ class CompletionService:
                 # read as part of it.
                 turn_times=state_turn_times,
             )
-
-            if extended_logging:
-                logging_details = model_adapter.get_logging_details(
-                    context=context, model_kwargs=model_kwargs
-                )
-            else:
-                logging_details = None
+            context = build_context(max_tokens=max_tokens)
+            logging_details = details_of(context)
         except BaseException:
             # Context building can still raise on malformed input or dependencies.
             # The proxy is closed in the streaming/non-streaming paths below, but
@@ -666,14 +708,45 @@ class CompletionService:
                 await mcp_proxy.close()
             raise
 
+        async def send_turn(send: Callable[..., Awaitable[_Sent]]) -> _Sent:
+            """Send the turn, and once more with less in it if the provider
+            refuses it.
+
+            Only the provider knows what it takes in, and what it refuses stays
+            in the conversation. Repeated with every later question, it would
+            get each of them refused as well.
+            """
+            nonlocal context, logging_details
+            request = partial(
+                send,
+                model_kwargs=model_kwargs,
+                mcp_proxy=mcp_proxy,
+                skill_runtime=skill_runtime,
+            )
+            try:
+                return await request(context=context)
+            except ProviderRejectedRequestException as refusal:
+                leaner = self._leaner_context(
+                    refusal, context, build_context=build_context, max_tokens=max_tokens
+                )
+                if leaner is None:
+                    raise
+                logger.warning(
+                    "The provider refused a request to %s (%s). Sending it once "
+                    "more with less in it: %d estimated tokens instead of %d. "
+                    "The model's limit in Eneo is %d.",
+                    model_adapter.get_model_route(),
+                    refusal.code,
+                    leaner.token_count,
+                    context.token_count,
+                    max_tokens,
+                )
+            context, logging_details = leaner, details_of(leaner)
+            return await request(context=context)
+
         if not stream:
             try:
-                completion = await model_adapter.get_response(
-                    context=context,
-                    model_kwargs=model_kwargs,
-                    mcp_proxy=mcp_proxy,
-                    skill_runtime=skill_runtime,
-                )
+                completion = await send_turn(model_adapter.get_response)
                 await _name_app_views(completion, mcp_proxy)
                 adapter_input_estimate = completion.input_token_estimate
                 usage = completion.usage
@@ -686,12 +759,7 @@ class CompletionService:
             # Phase 1: Create stream connection BEFORE returning (can raise exceptions)
             # This happens eagerly, so exceptions propagate before HTTP response starts
             try:
-                stream_obj = await model_adapter.prepare_streaming(
-                    context=context,
-                    model_kwargs=model_kwargs,
-                    mcp_proxy=mcp_proxy,
-                    skill_runtime=skill_runtime,
-                )
+                stream_obj = await send_turn(model_adapter.prepare_streaming)
             except BaseException:
                 # Stream preparation failed, so streaming_wrapper never runs
                 # and its cleanup with it: release the proxy here.

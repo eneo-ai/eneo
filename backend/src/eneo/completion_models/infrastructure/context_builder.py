@@ -4,6 +4,8 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
+from enum import Enum
+from functools import partial
 from typing import Any, Collection, Mapping, Optional, Protocol, Sequence, cast
 from uuid import UUID
 
@@ -244,6 +246,12 @@ def _turn_days(session: Optional[SessionInDB], ambient: AmbientContext) -> list[
     return days
 
 
+def _is_unanswered(turn: Question) -> bool:
+    """The provider refused the question or failed, or the reader stopped the
+    answer before its first word."""
+    return not turn.answer and not turn.generated_files
+
+
 def _turn_tokens(
     question: str,
     answer: str | None,
@@ -267,14 +275,19 @@ def _turn_tokens(
 # (see _ToolResultBudget in the tenant model adapter).
 MIN_PERCENTAGE_KNOWLEDGE = 0.5
 
-# How much of the room for the conversation a question without an answer may
-# take when it is replayed. One that the provider refused for its length filled
-# the whole room, and replaying it would get every later question refused too.
-# The share is this low because Eneo cannot tell that from its own count: the
-# provider's tokenizer, or a limit set higher than the provider's, can put a
-# refused question well below the room. A short question always fits in.
-UNANSWERED_TURN_SHARE = 0.25
-UNANSWERED_TURN_MIN_TOKENS = 500
+# Where a turn has to be made shorter, its texts over this many tokens are left
+# out. What a person types is seldom longer; documents, pasted pages and what
+# tools looked up are.
+SHORT_TEXT_TOKENS = 500
+
+
+class Refusal(Enum):
+    """Why the provider refused the request that a new context is built for."""
+
+    TOO_LONG = "too_long"
+    # What the request says or holds: a content filter, a picture of a kind the
+    # model does not take. Providers seldom tell which part of it.
+    OTHER = "other"
 
 
 class _InfoBlobChunkLike(Protocol):
@@ -808,26 +821,89 @@ class ContextBuilder:
 
         return input_str.strip()
 
-    def _build_shortened_input(
+    def _replay_turn(
         self,
         turn: Question,
         *,
-        max_tokens: int,
+        latest: bool,
+        longest_text: int | None,
         model_name: str,
+        vision: bool,
         file_reference_urls: dict[UUID, str] | None,
         inline_file_text: bool,
-    ) -> str:
-        """A stored question without what made it long: the text of its files,
-        and the person's own words when they alone exceed ``max_tokens``."""
-        words = turn.question
-        if count_tokens(words, model_name) > max_tokens:
-            words = LEFT_OUT_NOTE
-        return self._build_input(
+    ) -> Message:
+        """A stored turn as the model is sent it again.
+
+        With ``longest_text`` only its outline: every text of the question and
+        its tool calls over that many tokens gives way to a note, and pictures
+        are left out. What was asked for, which files came with it and which
+        tools ran can still be told.
+        """
+        words, files, tool_calls = turn.question, turn.files, turn.tool_calls
+        if longest_text is not None:
+            longest = longest_text
+
+            def is_long(text: str) -> bool:
+                return count_tokens(text, model_name) > longest
+
+            words = LEFT_OUT_NOTE if is_long(words) else words
+            files = [
+                file.model_copy(update={"text": LEFT_OUT_NOTE})
+                if is_long(file.text or "")
+                else file
+                for file in files
+            ]
+            tool_calls = [
+                call.model_copy(
+                    update={
+                        "arguments": (
+                            None
+                            if is_long(json.dumps(call.arguments))
+                            else call.arguments
+                        ),
+                        "result": (
+                            LEFT_OUT_NOTE if is_long(call.result or "") else call.result
+                        ),
+                    }
+                )
+                for call in tool_calls or ()
+            ]
+            vision = False
+
+        # History can contain images (e.g. after a model switch) — never
+        # replay them to a model without vision. Generated images replay
+        # only from the latest turn: that keeps "change this image" flows
+        # working, while older ones are already described to the model by
+        # the placeholder text in their replayed tool results.
+        images = self._get_files_by_type(files, FileType.IMAGE) if vision else []
+        generated_images = (
+            self._get_files_by_type(turn.generated_files, FileType.IMAGE)
+            if vision and latest
+            else []
+        )
+        # History replays each turn's files through the same inline-vs-URL
+        # rules as the current turn: URL-only files must not have their
+        # text re-inlined on follow-ups.
+        question = self._build_input(
             words,
-            [file.model_copy(update={"text": LEFT_OUT_NOTE}) for file in turn.files],
+            files,
             model_name=model_name,
             file_reference_urls=file_reference_urls,
             inline_file_text=inline_file_text,
+        )
+        if longest_text is not None and not question:
+            # Nothing but pictures. Providers refuse a message without content.
+            question = LEFT_OUT_NOTE
+        return Message(
+            question=question,
+            answer=UNANSWERED_NOTE if _is_unanswered(turn) else turn.answer,
+            images=images,
+            generated_images=generated_images,
+            tool_calls=_replayable_tool_calls(
+                tool_calls,
+                file_reference_urls,
+                generated_files=turn.generated_files,
+            ),
         )
 
     @staticmethod
@@ -845,6 +921,8 @@ class ContextBuilder:
         inline_file_text: bool = True,
         ambient: AmbientContext | None = None,
         turn_days: Sequence[date] | None = None,
+        unanswered_text: int | None = None,
+        must_fit: bool = False,
     ) -> tuple[list[Message], int]:
         """The earlier turns that fit, newest kept first when the budget runs out.
 
@@ -854,9 +932,11 @@ class ContextBuilder:
         oldest turn replayed is measured against today instead: one held on a
         single day carries no such line at all.
 
-        A question that never got an answer is replayed whole only while it is
-        short. Of a longer one, what the person wrote and the names of the
-        files are left.
+        Of a question that never got an answer, ``unanswered_text`` leaves only
+        the outline, with texts of up to that many tokens. The newest turns are
+        replayed even if they do not fit, since the count is an estimate. With
+        ``must_fit`` they are not: a turn that does not fit is replayed as an
+        outline, and the history ends where not even that fits.
         """
         if session is None:
             return [], 0
@@ -866,96 +946,45 @@ class ContextBuilder:
         turns = session.questions
         oldest_question = ""
         oldest_tokens = 0
-        unanswered_limit = max(
-            int(max_tokens * UNANSWERED_TURN_SHARE), UNANSWERED_TURN_MIN_TOKENS
-        )
 
-        for turns_back, message in enumerate(reversed(turns)):
-            # History replays each turn's files through the same inline-vs-URL
-            # rules as the current turn: URL-only files must not have their
-            # text re-inlined on follow-ups.
-            question = self._build_input(
-                message.question,
-                message.files,
-                model_name=model_name,
-                file_reference_urls=file_reference_urls,
-                inline_file_text=inline_file_text,
-            )
-            answer = message.answer
-            # History can contain images (e.g. after a model switch) — never
-            # replay them to a model without vision. Generated images replay
-            # only from the latest turn: that keeps "change this image" flows
-            # working, while older ones are already described to the model by
-            # the placeholder text in their replayed tool results.
-            if vision:
-                images = self._get_files_by_type(message.files, FileType.IMAGE)
-                generated_images = (
-                    self._get_files_by_type(message.generated_files, FileType.IMAGE)
-                    if turns_back == 0
-                    else []
-                )
-            else:
-                images = []
-                generated_images = []
-            tool_calls = _replayable_tool_calls(
-                message.tool_calls,
-                file_reference_urls,
-                generated_files=message.generated_files,
-            )
-
-            # The provider refused the question or failed, or the reader
-            # stopped before the first word.
-            if not answer and not message.generated_files:
-                answer = UNANSWERED_NOTE
-                turn_tokens = _turn_tokens(
-                    question=question,
-                    answer=answer,
-                    images=images,
-                    tool_calls=tool_calls,
-                    model_name=model_name,
-                )
-                if turn_tokens > unanswered_limit:
-                    question = self._build_shortened_input(
-                        message,
-                        max_tokens=unanswered_limit,
-                        model_name=model_name,
-                        file_reference_urls=file_reference_urls,
-                        inline_file_text=inline_file_text,
-                    )
-                    images = []
-                    tool_calls = []
-
-            unmarked_question = question
+        for turns_back, turn in enumerate(reversed(turns)):
+            marker: str | None = None
             if ambient is not None and turn_days is not None:
                 index = len(turns) - 1 - turns_back
                 day_before = turn_days[index - 1] if index > 0 else ambient.today
                 if turn_days[index] != day_before:
-                    question = _with_last_line(
-                        question, ambient.sent_marker(turn_days[index])
-                    )
+                    marker = ambient.sent_marker(turn_days[index])
 
-            message_tokens = _turn_tokens(
-                question=question,
-                answer=answer,
-                images=images + generated_images,
-                tool_calls=tool_calls,
-                model_name=model_name,
-            )
+            longest_text = unanswered_text if _is_unanswered(turn) else None
+            while True:
+                message = self._replay_turn(
+                    turn,
+                    latest=turns_back == 0,
+                    longest_text=longest_text,
+                    model_name=model_name,
+                    vision=vision,
+                    file_reference_urls=file_reference_urls,
+                    inline_file_text=inline_file_text,
+                )
+                unmarked_question = message.question
+                if marker is not None:
+                    message.question = _with_last_line(unmarked_question, marker)
+                message_tokens = _turn_tokens(
+                    question=message.question,
+                    answer=message.answer,
+                    images=message.images + message.generated_images,
+                    tool_calls=message.tool_calls,
+                    model_name=model_name,
+                )
+                fits = total_tokens + message_tokens <= max_tokens
+                if fits or not must_fit or longest_text is not None:
+                    break
+                longest_text = SHORT_TEXT_TOKENS
 
-            if len(messages) > min_len and total_tokens + message_tokens > max_tokens:
+            if not fits and (must_fit or len(messages) > min_len):
                 break
 
-            messages.insert(
-                0,
-                Message(
-                    question=question,
-                    answer=answer,
-                    images=images,
-                    generated_images=generated_images,
-                    tool_calls=tool_calls,
-                ),
-            )
-
+            messages.insert(0, message)
             total_tokens += message_tokens
             oldest_question = unmarked_question
             oldest_tokens = message_tokens
@@ -1008,7 +1037,15 @@ class ContextBuilder:
         url_only_prompt_file_ids: Collection[UUID] = (),
         ambient: AmbientContext | None = None,
         turn_times: bool = False,
+        refused: Refusal | None = None,
     ) -> Context:
+        """The turn as the model is sent it.
+
+        ``refused`` tells that the provider has refused it once. What it refused
+        can lie in the conversation: a question it refused before, or more text
+        than it takes in. The new context does without either, so that one
+        refusal does not stop every question after it.
+        """
         if files is None:
             files = []
         if prompt_files is None:
@@ -1110,16 +1147,17 @@ class ContextBuilder:
         _prompt.add_knowledge_catalog(knowledge_catalog)
         tokens_used += _prompt.num_tokens
 
-        # Create the messages. When knowledge chunks are present, reserve 80%
-        # for knowledge and cap history to 20%. When there are no chunks the
-        # full remaining budget goes to history.
+        # Create the messages. When knowledge chunks are present, half of the
+        # budget is reserved for them. When there are no chunks the full
+        # remaining budget goes to history.
         if info_blob_chunks:
             max_tokens_messages = (
                 int(max_tokens * (1 - MIN_PERCENTAGE_KNOWLEDGE)) - tokens_used
             )
         else:
             max_tokens_messages = max_tokens - tokens_used
-        messages, tokens_used_messages = self._build_messages(
+        build_messages = partial(
+            self._build_messages,
             session=session,
             max_tokens=max_tokens_messages,
             min_len=3,
@@ -1130,13 +1168,29 @@ class ContextBuilder:
             ambient=ambient,
             turn_days=turn_days,
         )
+        if refused is Refusal.TOO_LONG:
+            messages, tokens_used_messages = build_messages(
+                unanswered_text=SHORT_TEXT_TOKENS, must_fit=True
+            )
+        elif refused is Refusal.OTHER:
+            messages, tokens_used_messages = build_messages(unanswered_text=0)
+        else:
+            messages, tokens_used_messages = build_messages()
+            if tokens_used_messages > max_tokens_messages and any(
+                _is_unanswered(turn) for turn in (session.questions if session else ())
+            ):
+                # What never got an answer gives way to the rest: the provider
+                # may have refused it for its length.
+                messages, tokens_used_messages = build_messages(
+                    unanswered_text=SHORT_TEXT_TOKENS
+                )
         tokens_used += tokens_used_messages
 
         # Local counting is an estimate. Do not reject a request solely because
         # it crosses the configured limit: provider tokenization is authoritative
         # and may accept it. Knowledge below receives no remaining budget, while
         # the required prompt/input is still sent so the provider can decide.
-        if tokens_used > max_tokens:
+        if tokens_used > max_tokens and refused is None:
             logger.warning(
                 "Estimated context exceeds configured model limit: "
                 "%d estimated tokens vs %d configured tokens; sending request "

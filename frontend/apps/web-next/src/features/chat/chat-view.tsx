@@ -1119,6 +1119,23 @@ function ConversationView({
       />
     ) : null;
 
+  const contextFacts: string[] = [];
+  if (failure?.context) {
+    const { used, limit } = failure.context;
+    const count = new Intl.NumberFormat(locale);
+    if (used !== undefined && limit !== undefined) {
+      contextFacts.push(
+        t("chat_context_rejection_counts", {
+          used: count.format(used),
+          limit: count.format(limit),
+          excess: count.format(used - limit)
+        })
+      );
+    }
+    // A question of only files leaves no text to come back.
+    if (input.trim()) contextFacts.push(t("chat_context_draft_preserved"));
+  }
+
   // Generation failed: one sentence, a retry of the same question and, for
   // support, the technical facts behind "Visa detaljer". `onError` announces
   // the sentence, so the banner has no live region. Shown in both layouts: a
@@ -1129,24 +1146,7 @@ function ConversationView({
       status="error"
       title={failure.message}
       collapsible={false}
-      description={
-        failure.context ? (
-          <>
-            {failure.context.used !== undefined && failure.context.limit !== undefined && (
-              <>
-                {t("chat_context_rejection_counts", {
-                  used: new Intl.NumberFormat(locale).format(failure.context.used),
-                  limit: new Intl.NumberFormat(locale).format(failure.context.limit),
-                  excess: new Intl.NumberFormat(locale).format(
-                    failure.context.used - failure.context.limit
-                  )
-                })}{" "}
-              </>
-            )}
-            {t("chat_context_draft_preserved")}
-          </>
-        ) : undefined
-      }
+      description={contextFacts.join(" ") || undefined}
       endContent={
         sending ? undefined : (
           <>

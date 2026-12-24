@@ -26,8 +26,8 @@ from eneo.model_providers.infrastructure.litellm_transport import (
 _HANG_SECONDS = 5
 
 # What providers answer when the prompt is more than the model takes in: the
-# wording OpenAI, Azure and vLLM share, and a newer one that only its code
-# gives away.
+# wording OpenAI, Azure and vLLM share, a newer one that only its code gives
+# away, vLLM's for a prompt with pictures, and Mistral's two.
 _TOO_LONG = {
     "too-long": {
         "message": (
@@ -46,6 +46,28 @@ _TOO_LONG = {
         "type": "invalid_request_error",
         "param": "messages",
         "code": "context_length_exceeded",
+    },
+    "too-long-with-pictures": {
+        "message": (
+            "The decoder prompt (length 41210) is longer than the maximum model "
+            "length of 32768. Make sure that `max_model_len` is no smaller than "
+            "the number of text tokens plus multimodal tokens."
+        ),
+        "type": "BadRequestError",
+        "code": 400,
+    },
+    "too-long-mistral": {
+        "message": "Prompt 41210 > 32768 maximum context length",
+        "type": "invalid_request_prompt_too_long",
+        "code": "3059",
+    },
+    "too-long-mistral-older": {
+        "message": (
+            "Prompt contains 41210 tokens, too large for model with 32768 maximum "
+            "context length"
+        ),
+        "type": "invalid_request_error",
+        "code": 3051,
     },
 }
 
@@ -100,7 +122,9 @@ class _StubProvider(BaseHTTPRequestHandler):
         if status == 502:
             self._reply(status, b"<html>502 Bad Gateway</html>", "text/html")
             return
-        body = json.dumps({"error": {"message": "stub", "type": "stub"}})
+        # A limit per minute is told in tokens as well.
+        message = "Maximum context length reached for now" if status == 429 else "stub"
+        body = json.dumps({"error": {"message": message, "type": "stub"}})
         self._reply(status, body.encode(), "application/json")
 
 
@@ -183,6 +207,7 @@ async def test_provider_answers_are_classified_by_what_the_provider_did(
     [
         ("openai/m", {}),
         ("hosted_vllm/m", {}),
+        ("mistral/m", {}),
         ("azure/m", {"api_version": "2024-10-21"}),
     ],
 )
@@ -231,7 +256,11 @@ async def test_a_failed_stream_keeps_the_cause_after_receiving_text(
 
 @pytest.mark.parametrize(
     "exc",
-    [ValueError("tool arguments did not parse"), KeyError("choices")],
+    [
+        ValueError("tool arguments did not parse"),
+        KeyError("choices"),
+        ValueError("a tool answered context_length_exceeded"),
+    ],
 )
 def test_a_stream_failure_raised_by_eneo_is_not_blamed_on_the_provider(exc):
     assert classify_stream_failure(exc) is None

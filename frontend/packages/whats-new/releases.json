@@ -244,8 +244,8 @@
             "sv": "Fortsätt chatta efter en för lång fråga"
           },
           "body": {
-            "en": "When a question is too long for the model, the chat now says so and what you can do about it. Your text is kept so that you can shorten it, and the conversation goes on with your next question. Earlier, the questions that followed were refused too.",
-            "sv": "När en fråga är för lång för modellen säger chatten nu det och vad du kan göra åt det. Din text finns kvar så att du kan korta den, och samtalet fortsätter med nästa fråga. Tidigare nekades även frågorna som följde."
+            "en": "When a question is too long for the model, the chat now says so and what you can do about it. What you wrote is kept so that you can shorten it, and the conversation goes on with your next question. Earlier, one refused question could stop the whole conversation, whether it was refused for its length or for what it said.",
+            "sv": "När en fråga är för lång för modellen säger chatten nu det och vad du kan göra åt det. Det du skrev finns kvar så att du kan korta det, och samtalet fortsätter med nästa fråga. Tidigare kunde en enda nekad fråga stoppa hela samtalet, oavsett om den nekades för sin längd eller för vad den innehöll."
           }
         },
         {

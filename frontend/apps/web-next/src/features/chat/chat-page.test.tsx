@@ -755,7 +755,7 @@ describe("ChatPage while an answer streams", () => {
         stream.enqueue({ type: "error", errorText: "Backend text" });
         stream.close();
       });
-      await screen.findByText(/^Din fråga är för lång för den här modellen/);
+      await screen.findByText(/^Det här är mer än modellen klarar/);
       expect(composer().value).toBe(newerDraft ? "Mitt nästa utkast" : "Vilken gräns gäller?");
       const log = within(screen.getByRole("log"));
       expect(log.getByText("Vilken gräns gäller?")).toBeTruthy();

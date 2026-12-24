@@ -1,4 +1,4 @@
-"""A question the model cannot take in is refused with its reason, and the
+"""A question the AI provider does not take is refused with its reason, and the
 conversation it was asked in goes on."""
 
 from typing import Any
@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import litellm
 import pytest
-from litellm.exceptions import ContextWindowExceededError
+from litellm.exceptions import ContentPolicyViolationError, ContextWindowExceededError
 
 from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.main.exceptions import ErrorCodes
@@ -14,23 +14,34 @@ from eneo.model_providers.infrastructure import litellm_transport
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
-# The provider's own limit in its own count. Lower than the limit the model has
-# in Eneo, so that Eneo's estimate alone cannot tell that a question was refused.
+# The provider's own limit in its own count. Far lower than the limit the model
+# has in Eneo, so that nothing Eneo counts tells which questions were refused.
 _PROVIDER_LIMIT_WORDS = 3_000
+
+_LONG = "Sammanfatta: " + " ".join(["protokoll"] * 5_000)
+_VERY_LONG = "Sammanfatta: " + " ".join(["protokoll"] * 20_000)
+_UNWANTED = "Får jag förvara vapen i boden?"
 
 
 @pytest.fixture
 def prompts(monkeypatch: pytest.MonkeyPatch) -> list[list[dict[str, Any]]]:
-    """Every prompt the provider was sent; it refuses those that are too long."""
+    """Every prompt the provider was sent. It refuses those that are too long,
+    and those that mention weapons."""
     received: list[list[dict[str, Any]]] = []
 
     async def acompletion(**kwargs: Any) -> Any:
         messages = kwargs["messages"]
         received.append(messages)
-        words = sum(len(str(message["content"]).split()) for message in messages)
-        if words > _PROVIDER_LIMIT_WORDS:
+        text = " ".join(str(message["content"]) for message in messages)
+        if len(text.split()) > _PROVIDER_LIMIT_WORDS:
             raise ContextWindowExceededError(
                 message="This model's maximum context length is 3000 tokens.",
+                model=kwargs["model"],
+                llm_provider="openai",
+            )
+        if "vapen" in text:
+            raise ContentPolicyViolationError(
+                message="The response was filtered.",
                 model=kwargs["model"],
                 llm_provider="openai",
             )
@@ -106,23 +117,31 @@ async def ask(
 
 
 @pytest.mark.parametrize("stream", [False, True])
-async def test_a_conversation_goes_on_after_a_question_that_was_too_long(
-    client, admin_user_api_key, ask, prompts, stream
+@pytest.mark.parametrize(
+    ("question", "code"),
+    [
+        (_LONG, "provider_context_window_exceeded"),
+        (_VERY_LONG, "provider_context_window_exceeded"),
+        (_UNWANTED, "provider_rejected_request"),
+    ],
+    ids=["long", "very long", "unwanted"],
+)
+async def test_a_conversation_goes_on_after_a_question_that_was_refused(
+    client, admin_user_api_key, ask, prompts, question, code, stream
 ) -> None:
     first = await ask("Vad är ett bygglov?")
     assert first.status_code == 200, first.text
     session_id = first.json()["session_id"]
 
-    long_question = f"Sammanfatta: {'protokoll ' * 20_000}".strip()
-    refused = await ask(long_question, session_id, stream)
+    refused = await ask(question, session_id, stream)
 
     assert refused.status_code == 400, refused.text
     assert refused.json()["eneo_error_code"] == ErrorCodes.PROVIDER_REJECTED_REQUEST
-    assert refused.json()["code"] == "provider_context_window_exceeded"
+    assert refused.json()["code"] == code
 
-    shorter = await ask("Vad kostar det?", session_id)
+    following = await ask("Vad kostar det?", session_id)
 
-    assert shorter.status_code == 200, shorter.text
+    assert following.status_code == 200, following.text
     conversation = [m for m in prompts[-1] if m["role"] != "system"]
     assert [m["role"] for m in conversation] == [
         "user",
@@ -133,10 +152,10 @@ async def test_a_conversation_goes_on_after_a_question_that_was_too_long(
     ]
     assert conversation[0]["content"].startswith("Vad är ett bygglov?")
     assert conversation[1]["content"] == "Ett tillstånd."
-    assert "protokoll" not in conversation[2]["content"]
+    assert question not in conversation[2]["content"]
     assert conversation[4]["content"].startswith("Vad kostar det?")
 
-    # Nothing the person wrote is lost: only the model is spared the long text.
+    # Nothing the person wrote is lost: only the model is spared the question.
     stored = await client.get(
         f"/api/v1/conversations/{session_id}/",
         headers={"X-API-Key": admin_user_api_key.key},
@@ -144,6 +163,6 @@ async def test_a_conversation_goes_on_after_a_question_that_was_too_long(
     assert stored.status_code == 200, stored.text
     assert [m["question"] for m in stored.json()["messages"]] == [
         "Vad är ett bygglov?",
-        long_question,
+        question,
         "Vad kostar det?",
     ]
