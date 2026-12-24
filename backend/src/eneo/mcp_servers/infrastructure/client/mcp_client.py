@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import TracebackType
@@ -16,6 +17,7 @@ from mcp.client.streamable_http import (
     GetSessionIdCallback,
     streamable_http_client,
 )
+from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 from mcp.types import (
     LATEST_PROTOCOL_VERSION,
@@ -42,6 +44,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
 from eneo.mcp_servers.infrastructure.client.mcp_ui_session import (
     UiCapableClientSession,
 )
+from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
 
@@ -604,6 +607,18 @@ def _extract_error_message(exc: BaseException) -> str:
     return str(exc)
 
 
+def _crossed_tasks(exc: BaseException) -> bool:
+    """Whether a context was left on another task than the one that entered it.
+
+    A task group's own message says only that something in it failed.
+    """
+    if isinstance(exc, BaseExceptionGroup):
+        members: tuple[BaseException, ...] = exc.exceptions  # type: ignore
+        return any(_crossed_tasks(member) for member in members)
+    message = str(exc).lower()
+    return "cancel scope" in message or "different task" in message
+
+
 async def _diagnose_http(url: str, headers: dict[str, str]) -> str:
     """Quick HTTP request to diagnose the real error when MCP protocol fails.
 
@@ -1084,7 +1099,11 @@ class MCPClient:
         """
         try:
             await self._connect_internal()
-        except MCPClientError:
+        except MCPClientError as e:
+            # Eneo refused the connection or cut it short: its own sentence.
+            logger.error(
+                "Failed to connect to MCP server %s: %s", self.mcp_server.name, e
+            )
             raise
         except (KeyboardInterrupt, SystemExit, asyncio.CancelledError):
             raise
@@ -1184,20 +1203,24 @@ class MCPClient:
     def log_teardown_error(self, exc: BaseException) -> None:
         if isinstance(exc, asyncio.CancelledError):
             return
-        message = str(exc).lower()
-        if "cancel scope" in message or "different task" in message:
+        if _crossed_tasks(exc):
             # The host is the only task that enters or leaves these contexts;
             # this would mean a regression of that ownership, not a flaky server.
-            logger.error(
-                "MCP connection to %s hit a task-boundary error on teardown: %s",
+            log_error(
+                logger,
+                logging.ERROR,
+                "MCP connection to %s hit a task-boundary error on teardown",
                 self.mcp_server.name,
-                exc,
+                error=exc,
             )
         else:
-            logger.warning(
-                "MCP connection to %s ended with an error: %s",
+            # A server's last answer can quote what a tool was sent.
+            log_error(
+                logger,
+                logging.WARNING,
+                "MCP connection to %s ended with an error",
                 self.mcp_server.name,
-                _extract_error_message(exc) or exc,
+                error=exc,
             )
 
     async def list_tools(self) -> list[dict[str, Any]]:
@@ -1272,8 +1295,15 @@ class MCPClient:
                 raise MCPAuthenticationError(
                     f"Failed to list tools: {error_msg}"
                 ) from e
-            logger.error(
-                f"Failed to list tools from {self.mcp_server.name}: {error_msg}"
+            # A turn lists the tools again after a call on the same connection,
+            # so the answer can quote that call's arguments.
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to list tools from %s (MCP error code %s)",
+                self.mcp_server.name,
+                e.error.code if isinstance(e, McpError) else None,
+                error=e,
             )
             raise MCPClientError(f"Failed to list tools: {error_msg}") from e
 
@@ -1426,8 +1456,16 @@ class MCPClient:
                 for x in ("401", "403", "unauthorized", "forbidden", "authentication")
             ):
                 raise MCPAuthenticationError(f"Tool call failed: {error_msg}") from e
-            logger.error(
-                f"Failed to call tool {tool_name} on {self.mcp_server.name}: {error_msg}"
+            # The answer's text can quote the arguments, such as a document
+            # being exported, so only its code is logged.
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to call tool %s on %s (MCP error code %s)",
+                tool_name,
+                self.mcp_server.name,
+                e.error.code if isinstance(e, McpError) else None,
+                error=e,
             )
             raise MCPClientError(f"Tool call failed: {error_msg}") from e
 

@@ -122,8 +122,8 @@ def main() -> None:
     arguments = parser.parse_args()
     if arguments.timeout_seconds < 1:
         parser.error("--timeout-seconds must be positive")
-    # App loggers bind their console stream on import. Keep diagnostics on
-    # stderr and reserve stdout for one complete JSON result.
+    # App loggers write to the current stdout. Send them to stderr and reserve
+    # stdout for one complete JSON result.
     with redirect_stdout(sys.stderr):
         if arguments.command == "preflight":
             result, exit_code = asyncio.run(_preflight(arguments.timeout_seconds))

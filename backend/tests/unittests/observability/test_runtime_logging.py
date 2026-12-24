@@ -1,19 +1,27 @@
+import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from datetime import timedelta
 
 import pytest
 
-from eneo.main.logging import SimpleLogger
+from eneo.database import database
+from eneo.files import unused_file_cleanup
+from eneo.info_blobs import replaced_versions
+from eneo.main.logging import SimpleLogger, get_logger
 from eneo.main.request_context import (
     clear_request_context,
     get_request_context,
     set_request_context,
 )
+from eneo.object_content import file_icon_migration
 from eneo.observability import debug_toggle, redaction
+from tests.log_capture import SENTINEL, emitted
 
 
 def test_simple_logger_respects_level_changes_after_logging(
@@ -60,6 +68,166 @@ logging.getLogger("eneo.imported.after").debug("too detailed")
         ("INFO", "late module"),
     ]
     assert "module" not in run.stderr
+
+
+def test_console_lines_follow_stdout_when_it_is_redirected():
+    """Both kinds of logger exist before the redirect, as they do when a
+    command imports the application first."""
+    loggers = (get_logger("eneo.app"), logging.getLogger("eneo.module"))
+    result, diagnostics = io.StringIO(), io.StringIO()
+
+    with redirect_stdout(result):
+        with redirect_stdout(diagnostics):
+            for logger in loggers:
+                logger.critical("while redirected")
+        for logger in loggers:
+            logger.critical("afterwards")
+
+    assert diagnostics.getvalue().count("while redirected") == 2
+    assert result.getvalue().count("afterwards") == 2
+    assert "while redirected" not in result.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("command", "argument", "work", "result", "printed", "exit_code"),
+    [
+        (
+            unused_file_cleanup,
+            "preview",
+            "_run_from_cli",
+            unused_file_cleanup.UnusedFileSweepResult(dry_run=True, families=2),
+            {
+                "dry_run": True,
+                "families": 2,
+                "managed_bytes": 0,
+                "families_by_tenant": {},
+            },
+            0,
+        ),
+        (
+            replaced_versions,
+            "status",
+            "_run",
+            ({"outcome": "complete"}, 0),
+            {"outcome": "complete"},
+            0,
+        ),
+        (
+            replaced_versions,
+            "run",
+            "_run",
+            ({"outcome": "incomplete"}, 3),
+            {"outcome": "incomplete"},
+            3,
+        ),
+        (
+            file_icon_migration,
+            "status",
+            "_run",
+            '{"state": "legacy_cleaned"}',
+            {"state": "legacy_cleaned"},
+            0,
+        ),
+        (
+            file_icon_migration,
+            "preflight",
+            "_preflight",
+            ('{"outcome": "blocked"}', 2),
+            {"outcome": "blocked"},
+            2,
+        ),
+    ],
+)
+def test_a_maintenance_command_prints_nothing_but_its_json_result(
+    command, argument, work, result, printed, exit_code, monkeypatch, capsys
+):
+    async def logs_then_finishes(*_args, **_kwargs):
+        # The one level that every LOGLEVEL lets through.
+        get_logger("eneo.app").critical("app diagnostic")
+        logging.getLogger("eneo.module").critical("module diagnostic")
+        return result
+
+    monkeypatch.setattr(command, work, logs_then_finishes)
+    monkeypatch.setattr(sys, "argv", ["command", argument])
+
+    try:
+        command.main()
+        code = 0
+    except SystemExit as ended:
+        code = ended.code or 0
+
+    output = capsys.readouterr()
+    assert json.loads(output.out) == printed
+    assert code == exit_code
+    assert "app diagnostic" in output.err
+    assert "module diagnostic" in output.err
+
+
+@pytest.mark.parametrize("password", [SENTINEL, f"first@{SENTINEL}"])
+async def test_the_database_password_is_not_logged_when_the_pool_starts(password):
+    """An unquoted "@" makes the rest of the password part of the host."""
+    manager = database.DatabaseSessionManager()
+
+    with emitted(database.logger) as records:
+        manager.init(f"postgresql+asyncpg://eneo:{password}@db:5432/eneo")
+        await manager.close()
+
+    messages = [record.getMessage() for record in records]
+    assert "Database pool initialized" in messages
+    assert SENTINEL not in repr([record.__dict__ for record in records])
+
+
+@pytest.mark.parametrize(
+    ("loglevel", "printed"),
+    [
+        ("INFO", set()),
+        (
+            "DEBUG",
+            {
+                "MCP transport",
+                "MCP session",
+                "Pydantic",
+                "LiteLLM",
+                "LiteLLM Proxy",
+                "LiteLLM Router",
+            },
+        ),
+    ],
+)
+def test_other_packages_print_no_answer_they_cannot_read(
+    loglevel: str, printed: set[str]
+):
+    """In its own process: the packages are imported after the setup has run."""
+    program = """
+import logging
+import eneo.main.logging
+import mcp.client.streamable_http, mcp.shared.session
+from litellm._logging import verbose_logger, verbose_proxy_logger, verbose_router_logger
+from pydantic import BaseModel
+
+class Answer(BaseModel):
+    tokens: int
+
+mcp.client.streamable_http.logger.error("private answer: %s", "MCP transport")
+session = compile("logging.warning('private answer: MCP session')", mcp.shared.session.__file__, "exec")
+exec(session)
+Answer.model_construct(tokens="private answer: Pydantic").model_dump()
+for litellm in (verbose_logger, verbose_proxy_logger, verbose_router_logger):
+    litellm.error("private answer: %s", litellm.name)
+logging.error("a setting is missing")
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", program],
+        env={**os.environ, "LOGLEVEL": loglevel, "JSON_LOGS": "true"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    output = run.stdout + run.stderr
+    assert set(re.findall(r"private answer: ([\w ]+)", output)) == printed
+    # Eneo's settings report through the root logger.
+    assert "a setting is missing" in output
 
 
 class FakeRedisSuccess:
