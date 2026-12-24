@@ -31,6 +31,7 @@ from eneo.ai_models.embedding_models.embedding_model import (
 from eneo.ai_models.embedding_models.embedding_models_repo import (
     AdminEmbeddingModelsService,
 )
+from eneo.ai_models.migration.base_migration_service import MigrationFailedError
 from eneo.allowed_origins.allowed_origin_models import (
     AllowedOriginCreate,
     AllowedOriginInDB,
@@ -1153,13 +1154,24 @@ async def _migrate_as_sysadmin(
         user=tenant_user,
         initiated_by=system_id,
         confirm_migration=request.confirm_migration,
+        force_override=request.force_override,
     )
 
 
 @router.post(
     "/tenants/{tenant_id}/completion-models/{model_id}/migrate",
     response_model=MigrationResult,
-    description="Migrate completion model usage from one model to another for a specific tenant.",
+    description=(
+        "Migrate completion model usage from one model to another for a "
+        "specific tenant. A refused migration answers 422 with the reason in "
+        "`message`. A migration that broke off for a technical reason answers "
+        "500. When the migration itself failed, `message` has the migration ID "
+        "that finds the log entry; otherwise it names the tenant. "
+        "`force_override` moves the usage although spaces require a higher "
+        "security classification than the new model has. The spaces keep their "
+        "requirement: assistants, apps and services there refuse the model until "
+        "it has a sufficient classification."
+    ),
     responses=responses.get_responses([400, 403, 404, 500]),
 )
 @endpoint_access(
@@ -1258,7 +1270,11 @@ async def migrate_completion_model_for_tenant(
 
         return result
 
-    except HTTPException:
+    except MigrationFailedError as exc:
+        # Logged by the engine, which also wrote this text.
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except (HTTPException, ValidationException):
+        # The migration engine's refusals say what to change; pass them on.
         raise
     except Exception as e:
         log_error(
@@ -1282,7 +1298,14 @@ async def migrate_completion_model_for_tenant(
 @router.post(
     "/system/completion-models/{model_id}/migrate-all-tenants",
     response_model=dict,
-    description="Migrate completion model usage from one model to another across all active tenants.",
+    deprecated=True,
+    description=(
+        "Deprecated: tries the same source and target model for every active "
+        "tenant. Both models must belong to the tenant, so the migration can "
+        "succeed for one tenant at most. Migrate each tenant with its own "
+        "models through `/sysadmin/tenants/{tenant_id}/completion-models/"
+        "{model_id}/migrate`."
+    ),
     responses=responses.get_responses([400, 403, 404, 500]),
 )
 @endpoint_access(
@@ -1298,11 +1321,9 @@ async def migrate_completion_model_for_all_tenants(
     """
     Migrate completion model usage for all active tenants.
 
-    This endpoint allows system administrators to migrate all usage from one
-    completion model to another across all active tenants. This is useful for:
-    - Deprecating models system-wide
-    - Migrating to newer model versions
-    - Consolidating model usage across the entire system
+    Models belong to one tenant each since 1.7, so one pair of model IDs can
+    match one tenant at most. The other tenants are reported as failed, each
+    with the reason.
 
     Args:
         model_id: UUID of the source model to migrate from
@@ -1441,7 +1462,13 @@ async def migrate_completion_model_for_all_tenants(
                         "tenant_id": str(tenant.id),
                         "tenant_name": getattr(tenant, "name", "unknown"),
                         "success": False,
-                        "error": "Model migration failed",
+                        # A refusal is Eneo's own sentence and says what to
+                        # change. Any other error's text stays in the log.
+                        "error": (
+                            str(e)
+                            if isinstance(e, ValidationException)
+                            else "Model migration failed"
+                        ),
                         "migrated_count": 0,
                     }
                 )

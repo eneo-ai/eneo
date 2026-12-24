@@ -19,6 +19,7 @@ from eneo.completion_models.presentation.completion_model_models import (
     ModelMigrationHistory,
 )
 from eneo.database.tables.users_table import Users
+from eneo.observability.error_text import user_visible_error
 
 
 class ModelMigrationHistoryService:
@@ -124,7 +125,12 @@ class ModelMigrationHistoryService:
                     duration=cast(
                         float | None, getattr(record, "duration_seconds", None)
                     ),
-                    error_message=cast(str | None, record.error_message),
+                    # Rows from before 2.4 can hold a database error's own text.
+                    error_message=(
+                        user_visible_error(cast(str, record.error_message))
+                        if record.error_message is not None
+                        else None
+                    ),
                     migration_details=cast(
                         dict[str, int] | None,
                         getattr(record, "migration_details", None),
