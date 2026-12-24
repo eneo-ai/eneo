@@ -9,10 +9,11 @@ import { useState } from "react";
 export type NumberInputProps = AstryxNumberInputProps;
 
 /**
- * Astryx NumberInput that keeps a number outside `min` and `max` in the field
- * and says which numbers it takes. Astryx itself commits the nearest bound, so
- * a mistyped limit was saved as another number than the one on screen. Lint
- * sends every NumberInput import here.
+ * Astryx NumberInput that saves the number on screen or none: one outside `min`
+ * and `max` stays in the field, with a message that says what it takes, where
+ * Astryx itself commits the nearest bound. The wheel does not change it, since
+ * it is also what scrolls a page that saves by itself. Lint sends every
+ * NumberInput import here.
  *
  * While the field rejects its text, `value` is the last committed number: a
  * form learns of the rejection from `onEntryErrorChange`. It lasts until the
@@ -43,6 +44,7 @@ export function NumberInput({ onEntryErrorChange, status, ...props }: NumberInpu
   return (
     <AstryxNumberInput
       outOfRange="reject"
+      isWheelEnabled={false}
       {...props}
       status={rejection && message ? { type: "error", message } : status}
       onEntryErrorChange={(error) => {

@@ -182,9 +182,11 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
   - NumberInput saves the nearest bound of a number outside `min` and `max`,
     so a mistyped limit became another number than the one typed: the wrapper
     in `@/components/astryx/number-input` keeps it in the field, unsaved, and
-    says which numbers go (`outOfRange="reject"`, from our patch). `value` is
+    says what it takes (`outOfRange="reject"`, from our patch). So does
+    "128,000" in a whole-number field, which is 128 in Swedish. `value` is
     still the last committed number then, so a form holds its save on
-    `onEntryErrorChange`.
+    `onEntryErrorChange`. The wheel does not step the number: it also scrolls
+    the page.
   - A `Collapsible` jumps open and shut unless it is given a
     `useAnimatedLayout` handle: the wrapper in `@/components/astryx/collapsible`
     takes the one the page panel provides (`AnimatedLayoutScope`). The chat
