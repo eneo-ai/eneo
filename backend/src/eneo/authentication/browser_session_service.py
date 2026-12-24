@@ -85,8 +85,11 @@ _REFUSALS = (
 
 
 @contextlib.asynccontextmanager
-async def store_transaction(session: AsyncSession) -> AsyncGenerator[None]:
-    """A transaction on ``session`` that ends within ``STORE_DEADLINE_SECONDS``.
+async def store_transaction(
+    session: AsyncSession, *, seconds: float | None = None
+) -> AsyncGenerator[None]:
+    """A transaction on ``session`` that ends within ``seconds``, by default
+    ``STORE_DEADLINE_SECONDS``.
 
     The database itself gives up on a statement, a lock wait included, after
     half of it, so a slow store normally fails as an error the transaction
@@ -94,8 +97,9 @@ async def store_transaction(session: AsyncSession) -> AsyncGenerator[None]:
     store that stops answering); its cancellation rolls back as well, and the
     connection goes back to the pool when the session closes.
     """
-    async with asyncio.timeout(STORE_DEADLINE_SECONDS), session.begin():
-        limit = str(int(STORE_DEADLINE_SECONDS * 500))
+    seconds = STORE_DEADLINE_SECONDS if seconds is None else seconds
+    async with asyncio.timeout(seconds), session.begin():
+        limit = str(int(seconds * 500))
         await session.execute(
             sa.text(
                 "SELECT set_config('lock_timeout', :limit, true),"
