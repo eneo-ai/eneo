@@ -150,8 +150,10 @@ def _logged_texts(node: ast.AST, texts: set[str]) -> Iterator[str]:
             if isinstance(node.func, ast.Attribute) and _is_logger(node.func.value)
             else None
         )
+        # A level is a number, whatever it was worked out from.
+        before_the_message = 2 if helper else 1 if method == "log" else 0
         values = [
-            *node.args,
+            *node.args[before_the_message:],
             *(
                 keyword.value
                 for keyword in node.keywords
@@ -237,11 +239,14 @@ except Exception as e:
     if text := getattr(e, "message", None):
         get_logger(__name__).error("not named first: %s", text)
     log_error(logger, logging.ERROR, "beside the facts: %s", e, error=e)
+    logger.log(how_serious(e), "after a level of its own: %s", e)
     approval.exception("not a log")
     logger.info("its kind: %s", type(e).__name__)
     logger.info("its code: %s", e.error.code if isinstance(e, McpError) else None)
     logger.info("its facts", extra={**error_facts(e)})
     log_error(logger, logging.ERROR, "its facts", error=e)
+    log_error(logger, how_serious(e), "its facts", error=e)
+    logger.log(how_serious(e), "its kind: %s", type(e).__name__)
 except (GeneratedDocumentRejected, binascii.Error) as own:
     logger.warning("Eneo's sentence: %s", own)
 except (GeneratedDocumentRejected, ValueError) as mixed:
@@ -272,6 +277,7 @@ async def close(clients):
         "logging.error('through the module: %s', detail)",
         "get_logger(__name__).error('not named first: %s', text)",
         "log_error(logger, logging.ERROR, 'beside the facts: %s', e, error=e)",
+        "logger.log(how_serious(e), 'after a level of its own: %s', e)",
         'logger.warning("anyone\'s sentence: %s", mixed)',
         "logger.warning('a parameter: %s of %s', failure, server)",
         "logger.warning('a result: %s of %s', result, server)",
