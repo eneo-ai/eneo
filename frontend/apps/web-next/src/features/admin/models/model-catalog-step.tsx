@@ -126,6 +126,17 @@ function missingTokenLimits(model: CatalogModel, mode: ModelKind): TokenLimit[] 
 const limitField = (model: CatalogModel, limit: TokenLimit) => `${model.name}:${limit}`;
 
 /**
+ * `asksLimits` is decided when the model is picked: neither the limits typed in
+ * nor a list that is loaded again may take the fields for them away.
+ */
+type PickedModel = CatalogModel & { asksLimits: boolean };
+
+const pick = (model: CatalogModel, mode: ModelKind): PickedModel => ({
+  ...model,
+  asksLimits: missingTokenLimits(model, mode).length > 0
+});
+
+/**
  * The wizard's model step: the provider's live model list (`/models`), else
  * the static LiteLLM catalog, to pick several from, plus models added by id.
  * Picks the catalog knows no token limits for ask for them. All picks are
@@ -197,14 +208,12 @@ export function ModelCatalogStep({
   const usedFallback = liveModels.length === 0 && Boolean(liveQuery.data?.error);
   const loading = liveQuery.isLoading || capsQuery.isLoading || modelsQuery.isLoading;
 
-  const [selected, setSelected] = useState<Map<string, CatalogModel>>(new Map());
+  const [selected, setSelected] = useState<Map<string, PickedModel>>(new Map());
   /** The picks as they are once a lookup is done: more can be ticked while it runs. */
   const latestSelected = useRef(selected);
   useLayoutEffect(() => {
     latestSelected.current = selected;
   }, [selected]);
-  /** What was known of each model added by id, before anything was typed in for it. */
-  const [manualSources, setManualSources] = useState<Map<string, CatalogModel>>(new Map());
   /** The reasoning levels set by hand, for the models that have any. */
   const [ownLevels, setOwnLevels] = useState<Map<string, ReasoningLevel[]>>(new Map());
   const [search, setSearch] = useState("");
@@ -258,8 +267,8 @@ export function ModelCatalogStep({
       const shown = new Set(listed.map((model) => model.name));
       const next = new Map([...previous].filter(([name]) => !shown.has(name)));
       for (const name of names) {
-        const model = previous.get(name) ?? listed.find((item) => item.name === name);
-        if (model) next.set(name, model);
+        const model = listed.find((item) => item.name === name);
+        if (model) next.set(name, previous.get(name) ?? pick(model, mode));
       }
       return next;
     });
@@ -328,13 +337,13 @@ export function ModelCatalogStep({
       const defaults = await getModelDefaults(browserApi, name, providerType);
       if (turn !== lookup.current) return;
       setManualBusy(false);
-      const source = { ...(defaults ?? NO_CAPABILITIES), name };
-      model = source;
-      setManualSources((previous) => new Map(previous).set(name, source));
+      model = { ...(defaults ?? NO_CAPABILITIES), name };
     }
-    const next = new Map(latestSelected.current).set(name, model);
+    const next = new Map(latestSelected.current);
+    if (!next.has(name)) next.set(name, pick(model, mode));
     setSelected(next);
-    setManualName("");
+    // The next id can be on its way in already.
+    setManualName((current) => (current.trim() === name ? "" : current));
     // Focus stays in the field; the list shows the pick at the top.
     announce(t("models_selected_count", { count: next.size }));
     resetOutcome();
@@ -348,16 +357,9 @@ export function ModelCatalogStep({
       (limit) => missing.includes(limit) || rejectedLimits.has(limitField(model, limit))
     ).map((limit) => limitField(model, limit));
   });
-  // Judged by what was known when the model was picked: the limits typed in must
-  // not take its fields away.
-  const lackedLimits = (model: CatalogModel) =>
-    missingTokenLimits(
-      manualSources.get(model.name) ?? catalog.find((item) => item.name === model.name) ?? model,
-      mode
-    ).length > 0;
   // A model that reasons has levels to set, whatever else is known of it.
   const ownDetailModels = selectedModels.filter(
-    (model) => lackedLimits(model) || (mode === "completion" && model.supports_reasoning)
+    (model) => model.asksLimits || (mode === "completion" && model.supports_reasoning)
   );
   const selectedClassification =
     classificationId === NO_CLASSIFICATION ? null : { id: classificationId };
@@ -546,10 +548,12 @@ export function ModelCatalogStep({
   const noSelection = submitted && selected.size === 0;
 
   const content = (
+    // Around its disabled button a Selector still takes clicks: each is told by itself.
     <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
       {modes.length > 1 && onModeChange && (
         <Selector
           label={t("model_type")}
+          isDisabled={busy}
           options={modes.map((value) => ({ value, label: typeLabel(value) }))}
           value={mode}
           onChange={(value) => {
@@ -566,6 +570,7 @@ export function ModelCatalogStep({
 
       <Selector
         label={t("hosting_region")}
+        isDisabled={busy}
         options={HOSTING_REGIONS.map((value) => ({ value, label: t(`hosting_${value}`) }))}
         value={hosting}
         onChange={(value) => {
@@ -575,6 +580,7 @@ export function ModelCatalogStep({
       {mode === "embedding" && (
         <Selector
           label={t("model_family")}
+          isDisabled={busy}
           description={t("model_family_help")}
           options={EMBEDDING_FAMILIES.map((value) => ({
             value,
@@ -590,6 +596,7 @@ export function ModelCatalogStep({
       {securityQuery.data?.security_enabled && (
         <Selector
           label={t("security_classification")}
+          isDisabled={busy}
           options={[
             { value: NO_CLASSIFICATION, label: t("none") },
             ...securityQuery.data.security_classifications.map((classification) => ({
@@ -739,7 +746,7 @@ export function ModelCatalogStep({
           <legend className="text-ax-text mb-1 text-sm font-semibold">
             {model.display_name ?? model.name}
           </legend>
-          {lackedLimits(model) && (
+          {model.asksLimits && (
             <>
               <Text type="supporting">{t("provider_form_token_limits_description")}</Text>
               <div className="grid gap-3 sm:grid-cols-2">
