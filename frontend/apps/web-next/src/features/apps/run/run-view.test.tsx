@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { router } from "@/test/navigation";
 import { renderInApp } from "@/test/render";
 import type { App } from "../apps";
 import { RunView } from "./run-view";
@@ -54,6 +55,26 @@ it("shows missing input at the inputs on submit, and moves focus to the first", 
       body: { files: [], text: "Sammanfatta protokollet" }
     })
   );
+});
+
+it.each([
+  ["opens a run's result when the run has been created", false],
+  ["leaves someone who has gone to another page meanwhile where they are", true]
+])("%s", async (_, leaves) => {
+  let created: (value: unknown) => void = () => {};
+  api.POST.mockReturnValueOnce(new Promise((resolve) => (created = resolve)));
+  const { unmount } = renderInApp(
+    <RunView app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
+  );
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sammanfatta protokollet" } });
+  fireEvent.click(screen.getByRole("button", { name: "Kör appen" }));
+  await screen.findByRole("button", { name: "Startar…" });
+
+  if (leaves) unmount();
+  created({ data: { id: "run-1" }, response: new Response("{}") });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  expect(router.push.mock.calls).toEqual(leaves ? [] : [["/runs/run-1"]]);
 });
 
 it("moves focus to an upload input's file picker when it is the first input", () => {

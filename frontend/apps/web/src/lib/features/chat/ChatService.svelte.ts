@@ -1271,7 +1271,8 @@ export class ChatService {
           if (message === undefined) {
             message = m.chat_answer_failed();
             if (error instanceof EneoError) {
-              message += `\n\`\`\`\n${error.code}: "${error.getReadableMessage()}"\n\`\`\``;
+              const details = error.getReadableMessage() || error.message;
+              message += `\n\`\`\`\n${error.code}: "${details}"\n\`\`\``;
             } else if (error instanceof Object && "message" in error && "name" in error) {
               message += `\n\`\`\`\n${error.name}: "${error.message}"\n\`\`\``;
             }

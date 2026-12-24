@@ -31,6 +31,7 @@
   import ListOrdered from "@lucide/svelte/icons/list-ordered";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Check from "@lucide/svelte/icons/check";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
 
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -117,7 +118,7 @@
       ].sort((a, b) => a.name.localeCompare(b.name));
       modelsLoaded = true;
     } catch (e: unknown) {
-      modelsLoadError = e instanceof Error ? e.message : m.failed_to_load_models();
+      modelsLoadError = getErrorMessage(e, m.failed_to_load_models());
     } finally {
       isLoadingModels = false;
     }

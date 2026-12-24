@@ -241,14 +241,14 @@ describe("UsagePage", () => {
     expect(apiState.calls.filter((call) => call.path === "/api/v1/token-usage/")).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("Från"), { target: { value: "2026-09-01" } });
-    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "2026-09-16" } });
+    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "2026-09-15" } });
     await waitFor(() =>
       expect(apiState.calls.at(-1)).toEqual({
         path: "/api/v1/token-usage/",
-        query: { start_date: "2026-09-01", end_date: "2026-09-17" }
+        query: { start_date: "2026-09-01", end_date: "2026-09-16" }
       })
     );
-    expect(window.location.search).toBe("?from=2026-09-01&to=2026-09-16");
+    expect(window.location.search).toBe("?from=2026-09-01&to=2026-09-15");
     // The overview stays on the last 30 days.
     expect(screen.getByText(/senaste 30 dagarna/)).toBeTruthy();
 
