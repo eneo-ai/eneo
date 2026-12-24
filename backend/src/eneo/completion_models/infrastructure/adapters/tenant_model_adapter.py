@@ -87,7 +87,10 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
-from eneo.main.stream_lifecycle import close_provider_stream
+from eneo.main.stream_lifecycle import (
+    close_provider_stream,
+    separate_finalization_budget,
+)
 from eneo.model_providers.infrastructure import litellm_transport
 from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
@@ -2204,6 +2207,15 @@ class TenantModelAdapter(CompletionModelAdapter):
                     self.answer_rounds = _RoundJoiner()
                     self.reasoning_rounds = _RoundJoiner()
 
+                @property
+                def has_begun(self) -> bool:
+                    """Whether the model has given anything in this round."""
+                    return bool(
+                        self.assistant_content
+                        or self.reasoning_content
+                        or self.has_tool_calls
+                    )
+
                 def usage_completion(self, *, stop: bool) -> Completion:
                     usage = self.usage
                     if self.used_input_estimate and usage is not None:
@@ -2273,7 +2285,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                         }
                     )
 
-                async for chunk in s:
+                chunks = aiter(s)
+                while True:
+                    try:
+                        chunk = await anext(chunks)
+                    except StopAsyncIteration:
+                        break
+                    except Exception as exc:
+                        if not res.has_begun and _refusal(exc) is not None:
+                            # Nothing of the model was used.
+                            finish_widget_model_call(s, 0, 0)
+                        raise
+
                     # Capture usage from final chunk (when stream_options include_usage is set)
                     chunk_usage_obj = getattr(chunk, "usage", None)
                     if chunk_usage_obj:
@@ -2497,9 +2520,8 @@ class TenantModelAdapter(CompletionModelAdapter):
 
             # --- Drain initial stream ---
             # Some providers refuse a request first when its stream is read. As
-            # long as the reader has been given nothing, it can be sent again.
+            # long as the model has not begun, it can be sent again.
             while True:
-                has_begun = False
                 try:
                     async for comp in _drain_stream(
                         source_stream,
@@ -2512,15 +2534,15 @@ class TenantModelAdapter(CompletionModelAdapter):
                         if prepared
                         else None,
                     ):
-                        has_begun = True
                         yield comp
                     break
                 except Exception as exc:
-                    refusal = None if has_begun else _refusal(exc)
+                    refusal = None if result.has_begun else _refusal(exc)
                     if refusal is None or ask_again is None:
                         raise
-                finish_widget_model_call(source_stream, 0, 0)
-                await close_provider_stream(source_stream)
+                with separate_finalization_budget():
+                    await close_provider_stream(source_stream)
+                active_provider_stream = None
                 prepared = await ask_again(refusal)
                 source_stream = active_provider_stream = prepared.stream
 

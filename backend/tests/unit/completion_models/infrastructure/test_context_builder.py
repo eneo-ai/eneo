@@ -26,6 +26,7 @@ from eneo.completion_models.infrastructure.context_builder import (
 from eneo.completion_models.infrastructure.message_payload import build_turn_messages
 from eneo.completion_models.infrastructure.static_prompts import (
     LEFT_OUT_NOTE,
+    LEFT_OUT_PICTURES_NOTE,
     UNANSWERED_NOTE,
 )
 from eneo.files.file_models import File, FileType
@@ -566,6 +567,21 @@ def test_only_the_long_texts_of_a_question_are_left_out():
     assert context.token_count < 1_000
 
 
+def test_many_short_files_give_way_when_they_do_not_fit_together():
+    files = [_text_file(f"bilaga-{n}.pdf", _text(400)) for n in range(20)]
+
+    context = _ask_after(
+        _unanswered("Jämför bilagorna.", files=files),
+        max_tokens=4_000,
+        refused=Refusal.TOO_LONG,
+    )
+
+    question = context.messages[0].question
+    assert "Jämför bilagorna." in question
+    assert question.count(LEFT_OUT_NOTE) == 20
+    assert context.token_count < 2_000
+
+
 def test_a_file_whose_text_is_left_out_can_still_be_opened_with_a_tool():
     attached = _text_file("nämnden.pdf", _text(12_000))
 
@@ -655,7 +671,12 @@ def test_a_document_a_tool_made_keeps_its_label_when_the_rest_is_left_out():
     assert reference == f"File reference for File 1: {file_handle(made.id)}"
 
 
-def test_a_question_of_nothing_but_pictures_still_says_something(monkeypatch):
+@pytest.mark.parametrize(
+    ("vision", "note"), [(True, LEFT_OUT_PICTURES_NOTE), (False, LEFT_OUT_NOTE)]
+)
+def test_a_question_of_nothing_but_pictures_still_says_something(
+    monkeypatch, vision: bool, note: str
+):
     # A message without content is refused, with every question after it.
     monkeypatch.setattr(
         context_builder, "_image_files_tokens", lambda images, _m: 12_000 * len(images)
@@ -663,14 +684,43 @@ def test_a_question_of_nothing_but_pictures_still_says_something(monkeypatch):
 
     context = _ask_after(
         _unanswered("", files=[_image("karta")]),
-        vision=True,
+        vision=vision,
         refused=Refusal.TOO_LONG,
     )
 
     assert [message["content"] for message in _sent_to_the_model(context)] == [
-        LEFT_OUT_NOTE,
+        note,
         UNANSWERED_NOTE,
     ]
+
+
+@pytest.mark.parametrize("answer", ["Det är en lönn.", ""], ids=["answered", "not"])
+def test_the_model_is_told_when_the_pictures_of_a_question_are_left_out(
+    monkeypatch, answer: str
+):
+    # Without this it could take the next question for one about nothing, or
+    # describe a picture it has not seen.
+    monkeypatch.setattr(
+        context_builder, "_image_files_tokens", lambda images, _m: 12_000 * len(images)
+    )
+    turn = _unanswered(
+        "Vad är det här för träd?", files=[_image("träd")], answer=answer
+    )
+
+    context = _ask_after(turn, vision=True, refused=Refusal.TOO_LONG)
+
+    (message,) = context.messages
+    assert message.images == []
+    assert message.question == f"Vad är det här för träd?\n\n{LEFT_OUT_PICTURES_NOTE}"
+
+
+def test_nothing_is_said_of_pictures_that_the_model_was_not_shown_before_either():
+    # It would only make the request longer, and get it sent again for nothing.
+    turn = _unanswered("Vad är det här för träd?", files=[_image("träd")])
+
+    after_refusal = _ask_after(turn, vision=False, refused=Refusal.TOO_LONG)
+
+    assert after_refusal == _ask_after(turn, vision=False)
 
 
 def test_a_question_of_nothing_but_files_claims_no_words_that_were_left_out():
@@ -788,7 +838,7 @@ def test_nothing_of_a_question_refused_for_what_it_says_is_sent_again():
     assert "vapen" not in second.model_dump_json().lower()
     # What can be told is that something was asked, with files that a tool can
     # still open.
-    assert second.question.endswith(LEFT_OUT_NOTE)
+    assert second.question.endswith(f"{LEFT_OUT_NOTE}\n\n{LEFT_OUT_PICTURES_NOTE}")
     assert second.answer == UNANSWERED_NOTE
     assert all(file_handle(file.id) in second.question for file in files)
 
