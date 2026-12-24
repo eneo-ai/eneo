@@ -35,7 +35,7 @@ Eneo provides dedicated health check endpoints for monitoring:
 curl http://localhost:8123/api/healthz
 
 # Svelte web health (when running Svelte)
-curl http://localhost:3000/web/healthz
+curl http://localhost:3000/healthz
 
 # Check HTTP status codes
 curl -w "%{http_code}" -s -o /dev/null http://localhost:8123/api/healthz
@@ -594,35 +594,32 @@ be reached rather than that the password was wrong.
 1. **Check port usage**:
    ```bash
    # Check what's using the ports
-   lsof -i :3000  # Frontend
+   lsof -i :3101  # React development server
+   lsof -i :3000  # Svelte
    lsof -i :8123  # Backend (development)
    lsof -i :8000  # Backend (production)
    lsof -i :5432  # PostgreSQL
    lsof -i :6379  # Redis
    ```
 
-2. **Stop conflicting services**:
+2. **Stop conflicting services**: the React development server always uses port
+   3101. If an earlier one from this checkout still holds it, restart that one.
+   Stop anything else that `lsof` shows the way it was started.
    ```bash
-   # Stop specific service
-   sudo kill -9 $(lsof -t -i:3000)
-   
-   # Or stop by service name
-   sudo systemctl stop postgresql  # If system PostgreSQL is running
+   # From frontend: shows whether this checkout holds the port
+   bun run dev:status
+   bun run dev:restart
+
+   # If system PostgreSQL is running
+   sudo systemctl stop postgresql
    ```
 
 3. **Change ports in configuration**:
    ```yaml
-   # docker-compose.yml - change port mapping
+   # docker-compose.yml - change port mapping (Svelte)
    frontend:
      ports:
        - "3001:3000"  # Use 3001 instead of 3000
-   ```
-
-4. **Use different ports**:
-   ```bash
-   # Frontend development
-   cd frontend
-   PORT=3001 bun run dev
    ```
 
 **Prevention**: Check for running services before starting Eneo.
@@ -637,9 +634,11 @@ be reached rather than that the password was wrong.
 **Solutions**:
 1. **Check backend URL configuration**:
    ```bash
-   # In frontend/.env
-   ENEO_BACKEND_URL=http://localhost:8000
-   ENEO_BACKEND_SERVER_URL=http://localhost:8000
+   # Development: frontend/apps/web-next/.env.local (Svelte: frontend/apps/web/.env)
+   ENEO_BACKEND_URL=http://localhost:8123
+
+   # Production, Svelte only: env_frontend.env
+   ENEO_BACKEND_SERVER_URL=http://backend:8000
    ```
 
 2. **Verify backend is running**:
@@ -944,13 +943,14 @@ be reached rather than that the password was wrong.
 2. **Verify development server**:
    ```bash
    cd frontend
-   bun run dev --host 0.0.0.0 --port 3000
+   bun run dev:status
+   bun run dev:restart
    ```
 
 3. **Check file permissions**:
    ```bash
-   # Ensure files are writable
-   ls -la src/
+   # From frontend: ensure files are writable
+   ls -la apps/web-next/src/
    ```
 
 4. **WSL-specific issues**:
