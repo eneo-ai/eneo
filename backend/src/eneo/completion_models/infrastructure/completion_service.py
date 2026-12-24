@@ -30,9 +30,9 @@ from eneo.completion_models.domain.skill_activation import SkillActivationRuntim
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
 from eneo.completion_models.infrastructure.context_builder import (
     ContextBuilder,
-    Refusal,
     history_may_contain_uploads,
 )
+from eneo.completion_models.infrastructure.refused_turn import RefusedTurn
 from eneo.files.file_models import File
 from eneo.files.file_reference import (
     file_reference_base_url,
@@ -446,37 +446,6 @@ class CompletionService:
                         continue
                 yield chunk
 
-    @staticmethod
-    def _leaner_context(
-        refusal: ProviderRejectedRequestException,
-        refused: Context,
-        *,
-        build_context: Callable[..., Context],
-        max_tokens: int,
-    ) -> Context | None:
-        """The turn for a provider that has refused it, or None when there is
-        nothing to leave out or no reason to ask again."""
-        from eneo.model_providers.infrastructure.litellm_transport import (
-            PROVIDER_CONTEXT_WINDOW_EXCEEDED,
-            PROVIDER_REJECTED_REQUEST,
-        )
-
-        if refusal.turn_started:
-            return None
-        if refusal.code == PROVIDER_CONTEXT_WINDOW_EXCEEDED.code:
-            leaner = build_context(
-                # The provider takes in less than Eneo counts with, and does not
-                # say in Eneo's own tokens how much less.
-                max_tokens=min(refused.token_count, max_tokens) // 2,
-                refused=Refusal.TOO_LONG,
-            )
-        elif refusal.code == PROVIDER_REJECTED_REQUEST.code:
-            leaner = build_context(max_tokens=max_tokens, refused=Refusal.OTHER)
-        else:
-            # Eneo stopped the request itself.
-            return None
-        return None if leaner == refused else leaner
-
     async def get_response(
         self,
         model: CompletionModel,
@@ -708,41 +677,40 @@ class CompletionService:
                 await mcp_proxy.close()
             raise
 
-        async def send_turn(send: Callable[..., Awaitable[_Sent]]) -> _Sent:
-            """Send the turn, and once more with less in it if the provider
-            refuses it.
-
-            Only the provider knows what it takes in, and what it refuses stays
-            in the conversation. Repeated with every later question, it would
-            get each of them refused as well.
-            """
-            nonlocal context, logging_details
-            request = partial(
-                send,
-                model_kwargs=model_kwargs,
-                mcp_proxy=mcp_proxy,
-                skill_runtime=skill_runtime,
+        def estimated_tokens() -> int:
+            """The size of the turn, with the Skills activated during it."""
+            skill_tokens = (
+                skill_runtime.snapshot().measurement.tokens
+                if skill_runtime is not None
+                else 0
             )
-            try:
-                return await request(context=context)
-            except ProviderRejectedRequestException as refusal:
-                leaner = self._leaner_context(
-                    refusal, context, build_context=build_context, max_tokens=max_tokens
-                )
-                if leaner is None:
-                    raise
-                logger.warning(
-                    "The provider refused a request to %s (%s). Sending it once "
-                    "more with less in it: %d estimated tokens instead of %d. "
-                    "The model's limit in Eneo is %d.",
-                    model_adapter.get_model_route(),
-                    refusal.code,
-                    leaner.token_count,
-                    context.token_count,
-                    max_tokens,
-                )
-            context, logging_details = leaner, details_of(leaner)
-            return await request(context=context)
+            return context.token_count + max(skill_tokens - initial_skill_tokens, 0)
+
+        refused_turn = RefusedTurn(
+            build_context,
+            max_tokens=max_tokens,
+            model=model_adapter.get_model_route(),
+        )
+
+        async def send_turn(
+            send: Callable[..., Awaitable[_Sent]],
+            refusal: ProviderRejectedRequestException | None = None,
+        ) -> _Sent:
+            """Send the turn, with less in it after each ``refusal``."""
+            nonlocal context, logging_details
+            while True:
+                if refusal is not None:
+                    context = refused_turn.leaner(context, refusal)
+                    logging_details = details_of(context)
+                try:
+                    return await send(
+                        context=context,
+                        model_kwargs=model_kwargs,
+                        mcp_proxy=mcp_proxy,
+                        skill_runtime=skill_runtime,
+                    )
+                except ProviderRejectedRequestException as exc:
+                    refusal = exc
 
         if not stream:
             try:
@@ -767,6 +735,16 @@ class CompletionService:
                     with finalizing("mcp proxy after failed stream preparation"):
                         await mcp_proxy.close()
                 raise
+
+            async def ask_again(refusal: ProviderRejectedRequestException) -> Any:
+                """Open the stream of a leaner request in place of one that the
+                provider refused first when it was read."""
+                leaner_stream = await send_turn(
+                    model_adapter.prepare_streaming, refusal
+                )
+                response.total_token_count = estimated_tokens()
+                response.extended_logging = logging_details
+                return leaner_stream
 
             # Phase 2: Create generator that iterates the pre-created stream
             # This generator yields error events for mid-stream failures
@@ -814,6 +792,7 @@ class CompletionService:
                             approval_manager=approval_manager,
                             approval_context=approval_context,
                             pending_approval_ids=pending_approval_ids,
+                            ask_again=ask_again,
                         ),
                         "adapter stream",
                     ) as adapter_stream:
@@ -890,19 +869,10 @@ class CompletionService:
             adapter_input_estimate = None
             usage = None
 
-        final_skill_tokens = (
-            skill_runtime.snapshot().measurement.tokens
-            if skill_runtime is not None
-            else 0
-        )
         total_token_count = (
             adapter_input_estimate
             if adapter_input_estimate is not None
-            else context.token_count
-            + max(
-                final_skill_tokens - initial_skill_tokens,
-                0,
-            )
+            else estimated_tokens()
         )
         if usage is not None:
             log_token_count_drift(
@@ -911,13 +881,14 @@ class CompletionService:
                 actual=usage.prompt_tokens,
             )
 
-        return CompletionModelResponse(
+        response = CompletionModelResponse(
             completion=completion,
             model=model_adapter.model,
             extended_logging=logging_details,
             total_token_count=total_token_count,
             usage=usage,
         )
+        return response
 
 
 class CompletionServiceFactory:

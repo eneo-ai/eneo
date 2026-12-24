@@ -42,7 +42,11 @@
   import { modelSupportsToolCalling } from "$lib/features/mcp/readiness";
   import { getPartnerKnowledgeSources, hasKnowledgeSources } from "../../knowledgeSources";
   import { chatCapabilities } from "../../chatCapabilities";
-  import { getContextErrorInfo, isConversationSubmitDisabled } from "./conversationInputState";
+  import {
+    describeContextError,
+    getContextErrorInfo,
+    isConversationSubmitDisabled
+  } from "./conversationInputState";
   import { getFilePreview } from "$lib/features/file-preview/FilePreview.svelte";
   import { getMcpAppPane } from "../../mcp-apps/McpAppPane.svelte";
   import { composeQuotedQuestion, tableQuoteSummary } from "../../questionQuote";
@@ -273,27 +277,19 @@
     } catch (error: unknown) {
       // Put the draft back unless the user has already started a new one
       // while the request was pending; that newer input wins.
-      if (isMentionInputEmpty()) restoreMentionInput(draft);
+      const draftIsBack = isMentionInputEmpty();
+      if (draftIsBack) restoreMentionInput(draft);
       if (filePreview && !filePreview.quote) filePreview.quote = sentQuote;
       // A cancelled send is not an error, and a failed upload has already
       // been reported by the attachment manager next to its list.
       if (controller.signal.aborted || error instanceof UploadsNotReadyError) return;
       const contextError = getContextErrorInfo(error);
       if (contextError) {
-        if (contextError.used !== undefined && contextError.limit !== undefined) {
-          const excess = contextError.used - contextError.limit;
-          inputError = {
-            message: m.context_window_exceeded(),
-            details: `${contextError.used.toLocaleString()} / ${contextError.limit.toLocaleString()} tokens (${excess.toLocaleString()} ${m.over()}). ${m.context_window_input_preserved()}`,
-            isContextError: true
-          };
-        } else {
-          inputError = {
-            message: m.context_window_exceeded(),
-            details: m.context_window_input_preserved(),
-            isContextError: true
-          };
-        }
+        inputError = {
+          message: m.context_window_exceeded(),
+          details: describeContextError(contextError, { draftIsBack }),
+          isContextError: true
+        };
       } else {
         inputError = { message: getErrorMessage(error) };
       }

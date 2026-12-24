@@ -333,7 +333,7 @@ def _status_code(exc: BaseException) -> int | None:
 # error code, which servers with an OpenAI-compatible API send too, Mistral's
 # type, and the wordings of Mistral and vLLM.
 _CONTEXT_WINDOW_TEXT = re.compile(
-    r"context_length_exceeded|prompt_too_long|maximum (?:context|model) length",
+    r"context_length_exceeded|prompt_too_long|maximum (?:context|model|input) length",
     re.IGNORECASE,
 )
 
@@ -341,11 +341,13 @@ _CONTEXT_WINDOW_TEXT = re.compile(
 def _exceeds_context_window(exc: BaseException) -> bool:
     """Whether the provider said that the prompt is more than the model takes in.
 
-    LiteLLM knows it from the wording of some providers. For the rest the text
-    of the refusal is read: not every LiteLLM client keeps its code as a field.
+    LiteLLM knows it from the wording of some providers. For the rest the code
+    and the text of the refusal are read: some LiteLLM clients keep the code only
+    as a field, others only in the text.
     """
+    said = f"{getattr(exc, 'code', None)} {exc}"
     return isinstance(exc, ContextWindowExceededError) or (
-        _status_code(exc) == 400 and bool(_CONTEXT_WINDOW_TEXT.search(str(exc)))
+        _status_code(exc) == 400 and bool(_CONTEXT_WINDOW_TEXT.search(said))
     )
 
 

@@ -757,6 +757,12 @@ describe("ChatPage while an answer streams", () => {
       });
       await screen.findByText(/^Det här är mer än modellen klarar/);
       expect(composer().value).toBe(newerDraft ? "Mitt nästa utkast" : "Vilken gräns gäller?");
+      // Said of the refused question, never of what was written after it, and
+      // still there while the question is being shortened.
+      const kept = () => screen.queryByText("Det du skrev finns kvar i textfältet.") !== null;
+      expect(kept()).toBe(!newerDraft);
+      fireEvent.change(composer(), { target: { value: "Vilken gräns?" } });
+      expect(kept()).toBe(!newerDraft);
       const log = within(screen.getByRole("log"));
       expect(log.getByText("Vilken gräns gäller?")).toBeTruthy();
       expect(log.getByRole("button", { name: "Ny konversation" })).toBeTruthy();

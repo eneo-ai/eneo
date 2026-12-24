@@ -1,6 +1,6 @@
 ---
 title: Bädda in en chattwidget på webbplatsen
-translationSource: guides/embed-widget.mdx@4c9fba630b8f
+translationSource: guides/embed-widget.mdx@9302dcd52d95
 ---
 
 # Bädda in en chattwidget på webbplatsen
@@ -75,7 +75,7 @@ I assistenten och samlingen kan redaktörer se om en aktiv widget kan använda i
 
 **Visa specialistsvar** är avstängt från början. Slå på reglaget om besökaren ska kunna fälla ut specialistens namn och färdiga svar. Avbrutna svar och svar som klipps av vid modellens svarsgräns döljs. Om du stänger av en visningsinställning döljs nya detaljer även i ett pågående svar. Om du slår på den visas detaljerna vid nästa fråga eller när chatten laddas om. **Visa källor** styr vilka citerade källor som visas och **Visa verktygsaktivitet** styr om verktygens namn syns i specialistsvaret. Slutsvaret kan bygga på specialistens kunskap i båda lägena. Publiceringsdialogen varnar när en kopplad assistent kan nå anonyma besökare. I widgetredigeraren visas resurserna för huvudassistenten och varje tillgänglig specialist, inklusive vald sökleverantör.
 
-Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. För ett slutfört anrop används leverantörens tokenstatistik eller en uppskattning utifrån begäran och svaret. Ett avbrutet modellanrop behåller sin reservation. Om orkestreringen avbryts före det första modellanropet används noll token.
+Varje besökarfråga räknas som ett meddelande. Dagsbudgeten omfattar token från huvudassistenten, specialisterna och modellens verktygsrundor. Widgeten reserverar en uppskattad kostnad när frågan kommer in. Dyra eller samtidiga svar kan därför överskrida dagsbudgeten. En widgetfråga som använder orkestrering har också en gemensam gräns (`WIDGET_QUESTION_TOKEN_LIMIT`) på som standard 64 000 token för indata och utdata. Före varje modellanrop reserveras uppmätt indata och begränsat svarsutrymme. En specialist måste lämna en fjärdedel av gränsen till slutsvaret. För ett slutfört anrop används leverantörens tokenstatistik eller en uppskattning utifrån begäran och svaret. Ett anrop som leverantören nekar som för långt eller ogiltigt använder noll token. Ett avbrutet modellanrop behåller sin reservation. Om orkestreringen avbryts före det första modellanropet används noll token.
 
 <Callout type="warning">
   Med standardpolicyn gäller assistentens nya verktygsval från nästa besökarfråga.

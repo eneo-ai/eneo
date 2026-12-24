@@ -448,18 +448,24 @@ The four outage reasons (`provider_unavailable`, `provider_timeout`, `provider_u
 
 ### Question Too Long for the Model
 
-**Symptoms**: Chat users see that what they sent is more than the model can handle. API clients get `provider_context_window_exceeded`, with HTTP status 400 if the answer had not begun.
+**Symptoms**: Chat users see that what they sent is more than the model can handle. API clients get `provider_context_window_exceeded`, with HTTP status 400 or as an error in a stream that is already open.
 
 The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The refused question stays in the conversation, and the conversation can go on with another one.
 
-**What Eneo does first**: Before anyone sees the message, Eneo sends the question once more with less in it. Long texts in earlier questions that never got an answer are left out, and so are the oldest part of the conversation and the least relevant knowledge. The new question, its attachments and the assistant's instructions are always sent whole. If an answer has already begun and tools have run, Eneo does not start over.
+**What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. Long texts in questions that never got an answer go first, then the oldest part of the conversation and the least relevant knowledge. The answer can therefore miss something that was said or attached earlier.
 
-A question that was refused for its content (`provider_rejected_request`) stays in the conversation too. If the provider then refuses the next question, Eneo sends that one once more without the text of the questions that never got an answer.
+Some things are always sent: the new question with its attachments, the assistant's instructions, and the latest question with its answer. Only a long text or a tool result in that latest question can be left out.
 
-Eneo logs a warning each time, with the model, the reason and the number of tokens but nothing of what was written:
+The message is shown when nothing more can be left out, when no source would have room in an answer that should build on knowledge, or when the model has already begun to answer or to use its tools.
+
+A question that was refused for its content (`provider_rejected_request`) stays in the conversation too. If the provider then refuses the next question, Eneo sends that one again without anything that was written or attached in the questions that never got an answer, and without what tools returned earlier in the conversation.
+
+What was refused is still in the conversation, so each later question can be refused once before it is answered. A new conversation avoids that.
+
+Each time a provider refuses a question, Eneo logs the model, the reason and the number of tokens, but nothing of what was written. It is a warning when the question is sent again and an error when it is not:
 
 ```text
-The provider refused a request to openai/my-model (provider_context_window_exceeded). Sending it once more with less in it: 9120 estimated tokens instead of 29875. The model's limit in Eneo is 32768.
+The provider refused a request to openai/my-model (provider_context_window_exceeded) of 29875 estimated tokens. The model's limit in Eneo is 32768. Sending it again with 15420.
 ```
 
 **Solutions** when you see this for questions the model should have room for:

@@ -1,4 +1,5 @@
 import { EneoError } from "@eneo/eneo-js";
+import { m } from "$lib/paraglide/messages";
 
 const QUERY_ERROR_CODE = 9003;
 /** Why the provider refused: the question is more than the model takes in. */
@@ -61,4 +62,24 @@ export function getContextErrorInfo(error: unknown): ContextErrorInfo | null {
     used: parseInt(match[1].replace(/,/g, "")),
     limit: parseInt(match[2].replace(/,/g, ""))
   };
+}
+
+/**
+ * What is said below the notice that a question was too long: by how much, and
+ * that it is there to shorten. `draftIsBack` is false when something newer had
+ * been written meanwhile, which then stays.
+ */
+export function describeContextError(
+  { used, limit }: ContextErrorInfo,
+  { draftIsBack }: { draftIsBack: boolean }
+): string {
+  const facts: string[] = [];
+  if (used !== undefined && limit !== undefined) {
+    const excess = (used - limit).toLocaleString();
+    facts.push(
+      `${used.toLocaleString()} / ${limit.toLocaleString()} tokens (${excess} ${m.over()}).`
+    );
+  }
+  if (draftIsBack) facts.push(m.context_window_input_preserved());
+  return facts.join(" ");
 }

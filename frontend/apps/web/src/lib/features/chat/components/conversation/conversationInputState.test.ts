@@ -1,6 +1,11 @@
 import { EneoError } from "@eneo/eneo-js";
 import { describe, expect, it } from "vitest";
-import { getContextErrorInfo, isConversationSubmitDisabled } from "./conversationInputState";
+import { m } from "$lib/paraglide/messages";
+import {
+  describeContextError,
+  getContextErrorInfo,
+  isConversationSubmitDisabled
+} from "./conversationInputState";
 
 describe("isConversationSubmitDisabled", () => {
   it("does not block sending when only the preflight estimate exceeds context", () => {
@@ -97,5 +102,23 @@ describe("getContextErrorInfo", () => {
     expect(
       getContextErrorInfo(new Error("This model's maximum context length has been exceeded"))
     ).toEqual({});
+  });
+});
+
+describe("describeContextError", () => {
+  it("says that the question is there to shorten only when it is", () => {
+    expect(describeContextError({}, { draftIsBack: true })).toBe(
+      m.context_window_input_preserved()
+    );
+    // Something newer had been written meanwhile, and stays.
+    expect(describeContextError({}, { draftIsBack: false })).toBe("");
+  });
+
+  it("says by how much the question was too long when that is known", () => {
+    const facts = describeContextError({ used: 200, limit: 150 }, { draftIsBack: true });
+
+    expect(facts).toContain("200 / 150");
+    expect(facts).toContain("50");
+    expect(facts.endsWith(m.context_window_input_preserved())).toBe(true);
   });
 });

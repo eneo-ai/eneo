@@ -1068,8 +1068,11 @@ describe("ChatView when generation fails", () => {
     spies.mode = "late-context";
     const attachments = await renderPdfChat()();
     await waitFor(() => expect(within(attachments).queryByText("Laddar upp…")).toBeNull());
-    fireEvent.keyDown(screen.getByRole("textbox", { name: /^Fråga / }), { key: "Enter" });
+    const field = screen.getByRole("textbox", { name: /^Fråga / });
+    fireEvent.keyDown(field, { key: "Enter" });
     await refuseAsTooLong();
+    expect(screen.queryByText(TEXT_KEPT)).toBeNull();
+    fireEvent.change(field, { target: { value: "Vad står det i filen?" } });
     expect(screen.queryByText(TEXT_KEPT)).toBeNull();
   });
 
