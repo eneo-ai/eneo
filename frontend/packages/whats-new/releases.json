@@ -342,8 +342,8 @@
             "sv": "Fråga assistenter med kunskap i webbappens beta"
           },
           "body": {
-            "en": "In the beta web app, you now get an answer with its sources from an assistant that searches its knowledge before every reply. Until now, each question ended in an error message.",
-            "sv": "I webbappens beta får du nu svar med källor från en assistent som söker i sin kunskap inför varje svar. Hittills har varje fråga slutat i ett felmeddelande."
+            "en": "In the beta web app, assistants that search their knowledge before every reply now answer you, and list the documents the answer refers to. Until now, each question ended in an error message.",
+            "sv": "I webbappens beta svarar nu assistenter som söker i sin kunskap inför varje svar, och listar de dokument som svaret hänvisar till. Hittills har varje fråga slutat i ett felmeddelande."
           }
         },
         {
