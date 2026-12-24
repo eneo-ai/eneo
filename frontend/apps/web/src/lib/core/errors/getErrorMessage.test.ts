@@ -33,6 +33,7 @@ vi.mock("$lib/paraglide/messages", () => ({
     provider_failure_rate_limited: () => "A usage limit was reached.",
     provider_failure_model_not_found: () => "The provider does not offer this model.",
     provider_failure_rejected_request: () => "The provider rejected the request.",
+    context_window_exceeded: () => "The question is too long for the model.",
     job_failure_tenant_quota_exceeded: () => "The organization's quota is full.",
     job_failure_user_quota_exceeded: () => "Your quota is full.",
     integration_error_credentials_invalid: () => "The organization's sign-in was refused.",
@@ -198,6 +199,12 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(httpError("provider_rejected_request", 9041))).toBe(
       "The provider rejected the request."
     );
+    expect(getErrorMessage(httpError("provider_context_window_exceeded", 9041))).toBe(
+      "The question is too long for the model."
+    );
+    expect(getErrorMessage(streamError("provider_context_window_exceeded"))).toBe(
+      "The question is too long for the model."
+    );
     expect(getErrorMessage(streamError("provider_connection_lost"))).toBe(
       "The connection was lost."
     );
@@ -222,6 +229,7 @@ describe("getErrorMessage", () => {
       "provider_failure_rate_limited",
       "provider_failure_model_not_found",
       "provider_failure_rejected_request",
+      "context_window_exceeded",
       "chat_answer_failed_internal",
       "chat_answer_failed"
     ];

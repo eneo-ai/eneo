@@ -748,11 +748,14 @@ describe("ChatPage while an answer streams", () => {
       );
       if (newerDraft) fireEvent.change(composer(), { target: { value: "Mitt nästa utkast" } });
       await act(async () => {
-        stream.enqueue({ type: "data-error", data: { code: 9003 } });
-        stream.enqueue({ type: "error", errorText: "Context window exceeded" });
+        stream.enqueue({
+          type: "data-error",
+          data: { code: 400, reason: "provider_context_window_exceeded" }
+        });
+        stream.enqueue({ type: "error", errorText: "Backend text" });
         stream.close();
       });
-      await screen.findByText(/Din input är för stor för denna modell/);
+      await screen.findByText(/^Din fråga är för lång för den här modellen/);
       expect(composer().value).toBe(newerDraft ? "Mitt nästa utkast" : "Vilken gräns gäller?");
       const log = within(screen.getByRole("log"));
       expect(log.getByText("Vilken gräns gäller?")).toBeTruthy();

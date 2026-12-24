@@ -105,7 +105,7 @@ test("insight permission and submitted Markdown follow the loaded assistant", as
   await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
 });
 
-test("baseline and real context-error counts preserve the draft and use the conversation owner", async ({
+test("baseline counts, and a question the model cannot take in keeps the draft and the conversation owner", async ({
   page
 }, testInfo) => {
   await page.route("**/api/v1/conversations/preflight", (route) =>
@@ -141,8 +141,16 @@ test("baseline and real context-error counts preserve the draft and use the conv
               web_search_references: []
             }
           },
-          { type: "data-error", data: { code: 9003 } },
-          { type: "error", errorText: "12,000 tokens used, limit is 10,000 tokens" }
+          {
+            type: "data-error",
+            data: { code: 400, reason: "provider_context_window_exceeded" }
+          },
+          {
+            type: "error",
+            errorText:
+              "The request is longer than the AI model can take in. " +
+              "Shorten it or use a model with a larger context window."
+          }
         ]
           .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
           .join("") + "data: [DONE]\n\n"
@@ -161,12 +169,12 @@ test("baseline and real context-error counts preserve the draft and use the conv
   await composer.fill("Behåll min fråga");
   await composer.press("Control+Enter");
   const error = conversationLog(page).getByText(
-    "Din input är för stor för denna modell. Prova ett kortare meddelande, färre bilagor, eller en modell med större kontextfönster.",
+    "Din fråga är för lång för den här modellen, räknat med bilagor och det som redan sagts i konversationen. Korta frågan, ta bort bilagor, börja en ny konversation eller välj en modell med större kontextfönster.",
     { exact: true }
   );
   await expect(error).toBeVisible();
   await expect(composer).toHaveValue("Behåll min fråga");
-  await expect(page.getByText(/12.000 \/ 10.000 tokens \(2.000 över gränsen\)/)).toBeVisible();
+  await expect(page.getByText("Ditt utkast har bevarats.", { exact: true })).toBeVisible();
   await page
     .getByRole("log", { name: "Konversation", exact: true })
     .getByRole("button", { name: "Ny konversation", exact: true })

@@ -1035,11 +1035,14 @@ describe("ChatView when generation fails", () => {
     ask("Sammanfatta policyn");
     await waitFor(() => expect(spies.contextStream).not.toBeNull());
     await act(async () => {
-      spies.contextStream!.enqueue({ type: "data-error", data: { code: 9003 } });
-      spies.contextStream!.enqueue({ type: "error", errorText: "Context window exceeded" });
+      spies.contextStream!.enqueue({
+        type: "data-error",
+        data: { code: 400, reason: "provider_context_window_exceeded" }
+      });
+      spies.contextStream!.enqueue({ type: "error", errorText: "Backend text" });
       spies.contextStream!.close();
     });
-    await screen.findByText(/Din input är för stor för denna modell/);
+    await screen.findByText(/^Din fråga är för lång för den här modellen/);
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / }).value).toBe(
       "Sammanfatta policyn"
     );

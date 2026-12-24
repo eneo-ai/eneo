@@ -1,6 +1,8 @@
 import { EneoError } from "@eneo/eneo-js";
 
 const QUERY_ERROR_CODE = 9003;
+/** Why the provider refused: the question is more than the model takes in. */
+const CONTEXT_WINDOW_REASON = "provider_context_window_exceeded";
 
 type ContextErrorInfo = {
   used?: number;
@@ -33,7 +35,7 @@ export function getContextErrorInfo(error: unknown): ContextErrorInfo | null {
     const details = error.response?.details;
     const used = details?.tokens_used;
     const limit = details?.token_limit;
-    if (error.code === QUERY_ERROR_CODE) {
+    if (error.code === QUERY_ERROR_CODE || error.response?.code === CONTEXT_WINDOW_REASON) {
       return {
         used: typeof used === "number" ? used : undefined,
         limit: typeof limit === "number" ? limit : undefined
