@@ -231,6 +231,7 @@ class VisitorView:
                     error=WidgetAnswerUnavailableError.public_message,
                     error_code=WidgetAnswerUnavailableError.status_code,
                     error_reason=WidgetAnswerUnavailableError.code,
+                    error_cause=None,
                 ),
             ]
         return [chunk]

@@ -13,6 +13,7 @@ from uuid import uuid4
 import anyio
 import httpx
 import pytest
+from litellm import AuthenticationError
 
 from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
@@ -32,7 +33,11 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.files.model_file_references import file_handle
 from eneo.main import stream_lifecycle
 from eneo.main.config import get_settings
-from eneo.main.exceptions import OpenAIException
+from eneo.main.exceptions import (
+    APIKeyNotConfiguredException,
+    OpenAIException,
+    UnauthorizedException,
+)
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
 from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session
@@ -670,6 +675,21 @@ async def test_unknown_stream_preparation_error_remains_unexpected():
 
 
 @pytest.mark.asyncio
+async def test_revoked_access_before_the_call_is_not_blamed_on_the_provider():
+    adapter = _make_completion_adapter()
+    revoked = UnauthorizedException("The assistant is no longer shared with you.")
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=revoked),
+    ):
+        with pytest.raises(UnauthorizedException) as exc_info:
+            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+
+    assert exc_info.value is revoked
+
+
+@pytest.mark.asyncio
 async def test_generic_timeout_word_remains_unexpected():
     adapter = _make_completion_adapter()
 
@@ -994,8 +1014,47 @@ async def test_mid_stream_provider_failure_yields_unreachable_event():
     assert errors[0].error == PROVIDER_UNREACHABLE.message
     assert errors[0].error_code == 503
     assert errors[0].error_reason == "provider_unreachable"
+    # What a client that does not stream is answered with.
+    cause = errors[0].error_cause
+    assert isinstance(cause, OpenAIException)
+    assert cause.details == {"reason": "provider_unreachable", "retryable": True}
     span.set_attribute.assert_any_call("gen_ai.request.stream", True)
     span.set_attribute.assert_any_call("error.type", "provider_unreachable")
+
+
+@pytest.mark.asyncio
+async def test_credentials_refused_after_a_tool_ran_are_reported_as_such():
+    adapter = _make_adapter()
+    stream = _AsyncChunkStream(
+        [_tool_call_chunk()],
+        eneo_context={
+            "mcp_proxy": _FakeMCPProxy(),
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    refused = AuthenticationError("Key sk-1 has expired", "openai", "model")
+
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(side_effect=refused),
+    ):
+        completions = await _collect(
+            adapter,
+            stream,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        )
+
+    (error,) = [c for c in completions if c.response_type == ResponseType.ERROR]
+    assert error.error_reason == "provider_error"
+    # A client that does not stream is told what the administrator must do, as
+    # when the first call is refused.
+    assert isinstance(error.error_cause, APIKeyNotConfiguredException)
+    assert "sk-1" not in str(error.error_cause)
 
 
 @pytest.mark.asyncio
@@ -1036,6 +1095,7 @@ async def test_mid_stream_failure_in_eneo_code_is_not_blamed_on_the_provider():
     assert len(errors) == 1
     assert errors[0].error_code == 500
     assert errors[0].error_reason == "stream_error"
+    assert errors[0].error_cause is None
     span.record_exception.assert_not_called()
 
 
@@ -1341,7 +1401,14 @@ async def test_iterate_stream_no_pending_event_for_disallowed_tool():
     )
 
     assert not _tool_call_events(completions)
-    assert any(c.response_type == ResponseType.ERROR for c in completions)
+    (error,) = [c for c in completions if c.response_type == ResponseType.ERROR]
+    # The chat has a translated text for this code.
+    assert (error.error_code, error.error_reason) == (503, "provider_error")
+    # A client that does not stream gets Eneo's own refusal, as from a turn
+    # without specialists, and no advice to try again.
+    assert isinstance(error.error_cause, OpenAIException)
+    assert error.error_cause.code == "unauthorized_tool"
+    assert error.error_cause.details is None
 
 
 @pytest.mark.asyncio

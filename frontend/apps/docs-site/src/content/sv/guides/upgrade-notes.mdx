@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@7d34b528d833
+translationSource: guides/upgrade-notes.mdx@eb9dffb88b74
 ---
 
 import { Callout } from "nextra/components";
@@ -140,6 +140,7 @@ flowchart TB
 | Alla vägar under `/api/v1/audit/logs` kräver en åtkomstsession för granskningsloggen. En användares loggar, båda exportsätten samt en exports status, nedladdning och avbrytande svarar nu `401` med `X-Error-Code: AUDIT_SESSION_REQUIRED` utan session, precis som logglistan redan gjorde | API-klienter som läser en användares granskningsloggar eller exporterar granskningsloggen | Skapa först en session med `POST /api/v1/audit/access-session` och skicka med kakan `audit_session_id` i varje anrop. Se [Access model and justification](/docs/audit-logging#access-model-and-justification) |
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
+| De äldre vägarna `POST /api/v1/assistants/{id}/sessions/` och `POST /api/v1/assistants/{id}/sessions/{session_id}/` skickar en namngiven `error`-händelse när ett strömmat svar misslyckas. 2.3 avslutade strömmen som om svaret vore komplett | API-klienter som strömmar från dessa vägar | Räkna svaret som ofullständigt när händelsen kommer, och läs inte dess data som svarstext. Se [Streaming response](/docs/api#streaming-response-server-sent-events) |
 | Att köra en tjänst ger `403` när ytan inte längre godtar tjänstens modell: modellen är inte aktiverad i ytan, eller har en lägre säkerhetsklassificering än ytan. 2.3 körde tjänsten ändå | API-klienter som kör tjänster; de som redigerar tjänster | Kontrollera före uppgraderingen att varje tjänst har en modell som ytan godtar, och välj en annan där det behövs |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 

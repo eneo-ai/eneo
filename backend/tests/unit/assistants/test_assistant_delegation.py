@@ -15,6 +15,8 @@ from uuid import UUID, uuid4
 
 import litellm
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
@@ -23,7 +25,11 @@ from eneo.ai_models.completion_models.completion_model import (
     ResponseType,
     ToolCallMetadata,
 )
-from eneo.assistants import delegation
+from eneo.assistants import assistant_service, delegation
+from eneo.assistants.api.assistant_protocol import (
+    to_conversation_response,
+    to_response,
+)
 from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
@@ -49,20 +55,35 @@ from eneo.files.attachment_budget import assert_prompt_and_files_fit_context
 from eneo.files.file_content_loader import FileContentMissingError
 from eneo.files.file_models import File, FileMetadata, FileType
 from eneo.main.exceptions import (
+    APIKeyNotConfiguredException,
     BadRequestException,
+    MCPClientError,
+    NotFoundException,
+    PydanticParseError,
+    QueryException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
-from eneo.object_content.content import ObjectContentUnavailableError
+from eneo.model_providers.infrastructure.litellm_transport import (
+    PROVIDER_RATE_LIMITED,
+    PROVIDER_REJECTED_REQUEST,
+    PROVIDER_UNREACHABLE,
+)
+from eneo.object_content.content import (
+    ContentTooLargeError,
+    ObjectContentUnavailableError,
+)
 from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
+from eneo.server.exception_handlers import add_exception_handlers
 from eneo.sessions.session_service import SessionService
 from eneo.users.user import UserState
-from tests.log_capture import emitted
+from tests.log_capture import SENTINEL, emitted, logged_errors
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
+    from eneo.assistants.api.assistant_models import AssistantResponse
     from eneo.assistants.assistant import Assistant
     from tests.unit.assistants.test_assistant_turn_preparation import TurnFixture
 
@@ -2226,27 +2247,10 @@ async def test_specialists_with_unusable_configuration_are_left_out(
     assert "Broken legal" not in runtime.tool_definition.description
 
 
-@pytest.mark.parametrize(
-    ("failure", "status", "reason"),
-    [
-        (RuntimeError("provider setup exploded"), 500, "assistant_execution_failed"),
-        (
-            BadRequestException(
-                "Attachments do not fit.", code="attachments_too_large"
-            ),
-            400,
-            "attachments_too_large",
-        ),
-    ],
-)
-async def test_execution_failures_end_the_orchestrated_stream_with_an_error_event(
-    turn: TurnFixture,
-    monkeypatch: pytest.MonkeyPatch,
-    failure: Exception,
-    status: int,
-    reason: str,
-):
-    """Headers are already sent when execution starts: no raw exception may escape."""
+async def _failing_turn(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> AssistantResponse:
+    """A turn with a specialist whose execution raises `failure` when it is read."""
     specialist = copy.deepcopy(turn.assistant)
     specialist.id = uuid4()
     specialist.name = "IT"
@@ -2258,20 +2262,165 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
     monkeypatch.setattr(turn.service, "_execute_turn", explode)
 
     async with turn.service.repo.session.begin():
-        reply = await turn.service.ask(
+        return await turn.service.ask(
             question="Review",
             assistant_id=turn.assistant.id,
             delegation_plan=plan,
             stream=True,
             version=2,
         )
-    events = [event async for event in reply.answer]
-    assert len(events) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "reason", "message"),
+    [
+        pytest.param(
+            RuntimeError(SENTINEL),
+            500,
+            "assistant_execution_failed",
+            "The assistant execution failed.",
+            id="bug",
+        ),
+        pytest.param(
+            PydanticParseError(SENTINEL),
+            500,
+            "assistant_execution_failed",
+            "The assistant execution failed.",
+            id="mapped-as-500",
+        ),
+        pytest.param(
+            BadRequestException(
+                "Attachments do not fit.", code="attachments_too_large"
+            ),
+            400,
+            "attachments_too_large",
+            "Attachments do not fit.",
+            id="refusal",
+        ),
+        pytest.param(
+            PROVIDER_REJECTED_REQUEST.to_exception(),
+            400,
+            "provider_rejected_request",
+            PROVIDER_REJECTED_REQUEST.message,
+            id="provider-rejected",
+        ),
+        pytest.param(
+            PROVIDER_UNREACHABLE.to_exception(),
+            503,
+            "provider_unreachable",
+            PROVIDER_UNREACHABLE.message,
+            id="provider-unreachable",
+        ),
+        pytest.param(
+            QueryException(tokens_used=9000, token_limit=8000),
+            400,
+            "assistant_execution_failed",
+            str(QueryException(tokens_used=9000, token_limit=8000)),
+            id="too-long",
+        ),
+        # The map has a sentence of its own for these.
+        pytest.param(
+            NotFoundException(SENTINEL),
+            404,
+            "assistant_execution_failed",
+            "Not found",
+            id="not-found",
+        ),
+        pytest.param(
+            MCPClientError(SENTINEL),
+            502,
+            "assistant_execution_failed",
+            "MCP upstream service unavailable.",
+            id="mcp",
+        ),
+        # These have their own meaning inside a turn, whatever the map says.
+        pytest.param(
+            UnauthorizedException(SENTINEL),
+            403,
+            "assistant_access_changed",
+            "Access or assistant configuration changed. Start a new turn.",
+            id="access",
+        ),
+        pytest.param(
+            ExecutionLimitReached("model_requests"),
+            422,
+            "execution_limit_model_requests",
+            "This turn reached its execution limit. Available results are incomplete.",
+            id="limit",
+        ),
+    ],
+)
+async def test_execution_failures_end_the_orchestrated_stream_with_an_error_event(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    status: int,
+    reason: str,
+    message: str,
+):
+    """Headers are already sent when execution starts: no raw exception may escape."""
+    reply = await _failing_turn(turn, monkeypatch, failure)
+
+    with emitted(assistant_service.logger) as records:
+        events = [event async for event in reply.answer]
+
     (error,) = events
     assert error.response_type == ResponseType.ERROR
-    assert error.error_code == status
-    assert error.error_reason == reason
+    assert (error.error_code, error.error_reason) == (status, reason)
+    assert error.error == message
     assert error.stop is True
+    # A limit and lost access are outcomes of a turn, not failures.
+    outcome = isinstance(failure, (UnauthorizedException, ExecutionLimitReached))
+    assert [
+        record.levelno for record in logged_errors(records, type(failure).__name__)
+    ] == ([] if outcome else [logging.ERROR if status >= 500 else logging.WARNING])
+
+
+@pytest.mark.parametrize(
+    "respond",
+    [to_response, to_conversation_response],
+    ids=["assistants", "conversations"],
+)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(PROVIDER_REJECTED_REQUEST.to_exception(), id="provider-rejected"),
+        pytest.param(PROVIDER_RATE_LIMITED.to_exception(), id="provider-rate-limited"),
+        pytest.param(QueryException(tokens_used=9000, token_limit=8000), id="too-long"),
+        pytest.param(
+            APIKeyNotConfiguredException("No credentials for the provider."), id="key"
+        ),
+        pytest.param(NotFoundException("The model row is gone."), id="not-found"),
+        pytest.param(MCPClientError("upstream said no"), id="mcp"),
+        # The server has an answer of its own for these.
+        pytest.param(ObjectContentUnavailableError("No storage."), id="storage"),
+        pytest.param(ContentTooLargeError(1024), id="file-too-large"),
+    ],
+)
+async def test_a_failed_turn_is_answered_as_an_assistant_without_specialists_would(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, respond, failure: Exception
+):
+    """A client that does not stream branches on the status, the category and
+    whether to try again, so the specialists must not change them."""
+    reply = await _failing_turn(turn, monkeypatch, failure)
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    @app.get("/with-specialists")
+    async def drained() -> None:
+        await respond(reply, stream=False)
+
+    @app.get("/without")
+    async def raised() -> None:
+        raise failure
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        answered = await client.get("/with-specialists")
+        expected = await client.get("/without")
+
+    assert answered.status_code == expected.status_code
+    assert answered.json() == expected.json()
 
 
 async def test_context_bindings_survive_finalization_in_another_context():
