@@ -674,7 +674,7 @@ def test_files_are_only_mentioned_when_there_is_no_room_to_name_them(answer, rep
     before = _sent("Vad är ett bygglov?", _NOW)
     files = [_text_file(f"bilaga-{n}.pdf", "Bilaga.") for n in range(200)]
     turn = _unanswered(
-        "Jämför bilagorna.", files=[*files, _image("karta")], answer=answer
+        "Jämför bilagorna.\n", files=[*files, _image("karta")], answer=answer
     )
 
     context = _ask_after(
@@ -686,7 +686,7 @@ def test_files_are_only_mentioned_when_there_is_no_room_to_name_them(answer, rep
         {"role": "assistant", "content": before.answer},
         {
             "role": "user",
-            "content": f"{turn.question}\n\n{LEFT_OUT_FILES_NOTE}"
+            "content": f"Jämför bilagorna.\n\n{LEFT_OUT_FILES_NOTE}"
             f"\n\n{LEFT_OUT_PICTURES_NOTE}",
         },
         {"role": "assistant", "content": replayed},
@@ -972,6 +972,23 @@ def test_nothing_of_a_question_refused_for_what_it_says_is_sent_again():
     assert second.question.endswith(f"{LEFT_OUT_NOTE}\n\n{LEFT_OUT_PICTURES_NOTE}")
     assert second.answer == UNANSWERED_NOTE
     assert all(file_handle(file.id) in second.question for file in files)
+
+
+@pytest.mark.parametrize("refused", [Refusal.OTHER, Refusal.OTHER | Refusal.TOO_LONG])
+def test_nothing_of_it_is_sent_again_when_its_tokens_cannot_be_counted(
+    monkeypatch, refused
+):
+    # Three letters are then taken for no tokens at all.
+    monkeypatch.setattr(
+        context_builder, "count_tokens", lambda text, _model: len(text) // 4
+    )
+    turn = _unanswered(
+        "kpt",
+        files=[_text_file("kpt", "kpt")],
+        tool_calls=[_tool_call("kpt", arguments={"q": "kpt"})],
+    )
+
+    assert "kpt" not in _ask_after(turn, refused=refused).model_dump_json()
 
 
 def test_what_tools_returned_is_left_out_after_a_refusal_for_what_was_said():

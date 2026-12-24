@@ -901,7 +901,7 @@ class ContextBuilder:
         if room is not None:
             # Not before: the whole question decides which files go with their text.
             inlined = {file.id for file in text_files}
-            input_str = room.shown(input_str)
+            input_str = room.shown(input_str.rstrip())
             # The model is told of no other files, so they take no room.
             files = [
                 file
