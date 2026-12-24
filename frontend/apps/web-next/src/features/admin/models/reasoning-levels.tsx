@@ -57,10 +57,12 @@ export function reasoningLevelsPatch({
 /** The levels a model takes, to tick: each with the word it is sent as. */
 export function ReasoningLevelList({
   value,
-  onChange
+  onChange,
+  isDisabled
 }: {
   value: ReasoningLevel[];
   onChange: (levels: ReasoningLevel[]) => void;
+  isDisabled?: boolean;
 }) {
   const t = useTranslations();
   return (
@@ -71,6 +73,7 @@ export function ReasoningLevelList({
       }
       value={value}
       onChange={(next) => onChange(REASONING_EFFORT_LEVELS.filter((level) => next.includes(level)))}
+      isDisabled={isDisabled}
       density="compact"
     >
       {REASONING_EFFORT_LEVELS.map((level) => (
