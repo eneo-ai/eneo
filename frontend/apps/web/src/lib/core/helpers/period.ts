@@ -9,6 +9,11 @@ export function lastDays(count: number): Period {
   return { start: end.subtract({ days: count - 1 }), end };
 }
 
+/** For an endpoint that reads a date as its midnight, so the end is the day after the last one. */
+export function periodQuery({ start, end }: Period) {
+  return { startDate: start.toString(), endDate: end.add({ days: 1 }).toString() };
+}
+
 /** One when the period begins and ends on the same day. */
 export function countDays({ start, end }: Period): number {
   return end.compare(start) + 1;

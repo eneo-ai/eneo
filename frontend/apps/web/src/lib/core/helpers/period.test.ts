@@ -1,6 +1,6 @@
 import { CalendarDate } from "@internationalized/date";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { countDays, lastDays } from "./period";
+import { countDays, lastDays, periodQuery } from "./period";
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
 afterEach(() => void vi.useRealTimers());
@@ -21,6 +21,11 @@ describe("the last days", () => {
     vi.setSystemTime(new Date(2027, 0, 1, 0, 30));
     expect(lastDays(1).end.toString()).toBe("2027-01-01");
   });
+});
+
+it("asks for a period until the midnight after its last day", () => {
+  const period = { start: new CalendarDate(2026, 12, 25), end: new CalendarDate(2026, 12, 31) };
+  expect(periodQuery(period)).toEqual({ startDate: "2026-12-25", endDate: "2027-01-01" });
 });
 
 it("counts the days of a period across a change of the clocks", () => {

@@ -7,28 +7,29 @@ import { PAGINATION } from "$lib/core/constants";
 import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
 import { createClassContext } from "$lib/core/helpers/createClassContext";
 import { getEneo } from "$lib/core/Eneo";
-import { lastDays } from "$lib/core/helpers/period";
-import type { CalendarDate } from "@internationalized/date";
+import { periodQuery, type Period } from "$lib/core/helpers/period";
+import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import type { ChatPartner, Conversation, ConversationSparse, Eneo } from "@eneo/eneo-js";
+import { ChosenPeriod } from "./ChosenPeriod.svelte";
+import { PeriodFigures } from "./PeriodFigures.svelte";
 
 type InsightStatistics = Awaited<ReturnType<Eneo["analytics"]["insights"]["statistics"]>>;
 
 class InsightsService {
   #eneo: Eneo;
-  /** General data range for all insight requests */
-  dateRange: { start: CalendarDate | undefined; end: CalendarDate | undefined } = $state()!;
-  /** Stable date range used for requests, guards against transient undefined bindings */
-  #activeDateRange: { start: CalendarDate; end: CalendarDate } = $state()!;
+  /** The period for all insight requests */
+  chosen = new ChosenPeriod(() => this.#clearConversations());
   /** Last chat partner */
   #chatPartner: ChatPartner = $state()!;
   /** Some basic statistics */
-  statistics = $state<InsightStatistics | null>(null);
-  statisticsLoading = $state(false);
-  statisticsError = $state<string | null>(null);
+  statistics: PeriodFigures<InsightStatistics, Period & ChatPartner>;
   // Conversation handling
   conversationFilter = $state("");
-  conversationListError = $state<string | null>(null);
+  /** There is an answer for the period. Without one the list says nothing about it. */
+  conversationsLoaded = $state(false);
+  /** The latest request for conversations failed. Stays while they are loaded again. */
+  conversationsFailed = $state(false);
   #nextCursor = $state<string | undefined>(undefined);
   /** Conversations to explore */
   conversations: ConversationSparse[] = $state([]);
@@ -47,19 +48,19 @@ class InsightsService {
   #previewRequestId = 0;
   #analysisPollRequestId = 0;
   #conversationsRequestId = 0;
-  #statisticsRequestId = 0;
-  #lastStatisticsKey = $state<string | null>(null);
-  #lastConversationsKey = $state<string | null>(null);
-  #statisticsLoaded = $state(false);
-  #conversationsLoaded = $state(false);
+  #lastConversationsKey: string | null = null;
 
   constructor(eneo = getEneo(), chatPartner: () => ChatPartner) {
     this.#eneo = eneo;
 
-    const defaultDateRange = lastDays(30);
-
-    this.dateRange = defaultDateRange;
-    this.#activeDateRange = defaultDateRange;
+    this.statistics = new PeriodFigures(
+      () => {
+        const partner = chatPartner();
+        return partner && { ...this.chosen.value, type: partner.type, id: partner.id };
+      },
+      ({ start, end, ...chatPartner }) =>
+        this.#eneo.analytics.insights.statistics({ chatPartner, ...periodQuery({ start, end }) })
+    );
 
     $effect(() => {
       const currentPartner = chatPartner();
@@ -79,202 +80,106 @@ class InsightsService {
 
       this.#previewRequestId += 1;
       this.#analysisPollRequestId += 1;
-      this.#statisticsRequestId += 1;
-      this.#conversationsRequestId += 1;
       this.previewedConversation = null;
       this.previewLoadError = null;
       this.answer = "";
       this.question = "";
       this.conversationFilter = "";
-      this.conversationListError = null;
       this.analysisJobId = null;
       this.analysisJobStatus = null;
       this.analysisJobError = null;
-      this.statistics = null;
-      this.statisticsLoading = false;
-      this.statisticsError = null;
-      this.#statisticsLoaded = false;
-      this.#conversationsLoaded = false;
-      this.#lastStatisticsKey = null;
-      this.#lastConversationsKey = null;
-      this.#nextCursor = undefined;
-      this.conversations = [];
-      this.totalConversationCount = 0;
+      this.#clearConversations();
     });
 
     $effect(() => {
-      const nextStart = this.dateRange.start;
-      const nextEnd = this.dateRange.end;
-
-      if (!nextStart || !nextEnd) {
+      if (!this.chosen.value || !this.#chatPartner?.id) {
         return;
       }
-
-      this.#activeDateRange = {
-        start: nextStart,
-        end: nextEnd
-      };
-    });
-
-    $effect(() => {
-      const start = this.#activeDateRange.start?.toString();
-      const end = this.#activeDateRange.end?.toString();
-      const partnerId = this.#chatPartner?.id;
-
-      if (!partnerId || !start || !end) {
-        return;
-      }
-
-      const range = {
-        start: this.#activeDateRange.start,
-        end: this.#activeDateRange.end
-      };
-
-      this.#updateStatistics(range);
-      this.#updateConversations(range);
+      // It reads and sets state of its own. When a failure set that, the effect ran again, and
+      // asked again, for as long as the server refused.
+      untrack(() => void this.#updateConversations());
     });
   }
 
-  async #updateStatistics(timeframe: {
-    start: CalendarDate | undefined;
-    end: CalendarDate | undefined;
-  }) {
+  /** Those that were loaded are for another period or chat partner. */
+  #clearConversations() {
+    this.#conversationsRequestId += 1;
+    this.#lastConversationsKey = null;
+    this.#nextCursor = undefined;
+    this.conversations = [];
+    this.totalConversationCount = 0;
+    this.conversationsLoaded = false;
+    this.conversationsFailed = false;
+  }
+
+  async #updateConversations(append = false) {
     // Should only run during effect by default, but let's prevent this being called on the server.
-    if (!browser) return;
-    if (!this.#chatPartner) return;
+    if (!browser || !this.#chatPartner) return;
 
-    if (timeframe.start && timeframe.end) {
-      const statisticsKey = [
-        this.#chatPartner.type,
-        this.#chatPartner.id,
-        timeframe.start.toString(),
-        timeframe.end.toString()
-      ].join("|");
-      if (
-        this.#statisticsLoaded &&
-        this.#lastStatisticsKey === statisticsKey &&
-        !this.statisticsError
-      ) {
-        return;
-      }
+    const { startDate, endDate } = periodQuery(this.chosen.value);
+    const conversationsKey = [
+      this.#chatPartner.type,
+      this.#chatPartner.id,
+      startDate,
+      endDate,
+      this.conversationFilter.trim()
+    ].join("|");
 
-      this.#lastStatisticsKey = statisticsKey;
-      const requestId = ++this.#statisticsRequestId;
-      this.statisticsLoading = true;
-      this.statisticsError = null;
-      try {
-        const result = await this.#eneo.analytics.insights.statistics({
-          chatPartner: this.#chatPartner,
-          startDate: timeframe?.start?.toString(),
-          // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-          endDate: timeframe?.end?.add({ days: 1 }).toString()
-        });
-
-        if (requestId !== this.#statisticsRequestId) {
-          return;
-        }
-
-        this.statistics = result;
-        this.#statisticsLoaded = true;
-      } catch (error) {
-        if (requestId !== this.#statisticsRequestId) {
-          return;
-        }
-        this.statisticsError = "failed";
-        this.#lastStatisticsKey = null;
-      } finally {
-        if (requestId === this.#statisticsRequestId) {
-          this.statisticsLoading = false;
-        }
-      }
+    if (
+      !append &&
+      this.conversationsLoaded &&
+      this.#lastConversationsKey === conversationsKey &&
+      !this.conversationsFailed
+    ) {
+      return;
     }
-  }
 
-  async #updateConversations(
-    timeframe: { start: CalendarDate | undefined; end: CalendarDate | undefined },
-    append = false
-  ) {
-    // Should only run during effect by default, but let's prevent this being called on the server.
-    if (!browser) return;
+    if (!append) {
+      this.#lastConversationsKey = conversationsKey;
+    }
 
-    if (timeframe.start && timeframe.end) {
-      if (!this.#chatPartner) {
+    const requestId = ++this.#conversationsRequestId;
+
+    try {
+      const conversations = await this.#eneo.analytics.insights.conversations.list({
+        chatPartner: this.#chatPartner,
+        startDate,
+        endDate,
+        nextCursor: append ? this.#nextCursor : undefined,
+        limit: PAGINATION.PAGE_SIZE,
+        nameFilter: this.conversationFilter || undefined
+      });
+
+      if (requestId !== this.#conversationsRequestId) {
         return;
       }
 
-      const conversationsKey = [
-        this.#chatPartner.type,
-        this.#chatPartner.id,
-        timeframe.start.toString(),
-        timeframe.end.toString(),
-        this.conversationFilter.trim()
-      ].join("|");
-
-      if (
-        !append &&
-        this.#conversationsLoaded &&
-        this.#lastConversationsKey === conversationsKey &&
-        !this.conversationListError
-      ) {
-        return;
-      }
-
-      if (!append) {
-        this.#lastConversationsKey = conversationsKey;
-      }
-
-      const requestId = ++this.#conversationsRequestId;
-
-      if (!append) {
-        this.conversationListError = null;
-      }
-
-      try {
-        const conversations = await this.#eneo.analytics.insights.conversations.list({
-          chatPartner: this.#chatPartner,
-          startDate: timeframe?.start?.toString(),
-          // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-          endDate: timeframe?.end?.add({ days: 1 }).toString(),
-          nextCursor: append ? this.#nextCursor : undefined,
-          limit: PAGINATION.PAGE_SIZE,
-          nameFilter: this.conversationFilter || undefined
-        });
-
-        if (requestId !== this.#conversationsRequestId) {
-          return;
-        }
-
-        if (append) {
-          const seen = new SvelteSet(this.conversations.map((conversation) => conversation.id));
-          const merged = [...this.conversations];
-          for (const conversation of conversations.items) {
-            if (!seen.has(conversation.id)) {
-              merged.push(conversation);
-              seen.add(conversation.id);
-            }
+      if (append) {
+        const seen = new SvelteSet(this.conversations.map((conversation) => conversation.id));
+        const merged = [...this.conversations];
+        for (const conversation of conversations.items) {
+          if (!seen.has(conversation.id)) {
+            merged.push(conversation);
+            seen.add(conversation.id);
           }
-          this.conversations = merged;
-        } else {
-          this.conversations = conversations.items;
         }
-
-        this.#nextCursor = conversations.next_cursor ?? undefined;
-        this.totalConversationCount = conversations.total_count;
-        this.#conversationsLoaded = true;
-      } catch (error) {
-        if (requestId !== this.#conversationsRequestId) {
-          return;
-        }
-        this.conversationListError = "failed";
-        if (!append) {
-          this.#lastConversationsKey = null;
-        }
-        if (!append) {
-          this.conversations = [];
-          this.totalConversationCount = 0;
-          this.#nextCursor = undefined;
-        }
+        this.conversations = merged;
+      } else {
+        this.conversations = conversations.items;
       }
+
+      this.#nextCursor = conversations.next_cursor ?? undefined;
+      this.totalConversationCount = conversations.total_count;
+      this.conversationsLoaded = true;
+      this.conversationsFailed = false;
+    } catch (error) {
+      if (requestId !== this.#conversationsRequestId) {
+        return;
+      }
+      if (!append) {
+        this.#clearConversations();
+      }
+      this.conversationsFailed = true;
     }
   }
 
@@ -282,8 +187,11 @@ class InsightsService {
     if (!this.#nextCursor) {
       return;
     }
-    await this.#updateConversations(this.#activeDateRange, true);
+    await this.#updateConversations(true);
   });
+
+  /** Asks again for what could not be loaded: the next page, or the list from its start. */
+  retryConversations = createAsyncState(() => this.#updateConversations(this.hasMoreConversations));
 
   searchConversations = createAsyncState(async (nameFilter: string) => {
     const normalized = nameFilter.trim();
@@ -294,7 +202,7 @@ class InsightsService {
     this.#nextCursor = undefined;
     this.previewedConversation = null;
     this.previewLoadError = null;
-    await this.#updateConversations(this.#activeDateRange);
+    await this.#updateConversations();
   });
 
   loadConversationPreview = createAsyncState(async (conversation: { id: string }) => {
@@ -326,9 +234,7 @@ class InsightsService {
     let response;
     try {
       response = await this.#eneo.analytics.insights.ask({
-        startDate: this.#activeDateRange.start?.toString(),
-        // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-        endDate: this.#activeDateRange.end?.add({ days: 1 }).toString(),
+        ...periodQuery(this.chosen.value),
         chatPartner: this.#chatPartner,
         question,
         processingMode: "auto",

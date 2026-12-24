@@ -13,10 +13,12 @@
   import TokenOverviewBar from "./TokenOverviewBar.svelte";
   import TokenOverviewTable from "./TokenOverviewTable.svelte";
   import UserTokenSummary from "../users/UserTokenSummary.svelte";
-  import type { CalendarDate, DateValue } from "@internationalized/date";
-  import { lastDays } from "$lib/core/helpers/period";
+  import { periodQuery } from "$lib/core/helpers/period";
   import { getEneo } from "$lib/core/Eneo";
   import DateRangePicker from "$lib/components/DateRangePicker.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
+  import { ChosenPeriod } from "$lib/features/insights/ChosenPeriod.svelte";
+  import { PeriodFigures } from "$lib/features/insights/PeriodFigures.svelte";
   import { m } from "$lib/paraglide/messages";
   import { untrack } from "svelte";
   import { buildCostRateMap } from "$lib/features/ai-models/costRates";
@@ -28,12 +30,12 @@
   };
 
   type Props = {
+    /** For the last 30 days. */
     tokenStats: TokenUsageSummary;
     models: ModelsList;
   };
 
   const { tokenStats, models }: Props = $props();
-  let detailedStats = $state(untrack(() => tokenStats));
 
   // Cost map is stable for the page lifetime — models change rarely. Building
   // once here avoids re-walking the list on every row render. We untrack the
@@ -43,20 +45,14 @@
 
   const eneo = getEneo();
 
-  let dateRange = $state(lastDays(30));
-
-  async function update(timeframe: { start: CalendarDate; end: CalendarDate }) {
-    detailedStats = await eneo.usage.tokens.getSummary({
-      startDate: timeframe.start.toString(),
-      // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-      endDate: timeframe.end.add({ days: 1 }).toString()
-    });
-  }
-
-  function handleDateChange(range: { start: DateValue; end: DateValue }) {
-    dateRange = range as { start: CalendarDate; end: CalendarDate };
-    update(dateRange);
-  }
+  const chosen = new ChosenPeriod();
+  /** The page came with the figures for this one. */
+  const first = chosen.value;
+  const usage = new PeriodFigures(
+    () => (chosen.value === first ? undefined : chosen.value),
+    (period) => eneo.usage.tokens.getSummary(periodQuery(period))
+  );
+  const detailedStats = $derived(chosen.value === first ? tokenStats : usage.value);
 </script>
 
 <Settings.Page>
@@ -66,9 +62,19 @@
   <Settings.Group title={m.details()}>
     <Settings.Row title={m.usage_by_model()} description={m.see_token_usage_by_model()} fullWidth>
       <div slot="toolbar">
-        <DateRangePicker bind:value={dateRange} onValueCommit={handleDateChange}></DateRangePicker>
+        <DateRangePicker bind:value={chosen.range}></DateRangePicker>
       </div>
-      <TokenOverviewTable tokenStats={detailedStats} {costRates}></TokenOverviewTable>
+      {#if usage.failed}
+        <LoadError
+          message={m.insights_load_failed()}
+          loading={usage.loading}
+          onretry={() => usage.show()}
+        />
+      {:else if detailedStats}
+        <TokenOverviewTable tokenStats={detailedStats} {costRates}></TokenOverviewTable>
+      {:else}
+        <div class="text-muted-foreground flex justify-center p-8">{m.loading()}</div>
+      {/if}
     </Settings.Row>
   </Settings.Group>
   <UserTokenSummary {costRates} />

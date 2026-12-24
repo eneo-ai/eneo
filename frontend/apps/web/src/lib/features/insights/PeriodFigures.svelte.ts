@@ -1,62 +1,79 @@
 import { untrack } from "svelte";
 import type { Period } from "$lib/core/helpers/period";
 
-const REMEMBERED_PERIODS = 12;
+const REMEMBERED_ANSWERS = 12;
+
+const keyOf = (choice?: Period) => choice && Object.values(choice).join("/");
 
 /**
- * One kind of figures for the period that is chosen. They follow the period, and an answer for
- * another one is left out, however late it comes.
+ * One kind of figures for the period that is chosen, and for what is chosen along with it, such
+ * as a page of a list. There are never any for another choice: they are cleared when it changes,
+ * and an answer for it is left out, however late it comes.
  *
  * __NOTE__: Can only be created during component initialisation.
  */
-export class PeriodFigures<T> {
-  /** While the figures for a new period are loaded, those for the period before it. */
-  value = $state.raw<T>();
+export class PeriodFigures<Figures, Choice extends Period = Period> {
+  /** Not set until the figures for the choice have been loaded. */
+  value = $state.raw<Figures>();
   loading = $state(true);
   /** They could not be loaded. Stays while they are loaded again. */
   failed = $state(false);
-  #load: (period: Period) => Promise<T>;
-  #period?: Period;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache, never rendered
-  #answers = new Map<string, Promise<T>>();
+  #load: (choice: Choice) => Promise<Figures>;
+  #choice?: Choice;
+  /** For when an earlier choice is made again. The latest comes first. */
+  #answers: { key?: string; answer: Promise<Figures> }[] = [];
 
   /** Nothing is loaded while there is no period. */
-  constructor(getPeriod: () => Period | undefined, load: (period: Period) => Promise<T>) {
+  constructor(getChoice: () => Choice | undefined, load: (choice: Choice) => Promise<Figures>) {
     this.#load = load;
     $effect(() => {
-      this.#period = getPeriod();
-      untrack(() => void this.show());
+      const choice = getChoice();
+      // The same one again, as when something else in the address changes.
+      if (keyOf(choice) === keyOf(this.#choice)) return;
+      this.#choice = choice;
+      untrack(() => {
+        this.value = undefined;
+        this.failed = false;
+        void this.show();
+      });
     });
   }
 
-  /** Resolves when the figures for the period are there, or could not be loaded. */
+  /** Resolves when the figures for the choice are there, or could not be loaded. */
   async show() {
-    const period = this.#period;
-    if (!period) return;
-    const key = `${period.start}/${period.end}`;
+    const choice = this.#choice;
+    if (!choice) return;
     this.loading = true;
     try {
-      const value = await this.#answer(key, period);
-      if (this.#period !== period) return;
+      const value = await this.#answer(choice);
+      if (this.#choice !== choice) return;
       this.value = value;
       this.failed = false;
     } catch (error) {
       console.error(error);
-      this.#answers.delete(key);
-      if (this.#period !== period) return;
-      this.value = undefined;
+      this.#forget(choice);
+      if (this.#choice !== choice) return;
       this.failed = true;
     }
     this.loading = false;
   }
 
-  /** Remembers the answers for the latest periods, for when one of them is chosen again. */
-  #answer(key: string, period: Period) {
-    const answer = this.#answers.get(key) ?? this.#load(period);
-    this.#answers.delete(key);
-    this.#answers.set(key, answer);
-    const [oldest] = this.#answers.keys();
-    if (this.#answers.size > REMEMBERED_PERIODS) this.#answers.delete(oldest);
+  #answer(choice: Choice) {
+    const key = keyOf(choice);
+    const answer =
+      this.#answers.find((remembered) => remembered.key === key)?.answer ?? this.#load(choice);
+    this.#forget(choice);
+    this.#answers = [{ key, answer }, ...this.#answers].slice(0, REMEMBERED_ANSWERS);
     return answer;
   }
+
+  #forget(choice: Choice) {
+    const key = keyOf(choice);
+    this.#answers = this.#answers.filter((remembered) => remembered.key !== key);
+  }
+}
+
+/** Asks again for those of the figures that could not be loaded. */
+export async function retryFailed(figures: Pick<PeriodFigures<unknown>, "failed" | "show">[]) {
+  await Promise.all(figures.filter(({ failed }) => failed).map((one) => one.show()));
 }
