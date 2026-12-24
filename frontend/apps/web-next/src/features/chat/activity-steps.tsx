@@ -167,6 +167,7 @@ function StepDetails({
         </div>
       );
     case "knowledge":
+      if (step.origins.length === 0 && step.hits === null) return null;
       return (
         <div className="flex flex-col gap-1.5">
           {step.origins.length > 0 && (
@@ -185,9 +186,11 @@ function StepDetails({
               })}
             </ul>
           )}
-          <p className="text-ax-text-secondary text-[12.5px]">
-            {t("chat_activity_knowledge_hits", { count: step.hits })}
-          </p>
+          {step.hits !== null && (
+            <p className="text-ax-text-secondary text-[12.5px]">
+              {t("chat_activity_knowledge_hits", { count: step.hits })}
+            </p>
+          )}
         </div>
       );
     case "tool": {
