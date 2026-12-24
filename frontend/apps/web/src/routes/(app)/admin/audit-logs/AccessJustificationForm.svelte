@@ -21,9 +21,11 @@
   // Props
   interface Props {
     onSubmit: (justification: { category: string; description: string }) => Promise<void>;
+    /** When the form takes the place of a log that was open: is given its heading. */
+    replacesLog?: (heading: HTMLElement) => void;
   }
 
-  let { onSubmit }: Props = $props();
+  let { onSubmit, replacesLog }: Props = $props();
 
   // State
   let category = $state("");
@@ -88,6 +90,9 @@
 
   // Handle submit
   async function submitJustification() {
+    // The keyboard shortcut works also while the button is disabled.
+    if (isSubmitting) return;
+
     // Validate both fields
     const categoryValid = validateCategory();
     const descriptionValid = validateDescription();
@@ -111,9 +116,9 @@
     }
   }
 
-  // Handle cancel - go back to audit logs without filters
+  // The address keeps the filters for whoever comes back
   function handleCancel() {
-    goto(resolve("/admin/audit-logs"), { replaceState: true });
+    goto(resolve("/admin"));
   }
 
   // Handle keyboard shortcuts
@@ -154,11 +159,17 @@
             </div>
           </div>
           <div class="flex-1">
-            <h3 class="text-default mb-2 text-lg font-semibold tracking-tight">
-              {m.audit_access_required_title()}
+            <h3
+              class="text-default focus-visible:ring-accent-default mb-2 rounded-sm text-lg font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+              tabindex="-1"
+              {@attach replacesLog}
+            >
+              {replacesLog ? m.audit_access_ended_title() : m.audit_access_required_title()}
             </h3>
             <p class="text-muted text-sm leading-relaxed">
-              {m.audit_access_required_description()}
+              {replacesLog
+                ? m.audit_access_ended_description()
+                : m.audit_access_required_description()}
             </p>
           </div>
         </div>
@@ -270,7 +281,7 @@
               >
               <span class="text-muted/80 ml-1">{m.audit_keyboard_to_submit()}</span>
             </span>
-            <div class="flex items-center gap-3">
+            <div class="flex w-full flex-col items-center gap-3 sm:w-auto sm:flex-row">
               <Button
                 variant="ghost"
                 onclick={handleCancel}

@@ -28,7 +28,7 @@
   import Settings from "@lucide/svelte/icons/settings";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { fade, slide, scale } from "svelte/transition";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { getEneo } from "$lib/core/Eneo";
   import { getErrorMessage, toastError } from "$lib/core/errors";
   import { createCopyState } from "$lib/core/helpers/clipboard.svelte";
@@ -36,6 +36,7 @@
   import AuditConfigTab from "./AuditConfigTab.svelte";
   import AccessJustificationForm from "./AccessJustificationForm.svelte";
   import { getActionLabel, getActionOptions } from "./audit-action-labels";
+  import { serverFilters } from "./audit-period";
   import { escapeHtml } from "$lib/core/formatting/escapeHtml";
 
   type AuditLogResponse = components["schemas"]["AuditLogResponse"];
@@ -83,6 +84,10 @@
 
   // Session state (determined by successful data load)
   let hasSession = $derived(hasSessionState);
+  let accessEnded = $state(false); // while the log was open
+  let accessStatus = $state("");
+  let reasonsGiven = 0; // here, for one access after another
+  let logArea = $state<HTMLElement | null>(null);
 
   // Tab state
   let activeTab = $state<"logs" | "config">("logs");
@@ -123,14 +128,23 @@
         category: justification.category,
         description: justification.description
       });
+      if (hasLeft) return;
 
       // Reload page - session cookie is now set, grants access to audit logs.
       // The filters stay when the session ended while the log was open.
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own query string
       await goto(`/admin/audit-logs${window.location.search}`, { invalidateAll: true });
+      if (hasLeft) return;
+      reasonsGiven += 1;
       useClientSideData = false;
-      resumeExport?.();
-      resumeExport = undefined;
+      accessEnded = false;
+      accessStatus = "";
+      if (exportStatus === "cancelling") void sendCancellation();
+      else if (isExporting) void pollExport();
+
+      // Whoever gave the reason lost their place with the form, and continues in the log.
+      await tick();
+      if (document.activeElement === document.body) logArea?.focus();
     } catch (error) {
       console.error("Failed to create audit access session:", error);
       // Error will be shown by the form component
@@ -161,20 +175,45 @@
   let searchScope = $state<"entity" | "user">("entity");
   let searchQuery = $state("");
   let showScopeDropdown = $state(false);
-  let debounceTimer: ReturnType<typeof setTimeout> = undefined!;
-  let userSearchTimer: ReturnType<typeof setTimeout> = undefined!;
-  let entitySearchTimer: ReturnType<typeof setTimeout> = undefined!; // Debounce for entity search
+  let userSearchTimer: ReturnType<typeof setTimeout>;
+  let latestUserSearch = 0;
+  const chosenEmails: Record<string, string> = {}; // of every user chosen here, by id
   let isExporting = $state(false);
   // An export holds what the list shows, so there has to be one.
   const canExport = $derived(!isExporting && !isFiltering && loadError === null);
   let exportProgress = $state(0);
   let exportJobId = $state<string | null>(null);
+  let exportFilename = "";
   let exportStatus = $state<string | null>(null);
   let exportError = $state<string | null>(null);
   let exportProcessedRecords = $state(0);
   let exportTotalRecords = $state(0);
   let pollTimer: ReturnType<typeof setTimeout>;
-  let resumeExport: (() => void) | undefined; // set while an export waits for a new access session
+  // Only the latest step of an export may land. An answer to an earlier one, from
+  // before the export was cancelled, paused or left, neither shows, asks nor downloads.
+  let exportStep = 0;
+  /** Gives the id of the latest export, which can be cancelled before it has one. */
+  let exportRequest: Promise<{ job_id: string }>;
+  const exportLabel = $derived(
+    exportStatus === "cancelling"
+      ? m.audit_export_cancelling()
+      : exportStatus === "pending"
+        ? m.audit_export_preparing()
+        : m.audit_exporting()
+  );
+
+  // The buttons, the progress and the result of an export take each other's place.
+  // Whoever has the keyboard there goes along to the next of them.
+  let exportArea = $state<HTMLElement | null>(null);
+  let formatMenu = $state<HTMLElement | null>(null);
+  $effect.pre(() => {
+    void [isExporting, exportError];
+    const focused = document.activeElement;
+    if (!exportArea?.contains(focused) && !formatMenu?.contains(focused)) return;
+    void tick().then(() => {
+      if (document.activeElement === document.body) exportArea?.focus();
+    });
+  });
   let _isInitializingFromUrl = false; // Flag to prevent auto-apply during URL initialization
 
   // The saved period, or null while it is unknown: a guess must not be shown or
@@ -251,11 +290,10 @@
     // As the page read them, also from an older address
     selectedActions = data.filters.actions ?? [];
 
-    // The address only has the user's id. The entries in the list have the e-mail address.
-    if (!actorId) {
-      selectedUser = null;
-    } else if (untrack(() => selectedUser?.id) !== actorId) {
-      selectedUser = { id: actorId, email: actorEmail(data.logs) ?? actorId };
+    if (untrack(() => selectedUser?.id) !== (actorId || undefined)) {
+      untrack(clearUserFilter); // and the text that named another
+      // The address only has the user's id. The entries in the list have the e-mail address.
+      if (actorId) selectedUser = { id: actorId, email: actorEmail(data.logs) ?? actorId };
     }
 
     // Reset flag after the effect cycle completes
@@ -418,7 +456,20 @@
     if ((error as { status?: number })?.status !== 401) return false;
     useClientSideData = true; // keeps the answer the page loaded with from opening the log again
     hasSessionState = false;
+    accessEnded = true;
+    // The page loads again once there is a new reason. A list still on its way
+    // must not end the new access with a refusal it got under the old one.
+    latestRequest += 1;
+    isFiltering = false;
+    if (exportJobId) stopPolling(); // until there is a new reason
     return true;
+  }
+
+  // Whoever worked in the log lost their place when it went, and continues at the
+  // heading of the form that took its place. Anyone elsewhere is told and stays there.
+  function handOverTo(heading: HTMLElement) {
+    if (document.activeElement === document.body) heading.focus();
+    else accessStatus = m.audit_access_ended_title();
   }
 
   async function showLogs(filters: typeof listFilters, pageNumber: number) {
@@ -444,7 +495,7 @@
     // Fetch data directly without triggering load function
     try {
       isFiltering = true;
-      const response = await eneo.audit.list(query);
+      const response = await eneo.audit.list(serverFilters(query));
       if (request !== latestRequest) return;
       putInAddress();
       logs = response.logs || [];
@@ -463,89 +514,77 @@
   }
 
   function clearFilters() {
-    // Stop any pending debounce timers to prevent race conditions
-    // This prevents reactive effects from triggering navigation while we manually navigate
-    clearTimeout(debounceTimer);
-    clearTimeout(userSearchTimer);
-    clearTimeout(entitySearchTimer);
-
     dateRange = { start: undefined, end: undefined };
     selectedActions = [];
     selectedUser = null;
-    searchQuery = "";
     searchScope = "entity";
-    userSearchResults = [];
+    editSearch("");
     showScopeDropdown = false;
-    userSearchCompleted = false;
     activePreset = null; // Clear active preset
 
     // Refetch data with cleared filters (this also updates the URL)
     applyFilters();
   }
 
-  // Unified scoped search handler
-  function handleScopedSearch(query: string) {
-    searchQuery = query;
+  /** The text of the search was typed in or cleared. */
+  function editSearch(text: string) {
+    searchQuery = text;
+    // The text no longer names the user who was chosen by it. A user the page
+    // was opened with is not in the field, and is kept while it searches entries.
+    if (searchScope === "user") selectedUser = null;
+    suggestUsers(text);
+  }
 
-    if (searchScope === "user") {
-      // User search logic - reset completed flag on any query change
-      userSearchCompleted = false;
+  /** Suggest users for the text, or none when it is short or searches entries. */
+  function suggestUsers(text: string) {
+    // Ends the search for an earlier text, so its answer cannot bring back
+    // suggestions once the text was changed, cleared or replaced by a choice.
+    clearTimeout(userSearchTimer);
+    const search = ++latestUserSearch;
+    isSearchingUsers = false;
+    userSearchCompleted = false;
 
-      if (query.length < 3) {
-        userSearchResults = [];
-        showUserDropdown = false;
-        return;
+    // Until the answer comes, those already found that the text still fits
+    const searches = searchScope === "user" && text.length >= 3;
+    const wanted = text.trim().toLowerCase();
+    userSearchResults = searches
+      ? userSearchResults.filter((user) => user.email.toLowerCase().includes(wanted))
+      : [];
+    showUserDropdown = userSearchResults.length > 0;
+    if (!searches) return;
+
+    userSearchTimer = setTimeout(async () => {
+      isSearchingUsers = true;
+      let found: UserSparse[] = [];
+      try {
+        const response = await eneo.users.list({
+          includeDetails: true,
+          search_email: text,
+          page: 1,
+          page_size: 10
+        });
+        found = response?.items || [];
+      } catch (err) {
+        console.error("User search failed:", err);
       }
-
-      clearTimeout(userSearchTimer);
-      userSearchTimer = setTimeout(async () => {
-        try {
-          isSearchingUsers = true;
-          const response = await eneo.users.list({
-            includeDetails: true,
-            search_email: query,
-            page: 1,
-            page_size: 10
-          });
-          userSearchResults = response?.items || [];
-          showUserDropdown = userSearchResults.length > 0;
-          userSearchCompleted = true; // Mark search as completed (for empty state)
-        } catch (err) {
-          console.error("User search failed:", err);
-          userSearchResults = [];
-          userSearchCompleted = true; // Still mark as completed even on error
-        } finally {
-          isSearchingUsers = false;
-        }
-      }, 300);
-    }
+      if (search !== latestUserSearch) return;
+      userSearchResults = found;
+      showUserDropdown = true; // whom it found, or that it found nobody
+      isSearchingUsers = false;
+      userSearchCompleted = true; // for the empty state, also after an error
+    }, 300);
   }
 
   function selectUser(user: UserSparse) {
     selectedUser = user;
+    chosenEmails[user.id] = user.email;
     searchQuery = user.email;
-    userSearchResults = [];
-    showUserDropdown = false;
-    userSearchCompleted = false; // Reset since user is now selected
+    suggestUsers("");
   }
 
   function clearUserFilter() {
     selectedUser = null;
-    if (searchScope === "user") {
-      searchQuery = "";
-    }
-    userSearchResults = [];
-    showUserDropdown = false;
-    userSearchCompleted = false;
-  }
-
-  function clearSearch() {
-    searchQuery = "";
-    clearTimeout(entitySearchTimer);
-    clearTimeout(userSearchTimer);
-    userSearchResults = [];
-    showUserDropdown = false;
-    userSearchCompleted = false;
+    if (searchScope === "user") editSearch("");
   }
 
   function toggleAction(actionValue: ActionType) {
@@ -558,32 +597,17 @@
 
   // Handle scope change - preserve query and re-trigger search in new scope
   function handleScopeChange(newScope: "entity" | "user") {
-    // Clear ALL pending search timers to prevent race conditions
-    clearTimeout(entitySearchTimer);
-    clearTimeout(userSearchTimer);
+    showScopeDropdown = false;
+    if (newScope === searchScope) return;
 
     searchScope = newScope;
-    showScopeDropdown = false;
-
-    // Reset user-specific state when switching away from user scope
-    if (newScope === "entity") {
-      selectedUser = null;
-      userSearchResults = [];
-      showUserDropdown = false;
-      userSearchCompleted = false;
-    } else {
-      // Switching to user scope - reset completed flag for fresh search
-      userSearchCompleted = false;
-    }
-
-    // Preserve searchQuery and immediately trigger search in new scope
-    if (searchQuery.length > 0) {
-      handleScopedSearch(searchQuery);
-    }
+    selectedUser = null; // the text now searches entries, or names nobody yet
+    suggestUsers(searchQuery);
   }
 
-  // Click outside handler for scope dropdown
-  function handleClickOutside(event: MouseEvent) {
+  // These lists lie over the filters, so they go when the reader turns to
+  // something else, with the mouse or the keyboard.
+  function handleInteractionOutside(event: Event) {
     const target = event.target as HTMLElement;
     if (showScopeDropdown && !target.closest(".scope-dropdown-container")) {
       showScopeDropdown = false;
@@ -605,105 +629,115 @@
   }
 
   async function exportLogs(format: "csv" | "json") {
+    const extension = format === "json" ? "jsonl" : "csv";
+    const period = listFilters.from_date
+      ? `${listFilters.from_date}_to_${lastDay(listFilters.to_date)}`
+      : today(getLocalTimeZone()).toString();
+
+    resetExportState();
+    isExporting = true;
+    exportStatus = "pending";
+    exportFilename = `audit_logs_${period}.${extension}`;
+    const step = ++exportStep;
+    const reason = reasonsGiven;
+    // The browser calls the backend itself, as it does for the log list, so
+    // the audit access session cookie goes along.
+    exportRequest = eneo.audit.requestExport({
+      ...serverFilters(listFilters),
+      format: extension
+    });
     try {
-      isExporting = true;
-      exportProgress = 0;
-      exportStatus = "pending";
-      exportError = null;
-      exportProcessedRecords = 0;
-      exportTotalRecords = 0;
-
-      const extension = format === "json" ? "jsonl" : "csv";
-      const period = listFilters.from_date
-        ? `${listFilters.from_date}_to_${lastDay(listFilters.to_date)}`
-        : new Date().toISOString().split("T")[0];
-
-      // 1. Request async export. The browser calls the backend itself, as it
-      // does for the log list, so the audit access session cookie goes along.
-      const { job_id } = await eneo.audit.requestExport({ ...listFilters, format: extension });
-      exportJobId = job_id;
-      exportStatus = "pending";
-
-      // 2. Poll for status
-      await pollExportStatus(job_id, `audit_logs_${period}.${extension}`);
+      exportJobId = (await exportRequest).job_id;
+      if (step !== exportStep) return; // it is being cancelled, or the page was left
+      if (!accessEnded) void pollExport(); // or once there is a new reason
     } catch (err) {
+      if (hasLeft) return;
+      stopPolling(); // and there is nothing to cancel
       isExporting = false;
       exportStatus = "failed";
-      if (!hasAccessEnded(err)) exportError = getErrorMessage(err, m.audit_export_failed());
+      // A refusal from before a new reason was given does not end the access it opened.
+      if (reason === reasonsGiven && hasAccessEnded(err)) return;
+      exportError = getErrorMessage(err, m.audit_export_failed());
     }
   }
 
-  async function pollExportStatus(jobId: string, filename: string) {
-    const poll = async () => {
-      try {
-        const status = await eneo.audit.exportStatus({ job_id: jobId });
-        exportStatus = status.status;
-        exportProgress = status.progress;
-        exportProcessedRecords = status.processed_records;
-        exportTotalRecords = status.total_records;
-
-        if (status.status === "completed") {
-          // 3. Trigger download
-          clearTimeout(pollTimer);
-          isExporting = false;
-
-          if (!status.signed_download_url) {
-            throw new Error("Export finished without a download link");
-          }
-
-          // Create a hidden link and click it to download. The link is the
-          // backend's short-lived signed address for this one file.
-          const a = document.createElement("a");
-          a.href = new URL(status.signed_download_url, eneo.client.baseUrl).toString();
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-
-          // Reset state after a short delay
-          setTimeout(() => {
-            resetExportState();
-          }, 1000);
-        } else if (status.status === "failed") {
-          clearTimeout(pollTimer);
-          exportError = status.error_message || m.audit_export_failed();
-          isExporting = false;
-        } else if (status.status === "cancelled") {
-          clearTimeout(pollTimer);
-          exportError = m.audit_export_cancelled();
-          isExporting = false;
-        } else {
-          // Continue polling (pending or processing)
-          pollTimer = setTimeout(poll, 2000);
-        }
-      } catch (err) {
-        clearTimeout(pollTimer);
-        if (hasAccessEnded(err)) {
-          resumeExport = poll;
-          return;
-        }
-        isExporting = false;
-        exportStatus = "failed";
-        exportError = m.audit_export_status_error();
-      }
-    };
-
-    // Start polling
-    poll();
-  }
-
-  async function cancelExport() {
-    if (!exportJobId) return;
-
+  /** Ask how the export is going, again and again until it is over. */
+  async function pollExport() {
+    if (!exportJobId) return; // it starts once the job exists
+    const step = stopPolling();
     try {
-      await eneo.audit.cancelExport({ job_id: exportJobId });
-      clearTimeout(pollTimer);
-      exportStatus = "cancelled";
-      exportError = m.audit_export_cancelled();
-      isExporting = false;
+      const status = await eneo.audit.exportStatus({ job_id: exportJobId });
+      if (step !== exportStep) return;
+      exportStatus = status.status;
+      exportProgress = status.progress;
+      exportProcessedRecords = status.processed_records;
+      exportTotalRecords = status.total_records;
+
+      if (status.status === "completed") {
+        if (!status.signed_download_url) {
+          throw new Error("Export finished without a download link");
+        }
+
+        // Create a hidden link and click it to download. The link is the
+        // backend's short-lived signed address for this one file.
+        const a = document.createElement("a");
+        a.href = new URL(status.signed_download_url, eneo.client.baseUrl).toString();
+        a.download = exportFilename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+
+        isExporting = false;
+        resetExportState();
+      } else if (status.status === "failed") {
+        exportError = status.error_message || m.audit_export_failed();
+        isExporting = false;
+      } else if (status.status === "cancelled") {
+        exportError = m.audit_export_cancelled();
+        isExporting = false;
+      } else {
+        // Continue polling (pending or processing)
+        pollTimer = setTimeout(pollExport, 2000);
+      }
     } catch (err) {
-      if (!hasAccessEnded(err)) toastError(err);
+      if (step !== exportStep || hasAccessEnded(err)) return;
+      isExporting = false;
+      exportStatus = "failed";
+      exportError = m.audit_export_status_error();
     }
+  }
+
+  /** Neither the next question nor the answer to an earlier one counts any more. */
+  function stopPolling(): number {
+    clearTimeout(pollTimer);
+    return ++exportStep;
+  }
+
+  function cancelExport() {
+    if (exportStatus === "cancelling") return;
+    exportStatus = "cancelling";
+    void sendCancellation();
+  }
+
+  async function sendCancellation() {
+    const step = stopPolling();
+    try {
+      const { job_id } = await exportRequest;
+      await eneo.audit.cancelExport({ job_id });
+    } catch (err) {
+      if (step !== exportStep) return;
+      if (hasAccessEnded(err)) return; // sent again once there is a new reason
+      // An export that is over cannot be cancelled. The file is not wanted all the same.
+      if (![400, 404].includes((err as { status?: number })?.status ?? 0)) {
+        toastError(err);
+        void pollExport(); // it still runs
+        return;
+      }
+    }
+    if (step !== exportStep) return;
+    exportStatus = "cancelled";
+    exportError = m.audit_export_cancel_accepted();
+    isExporting = false;
   }
 
   function resetExportState() {
@@ -715,12 +749,15 @@
     exportTotalRecords = 0;
   }
 
-  // Cleanup timers on component unmount to prevent navigation issues
+  // Answers still on their way when the page is left must not change the address
+  // of the page that follows, open the log again or download a file there.
+  let hasLeft = false;
   onDestroy(() => {
-    clearTimeout(debounceTimer);
+    hasLeft = true;
+    latestRequest += 1;
     clearTimeout(userSearchTimer);
-    clearTimeout(entitySearchTimer);
-    clearTimeout(pollTimer);
+    latestUserSearch += 1;
+    stopPolling();
   });
 
   // Count active filters
@@ -735,11 +772,10 @@
     `${listFilters.from_date ?? ""} – ${lastDay(listFilters.to_date)}`
   );
   // Every log in a list for one user names that user. The toolbar may already hold another.
-  const userFilterLabel = $derived(
-    actorEmail(logs) ??
-      (selectedUser?.id === listFilters.actor_id ? selectedUser?.email : listFilters.actor_id) ??
-      ""
-  );
+  const userFilterLabel = $derived.by(() => {
+    const id = listFilters.actor_id ?? "";
+    return actorEmail(logs) ?? chosenEmails[id] ?? id;
+  });
 
   function actorEmail(entries: typeof logs): string | undefined {
     return (entries[0]?.metadata.actor as { email?: string } | undefined)?.email;
@@ -802,7 +838,11 @@
   <title>Eneo.ai – {m.admin()} – {m.audit_logs()}</title>
 </svelte:head>
 
-<svelte:window onclick={handleClickOutside} />
+<svelte:window onclick={handleInteractionOutside} onfocusin={handleInteractionOutside} />
+
+<p class="sr-only" role="status">
+  {accessStatus || (exportStatus === "cancelling" ? m.audit_export_cancelling() : "")}
+</p>
 
 <Page.Root>
   <Page.Header>
@@ -810,87 +850,96 @@
       <Page.Title title={m.audit_logs()}></Page.Title>
     </div>
     {#if activeTab === "logs" && hasSession}
-      {#if isExporting}
-        <!-- Export Progress UI -->
-        <div class="flex items-center gap-3">
-          <div class="flex min-w-[200px] flex-col gap-1">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-muted">
-                {exportStatus === "pending" ? m.audit_export_preparing() : m.audit_exporting()}
-              </span>
-              <span class="text-default font-medium">{exportProgress}%</span>
+      <div
+        bind:this={exportArea}
+        role="group"
+        aria-label={m.audit_export_area()}
+        tabindex="-1"
+        class="focus-visible:ring-accent-default rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-offset-4"
+      >
+        {#if isExporting}
+          <!-- Export Progress UI -->
+          <div class="flex items-center gap-3">
+            <div class="flex min-w-[200px] flex-col gap-1">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-muted">{exportLabel}</span>
+                <span class="text-default font-medium">{exportProgress}%</span>
+              </div>
+              <Progress
+                value={exportProgress}
+                class="h-2"
+                indicatorClass={exportProgress === 100 ? "bg-positive-default" : undefined}
+                aria-label={exportLabel}
+              />
+              {#if exportTotalRecords > 0}
+                <span class="text-muted text-xs">
+                  {exportProcessedRecords.toLocaleString()} / {exportTotalRecords.toLocaleString()}
+                  {m.audit_records()}
+                </span>
+              {/if}
             </div>
-            <Progress
-              value={exportProgress}
-              class="h-2"
-              indicatorClass={exportProgress === 100 ? "bg-positive-default" : undefined}
-              aria-label={exportStatus === "pending"
-                ? m.audit_export_preparing()
-                : m.audit_exporting()}
-            />
-            {#if exportTotalRecords > 0}
-              <span class="text-muted text-xs">
-                {exportProcessedRecords.toLocaleString()} / {exportTotalRecords.toLocaleString()}
-                {m.audit_records()}
-              </span>
-            {/if}
+            <Button
+              variant="ghost"
+              onclick={cancelExport}
+              class="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
+            >
+              <IconXMark class="h-4 w-4" />
+              {m.audit_cancel()}
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            onclick={cancelExport}
-            class="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
-          >
-            <IconXMark class="h-4 w-4" />
-            {m.audit_cancel()}
-          </Button>
-        </div>
-      {:else if exportError}
-        <!-- Export Error UI -->
-        <div class="flex items-center gap-3">
-          <div
-            role="alert"
-            class="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
-          >
-            <IconInfo class="h-4 w-4" />
-            <span>{exportError}</span>
+        {:else if exportError}
+          <!-- Export Error UI -->
+          <div class="flex items-center gap-3">
+            <div
+              role="alert"
+              class={[
+                "flex items-center gap-2 rounded-md border px-3 py-2 text-sm",
+                exportStatus === "cancelled"
+                  ? "border-default bg-subtle text-default"
+                  : "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
+              ]}
+            >
+              <IconInfo class="h-4 w-4" />
+              <span>{exportError}</span>
+            </div>
+            <Button variant="ghost" onclick={resetExportState} aria-label={m.dismiss()}>
+              <IconXMark class="h-4 w-4" />
+            </Button>
           </div>
-          <Button variant="ghost" onclick={resetExportState} aria-label={m.dismiss()}>
-            <IconXMark class="h-4 w-4" />
-          </Button>
-        </div>
-      {:else}
-        <!-- Normal Export Buttons -->
-        <div class="flex gap-[1px]">
-          <Button onclick={() => exportLogs("csv")} disabled={!canExport} class="!rounded-r-none">
-            <IconDownload class="h-4 w-4" />
-            {m.audit_export_with_count({ count: totalCount })}
-          </Button>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger disabled={!canExport}>
-              {#snippet child({ props })}
-                <Button
-                  {...props}
-                  size="icon"
-                  class="!rounded-l-none"
-                  aria-label={m.audit_export_format_options()}
-                >
-                  <IconChevronDown></IconChevronDown>
-                </Button>
-              {/snippet}
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.Item onSelect={() => exportLogs("csv")}>
-                <IconDownload size="sm"></IconDownload>
-                {m.audit_download_csv()}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => exportLogs("json")}>
-                <IconDownload size="sm"></IconDownload>
-                {m.audit_download_json()}
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        </div>
-      {/if}
+        {:else}
+          <!-- Normal Export Buttons -->
+          <div class="flex gap-[1px]">
+            <Button onclick={() => exportLogs("csv")} disabled={!canExport} class="!rounded-r-none">
+              <IconDownload class="h-4 w-4" />
+              {m.audit_export_with_count({ count: totalCount })}
+            </Button>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger disabled={!canExport}>
+                {#snippet child({ props })}
+                  <Button
+                    {...props}
+                    size="icon"
+                    class="!rounded-l-none"
+                    aria-label={m.audit_export_format_options()}
+                  >
+                    <IconChevronDown></IconChevronDown>
+                  </Button>
+                {/snippet}
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end" bind:ref={formatMenu}>
+                <DropdownMenu.Item onSelect={() => exportLogs("csv")}>
+                  <IconDownload size="sm"></IconDownload>
+                  {m.audit_download_csv()}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => exportLogs("json")}>
+                  <IconDownload size="sm"></IconDownload>
+                  {m.audit_download_json()}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          </div>
+        {/if}
+      </div>
     {/if}
   </Page.Header>
 
@@ -936,9 +985,18 @@
       <!-- Logs Tab Content -->
       {#if !hasSession}
         <!-- Access Justification Form -->
-        <AccessJustificationForm onSubmit={handleJustificationSubmit} />
+        <AccessJustificationForm
+          onSubmit={handleJustificationSubmit}
+          replacesLog={accessEnded ? handOverTo : undefined}
+        />
       {:else}
-        <div class="px-4 pb-8 sm:px-6 lg:px-8">
+        <div
+          bind:this={logArea}
+          role="region"
+          aria-label={m.audit_logs()}
+          tabindex="-1"
+          class="focus-visible:ring-accent-default rounded-lg px-4 pb-8 outline-none focus-visible:ring-2 focus-visible:ring-inset sm:px-6 lg:px-8"
+        >
           <!-- Retention Policy Section -->
           <div
             class="border-default bg-subtle mb-8 rounded-xl border p-5 transition-shadow duration-200 hover:shadow-md"
@@ -1239,11 +1297,11 @@
                 <input
                   type="text"
                   bind:value={searchQuery}
-                  oninput={(e) => handleScopedSearch(e.currentTarget.value)}
+                  oninput={(e) => editSearch(e.currentTarget.value)}
                   onfocus={() =>
                     searchScope === "user" &&
                     searchQuery.length >= 3 &&
-                    userSearchResults.length > 0 &&
+                    (userSearchResults.length > 0 || userSearchCompleted) &&
                     (showUserDropdown = true)}
                   placeholder={searchScope === "entity"
                     ? m.audit_search_placeholder_entity()
@@ -1259,7 +1317,7 @@
                 <!-- Clear button (right side) -->
                 {#if searchQuery.length > 0}
                   <button
-                    onclick={clearSearch}
+                    onclick={() => editSearch("")}
                     class="text-muted hover:text-default hover:bg-hover-default focus-visible:ring-accent-default absolute top-1/2 right-2 -translate-y-1/2
                     rounded-md p-1.5 transition-all
                     duration-150 focus:outline-none focus-visible:ring-2"
@@ -1309,7 +1367,7 @@
                 {/if}
 
                 <!-- Empty state for user search (only shows after search completes with 0 results) -->
-                {#if searchScope === "user" && searchQuery.length >= 3 && userSearchCompleted && userSearchResults.length === 0}
+                {#if searchScope === "user" && showUserDropdown && searchQuery.length >= 3 && userSearchCompleted && userSearchResults.length === 0}
                   <div
                     class="border-default bg-primary absolute top-full right-0 left-0 z-20 mt-2 rounded-lg border p-4 shadow-lg"
                     transition:fade={{ duration: 150 }}
@@ -1601,7 +1659,7 @@
                     aria-label={m.audit_remove_filter({ filter: listFilters.search })}
                     onclick={() => {
                       if (searchScope === "entity" && searchQuery === listFilters.search) {
-                        clearSearch();
+                        editSearch("");
                       }
                       removeFilter("search");
                     }}

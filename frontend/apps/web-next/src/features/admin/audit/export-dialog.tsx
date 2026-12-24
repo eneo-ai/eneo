@@ -2,7 +2,7 @@ import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ListError } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +27,7 @@ import { browserApi } from "@/lib/api/browser";
 import { EneoApiError, unwrap } from "@/lib/api/errors";
 import { pollWhile } from "@/lib/api/query";
 import { toastApiError } from "@/lib/api/toast";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { saveUrl } from "@/features/files/signed-file-url";
 import {
   AUDIT_LOGS_KEY,
@@ -39,6 +40,20 @@ import {
 
 const POLL_MS = 2000;
 const RUNNING = new Set(["pending", "processing"]);
+const hasAccessEnded = (error: unknown) => error instanceof EneoApiError && error.status === 401;
+/** The server's answers to a cancellation of an export that is over, or gone. */
+const isOver = (error: unknown) =>
+  error instanceof EneoApiError && (error.status === 400 || error.status === 404);
+
+const cancelExport = (job_id: string) =>
+  unwrap(
+    browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", { params: { path: { job_id } } })
+  );
+
+/** Nobody can get the file of an export that the dialog lets go, so it is not made either. */
+function cancelUnseen(job_id: string) {
+  cancelExport(job_id).catch(() => {}); // Refused, the export ends by itself.
+}
 
 /**
  * Refresh the authorized status before each download, then let the browser
@@ -62,20 +77,30 @@ export function ExportDialog({
   const [jobId, setJobId] = useState<string | null>(null);
   const [format, setFormat] = useState<AuditExportFormat>("csv");
 
+  // Once the access session has ended, the list finds out too, and the page asks
+  // for a new reason.
+  function tellList(error: unknown) {
+    if (hasAccessEnded(error)) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+  }
+  function tellUser(error: unknown) {
+    if (!hasAccessEnded(error)) toastApiError(error, t);
+  }
   function onRefusal(error: unknown) {
-    // The access session has ended: the list finds out too, and the page asks
-    // for a new reason.
-    if (error instanceof EneoApiError && error.status === 401)
-      void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
-    else toastApiError(error, t);
+    tellList(error);
+    tellUser(error);
   }
 
   const request = filters && auditExportRequest(filters, format);
+  const latestStart = useRef({ isLetGo: false });
   const start = useMutation({
     mutationFn: (body: ExportJobRequest) =>
       unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body })),
-    onSuccess: (job) => setJobId(job.job_id),
-    onError: onRefusal
+    onMutate: () => (latestStart.current = { isLetGo: false }),
+    onSuccess: ({ job_id }, _body, { isLetGo }) => {
+      if (isLetGo) cancelUnseen(job_id);
+    },
+    // Also for a start that is let go: the log is still open behind the dialog.
+    onError: tellList
   });
 
   const {
@@ -97,22 +122,17 @@ export function ExportDialog({
   });
 
   // The access session can also end while a long export runs.
-  const hasAccessEnded = statusError instanceof EneoApiError && statusError.status === 401;
+  const endedWhileRunning = hasAccessEnded(statusError);
   useEffect(() => {
-    if (hasAccessEnded) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
-  }, [hasAccessEnded, queryClient]);
+    if (endedWhileRunning) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
+  }, [endedWhileRunning, queryClient]);
 
   const cancel = useMutation({
-    mutationFn: () =>
-      unwrap(
-        browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", {
-          params: { path: { job_id: jobId as string } }
-        })
-      ),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["audit-export", jobId] });
-    },
-    onError: onRefusal
+    mutationFn: cancelExport,
+    onSettled: (_answer, error) => {
+      if (error && !isOver(error)) onRefusal(error);
+      else void queryClient.invalidateQueries({ queryKey: ["audit-export", jobId] });
+    }
   });
 
   const download = useMutation({
@@ -138,14 +158,17 @@ export function ExportDialog({
     onError: onRefusal
   });
 
-  const running = status
-    ? RUNNING.has(status.status)
-    : start.isPending || (jobId !== null && !statusIsError);
+  const expired =
+    statusIsError && statusError instanceof EneoApiError && statusError.status === 404;
+  const running =
+    !expired && (status ? RUNNING.has(status.status) : jobId !== null && !statusIsError);
+  // The server accepts a cancellation at once, but the export ends only when a
+  // worker gets to it.
+  const cancelling =
+    running && cancel.variables === jobId && (cancel.isPending || cancel.isSuccess);
   const complete = status?.status === "completed";
   const failed = status?.status === "failed";
   const cancelled = status?.status === "cancelled";
-  const expired =
-    statusIsError && statusError instanceof EneoApiError && statusError.status === 404;
   const terminal = complete || failed || cancelled || statusIsError;
   const statusMessage = complete
     ? t("audit_export_completed")
@@ -157,9 +180,11 @@ export function ExportDialog({
           ? t("audit_export_status_error")
           : failed
             ? (status.error_message ?? t("audit_export_failed"))
-            : status
-              ? t("audit_exporting")
-              : t("audit_export_preparing");
+            : cancelling
+              ? t("audit_export_cancelling")
+              : status
+                ? t("audit_exporting")
+                : t("audit_export_preparing");
   const announce = useAnnounce();
   useEffect(() => {
     // Each change of the export's state is announced once; polling that keeps
@@ -167,22 +192,32 @@ export function ExportDialog({
     if (jobId) announce(statusMessage);
   }, [jobId, statusMessage, announce]);
 
-  function reset() {
+  // A step takes its buttons with it when it ends. The title stays, and is where
+  // the dialog puts focus when it opens.
+  const step = jobId ? statusMessage : request ? "form" : "refused";
+  const lastStep = useRef(step);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const rescueFocus = useFocusRescue();
+  useEffect(() => {
+    if (open && step !== lastStep.current) rescueFocus(() => titleRef.current);
+    lastStep.current = step;
+  }, [open, step, rescueFocus]);
+
+  function dismiss() {
+    if (jobId && running && !cancelling) cancelUnseen(jobId);
     setJobId(null);
+    // An export still starting is let go too. It would otherwise be shown the
+    // next time, when the list can have other filters.
+    latestStart.current.isLetGo = true;
+    start.reset();
     onOpenChange(false);
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setJobId(null);
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={(next) => !next && dismiss()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("export")}</DialogTitle>
+          <DialogTitle ref={titleRef}>{t("export")}</DialogTitle>
           <DialogDescription>{t("audit_logs_description")}</DialogDescription>
         </DialogHeader>
 
@@ -197,7 +232,9 @@ export function ExportDialog({
               />
             ) : (
               <>
-                {!statusIsError && <Progress value={status?.progress ?? 0} />}
+                {!statusIsError && (
+                  <Progress value={status?.progress ?? 0} aria-label={statusMessage} />
+                )}
                 <p className="text-muted-foreground text-sm">{statusMessage}</p>
               </>
             )}
@@ -216,6 +253,7 @@ export function ExportDialog({
               <Select
                 value={format}
                 onValueChange={(value) => setFormat(value as AuditExportFormat)}
+                disabled={start.isPending}
               >
                 <SelectTrigger id="audit-export-format" className="w-full">
                   <SelectValue />
@@ -233,7 +271,7 @@ export function ExportDialog({
         <DialogFooter>
           {complete ? (
             <>
-              <Button variant="outline" onClick={reset}>
+              <Button variant="outline" onClick={dismiss}>
                 {t("close")}
               </Button>
               <Button aria-busy={download.isPending || undefined} onClick={() => download.mutate()}>
@@ -244,29 +282,34 @@ export function ExportDialog({
             // Busy, a button stays enabled so it keeps focus; a second press is ignored.
             <Button
               variant="destructive"
-              disabled={!jobId}
-              aria-busy={cancel.isPending || undefined}
-              onClick={() => cancel.mutate()}
+              aria-busy={cancelling || undefined}
+              onClick={() => jobId && cancel.mutate(jobId)}
             >
               {t("cancel")}
             </Button>
           ) : terminal && jobId ? (
             <>
-              <Button variant="outline" onClick={reset}>
+              <Button variant="outline" onClick={dismiss}>
                 {t("close")}
               </Button>
               <Button onClick={() => setJobId(null)}>{t("try_again")}</Button>
             </>
           ) : !request ? (
-            <Button onClick={reset}>{t("close")}</Button>
+            <Button onClick={dismiss}>{t("close")}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={reset}>
+              <Button variant="outline" onClick={dismiss}>
                 {t("cancel")}
               </Button>
               <Button
                 aria-busy={start.isPending || isListLoading || undefined}
-                onClick={() => start.mutate(request)}
+                // Here, so that a start that is let go is neither shown nor reported.
+                onClick={() =>
+                  start.mutate(request, {
+                    onSuccess: (job) => setJobId(job.job_id),
+                    onError: tellUser
+                  })
+                }
               >
                 {t("export")}
               </Button>
