@@ -158,6 +158,17 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("sends once for a Return that is held down", () => {
+    const onSubmit = vi.fn();
+    // The text is back while the key is still down: the question was refused at once.
+    renderComposer({ onSubmit, initial: "Lång fråga" });
+    const textarea = screen.getByRole("textbox");
+    expect(fireEvent.keyDown(textarea, { key: "Enter", repeat: true })).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("only suggests typing when the assistant does not accept files", () => {
     renderComposer({
       chatPartner: {
