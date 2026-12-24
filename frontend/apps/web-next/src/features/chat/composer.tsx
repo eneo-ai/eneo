@@ -90,7 +90,8 @@ function ComposerTextarea({
       // keyCode 229: Safari's Return that commits a word, after compositionend.
       if (composing || isImeKeyEvent(event.nativeEvent)) return;
       event.preventDefault();
-      onSend();
+      // A key held down sends once: a question refused at once is back in the field.
+      if (!event.repeat) onSend();
       return;
     }
     if (event.key === "Backspace" && event.currentTarget.value === "") {
