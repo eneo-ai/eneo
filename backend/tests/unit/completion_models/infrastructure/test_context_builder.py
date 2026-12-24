@@ -567,19 +567,105 @@ def test_only_the_long_texts_of_a_question_are_left_out():
     assert context.token_count < 1_000
 
 
-def test_many_short_files_give_way_when_they_do_not_fit_together():
-    files = [_text_file(f"bilaga-{n}.pdf", _text(400)) for n in range(20)]
+@pytest.mark.parametrize("tokens", [400, 80])
+@pytest.mark.parametrize("answer", ["De är lika.", ""], ids=["answered", "not"])
+def test_many_short_files_give_way_when_they_do_not_fit_together(answer, tokens):
+    files = [_text_file(f"bilaga-{n}.pdf", _text(tokens)) for n in range(20)]
 
     context = _ask_after(
-        _unanswered("Jämför bilagorna.", files=files),
-        max_tokens=4_000,
+        _unanswered("Jämför bilagorna.", files=files, answer=answer),
+        max_tokens=1_500,
         refused=Refusal.TOO_LONG,
     )
 
     question = context.messages[0].question
-    assert "Jämför bilagorna." in question
-    assert question.count(LEFT_OUT_NOTE) == 20
-    assert context.token_count < 2_000
+    assert context.token_count <= 1_500
+    # The model still knows what was asked, and about which files.
+    assert question.endswith("Jämför bilagorna.")
+    assert all(f"FILE: {file.name}" in question for file in files)
+    assert question.count(LEFT_OUT_NOTE) > 15
+
+
+def test_what_tools_returned_gives_way_when_it_does_not_fit_together():
+    turn = _sent("Vad beslutade nämnden?", _NOW)
+    names = [f"beslut-{n}.pdf" for n in range(10)]
+    turn.tool_calls = [
+        _tool_call(_text(300), arguments={"name": name}, tool_call_id=name)
+        for name in names
+    ]
+
+    context = _ask_after(turn, max_tokens=1_500, refused=Refusal.TOO_LONG)
+
+    (message,) = context.messages
+    assert context.token_count <= 1_500
+    assert (message.question, message.answer) == (turn.question, turn.answer)
+    assert [call.arguments["name"] for call in message.tool_calls] == names
+
+
+def test_what_is_no_longer_than_the_note_for_it_is_not_left_out():
+    # The note would only make the request longer, and tell the model less.
+    files = [_text_file(f"bilaga-{n}.pdf", _text(400)) for n in range(5)]
+    calls = [
+        _tool_call(_text(490), arguments={"text": _text(400)}),
+        _tool_call("Ärende 17 är skapat.", tool_call_id="call-2", arguments={"id": 17}),
+    ]
+
+    context = _ask_after(
+        _unanswered("Jämför. " + _text(480), files=files, tool_calls=calls),
+        refused=Refusal.TOO_LONG,
+    )
+
+    (message,) = context.messages
+    assert all(f"FILE: {file.name}" in message.question for file in files)
+    assert message.question.count(LEFT_OUT_NOTE) == 5
+    first, second = message.tool_calls
+    assert (first.arguments, first.result) == (None, calls[0].result)
+    assert (second.arguments, second.result) == ({"id": 17}, calls[1].result)
+
+
+@pytest.mark.parametrize(
+    ("answer", "replayed"),
+    [("De är lika.", "De är lika."), ("", UNANSWERED_NOTE)],
+    ids=["answered", "not"],
+)
+def test_a_question_is_one_line_when_there_is_no_room_for_more(answer, replayed):
+    # Only to name what came with it would take several thousand tokens.
+    before = _sent("Vad är ett bygglov?", _NOW)
+    files = [_text_file(f"bilaga-{n}.pdf", "Bilaga.") for n in range(200)]
+    turn = _unanswered(
+        "Jämför bilagorna.", files=[*files, _image("karta")], answer=answer
+    )
+
+    context = _ask_after(
+        before, turn, vision=True, max_tokens=1_000, refused=Refusal.TOO_LONG
+    )
+
+    assert _sent_to_the_model(context) == [
+        {"role": "user", "content": before.question},
+        {"role": "assistant", "content": before.answer},
+        {"role": "user", "content": LEFT_OUT_NOTE},
+        {"role": "assistant", "content": replayed},
+    ]
+
+
+def test_a_workbook_is_not_shown_instead_of_the_rows_that_were_selected_in_it():
+    # A table tool looks the rows up. Where they are goes with the long words.
+    workbook = _text_file("budget.xlsx", "Förskola 1 200")
+    other = _text_file("direktiv.pdf", _text(480))
+    selected = f'> (budget.xlsx, file {workbook.id}; sheet "Blad1", source rows [4])'
+
+    context = _ask_after(
+        _unanswered(f"{selected}\n\n{_text(1_000)}", files=[workbook, other]),
+        file_reference_urls={workbook.id: "https://eneo.test/budget.xlsx"},
+        refused=Refusal.TOO_LONG,
+    )
+
+    question = context.messages[0].question
+    assert question.endswith(LEFT_OUT_NOTE)
+    assert "Förskola" not in question
+    assert file_handle(workbook.id) in question
+    # Nor does it take room from what is shown.
+    assert other.text in question
 
 
 def test_a_file_whose_text_is_left_out_can_still_be_opened_with_a_tool():
