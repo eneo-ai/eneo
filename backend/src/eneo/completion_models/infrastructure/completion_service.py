@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
+from functools import partial
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional, TypeVar
 from uuid import UUID
 
 import redis.asyncio as aioredis
@@ -11,6 +12,7 @@ from eneo.ai_models.completion_models.completion_model import (
     Completion,
     CompletionModel,
     CompletionModelResponse,
+    Context,
     ModelKwargs,
     ResponseType,
     function_definition_to_tool,
@@ -30,14 +32,19 @@ from eneo.completion_models.infrastructure.context_builder import (
     ContextBuilder,
     history_may_contain_uploads,
 )
+from eneo.completion_models.infrastructure.refused_turn import RefusedTurn
 from eneo.files.file_models import File
 from eneo.files.file_reference import (
     file_reference_base_url,
     reference_url_file_ids,
 )
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
+from eneo.logging.logging import LoggingDetails
 from eneo.main.config import SETTINGS, Settings
-from eneo.main.exceptions import ProviderInactiveException
+from eneo.main.exceptions import (
+    ProviderInactiveException,
+    ProviderRejectedRequestException,
+)
 from eneo.main.logging import get_logger
 from eneo.main.stream_lifecycle import (
     OwnedAsyncGenerator,
@@ -79,6 +86,8 @@ if TYPE_CHECKING:
     from eneo.users.user import UserInDB
 
 logger = get_logger(__name__)
+
+_Sent = TypeVar("_Sent")
 
 
 async def _name_app_views(completion: Completion, mcp_proxy: Any | None) -> None:
@@ -552,6 +561,13 @@ class CompletionService:
             session=session,
         )
 
+        def details_of(context: Context) -> LoggingDetails | None:
+            if not extended_logging:
+                return None
+            return model_adapter.get_logging_details(
+                context=context, model_kwargs=model_kwargs
+            )
+
         # Create MCP proxy session before building the context, so the tool
         # definitions it will register can be counted toward the token budget.
         mcp_proxy: MCPProxySession | None = None
@@ -618,9 +634,9 @@ class CompletionService:
                     function_definition_to_tool(tool)
                     for tool in delegation.tool_definitions
                 )
-            context = self.context_builder.build_context(
+            build_context = partial(
+                self.context_builder.build_context,
                 input_str=text_input,
-                max_tokens=max_tokens,
                 model_name=model_adapter.get_model_route(),
                 files=files,
                 prompt=prompt,
@@ -651,13 +667,8 @@ class CompletionService:
                 # read as part of it.
                 turn_times=state_turn_times,
             )
-
-            if extended_logging:
-                logging_details = model_adapter.get_logging_details(
-                    context=context, model_kwargs=model_kwargs
-                )
-            else:
-                logging_details = None
+            context = build_context(max_tokens=max_tokens)
+            logging_details = details_of(context)
         except BaseException:
             # Context building can still raise on malformed input or dependencies.
             # The proxy is closed in the streaming/non-streaming paths below, but
@@ -666,14 +677,45 @@ class CompletionService:
                 await mcp_proxy.close()
             raise
 
+        def estimated_tokens() -> int:
+            """The size of the turn, with the Skills activated during it."""
+            skill_tokens = (
+                skill_runtime.snapshot().measurement.tokens
+                if skill_runtime is not None
+                else 0
+            )
+            return context.token_count + max(skill_tokens - initial_skill_tokens, 0)
+
+        refused_turn = RefusedTurn(
+            build_context,
+            max_tokens=max_tokens,
+            model=model_adapter.get_model_route(),
+            has_sources=bool(info_blob_chunks),
+        )
+
+        async def send_turn(
+            send: Callable[..., Awaitable[_Sent]],
+            refusal: ProviderRejectedRequestException | None = None,
+        ) -> _Sent:
+            """Send the turn, with less in it after each ``refusal``."""
+            nonlocal context, logging_details
+            while True:
+                if refusal is not None:
+                    context = refused_turn.leaner(context, refusal)
+                    logging_details = details_of(context)
+                try:
+                    return await send(
+                        context=context,
+                        model_kwargs=model_kwargs,
+                        mcp_proxy=mcp_proxy,
+                        skill_runtime=skill_runtime,
+                    )
+                except ProviderRejectedRequestException as exc:
+                    refusal = exc
+
         if not stream:
             try:
-                completion = await model_adapter.get_response(
-                    context=context,
-                    model_kwargs=model_kwargs,
-                    mcp_proxy=mcp_proxy,
-                    skill_runtime=skill_runtime,
-                )
+                completion = await send_turn(model_adapter.get_response)
                 await _name_app_views(completion, mcp_proxy)
                 adapter_input_estimate = completion.input_token_estimate
                 usage = completion.usage
@@ -686,12 +728,7 @@ class CompletionService:
             # Phase 1: Create stream connection BEFORE returning (can raise exceptions)
             # This happens eagerly, so exceptions propagate before HTTP response starts
             try:
-                stream_obj = await model_adapter.prepare_streaming(
-                    context=context,
-                    model_kwargs=model_kwargs,
-                    mcp_proxy=mcp_proxy,
-                    skill_runtime=skill_runtime,
-                )
+                stream_obj = await send_turn(model_adapter.prepare_streaming)
             except BaseException:
                 # Stream preparation failed, so streaming_wrapper never runs
                 # and its cleanup with it: release the proxy here.
@@ -699,6 +736,16 @@ class CompletionService:
                     with finalizing("mcp proxy after failed stream preparation"):
                         await mcp_proxy.close()
                 raise
+
+            async def ask_again(refusal: ProviderRejectedRequestException) -> Any:
+                """Open the stream of a leaner request in place of one that the
+                provider refused first when it was read."""
+                leaner_stream = await send_turn(
+                    model_adapter.prepare_streaming, refusal
+                )
+                response.total_token_count = estimated_tokens()
+                response.extended_logging = logging_details
+                return leaner_stream
 
             # Phase 2: Create generator that iterates the pre-created stream
             # This generator yields error events for mid-stream failures
@@ -746,6 +793,7 @@ class CompletionService:
                             approval_manager=approval_manager,
                             approval_context=approval_context,
                             pending_approval_ids=pending_approval_ids,
+                            ask_again=ask_again,
                         ),
                         "adapter stream",
                     ) as adapter_stream:
@@ -822,19 +870,10 @@ class CompletionService:
             adapter_input_estimate = None
             usage = None
 
-        final_skill_tokens = (
-            skill_runtime.snapshot().measurement.tokens
-            if skill_runtime is not None
-            else 0
-        )
         total_token_count = (
             adapter_input_estimate
             if adapter_input_estimate is not None
-            else context.token_count
-            + max(
-                final_skill_tokens - initial_skill_tokens,
-                0,
-            )
+            else estimated_tokens()
         )
         if usage is not None:
             log_token_count_drift(
@@ -843,13 +882,14 @@ class CompletionService:
                 actual=usage.prompt_tokens,
             )
 
-        return CompletionModelResponse(
+        response = CompletionModelResponse(
             completion=completion,
             model=model_adapter.model,
             extended_logging=logging_details,
             total_token_count=total_token_count,
             usage=usage,
         )
+        return response
 
 
 class CompletionServiceFactory:

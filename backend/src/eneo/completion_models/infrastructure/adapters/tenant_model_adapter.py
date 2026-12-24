@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import (
@@ -83,10 +83,14 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     APIKeyNotConfiguredException,
     OpenAIException,
+    ProviderRejectedRequestException,
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
-from eneo.main.stream_lifecycle import close_provider_stream
+from eneo.main.stream_lifecycle import (
+    close_provider_stream,
+    separate_finalization_budget,
+)
 from eneo.model_providers.infrastructure import litellm_transport
 from eneo.model_providers.infrastructure.litellm_provider import (
     build_litellm_provider_kwargs,
@@ -559,9 +563,31 @@ async def _acompletion_call(**kwargs: Any) -> Any:
         *(kwargs.get("allowed_openai_params") or []),
         output_param,
     ]
-    response = await litellm_transport.acompletion(**kwargs)
+    try:
+        response = await litellm_transport.acompletion(**kwargs)
+    except Exception as exc:
+        if litellm_transport.classify_provider_failure(exc).status == 400:
+            # Refused before the model began, so nothing of it was used.
+            call.finish(0, 0)
+        raise
     call.response = response
     return response
+
+
+def _refusal(exc: Exception) -> ProviderRejectedRequestException | None:
+    """What ``exc`` is to the rest of Eneo when the provider refused the request."""
+    failure = litellm_transport.classify_stream_failure(exc)
+    refusal = failure.to_exception() if failure is not None else None
+    if not isinstance(refusal, ProviderRejectedRequestException):
+        return None
+    refusal.__cause__ = exc
+    return refusal
+
+
+def _log_level(exc: Exception) -> int:
+    """How serious a failure is before the model has answered anything. A refused
+    question can still be answered: it is sent again with less in it."""
+    return logging.ERROR if _refusal(exc) is None else logging.WARNING
 
 
 def _tool_request_message(
@@ -1562,6 +1588,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             f"with {len(messages)} messages, params: {self._get_effective_params(litellm_kwargs, dropped)}"
         )
 
+        answered = False
         try:
             cumulative_input_tokens = 0
             used_input_estimate = False
@@ -1580,6 +1607,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     **litellm_kwargs,
                 ),
             )
+            answered = True
             request_input_tokens, request_was_estimated = (
                 self._resolve_request_input_tokens(
                     response=response,
@@ -1945,7 +1973,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             # A provider's error can echo the prompt: log its kinds, not its text.
             log_error(
                 logger,
-                logging.ERROR,
+                logging.ERROR if answered else _log_level(exc),
                 "[TenantModelAdapter] Unexpected error for %s",
                 self.litellm_model,
                 error=exc,
@@ -1955,19 +1983,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                     "operation": "completion",
                 },
             )
-            if isinstance(
-                exc,
-                (OpenAIException, APIKeyNotConfiguredException),
-            ):
+            try:
+                litellm_transport.raise_public_litellm_error(
+                    exc,
+                    provider_type=self.provider_type,
+                    is_unavailable=_is_provider_unavailable_error,
+                    raise_unavailable=lambda error: self._raise_provider_unavailable(
+                        phase="completion", exc=error
+                    ),
+                )
+            except ProviderRejectedRequestException as refusal:
+                refusal.turn_started = answered
                 raise
-            litellm_transport.raise_public_litellm_error(
-                exc,
-                provider_type=self.provider_type,
-                is_unavailable=_is_provider_unavailable_error,
-                raise_unavailable=lambda error: self._raise_provider_unavailable(
-                    phase="completion", exc=error
-                ),
-            )
 
     @override
     async def prepare_streaming(
@@ -2048,7 +2075,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         except Exception as exc:
             log_error(
                 logger,
-                logging.ERROR,
+                _log_level(exc),
                 "[TenantModelAdapter] Unexpected error creating stream for %s",
                 self.litellm_model,
                 error=exc,
@@ -2082,6 +2109,10 @@ class TenantModelAdapter(CompletionModelAdapter):
         approval_manager: "ToolApprovalManager | None" = None,
         approval_context: dict[str, Any] | None = None,
         pending_approval_ids: set[str] | None = None,
+        ask_again: Callable[
+            [ProviderRejectedRequestException], Awaitable[PreparedModelStream]
+        ]
+        | None = None,
     ) -> AsyncGenerator[Completion, None]:
         """
         Iterate streaming response from tenant model.
@@ -2098,6 +2129,8 @@ class TenantModelAdapter(CompletionModelAdapter):
             approval_manager: Manager for tool approval flow
             approval_context: Context map with tenant_id, user_id, session_id, assistant_id
             pending_approval_ids: Mutable set to track approvals for disconnect cleanup
+            ask_again: Opens another stream when the provider refuses the request
+                first when its stream is read. Raises when there is no use
 
         Yields:
             Completion: Chunks of completion (yields error events for mid-stream failures)
@@ -2174,6 +2207,15 @@ class TenantModelAdapter(CompletionModelAdapter):
                     self.answer_rounds = _RoundJoiner()
                     self.reasoning_rounds = _RoundJoiner()
 
+                @property
+                def has_begun(self) -> bool:
+                    """Whether the model has given anything in this round."""
+                    return bool(
+                        self.assistant_content
+                        or self.reasoning_content
+                        or self.has_tool_calls
+                    )
+
                 def usage_completion(self, *, stop: bool) -> Completion:
                     usage = self.usage
                     if self.used_input_estimate and usage is not None:
@@ -2243,7 +2285,18 @@ class TenantModelAdapter(CompletionModelAdapter):
                         }
                     )
 
-                async for chunk in s:
+                chunks = aiter(s)
+                while True:
+                    try:
+                        chunk = await anext(chunks)
+                    except StopAsyncIteration:
+                        break
+                    except Exception as exc:
+                        if not res.has_begun and _refusal(exc) is not None:
+                            # Nothing of the model was used.
+                            finish_widget_model_call(s, 0, 0)
+                        raise
+
                     # Capture usage from final chunk (when stream_options include_usage is set)
                     chunk_usage_obj = getattr(chunk, "usage", None)
                     if chunk_usage_obj:
@@ -2466,18 +2519,32 @@ class TenantModelAdapter(CompletionModelAdapter):
                     yield res.usage_completion(stop=False)
 
             # --- Drain initial stream ---
-            async for comp in _drain_stream(
-                source_stream,
-                result,
-                request_messages=list(prepared.messages) if prepared else None,
-                provider_tools=cast(
-                    "list[dict[str, Any]]",
-                    prepared.kwargs.get("tools") or [],
-                )
-                if prepared
-                else None,
-            ):
-                yield comp
+            # Some providers refuse a request first when its stream is read. As
+            # long as the model has not begun, it can be sent again.
+            while True:
+                try:
+                    async for comp in _drain_stream(
+                        source_stream,
+                        result,
+                        request_messages=list(prepared.messages) if prepared else None,
+                        provider_tools=cast(
+                            "list[dict[str, Any]]",
+                            prepared.kwargs.get("tools") or [],
+                        )
+                        if prepared
+                        else None,
+                    ):
+                        yield comp
+                    break
+                except Exception as exc:
+                    refusal = None if result.has_begun else _refusal(exc)
+                    if refusal is None or ask_again is None:
+                        raise
+                with separate_finalization_budget():
+                    await close_provider_stream(source_stream)
+                active_provider_stream = None
+                prepared = await ask_again(refusal)
+                source_stream = active_provider_stream = prepared.stream
 
             # --- Built-in activation and MCP tool call loop ---
             if (

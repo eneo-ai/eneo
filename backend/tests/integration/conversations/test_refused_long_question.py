@@ -1,0 +1,194 @@
+"""A question the AI provider does not take is refused with its reason, and the
+conversation it was asked in goes on."""
+
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import litellm
+import pytest
+from litellm.exceptions import ContentPolicyViolationError, ContextWindowExceededError
+
+from eneo.database.tables.model_providers_table import ModelProviders
+from eneo.main.exceptions import ErrorCodes
+from eneo.model_providers.infrastructure import litellm_transport
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+
+# The provider's own limit in its own count. Far lower than the limit the model
+# has in Eneo, so that nothing Eneo counts tells which questions were refused.
+_PROVIDER_LIMIT_WORDS = 3_000
+
+_LONG = "Sammanfatta: " + " ".join(["protokoll"] * 5_000)
+_VERY_LONG = "Sammanfatta: " + " ".join(["protokoll"] * 20_000)
+_UNWANTED = "Får jag förvara vapen i boden?"
+_ANSWER = "Ett tillstånd."
+
+
+class _Provider:
+    """Refuses a prompt that is too long, and one that mentions weapons."""
+
+    def __init__(self) -> None:
+        self.prompts: list[list[dict[str, Any]]] = []
+        # Whether it opens the stream before it looks at the request, as Gemini
+        # does, and OpenAI and Azure for a newer model with tools.
+        self.answers_first = False
+
+    async def acompletion(self, **kwargs: Any) -> Any:
+        self.prompts.append(kwargs["messages"])
+        refusal = self._refusal(kwargs["model"])
+        if refusal is not None and not self.answers_first:
+            raise refusal
+        if kwargs["stream"]:
+            return self._stream(refusal)
+        return litellm.ModelResponse(
+            choices=[
+                {
+                    "message": {"role": "assistant", "content": _ANSWER},
+                    "finish_reason": "stop",
+                }
+            ],
+            usage={"prompt_tokens": 20, "completion_tokens": 7, "total_tokens": 27},
+        )
+
+    def _refusal(self, model: str) -> Exception | None:
+        text = " ".join(str(message["content"]) for message in self.prompts[-1])
+        about = {"model": model, "llm_provider": "openai"}
+        if len(text.split()) > _PROVIDER_LIMIT_WORDS:
+            return ContextWindowExceededError(message="Too long.", **about)
+        if "vapen" in text:
+            return ContentPolicyViolationError(message="Filtered.", **about)
+        return None
+
+    async def _stream(self, refusal: Exception | None) -> AsyncIterator[Any]:
+        if refusal is not None:
+            raise refusal
+        delta = SimpleNamespace(content=_ANSWER, tool_calls=None)
+        choice = SimpleNamespace(delta=delta, finish_reason="stop")
+        yield SimpleNamespace(choices=[choice])
+
+
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> _Provider:
+    provider = _Provider()
+    monkeypatch.setattr(litellm_transport, "acompletion", provider.acompletion)
+    return provider
+
+
+@pytest.fixture
+async def ask(
+    client,
+    admin_user_api_key,
+    completion_model_factory,
+    transcription_model_factory,
+    db_container,
+    encryption_service,
+):
+    """Ask an assistant whose model has room for 100,000 tokens, says Eneo."""
+    headers = {"X-API-Key": admin_user_api_key.key}
+    async with db_container() as container:
+        await transcription_model_factory(
+            container.session(), "fixture-whisper", is_default=True
+        )
+        model = await completion_model_factory(
+            container.session(),
+            f"ask-{uuid4().hex[:8]}",
+            is_default=True,
+            max_input_tokens=100_000,
+        )
+        model_id = model.id
+        provider = await container.session().get_one(ModelProviders, model.provider_id)
+        provider.credentials = {"api_key": encryption_service.encrypt("test-key")}
+    space = await client.post(
+        "/api/v1/spaces/",
+        json={"name": f"bygglov-{uuid4().hex[:8]}"},
+        headers=headers,
+    )
+    assert space.status_code == 201, space.text
+    assistant = await client.post(
+        "/api/v1/assistants/",
+        json={"name": "Bygglov", "space_id": space.json()["id"]},
+        headers=headers,
+    )
+    assert assistant.status_code == 200, assistant.text
+    assistant_id = assistant.json()["id"]
+    updated = await client.post(
+        f"/api/v1/assistants/{assistant_id}/",
+        json={"completion_model": {"id": str(model_id)}},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+
+    async def send(question: str, session_id: str | None = None, stream: bool = False):
+        target = (
+            {"session_id": session_id} if session_id else {"assistant_id": assistant_id}
+        )
+        return await client.post(
+            "/api/v1/conversations/",
+            json={"question": question, "stream": stream, **target},
+            headers=headers,
+        )
+
+    return send
+
+
+@pytest.mark.parametrize("way", ["whole answer", "stream", "stream, refused when read"])
+@pytest.mark.parametrize(
+    ("question", "code"),
+    [
+        (_LONG, "provider_context_window_exceeded"),
+        (_VERY_LONG, "provider_context_window_exceeded"),
+        (_UNWANTED, "provider_rejected_request"),
+    ],
+    ids=["long", "very long", "unwanted"],
+)
+async def test_a_conversation_goes_on_after_a_question_that_was_refused(
+    client, admin_user_api_key, ask, provider, question, code, way
+) -> None:
+    stream = way != "whole answer"
+    provider.answers_first = way == "stream, refused when read"
+    first = await ask("Vad är ett bygglov?")
+    assert first.status_code == 200, first.text
+    session_id = first.json()["session_id"]
+
+    refused = await ask(question, session_id, stream)
+
+    if provider.answers_first:
+        assert refused.status_code == 200, refused.text
+        assert code in refused.text
+        assert _ANSWER not in refused.text
+    else:
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["eneo_error_code"] == ErrorCodes.PROVIDER_REJECTED_REQUEST
+        assert refused.json()["code"] == code
+
+    following = await ask("Vad kostar det?", session_id, stream)
+
+    assert following.status_code == 200, following.text
+    assert _ANSWER in following.text
+    assert code not in following.text
+    conversation = [m for m in provider.prompts[-1] if m["role"] != "system"]
+    assert [m["role"] for m in conversation] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert conversation[0]["content"].startswith("Vad är ett bygglov?")
+    assert conversation[1]["content"] == _ANSWER
+    assert question not in conversation[2]["content"]
+    assert conversation[4]["content"].startswith("Vad kostar det?")
+
+    # Nothing the person wrote is lost: only the model is spared the question.
+    stored = await client.get(
+        f"/api/v1/conversations/{session_id}/",
+        headers={"X-API-Key": admin_user_api_key.key},
+    )
+    assert stored.status_code == 200, stored.text
+    assert [(m["question"], m["answer"]) for m in stored.json()["messages"]] == [
+        ("Vad är ett bygglov?", _ANSWER),
+        (question, ""),
+        ("Vad kostar det?", _ANSWER),
+    ]

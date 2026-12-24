@@ -14,6 +14,7 @@ from litellm.exceptions import (
     APIConnectionError,
     AuthenticationError,
     BadRequestError,
+    ContextWindowExceededError,
     InternalServerError,
     MidStreamFallbackError,
     NotFoundError,
@@ -60,9 +61,7 @@ class ProviderFailure:
 
     def to_exception(self) -> OpenAIException:
         exception_type = (
-            ProviderRejectedRequestException
-            if self.code == PROVIDER_REJECTED_REQUEST.code
-            else OpenAIException
+            ProviderRejectedRequestException if self.status == 400 else OpenAIException
         )
         return exception_type(
             self.message,
@@ -120,6 +119,17 @@ PROVIDER_REJECTED_REQUEST = ProviderFailure(
     unavailable=False,
     status=400,
 )
+# Rejected as well, but the person who asked can do something about it.
+PROVIDER_CONTEXT_WINDOW_EXCEEDED = ProviderFailure(
+    code="provider_context_window_exceeded",
+    message=(
+        "The request is longer than the AI model can take in. "
+        "Shorten it or use a model with a larger context window."
+    ),
+    retryable=False,
+    unavailable=False,
+    status=400,
+)
 PROVIDER_ERROR = ProviderFailure(
     code="provider_error",
     message=PROVIDER_ERROR_MESSAGE,
@@ -136,6 +146,7 @@ _FAILURES_BY_CODE = {
         PROVIDER_RATE_LIMITED,
         PROVIDER_MODEL_NOT_FOUND,
         PROVIDER_REJECTED_REQUEST,
+        PROVIDER_CONTEXT_WINDOW_EXCEEDED,
         PROVIDER_ERROR,
     )
 }
@@ -318,6 +329,28 @@ def _status_code(exc: BaseException) -> int | None:
     return status if isinstance(status, int) else None
 
 
+# What a refusal says when the prompt is more than the model takes in: OpenAI's
+# error code, which servers with an OpenAI-compatible API send too, Mistral's
+# type, and the wordings of Mistral and vLLM.
+_CONTEXT_WINDOW_TEXT = re.compile(
+    r"context_length_exceeded|prompt_too_long|maximum (?:context|model|input) length",
+    re.IGNORECASE,
+)
+
+
+def _exceeds_context_window(exc: BaseException) -> bool:
+    """Whether the provider said that the prompt is more than the model takes in.
+
+    LiteLLM knows it from the wording of some providers. For the rest the code
+    and the text of the refusal are read: some LiteLLM clients keep the code only
+    as a field, others only in the text.
+    """
+    said = f"{getattr(exc, 'code', None)} {exc}"
+    return isinstance(exc, ContextWindowExceededError) or (
+        _status_code(exc) == 400 and bool(_CONTEXT_WINDOW_TEXT.search(said))
+    )
+
+
 def classify_provider_failure(exc: BaseException) -> ProviderFailure:
     """Classify a failed provider call from its whole exception chain.
 
@@ -333,6 +366,8 @@ def classify_provider_failure(exc: BaseException) -> ProviderFailure:
             known = _FAILURES_BY_CODE.get(candidate.code)
             if known is not None:
                 return known
+    if any(_exceeds_context_window(c) for c in chain):
+        return PROVIDER_CONTEXT_WINDOW_EXCEEDED
     if 429 in statuses or any(isinstance(c, RateLimitError) for c in chain):
         return PROVIDER_RATE_LIMITED
     if any(isinstance(c, _CONNECT_FAILURES) for c in chain):

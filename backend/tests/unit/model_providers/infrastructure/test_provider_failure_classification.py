@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import httpx
 import pytest
@@ -24,6 +25,93 @@ from eneo.model_providers.infrastructure.litellm_transport import (
 )
 
 _HANG_SECONDS = 5
+
+# What providers answer when the prompt is more than the model takes in: the
+# wording OpenAI, Azure and vLLM share, a newer one that only its code gives
+# away, vLLM's own in some versions and for a prompt with pictures, and
+# Mistral's two.
+_TOO_LONG = {
+    "too-long": {
+        "message": (
+            "This model's maximum context length is 32768 tokens. However, your "
+            "request has 41210 input tokens. Please reduce the length of the "
+            "input messages."
+        ),
+        "type": "BadRequestError",
+        "code": 400,
+    },
+    "too-long-by-code": {
+        "message": (
+            "Your input exceeds the context window of this model. Please adjust "
+            "your input and try again."
+        ),
+        "type": "invalid_request_error",
+        "param": "messages",
+        "code": "context_length_exceeded",
+    },
+    "too-long-some-vllm": {
+        "message": (
+            "You passed 41210 input tokens and requested 4096 output tokens. "
+            "However, the model's context length is only 32768 tokens, resulting "
+            "in a maximum input length of 28672 tokens. Please reduce the length "
+            "of the input prompt. (parameter=input_tokens, value=41210)"
+        ),
+        "type": "BadRequestError",
+        "param": "input_tokens",
+        "code": 400,
+    },
+    "too-long-with-pictures": {
+        "message": (
+            "The decoder prompt (length 41210) is longer than the maximum model "
+            "length of 32768. Make sure that `max_model_len` is no smaller than "
+            "the number of text tokens plus multimodal tokens."
+        ),
+        "type": "BadRequestError",
+        "code": 400,
+    },
+    "too-long-mistral": {
+        "message": "Prompt 41210 > 32768 maximum context length",
+        "type": "invalid_request_prompt_too_long",
+        "code": "3059",
+    },
+    "too-long-mistral-older": {
+        "message": (
+            "Prompt contains 41210 tokens, too large for model with 32768 maximum "
+            "context length"
+        ),
+        "type": "invalid_request_error",
+        "code": 3051,
+    },
+}
+_TOO_LONG_FOR_GEMINI = {
+    "code": 400,
+    "message": (
+        "The input token count (41210) exceeds the maximum number of tokens "
+        "allowed (32768)."
+    ),
+    "status": "INVALID_ARGUMENT",
+}
+
+
+def _refused_in_the_stream(error: dict[str, Any]) -> bytes:
+    """How the Responses API refuses a request whose stream it has opened."""
+    response = {
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "model": "gpt-5.4",
+        "output": [],
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+    }
+    begun = {**response, "status": "in_progress"}
+    failed = {**response, "status": "failed", "error": error}
+    events = [
+        {"type": "response.created", "response": begun},
+        {"type": "response.failed", "response": failed},
+    ]
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
 
 
 class _StubProvider(BaseHTTPRequestHandler):
@@ -68,11 +156,25 @@ class _StubProvider(BaseHTTPRequestHandler):
                 return
             self.connection.shutdown(socket.SHUT_RDWR)
             return
+        if "/responses" in self.path:
+            too_long = _TOO_LONG["too-long-by-code"]
+            self._reply(200, _refused_in_the_stream(too_long), "text/event-stream")
+            return
+        if "streamGenerateContent" in self.path:
+            body = json.dumps({"error": _TOO_LONG_FOR_GEMINI})
+            self._reply(400, body.encode(), "application/json")
+            return
+        if mode in _TOO_LONG:
+            body = json.dumps({"error": _TOO_LONG[mode]})
+            self._reply(400, body.encode(), "application/json")
+            return
         status = int(mode)
         if status == 502:
             self._reply(status, b"<html>502 Bad Gateway</html>", "text/html")
             return
-        body = json.dumps({"error": {"message": "stub", "type": "stub"}})
+        # A limit per minute is told in tokens as well.
+        message = "Maximum context length reached for now" if status == 429 else "stub"
+        body = json.dumps({"error": {"message": message, "type": "stub"}})
         self._reply(status, body.encode(), "application/json")
 
 
@@ -96,17 +198,23 @@ def _closed_port_url() -> str:
 
 
 async def _fail(
-    api_base: str, *, stream: bool, received_text: list[str] | None = None
+    api_base: str,
+    *,
+    stream: bool,
+    received_text: list[str] | None = None,
+    model: str = "openai/m",
+    **kwargs: str,
 ) -> BaseException:
     try:
         response = await litellm_transport.acompletion(
-            model="openai/m",
+            model=model,
             api_base=api_base,
             api_key="test-key",
             messages=[{"role": "user", "content": "hi"}],
             stream=stream,
             max_retries=0,
             timeout=httpx.Timeout(0.5, connect=0.5),
+            **kwargs,
         )
         if stream:
             async for chunk in response:
@@ -142,6 +250,67 @@ async def test_provider_answers_are_classified_by_what_the_provider_did(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("answer", sorted(_TOO_LONG))
+@pytest.mark.parametrize(
+    ("model", "kwargs"),
+    [
+        ("openai/m", {}),
+        ("hosted_vllm/m", {}),
+        ("mistral/m", {}),
+        ("azure/m", {"api_version": "2024-10-21"}),
+    ],
+)
+async def test_a_prompt_the_model_cannot_take_in_has_a_reason_of_its_own(
+    provider_url, model, kwargs, answer, stream
+):
+    exc = await _fail(
+        f"{provider_url}/{answer}/v1", stream=stream, model=model, **kwargs
+    )
+
+    failure = classify_provider_failure(exc)
+    assert failure.code == "provider_context_window_exceeded"
+    assert failure.status == 400
+    # Sending the same text again cannot help, and the provider is not down.
+    assert not failure.retryable
+    assert not failure.unavailable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "kwargs"),
+    [
+        # LiteLLM calls GPT-5.4 and later through the Responses API when there
+        # are tools.
+        ("openai/gpt-5.4", {"reasoning_effort": "low"}),
+        ("azure/gpt-5.4", {"api_version": "2025-04-01-preview"}),
+        ("gemini/gemini-2.5-flash", {}),
+    ],
+)
+async def test_some_providers_refuse_a_prompt_first_when_the_stream_is_read(
+    provider_url, model, kwargs
+):
+    lookup = {"name": "lookup", "description": "", "parameters": {"type": "object"}}
+
+    stream = await litellm_transport.acompletion(
+        model=model,
+        api_base=f"{provider_url}/any",
+        api_key="test-key",
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[{"type": "function", "function": lookup}],
+        stream=True,
+        max_retries=0,
+        **kwargs,
+    )
+    with pytest.raises(Exception) as refusal:
+        await anext(aiter(stream))
+
+    failure = classify_stream_failure(refusal.value)
+    assert failure is not None
+    assert failure.code == "provider_context_window_exceeded"
+
+
+@pytest.mark.asyncio
 async def test_a_refused_connection_is_unreachable_not_a_server_error():
     exc = await _fail(f"{_closed_port_url()}/v1", stream=True)
 
@@ -171,7 +340,11 @@ async def test_a_failed_stream_keeps_the_cause_after_receiving_text(
 
 @pytest.mark.parametrize(
     "exc",
-    [ValueError("tool arguments did not parse"), KeyError("choices")],
+    [
+        ValueError("tool arguments did not parse"),
+        KeyError("choices"),
+        ValueError("a tool answered context_length_exceeded"),
+    ],
 )
 def test_a_stream_failure_raised_by_eneo_is_not_blamed_on_the_provider(exc):
     assert classify_stream_failure(exc) is None
@@ -196,6 +369,19 @@ def test_an_already_classified_failure_keeps_its_reason():
     exc = OpenAIException("x", code="provider_timeout")
 
     assert classify_provider_failure(exc).code == "provider_timeout"
+
+
+def test_a_prompt_that_is_too_long_is_a_rejected_request_with_its_own_reason():
+    too_long = litellm_transport.PROVIDER_CONTEXT_WINDOW_EXCEEDED.to_exception()
+
+    # The type decides the HTTP status and that no adapter tries again.
+    assert isinstance(too_long, ProviderRejectedRequestException)
+    assert isinstance(too_long, litellm_transport.NON_RETRYABLE_PROVIDER_ERRORS)
+    assert too_long.details == {
+        "reason": "provider_context_window_exceeded",
+        "retryable": False,
+    }
+    assert classify_provider_failure(too_long).code == too_long.code
 
 
 def test_public_errors_carry_the_reason_and_whether_a_retry_can_help():

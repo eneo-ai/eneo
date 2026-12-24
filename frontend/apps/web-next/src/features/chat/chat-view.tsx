@@ -334,6 +334,9 @@ function ConversationView({
   const pendingAbort = useRef<AbortController | null>(null);
   // The last question and its files, for "Försök igen" after an error.
   const [lastQuestion, setLastQuestion] = useState<{ text: string; files: SentFiles } | null>(null);
+  // Whether its text went back to the composer when it failed. A question of
+  // only files has none, and a newer draft is left as it is.
+  const [questionIsBack, setQuestionIsBack] = useState(false);
   const isNewSession = useRef(initialSessionId === null);
   // False once the view unmounted: its stream may still be running.
   const mounted = useRef(false);
@@ -452,6 +455,7 @@ function ConversationView({
         const described = describeChatFailure(failure, streamErrorRef.current, t);
         announce(described.message);
         if (!pending) return;
+        setQuestionIsBack(pending.text !== "" && !input.trim());
         if (streamStartedRef.current) {
           // The accepted turn keeps its server-owned files and history. Only
           // the rejected question text returns, without replacing a newer draft.
@@ -1119,6 +1123,22 @@ function ConversationView({
       />
     ) : null;
 
+  const contextFacts: string[] = [];
+  if (failure?.context) {
+    const { used, limit } = failure.context;
+    const count = new Intl.NumberFormat(locale);
+    if (used !== undefined && limit !== undefined) {
+      contextFacts.push(
+        t("chat_context_rejection_counts", {
+          used: count.format(used),
+          limit: count.format(limit),
+          excess: count.format(used - limit)
+        })
+      );
+    }
+    if (questionIsBack && input.trim()) contextFacts.push(t("chat_context_draft_preserved"));
+  }
+
   // Generation failed: one sentence, a retry of the same question and, for
   // support, the technical facts behind "Visa detaljer". `onError` announces
   // the sentence, so the banner has no live region. Shown in both layouts: a
@@ -1129,24 +1149,7 @@ function ConversationView({
       status="error"
       title={failure.message}
       collapsible={false}
-      description={
-        failure.context ? (
-          <>
-            {failure.context.used !== undefined && failure.context.limit !== undefined && (
-              <>
-                {t("chat_context_rejection_counts", {
-                  used: new Intl.NumberFormat(locale).format(failure.context.used),
-                  limit: new Intl.NumberFormat(locale).format(failure.context.limit),
-                  excess: new Intl.NumberFormat(locale).format(
-                    failure.context.used - failure.context.limit
-                  )
-                })}{" "}
-              </>
-            )}
-            {t("chat_context_draft_preserved")}
-          </>
-        ) : undefined
-      }
+      description={contextFacts.join(" ") || undefined}
       endContent={
         sending ? undefined : (
           <>
