@@ -331,6 +331,22 @@
           }
         },
         {
+          "id": "beta-chat-answers-from-knowledge",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Ask assistants with knowledge in the beta web app",
+            "sv": "Fråga assistenter med kunskap i webbappens beta"
+          },
+          "body": {
+            "en": "In the beta web app, you now get an answer with its sources from an assistant that searches its knowledge before every reply. Until now, each question ended in an error message.",
+            "sv": "I webbappens beta får du nu svar med källor från en assistent som söker i sin kunskap inför varje svar. Hittills har varje fråga slutat i ett felmeddelande."
+          }
+        },
+        {
           "id": "beta-chat-source-reminder",
           "type": "fixed",
           "area": "chat",
