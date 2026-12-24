@@ -190,12 +190,9 @@ describe("ChatService answers left behind", () => {
     );
   });
 
-  it.each([
-    ["answered", ["session-1", "session-2", "session-3"]],
-    ["lost", ["session-2", "session-3"]]
-  ])(
-    "shows no conversation twice when more are asked for before the list is %s",
-    async (outcome, ids) => {
+  it.each(["answered", "lost"])(
+    "shows each conversation once when more are asked for before the list is %s",
+    async (outcome) => {
       const page = (next: string | null, ...sessions: string[]) => ({
         items: sessions.map((id) => ({ id })),
         count: sessions.length,
@@ -203,15 +200,17 @@ describe("ChatService answers left behind", () => {
         next_cursor: next
       });
       let settle = () => {};
-      const list = vi.fn().mockImplementation(({ pagination }) => {
-        if (pagination.cursor) return Promise.resolve(page(null, "session-3"));
-        return new Promise((resolve, reject) => {
-          settle = () =>
-            outcome === "lost"
-              ? reject(new Error("offline"))
-              : resolve(page("after-2", "session-1", "session-2"));
-        });
-      });
+      const first = page("after-2", "session-1", "session-2");
+      const list = vi
+        .fn()
+        .mockImplementation(async ({ pagination }) =>
+          pagination.cursor ? page(null, "session-3") : first
+        )
+        .mockReturnValueOnce(
+          new Promise((resolve, reject) => {
+            settle = () => (outcome === "lost" ? reject(new Error("offline")) : resolve(first));
+          })
+        );
       const chat = chatService(stillWriting(), {}, list);
       chat.init({
         eneo: {} as never,
@@ -227,7 +226,11 @@ describe("ChatService answers left behind", () => {
       settle();
       await more;
 
-      expect(chat.loadedConversations.map(({ id }) => id)).toEqual(ids);
+      expect(chat.loadedConversations.map(({ id }) => id)).toEqual([
+        "session-1",
+        "session-2",
+        "session-3"
+      ]);
     }
   );
 
