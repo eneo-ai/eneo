@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Collapsible as AstryxCollapsible } from "@/components/astryx/collapsible";
 import { IconButton } from "@astryxdesign/core/IconButton";
+import { Pagination } from "@astryxdesign/core/Pagination";
 import { useLocale, useTranslations } from "use-intl";
 import { useState } from "react";
 import { BlobPreviewDialog } from "@/features/knowledge/blobs";
@@ -205,9 +206,12 @@ function SelectedKnowledgeBlobRow({ blob }: { blob: InfoBlob }) {
 }
 
 function SelectedKnowledgeBlobList({
+  name,
   blobs,
   emptyMessage
 }: {
+  /** The source they belong to. */
+  name: string;
   blobs: InfoBlob[];
   emptyMessage: string;
 }) {
@@ -230,35 +234,22 @@ function SelectedKnowledgeBlobList({
         ))}
       </ul>
       {pageCount > 1 ? (
-        <div className="mt-2 flex items-center justify-end gap-2 border-t pt-2 text-sm">
-          <span className="text-muted-foreground">
-            {currentPage + 1} / {pageCount}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
+        <div className="mt-2 flex justify-end border-t pt-2">
+          <Pagination
+            label={t("knowledge_source_pages_aria", { name })}
+            variant="compact"
             size="sm"
-            disabled={currentPage === 0}
-            onClick={() => setPage(currentPage - 1)}
-          >
-            {t("previous")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={currentPage >= pageCount - 1}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            {t("next")}
-          </Button>
+            page={currentPage + 1}
+            totalPages={pageCount}
+            onChange={(next) => setPage(next - 1)}
+          />
         </div>
       ) : null}
     </div>
   );
 }
 
-function SelectedCollectionContent({ collectionId }: { collectionId: string }) {
+function SelectedCollectionContent({ collectionId, name }: { collectionId: string; name: string }) {
   const t = useTranslations();
   const query = useQuery(collectionBlobsQueryOptions(browserApi, collectionId));
   return (
@@ -269,13 +260,17 @@ function SelectedCollectionContent({ collectionId }: { collectionId: string }) {
       errorTitle={t("attachment_error_loading_content")}
     >
       {(blobs) => (
-        <SelectedKnowledgeBlobList blobs={blobs} emptyMessage={t("knowledge_no_files_found")} />
+        <SelectedKnowledgeBlobList
+          name={name}
+          blobs={blobs}
+          emptyMessage={t("knowledge_no_files_found")}
+        />
       )}
     </QueryStateBoundary>
   );
 }
 
-function SelectedWebsiteContent({ websiteId }: { websiteId: string }) {
+function SelectedWebsiteContent({ websiteId, name }: { websiteId: string; name: string }) {
   const t = useTranslations();
   const query = useInfiniteQuery(websiteBlobPagesQueryOptions(browserApi, websiteId));
   const blobs = flattenPages(query.data?.pages);
@@ -289,7 +284,7 @@ function SelectedWebsiteContent({ websiteId }: { websiteId: string }) {
     >
       {() => (
         <>
-          <SelectedKnowledgeBlobList blobs={blobs} emptyMessage={t("noPagesFound")} />
+          <SelectedKnowledgeBlobList name={name} blobs={blobs} emptyMessage={t("noPagesFound")} />
           <LoadMore
             query={query}
             label={t("website_indexed_content_load_more", { current: blobs.length, total })}
@@ -404,9 +399,9 @@ function SelectedKnowledgeRow({
       <CollapsibleContent>
         {expanded && expandable ? (
           isCollection ? (
-            <SelectedCollectionContent collectionId={item.id} />
+            <SelectedCollectionContent collectionId={item.id} name={title} />
           ) : (
-            <SelectedWebsiteContent websiteId={item.id} />
+            <SelectedWebsiteContent websiteId={item.id} name={title} />
           )
         ) : null}
       </CollapsibleContent>

@@ -32,7 +32,9 @@ const spies = vi.hoisted(() => ({
   titled: [] as string[],
   rated: [] as { path: string; params: unknown; body: unknown }[],
   /** While set, the files upload waits for the test to finish it. */
-  holdUpload: null as null | ((upload: { id: string; name: string }) => void)
+  holdUpload: null as null | ((upload: { id: string; name: string }) => void),
+  /** The answer to a preflight, once a test has one. */
+  estimate: null as null | Schema<"PreflightResponse">
 }));
 
 // Fails before streaming starts, or streams a short answer (AI SDK UI chunks).
@@ -194,6 +196,8 @@ vi.mock("@/lib/api/browser", () => ({
         }
         return uploaded({ id: "file-1", name: "Policy.pdf" });
       }
+      if (path.endsWith("/preflight") && spies.estimate)
+        return { data: spies.estimate, response: new Response() };
       if (path.endsWith("/title/")) spies.titled.push(init.params?.path?.session_id ?? "");
       return { data: { name: "Gräns för direktupphandling" }, response: new Response() };
     }),
@@ -220,6 +224,7 @@ afterEach(() => {
   spies.mode = "fail";
   spies.holdUpload = null;
   spies.contextStream = null;
+  spies.estimate = null;
 });
 
 const partner: ChatPartner = {
@@ -260,6 +265,12 @@ function ask(question: string) {
   fireEvent.change(textarea, { target: { value: question } });
   fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
 }
+
+/** A conversation with a question and its answer. */
+const earlierTurn: EneoUIMessage[] = [
+  { id: "q0", role: "user", parts: [{ type: "text", text: "Hej" }] },
+  { id: "a0", role: "assistant", parts: [{ type: "text", text: "Hej!", state: "done" }] }
+];
 
 function renderPdfChat() {
   const appContext = testAppContext({
@@ -383,16 +394,12 @@ describe("ChatView streaming an answer", () => {
       { id: "m-1", name: "m-1", nickname: "Modell Ett" },
       { id: "m-2", name: "m-2", nickname: "Modell Två" }
     ] as Schema<"CompletionModelPublic">[];
-    // In a conversation the composer stays mounted when a question is sent, so only the
-    // choice's own place in the save queue can hold the question.
-    const earlier: EneoUIMessage[] = [
-      { id: "q0", role: "user", parts: [{ type: "text", text: "Hej" }] },
-      { id: "a0", role: "assistant", parts: [{ type: "text", text: "Hej!", state: "done" }] }
-    ];
     try {
       renderInApp(
         <Harness
-          initialMessages={earlier}
+          // In a conversation the composer stays mounted when a question is sent, so only the
+          // choice's own place in the save queue can hold the question.
+          initialMessages={earlierTurn}
           modelSelector={
             <ModelReasoningPicker
               assistantId="assistant-resting"
@@ -888,6 +895,62 @@ describe("ChatView with nobody to answer", () => {
   );
 });
 
+describe("ChatView when the estimate exceeds the context window", () => {
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Fråga / });
+
+  /** Types a draft, reads the warning that it does not fit and closes it. */
+  async function draftTooMuch(text: string) {
+    spies.estimate = {
+      input_tokens: 12_000,
+      file_tokens: 0,
+      excluded_file_count: 0,
+      model_name: "claude-haiku",
+      context_window: 10_000,
+      context_reserve_tokens: 1000,
+      prompt_tokens: 500,
+      skill_context_tokens: 0,
+      assistant_attachment_tokens: 0
+    };
+    fireEvent.change(field(), { target: { value: text } });
+    const meter = await screen.findByRole(
+      "button",
+      { name: /^Kontextanvändning:/, expanded: false },
+      { timeout: 2000 }
+    );
+    fireEvent.click(meter);
+    await screen.findByText(
+      /^Estimatet överskrider kontextfönstret\. Det går fortfarande att skicka/
+    );
+    fireEvent.click(meter);
+    await waitFor(() => expect(meter.getAttribute("aria-expanded")).toBe("false"));
+  }
+
+  // As the warning says: it is an estimate, and the provider decides.
+  it("sends the question", async () => {
+    spies.mode = "answer";
+    renderInApp(<Harness />);
+    await draftTooMuch("Sammanfatta hela diariet");
+    fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent.map(({ text }) => text)).toEqual(["Sammanfatta hela diariet"]);
+  });
+
+  it("retries a failed question, and keeps the draft that is too long", async () => {
+    renderInApp(<Harness initialMessages={earlierTurn} />);
+    ask("Vilken gräns gäller?");
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    await draftTooMuch("Sammanfatta hela diariet");
+    spies.mode = "answer";
+    fireEvent.click(retry);
+    await screen.findByText("Gränsen är 700 000 kr.");
+    expect(spies.sent.map(({ text }) => text)).toEqual([
+      "Vilken gräns gäller?",
+      "Vilken gräns gäller?"
+    ]);
+    expect(field().value).toBe("Sammanfatta hela diariet");
+  });
+});
+
 describe("ChatView when generation fails", () => {
   it("says the session expired when the request is refused, with status and trace id for support", async () => {
     spies.mode = "refused";
@@ -1008,6 +1071,18 @@ describe("ChatView when generation fails", () => {
     );
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:policy"));
     vi.unstubAllGlobals();
+  });
+
+  it("moves the focus from Retry, which goes, to the composer in a started conversation", async () => {
+    renderInApp(<Harness initialMessages={earlierTurn} />);
+    ask("Vilken gräns gäller?");
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    retry.focus();
+    spies.mode = "hold";
+    fireEvent.click(retry);
+    await screen.findByText("Gränsen");
+    expect(retry.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Fråga / }));
   });
 
   it("restores late-rejected text without reclaiming or reuploading accepted files", async () => {

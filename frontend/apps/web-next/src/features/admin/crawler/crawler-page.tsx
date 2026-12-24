@@ -19,6 +19,7 @@ import { blockingError, ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { hasAnswered } from "@/lib/api/query";
 import { formatCalendarDate } from "@/lib/calendar-date";
+import { keepPreviousPage, useCursorPages } from "@/lib/hooks/use-paginated-query";
 import { crawlRunState, crawlRunStateLabelKey } from "@/features/knowledge/crawl-run-state";
 import { CrawlRunCounts, CrawlRunStatusLabel } from "@/features/knowledge/crawl-run-ui";
 import { CrawlDetailsDialog } from "./crawl-details-dialog";
@@ -271,12 +272,11 @@ export function CrawlerPage() {
   const baseId = useId();
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [searchInput, setSearchInput] = useState("");
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { view, period, status, search, interval, scheduleState, sort } = filters;
-  const cursor = cursors.at(-1) ?? null;
+  const { cursor, pager } = useCursorPages(filters);
   const isSchedule = view === "schedule";
 
   // The schedule view still needs the overview for the summary, the day
@@ -309,7 +309,7 @@ export function CrawlerPage() {
       cursor
     }),
     enabled: isSchedule,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage,
     refetchInterval: REFRESH_MS
   });
 
@@ -323,14 +323,16 @@ export function CrawlerPage() {
   if (!listReady && hasAnswered(overview)) setListReady(true);
   const fetchedAt = useClientTimeText(data?.as_of, "date_time");
   const rows = isSchedule ? schedule : overview;
-  const nextCursor = isSchedule ? schedule.data?.next_cursor : data?.next_cursor;
+  const pages = pager(rows);
+  // Also while it is retried: the retry button stays under focus.
+  const failed = blockingError(rows);
   const filtered =
     Boolean(search) || status !== "all" || interval !== "all" || scheduleState !== "all";
   const loading = overview.isFetching || (isSchedule && schedule.isFetching);
 
   function patch(next: Partial<Filters>) {
     setFilters((current) => ({ ...current, ...next }));
-    setCursors([null]);
+    pages.turnTo(1);
   }
 
   function changeView(next: CrawlerView) {
@@ -632,18 +634,17 @@ export function CrawlerPage() {
               ) : null}
             </form>
 
-            {/* The page's own copy for a failed poll (data kept) and a failed first read;
-              blockingError keeps the retry under focus while a first read retries. */}
-            {rows.isError || blockingError(rows) ? (
+            {/* The page's own copy for a failed poll (data kept) and a failed first read. */}
+            {rows.isError || failed ? (
               <ListError
                 error={rows.error}
-                title={data ? t("admin_crawler_refresh_error") : t("admin_crawler_error")}
+                title={failed ? t("admin_crawler_error") : t("admin_crawler_refresh_error")}
                 isRetrying={rows.isFetching}
                 onRetry={() => void rows.refetch()}
               />
             ) : null}
 
-            {rows.isPending && !blockingError(rows) ? (
+            {failed ? null : rows.isPending ? (
               <LoadingState rows={3} />
             ) : isSchedule && schedule.data ? (
               <ScheduleTable
@@ -656,7 +657,13 @@ export function CrawlerPage() {
               />
             ) : !isSchedule && data ? (
               data.items.length === 0 ? (
-                <EmptyState title={emptyTitle} headingLevel={3} isCompact />
+                // The summary above comes with the rows, so an empty list stays in it
+                // while another one loads. It says nothing about that one.
+                overview.isPlaceholderData ? (
+                  <LoadingState rows={3} />
+                ) : (
+                  <EmptyState title={emptyTitle} headingLevel={3} isCompact />
+                )
               ) : (
                 <Table
                   data={items}
@@ -678,22 +685,13 @@ export function CrawlerPage() {
                   : ""}
                 {data ? t("admin_crawler_fetched", { time: fetchedAt ?? "—" }) : ""}
               </p>
-              {cursors.length > 1 || nextCursor ? (
+              {pages.isPaged ? (
                 <Pagination
                   variant="none"
                   size="sm"
-                  page={cursors.length}
-                  hasMore={Boolean(nextCursor)}
-                  isDisabled={rows.isFetching}
-                  onChange={(page) =>
-                    setCursors((current) =>
-                      page < current.length
-                        ? current.slice(0, page)
-                        : nextCursor
-                          ? [...current, nextCursor]
-                          : current
-                    )
-                  }
+                  page={pages.page}
+                  hasMore={pages.hasNextPage}
+                  onChange={pages.turnTo}
                   label={views.find((item) => item.id === view)?.label ?? t("admin_crawler_title")}
                 />
               ) : null}

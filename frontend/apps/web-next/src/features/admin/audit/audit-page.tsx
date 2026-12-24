@@ -1,16 +1,19 @@
+import { Pagination } from "@astryxdesign/core/Pagination";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { pushUrl, replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
+import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
-import { QueryStateBoundary } from "@/components/composites/query-state";
+import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { useFocusRescue } from "@/lib/focus-rescue";
+import { useLastAnswer } from "@/lib/hooks/use-last-answer";
 import { useSearchDraft } from "@/lib/hooks/use-search-draft";
 import { showListTop } from "@/lib/show-list-top";
 import { cn } from "@/lib/utils";
@@ -30,7 +33,6 @@ function LogsTab() {
   const filters = useMemo(() => parseAuditFilters(searchParams), [searchParams]);
   const search = useSearchDraft(filters.search);
   const [showExport, setShowExport] = useState(false);
-  const [paging, setPaging] = useState<"previous" | "next" | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -49,6 +51,7 @@ function LogsTab() {
     placeholderData: keepPreviousData
   });
   const { data, error, isPlaceholderData } = logsQuery;
+  const failed = blockingError(logsQuery);
 
   // 401 = no active access session; show the justification gate instead. When
   // the session ends while the log is open, focus follows to the gate.
@@ -70,16 +73,15 @@ function LogsTab() {
     replaceUrl(query ? `${pathname}?${query}` : pathname);
   }
 
-  const totalPages = data?.total_pages ?? 1;
-
-  // While the next page loads, the pressed button stays enabled so it keeps
-  // focus (aria-busy), and presses are ignored.
-  function turnPage(direction: "previous" | "next") {
-    if (isPlaceholderData) return;
-    showListTop(listRef.current);
-    setPaging(direction);
-    patchFilters({ page: filters.page + (direction === "next" ? 1 : -1) });
-  }
+  const counted = useLastAnswer({ ...filters, page: undefined }, logsQuery);
+  const lastPage = Math.max(1, counted?.total_pages ?? 1);
+  const shownPage = data && !failed ? data.page : filters.page;
+  // A page past the end (its entries were removed, or an old link): show the last page.
+  useEffect(() => {
+    if (!data || isPlaceholderData || filters.page <= lastPage) return;
+    const query = auditFiltersSearchParams({ ...filters, page: lastPage }).toString();
+    replaceUrl(query ? `${pathname}?${query}` : pathname);
+  }, [data, isPlaceholderData, filters, lastPage, pathname]);
 
   return (
     <>
@@ -102,10 +104,17 @@ function LogsTab() {
             }}
           />
 
-          <div ref={listRef} className={cn(isPlaceholderData && "opacity-60 transition-opacity")}>
+          <div
+            ref={listRef}
+            tabIndex={-1}
+            aria-busy={isPlaceholderData || undefined}
+            className={cn(isPlaceholderData && !failed && "opacity-60 transition-opacity")}
+          >
             <QueryStateBoundary query={logsQuery} rows={5}>
               {(page) =>
-                page.logs.length === 0 ? (
+                page.page > Math.max(1, page.total_pages) ? (
+                  <LoadingState rows={5} />
+                ) : page.logs.length === 0 ? (
                   <EmptyState title={t("audit_no_logs_found")} />
                 ) : (
                   <AuditTable logs={page.logs} />
@@ -114,32 +123,23 @@ function LogsTab() {
             </QueryStateBoundary>
           </div>
 
-          {totalPages > 1 && (
+          {counted && lastPage > 1 && (
             <div className="flex items-center justify-between">
+              {/* The page in view: while the next one loads, still the one before it. */}
               <span className="text-muted-foreground text-sm">
-                {t("page")} {data?.page ?? filters.page} / {totalPages}
-                {data?.total_count != null && ` · ${data.total_count}`}
+                {t("page")} {Math.min(shownPage, lastPage)} / {lastPage} · {counted.total_count}
               </span>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={(data?.page ?? 1) <= 1}
-                  aria-busy={(isPlaceholderData && paging === "previous") || undefined}
-                  onClick={() => turnPage("previous")}
-                >
-                  {t("previous")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={(data?.page ?? 1) >= totalPages}
-                  aria-busy={(isPlaceholderData && paging === "next") || undefined}
-                  onClick={() => turnPage("next")}
-                >
-                  {t("next")}
-                </Button>
-              </div>
+              <Pagination
+                variant="none"
+                page={Math.min(filters.page, lastPage)}
+                totalPages={lastPage}
+                onChange={(page) => {
+                  showListTop(listRef.current);
+                  patchFilters({ page });
+                  // Should the pager leave (one page is left), focus moves to the list.
+                  rescueFocus(listRef.current);
+                }}
+              />
             </div>
           )}
 

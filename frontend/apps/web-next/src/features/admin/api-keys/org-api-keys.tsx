@@ -1,3 +1,4 @@
+import { Pagination } from "@astryxdesign/core/Pagination";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Plus, RefreshCw, Settings, ShieldCheck } from "lucide-react";
@@ -318,30 +319,17 @@ export function OrgApiKeysPage() {
         </TabsContent>
       </Tabs>
 
-      {lookup === null && (list.hasPreviousPage || list.hasNextPage) && (
-        <div className="flex justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!list.hasPreviousPage}
-            onClick={() => {
-              list.previousPage();
+      {lookup === null && list.isPaged && (
+        <div className="flex justify-end">
+          <Pagination
+            variant="none"
+            page={list.page}
+            hasMore={list.hasNextPage}
+            onChange={(page) => {
+              list.turnTo(page);
               showListTop(panelRef.current);
             }}
-          >
-            {t("previous")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!list.hasNextPage}
-            onClick={() => {
-              list.nextPage();
-              showListTop(panelRef.current);
-            }}
-          >
-            {t("next")}
-          </Button>
+          />
         </div>
       )}
 

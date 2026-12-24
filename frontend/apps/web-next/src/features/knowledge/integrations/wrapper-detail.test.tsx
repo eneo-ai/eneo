@@ -997,6 +997,21 @@ describe("WrapperDetail documents", () => {
     expect(announcements.said).toEqual(["Sida 2 av 2"]);
   });
 
+  it("keeps the pager, and the keyboard's place, when a page cannot be read", async () => {
+    const pages = documentPages(() => 60);
+    state.documents.i1 = (query: Query) =>
+      (query.offset ?? 0) > 0 ? Promise.reject(new Error("away")) : pages(query);
+    show([mall, protokoll], "/spaces/space-1/knowledge/integrations/wrapper/w1?folder=i1");
+    await screen.findByRole("button", { name: /Dokument 1\.docx/ });
+    const next = screen.getByRole("button", { name: "Gå till nästa sida" });
+    next.focus();
+    fireEvent.click(next);
+    await screen.findByText("Dokumenten kunde inte läsas in");
+    expect(document.activeElement).toBe(next);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByRole("button", { name: /Dokument 1\.docx/ })).toBeTruthy();
+  });
+
   it("announces what a sort shows once it is in, and not a reload after a sync", async () => {
     state.documents.i1 = documentPages(() => 60);
     const { queryClient } = show(
