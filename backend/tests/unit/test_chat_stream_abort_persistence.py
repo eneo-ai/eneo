@@ -452,6 +452,73 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
 
 
 @pytest.mark.asyncio
+async def test_a_stopped_answer_is_saved_with_the_sources_it_cites():
+    cited, unused = (SimpleNamespace(id=uuid4(), info_blob_id=uuid4()) for _ in "ab")
+    tool_source, unused_tool_source = (
+        McpToolReference(
+            id=uuid4(),
+            tool_call_id="call-1",
+            mcp_tool_name="search",
+            uri="https://example.test/opening-hours",
+            mime_type="text/plain",
+            content="Open 8-16",
+            meta={},
+            order=order,
+        )
+        for order in range(2)
+    )
+
+    async def fake_completion_stream():
+        yield Completion(
+            response_type=ResponseType.TOOL_CALL,
+            mcp_tool_references=[tool_source, unused_tool_source],
+        )
+        for source in (cited.info_blob_id, tool_source.id):
+            yield Completion(
+                response_type=ResponseType.TEXT,
+                text=f'Open 8-16 <inref id="{str(source)[:8]}"/>',
+            )
+        yield Completion(response_type=ResponseType.TEXT, text=" every day")
+
+    svc = _make_assistant_service_for_streaming(AsyncMock())
+    persist = AsyncMock()
+
+    with patch.object(
+        session_service_module, "persist_partial_question_answer", persist
+    ):
+        from eneo.assistants.assistant_service import AssistantService
+
+        gen = await AssistantService._handle_response(  # pyright: ignore[reportPrivateUsage]
+            svc,  # pyright: ignore[reportArgumentType]
+            response=SimpleNamespace(
+                completion=fake_completion_stream(),
+                total_token_count=5,
+                usage=None,
+                extended_logging=None,
+            ),
+            datastore_result=SimpleNamespace(
+                info_blobs=[], no_duplicate_chunks=[unused, cited]
+            ),
+            question="When are you open?",
+            files=[],
+            completion_model=SimpleNamespace(id=uuid4(), name="gpt-4"),
+            session=_make_session_in_db(),
+            stream=True,
+            assistant_id=uuid4(),
+            question_id=uuid4(),
+            version=2,
+            **_skill_runtime_args(),
+        )
+        await _drain_until(gen, 3)
+        await gen.aclose()
+        await asyncio.sleep(0)
+
+    persist.assert_awaited_once()
+    assert persist.await_args.kwargs["info_blob_chunks"] == [cited]
+    assert persist.await_args.kwargs["mcp_tool_references"] == [tool_source]
+
+
+@pytest.mark.asyncio
 async def test_streaming_abort_persists_changed_skill_evidence_without_text():
     async def fake_completion_stream():
         yield Completion(

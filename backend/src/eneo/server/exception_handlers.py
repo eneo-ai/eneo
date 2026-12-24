@@ -38,8 +38,6 @@ from eneo.main.exceptions import (
     EXCEPTION_MAP,
     ErrorCodes,
     UnauthorizedException,
-    default_message_for_status,
-    public_message,
 )
 from eneo.main.models import GeneralError
 from eneo.main.request_context import get_request_context
@@ -140,6 +138,22 @@ class ExceptionContext(Protocol):
     context: dict[str, object] | None
     details: dict[str, object] | None
     code: str | None
+
+
+def _default_message_for_status(status_code: int) -> str:
+    if status_code == 400:
+        return "Bad request."
+    if status_code == 401:
+        return "Unauthenticated."
+    if status_code == 403:
+        return "Forbidden: you do not have permission to perform this action."
+    if status_code == 404:
+        return "Not found"
+    if status_code == 409:
+        return "Conflict."
+    if status_code >= 500:
+        return "Something went wrong."
+    return "Request failed."
 
 
 def default_error_code_for_status(status_code: int) -> ErrorCodes:
@@ -442,6 +456,30 @@ DOMAIN_EXCEPTION_MAP: dict[type[Exception], tuple[int, str | None, ErrorCodes]] 
 }
 
 
+_MAPPED_EXCEPTIONS: dict[type[Exception], tuple[int, str | None, ErrorCodes]] = {
+    **EXCEPTION_MAP,
+    **DOMAIN_EXCEPTION_MAP,
+}
+
+
+def _public_message(exc: Exception, *, status_code: int, fixed: str | None) -> str:
+    """What a mapped exception tells the caller: the map's text, or its own."""
+    message = fixed or str(exc)
+    return message if message.strip() else _default_message_for_status(status_code)
+
+
+def mapped_answer(exc: Exception) -> tuple[int, str] | None:
+    """The status and message a mapped exception is answered with, by its nearest
+    listed class as Starlette picks a handler. None when no class is listed."""
+    for kind in type(exc).__mro__:
+        if kind in _MAPPED_EXCEPTIONS:
+            status_code, fixed, _ = _MAPPED_EXCEPTIONS[kind]
+            return status_code, _public_message(
+                exc, status_code=status_code, fixed=fixed
+            )
+    return None
+
+
 def _http_exception_body(
     exc: StarletteHTTPException, request_id: str | None
 ) -> dict[str, Any]:
@@ -472,7 +510,7 @@ def _http_exception_body(
     message = (
         raised_message
         if isinstance(raised_message, str)
-        else default_message_for_status(exc.status_code)
+        else _default_message_for_status(exc.status_code)
     )
     # No status-default `eneo_error_code`: both clients prefer a category's
     # catalog text over the message, which would turn a specific refusal into
@@ -578,11 +616,11 @@ def add_exception_handlers(app: FastAPI):
 
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
 
-    exception_handlers = (
-        *EXCEPTION_MAP.items(),
-        *DOMAIN_EXCEPTION_MAP.items(),
-    )
-    for exception, (status_code, error_message, error_code) in exception_handlers:
+    for exception, (
+        status_code,
+        error_message,
+        error_code,
+    ) in _MAPPED_EXCEPTIONS.items():
 
         def handler(
             request: Request,
@@ -591,7 +629,7 @@ def add_exception_handlers(app: FastAPI):
             error_message: str | None = error_message,
             error_code: ErrorCodes = error_code,
         ) -> JSONResponse:
-            message = public_message(exc, status_code=status_code, fixed=error_message)
+            message = _public_message(exc, status_code=status_code, fixed=error_message)
             request_id = extract_request_id(request)
             context = _exception_context(status_code=status_code, exc=exc)
             raw_details = getattr(exc, "details", None)

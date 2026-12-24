@@ -3160,7 +3160,8 @@ class TenantModelAdapter(CompletionModelAdapter):
         self, exc: Exception, failure: litellm_transport.ProviderFailure | None
     ) -> Exception | None:
         """What a client that does not stream is answered with when a stream
-        fails: the same as when `get_response` does."""
+        fails: the same as when `get_response` does. None for a fault in Eneo,
+        which the event's own status answers."""
         if isinstance(exc, _OWN_FAILURES):
             return exc
         refused = litellm_transport.refused_credentials(

@@ -246,6 +246,22 @@
           }
         },
         {
+          "id": "stopped-answers-keep-their-sources",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Keep the sources of an answer you stop",
+            "sv": "Behåll källorna i ett svar du stoppar"
+          },
+          "body": {
+            "en": "If you stop an answer, or it is cut off, the sources it refers to are still there when you open the conversation again.",
+            "sv": "Om du stoppar ett svar, eller om det bryts, finns källorna som svaret hänvisar till kvar när du öppnar konversationen igen."
+          }
+        },
+        {
           "id": "sso-sign-in-refusal-reasons",
           "aliases": ["beta-sign-in-reference-copy"],
           "type": "improved",
