@@ -7,6 +7,7 @@ import { expectNoAxeViolations } from "$lib/test/axe";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 
+import { goto } from "$app/navigation";
 import AccessJustificationForm from "./AccessJustificationForm.svelte";
 
 it("has nothing a screen reader would get wrong", async () => {
@@ -39,6 +40,12 @@ it("leaves focus alone on a first visit", async () => {
     .element(page.getByRole("heading", { name: m.audit_access_required_title() }))
     .toBeVisible();
   expect(document.activeElement).toBe(document.body);
+});
+
+it("leaves the audit log for the admin page when it is cancelled", async () => {
+  render(AccessJustificationForm, { onSubmit: vi.fn() });
+  await page.getByRole("button", { name: m.audit_access_cancel() }).click();
+  expect(goto).toHaveBeenCalledExactlyOnceWith("/admin");
 });
 
 it("keeps both buttons within reach on a phone", async () => {

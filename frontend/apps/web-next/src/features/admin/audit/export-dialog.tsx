@@ -41,6 +41,19 @@ import {
 const POLL_MS = 2000;
 const RUNNING = new Set(["pending", "processing"]);
 const hasAccessEnded = (error: unknown) => error instanceof EneoApiError && error.status === 401;
+/** The server's answers to a cancellation of an export that is over, or gone. */
+const isOver = (error: unknown) =>
+  error instanceof EneoApiError && (error.status === 400 || error.status === 404);
+
+const cancelExport = (job_id: string) =>
+  unwrap(
+    browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", { params: { path: { job_id } } })
+  );
+
+/** Nobody can get the file of an export that the dialog lets go, so it is not made either. */
+function cancelUnseen(job_id: string) {
+  cancelExport(job_id).catch(() => {}); // Refused, the export ends by itself.
+}
 
 /**
  * Refresh the authorized status before each download, then let the browser
@@ -78,9 +91,14 @@ export function ExportDialog({
   }
 
   const request = filters && auditExportRequest(filters, format);
+  const latestStart = useRef({ isLetGo: false });
   const start = useMutation({
     mutationFn: (body: ExportJobRequest) =>
       unwrap(browserApi.POST("/api/v1/audit/logs/export/async", { body })),
+    onMutate: () => (latestStart.current = { isLetGo: false }),
+    onSuccess: ({ job_id }, _body, { isLetGo }) => {
+      if (isLetGo) cancelUnseen(job_id);
+    },
     // Also for a start that is let go: the log is still open behind the dialog.
     onError: tellList
   });
@@ -110,16 +128,11 @@ export function ExportDialog({
   }, [endedWhileRunning, queryClient]);
 
   const cancel = useMutation({
-    mutationFn: (job_id: string) =>
-      unwrap(
-        browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", {
-          params: { path: { job_id } }
-        })
-      ),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["audit-export", jobId] });
-    },
-    onError: onRefusal
+    mutationFn: cancelExport,
+    onSettled: (_answer, error) => {
+      if (error && !isOver(error)) onRefusal(error);
+      else void queryClient.invalidateQueries({ queryKey: ["audit-export", jobId] });
+    }
   });
 
   const download = useMutation({
@@ -145,7 +158,10 @@ export function ExportDialog({
     onError: onRefusal
   });
 
-  const running = status ? RUNNING.has(status.status) : jobId !== null && !statusIsError;
+  const expired =
+    statusIsError && statusError instanceof EneoApiError && statusError.status === 404;
+  const running =
+    !expired && (status ? RUNNING.has(status.status) : jobId !== null && !statusIsError);
   // The server accepts a cancellation at once, but the export ends only when a
   // worker gets to it.
   const cancelling =
@@ -153,8 +169,6 @@ export function ExportDialog({
   const complete = status?.status === "completed";
   const failed = status?.status === "failed";
   const cancelled = status?.status === "cancelled";
-  const expired =
-    statusIsError && statusError instanceof EneoApiError && statusError.status === 404;
   const terminal = complete || failed || cancelled || statusIsError;
   const statusMessage = complete
     ? t("audit_export_completed")
@@ -190,9 +204,11 @@ export function ExportDialog({
   }, [open, step, rescueFocus]);
 
   function dismiss() {
+    if (jobId && running && !cancelling) cancelUnseen(jobId);
     setJobId(null);
     // An export still starting is let go too. It would otherwise be shown the
     // next time, when the list can have other filters.
+    latestStart.current.isLetGo = true;
     start.reset();
     onOpenChange(false);
   }
@@ -216,7 +232,9 @@ export function ExportDialog({
               />
             ) : (
               <>
-                {!statusIsError && <Progress value={status?.progress ?? 0} />}
+                {!statusIsError && (
+                  <Progress value={status?.progress ?? 0} aria-label={statusMessage} />
+                )}
                 <p className="text-muted-foreground text-sm">{statusMessage}</p>
               </>
             )}
@@ -280,9 +298,8 @@ export function ExportDialog({
             <Button onClick={dismiss}>{t("close")}</Button>
           ) : (
             <>
-              {/* An export that is starting is let go, not stopped. */}
               <Button variant="outline" onClick={dismiss}>
-                {t(start.isPending ? "close" : "cancel")}
+                {t("cancel")}
               </Button>
               <Button
                 aria-busy={start.isPending || isListLoading || undefined}

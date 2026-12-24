@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -147,6 +147,17 @@ describe("AuditFilterBar", () => {
     });
     fireEvent.click(await screen.findByRole("option", { name: "anna.lind@example.se" }));
     expect(onChange).toHaveBeenLastCalledWith({ userId: "u1", userLabel: "anna.lind@example.se" });
+  });
+
+  it("counts today as one of the last 7 days", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 15) });
+    onTestFinished(() => void vi.useRealTimers());
+    const onChange = vi.fn();
+    renderInApp(<AuditFilterBar filters={DEFAULT_AUDIT_FILTERS} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Öppna kalender" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Senaste 7 dagarna" }));
+    expect(onChange).toHaveBeenLastCalledWith({ from_date: "2026-12-18", to_date: "2026-12-24" });
   });
 
   it("opens the fields in a bottom sheet on a phone and hands focus back on close", async () => {

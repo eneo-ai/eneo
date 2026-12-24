@@ -14,6 +14,12 @@ vi.mock("@/lib/api/toast", () => ({ toastApiError }));
 import { AUDIT_LOGS_KEY } from "./audit";
 import { ExportDialog } from "./export-dialog";
 
+/** The ids of the exports that the server was asked to cancel. */
+const cancelled = () =>
+  api.POST.mock.calls.flatMap(([path, options]) =>
+    path.endsWith("/cancel") ? [options.params.path.job_id] : []
+  );
+
 async function flush(ms = 20) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -90,6 +96,9 @@ describe("ExportDialog", () => {
     await flush(2_000);
     expect(api.GET).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/Exporten har gått ut/, { selector: "p" })).toBeTruthy();
+    // There is nothing left to cancel.
+    expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
 
     await flush(10_000);
     expect(api.GET).toHaveBeenCalledTimes(2);
@@ -180,7 +189,44 @@ describe("ExportDialog", () => {
     expect(says("Exporterar...")).toBeTruthy();
   });
 
-  it("lets go of an export when it is closed while the export starts", async () => {
+  it("shows an export that was over when it was cancelled, without an error", async () => {
+    const answer = (data: object) => ({ data, response: new Response("{}") });
+    api.POST.mockResolvedValueOnce(answer({ job_id: "job-1" }));
+    api.GET.mockResolvedValueOnce(answer({ job_id: "job-1", status: "processing", progress: 90 }));
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+    await flush();
+
+    api.GET.mockResolvedValue(answer({ job_id: "job-1", status: "completed", progress: 100 }));
+    api.POST.mockRejectedValueOnce(new EneoApiError("Cannot be cancelled", { status: 400 }));
+    fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+    await flush();
+    expect(screen.getByRole("button", { name: "Ladda ner" })).toBeTruthy();
+    expect(toastApiError).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("cancels an export that runs when the dialog is closed", async () => {
+    const answer = (data: object) => ({ data, response: new Response("{}") });
+    api.POST.mockResolvedValueOnce(answer({ job_id: "job-1" }));
+    api.GET.mockResolvedValue(answer({ job_id: "job-1", status: "processing", progress: 40 }));
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+    await flush();
+
+    // Nobody can get its file any more. A refusal is no concern of whoever closed it.
+    api.POST.mockRejectedValueOnce(new EneoApiError("Busy", { status: 503 }));
+    fireEvent.click(screen.getByRole("button", { name: "Stäng" }));
+    await flush();
+    expect(cancelled()).toEqual(["job-1"]);
+    expect(toastApiError).not.toHaveBeenCalled();
+  });
+
+  it("cancels an export when it is closed while the export starts", async () => {
     let started: (answer: object) => void = () => {};
     api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));
     const onOpenChange = vi.fn();
@@ -197,12 +243,12 @@ describe("ExportDialog", () => {
     const format = screen.getByRole("combobox", { name: "Exportformat" });
     expect(format).toHaveProperty("disabled", true);
 
-    // Nothing here stops the export any more, and nothing says so.
-    expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
-    fireEvent.click(screen.getAllByRole("button", { name: "Stäng" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    expect(cancelled()).toEqual([]); // until it has an id
     started({ data: { job_id: "job-1" }, response: new Response("{}") });
     await flush();
+    expect(cancelled()).toEqual(["job-1"]);
 
     // Opened again, the dialog asks for a new one.
     expect(screen.queryByRole("progressbar")).toBeNull();
@@ -231,7 +277,7 @@ describe("ExportDialog", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
       await flush();
-      fireEvent.click(screen.getAllByRole("button", { name: "Stäng" })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: "Stäng" }));
       refuse(new EneoApiError("Refused", { status }));
       await flush();
 
@@ -249,7 +295,7 @@ describe("ExportDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
     await flush();
-    const close = screen.getAllByRole("button", { name: "Stäng" }).at(-1)!;
+    const close = screen.getByRole("button", { name: "Stäng" });
     close.focus();
     started({ data: { job_id: "job-1" }, response: new Response("{}") });
     await flush();

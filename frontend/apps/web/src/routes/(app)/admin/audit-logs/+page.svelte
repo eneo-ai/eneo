@@ -86,6 +86,8 @@
   let hasSession = $derived(hasSessionState);
   let accessEnded = $state(false); // while the log was open
   let accessStatus = $state("");
+  let reasonsGiven = 0; // here, for one access after another
+  let logArea = $state<HTMLElement | null>(null);
 
   // Tab state
   let activeTab = $state<"logs" | "config">("logs");
@@ -133,10 +135,16 @@
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own query string
       await goto(`/admin/audit-logs${window.location.search}`, { invalidateAll: true });
       if (hasLeft) return;
+      reasonsGiven += 1;
       useClientSideData = false;
       accessEnded = false;
       accessStatus = "";
-      if (isExporting) void pollExport();
+      if (exportStatus === "cancelling") void sendCancellation();
+      else if (isExporting) void pollExport();
+
+      // Whoever gave the reason lost their place with the form, and continues in the log.
+      await tick();
+      if (document.activeElement === document.body) logArea?.focus();
     } catch (error) {
       console.error("Failed to create audit access session:", error);
       // Error will be shown by the form component
@@ -593,7 +601,7 @@
     if (newScope === searchScope) return;
 
     searchScope = newScope;
-    if (newScope === "entity") selectedUser = null;
+    selectedUser = null; // the text now searches entries, or names nobody yet
     suggestUsers(searchQuery);
   }
 
@@ -630,6 +638,7 @@
     exportStatus = "pending";
     exportFilename = `audit_logs_${period}.${extension}`;
     const step = ++exportStep;
+    const reason = reasonsGiven;
     // The browser calls the backend itself, as it does for the log list, so
     // the audit access session cookie goes along.
     exportRequest = eneo.audit.requestExport({
@@ -645,7 +654,9 @@
       stopPolling(); // and there is nothing to cancel
       isExporting = false;
       exportStatus = "failed";
-      if (!hasAccessEnded(err)) exportError = getErrorMessage(err, m.audit_export_failed());
+      // A refusal from before a new reason was given does not end the access it opened.
+      if (reason === reasonsGiven && hasAccessEnded(err)) return;
+      exportError = getErrorMessage(err, m.audit_export_failed());
     }
   }
 
@@ -701,22 +712,31 @@
     return ++exportStep;
   }
 
-  async function cancelExport() {
+  function cancelExport() {
     if (exportStatus === "cancelling") return;
     exportStatus = "cancelling";
+    void sendCancellation();
+  }
+
+  async function sendCancellation() {
     const step = stopPolling();
     try {
       const { job_id } = await exportRequest;
       await eneo.audit.cancelExport({ job_id });
-      if (step !== exportStep) return;
-      exportStatus = "cancelled";
-      exportError = m.audit_export_cancel_accepted();
-      isExporting = false;
     } catch (err) {
-      if (step !== exportStep || hasAccessEnded(err)) return;
-      toastError(err);
-      void pollExport(); // it still runs
+      if (step !== exportStep) return;
+      if (hasAccessEnded(err)) return; // sent again once there is a new reason
+      // An export that is over cannot be cancelled. The file is not wanted all the same.
+      if (![400, 404].includes((err as { status?: number })?.status ?? 0)) {
+        toastError(err);
+        void pollExport(); // it still runs
+        return;
+      }
     }
+    if (step !== exportStep) return;
+    exportStatus = "cancelled";
+    exportError = m.audit_export_cancel_accepted();
+    isExporting = false;
   }
 
   function resetExportState() {
@@ -819,7 +839,9 @@
 
 <svelte:window onclick={handleClickOutside} />
 
-<p class="sr-only" role="status">{accessStatus}</p>
+<p class="sr-only" role="status">
+  {accessStatus || (exportStatus === "cancelling" ? m.audit_export_cancelling() : "")}
+</p>
 
 <Page.Root>
   <Page.Header>
@@ -967,7 +989,13 @@
           replacesLog={accessEnded ? handOverTo : undefined}
         />
       {:else}
-        <div class="px-4 pb-8 sm:px-6 lg:px-8">
+        <div
+          bind:this={logArea}
+          role="region"
+          aria-label={m.audit_logs()}
+          tabindex="-1"
+          class="focus-visible:ring-accent-default rounded-lg px-4 pb-8 outline-none focus-visible:ring-2 focus-visible:ring-inset sm:px-6 lg:px-8"
+        >
           <!-- Retention Policy Section -->
           <div
             class="border-default bg-subtle mb-8 rounded-xl border p-5 transition-shadow duration-200 hover:shadow-md"

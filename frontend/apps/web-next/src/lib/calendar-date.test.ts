@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dayEnd, dayStart, formatCalendarDate, isoDate, nextDay } from "./calendar-date";
+import { dayEnd, dayStart, formatCalendarDate, isoDate, lastDays, nextDay } from "./calendar-date";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -49,4 +49,11 @@ describe("formatCalendarDate", () => {
   it("gives an invalid date back as it is", () => {
     expect(formatCalendarDate("2026-02-30", "sv", { dateStyle: "long" })).toBe("2026-02-30");
   });
+});
+
+it("counts today as one of the last days", () => {
+  const now = new Date(2026, 11, 24, 15);
+  expect(lastDays(1, now)).toEqual({ start: "2026-12-24", end: "2026-12-24" });
+  expect(lastDays(7, now)).toEqual({ start: "2026-12-18", end: "2026-12-24" });
+  expect(lastDays(30, now)).toEqual({ start: "2026-11-25", end: "2026-12-24" });
 });

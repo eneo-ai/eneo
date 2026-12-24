@@ -116,9 +116,9 @@
     }
   }
 
-  // Handle cancel - go back to audit logs without filters
+  // The address keeps the filters for whoever comes back
   function handleCancel() {
-    goto(resolve("/admin/audit-logs"), { replaceState: true });
+    goto(resolve("/admin"));
   }
 
   // Handle keyboard shortcuts
@@ -160,7 +160,7 @@
           </div>
           <div class="flex-1">
             <h3
-              class="text-default mb-2 text-lg font-semibold tracking-tight outline-none"
+              class="text-default focus-visible:ring-accent-default mb-2 rounded-sm text-lg font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
               tabindex="-1"
               {@attach replacesLog}
             >

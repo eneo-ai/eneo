@@ -69,3 +69,10 @@ export function formatCalendarDate(
   }
   return formatter.format(new Date(`${date}T00:00:00Z`));
 }
+
+/** The last `days` calendar dates where the viewer is, today included. */
+export function lastDays(days: number, now = new Date()): { start: IsoDate; end: IsoDate } {
+  const start = new Date(now);
+  start.setDate(start.getDate() + 1 - days);
+  return { start: isoDate(start), end: isoDate(now) };
+}
