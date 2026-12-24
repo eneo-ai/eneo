@@ -176,6 +176,34 @@ describe("describeChatFailure", () => {
 });
 
 describe("context rejection facts", () => {
+  it("recognizes a question the model cannot take in by its reason, not by its wording", () => {
+    const reason = "provider_context_window_exceeded";
+    const body = { message: "Backend text", eneo_error_code: 9041, code: reason };
+    const refused = apiErrorFromResponse(new Response(null, { status: 400 }), body);
+    // Refused before the answer started, the same body as the AI SDK passes it
+    // on, and refused once the answer stream was open.
+    for (const [error, streamError] of [
+      [refused, null],
+      [new Error(JSON.stringify(body)), null],
+      [new Error("Backend text"), { code: 400, reason }]
+    ] as const) {
+      const failure = describeChatFailure(error, streamError, t);
+      expect(failure.message).toBe("context_window_exceeded");
+      expect(failure.context).toEqual({});
+      expect(failure.details).toContain("Backend text");
+    }
+  });
+
+  it("leaves other refusals by the provider without the advice about length", () => {
+    const failure = describeChatFailure(
+      new Error("Backend text"),
+      { code: 400, reason: "provider_rejected_request" },
+      t
+    );
+    expect(failure.message).toBe("provider_failure_rejected_request");
+    expect(failure.context).toBeUndefined();
+  });
+
   it("reads real HTTP9003 details and the SDK JSON error body", () => {
     const details = { tokens_used: 12000, token_limit: 10000 };
     expect(
