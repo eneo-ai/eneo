@@ -16,7 +16,8 @@ export function getChatQueryParams({
   // the one this page was opened with belongs to that chat partner only.
   const paramMap: Record<string, string | undefined> = {
     session_id: conversation?.id,
-    tab: tab ?? currentParams.get("tab") ?? undefined
+    // A tab chosen since the page was opened is in its state, not in its address
+    tab: tab ?? page.state.tab ?? currentParams.get("tab") ?? undefined
   };
 
   // Only add partner info if not a default assistant

@@ -39,14 +39,17 @@ vi.mock("$lib/features/attachments/AttachmentUrlService.svelte", () => ({
   getAttachmentUrlService: () => ({})
 }));
 vi.mock("$lib/features/file-preview/FilePreview.svelte", () => ({ initFilePreview: () => {} }));
-vi.mock("$lib/features/chat/components/conversation/ConversationView.svelte", () => ({
-  default: () => {}
-}));
+const opened = vi.hoisted(() => ({ chat: undefined as unknown as ChatService }));
+vi.mock("$lib/features/chat/components/conversation/ConversationView.svelte", async () => {
+  const { getChatService } = await import("$lib/features/chat/ChatService.svelte");
+  return { default: () => void (opened.chat = getChatService()) };
+});
 vi.mock("$lib/features/chat/components/switcher/AssistantSwitcher.svelte", () => ({
   default: () => {}
 }));
 vi.mock("./insights/InsightsPage.svelte", () => ({ default: () => {} }));
 
+import type { ChatService } from "$lib/features/chat/ChatService.svelte";
 import ChatPage from "./+page.svelte";
 
 const conversation = (id: number) => ({
@@ -78,7 +81,7 @@ function openHistory({ open, total }: { open?: number; total: number }) {
       initialConversation: open ? conversation(open) : null,
       missingConversation: false,
       initialHistory: {
-        items: [conversation(total), conversation(total - 1)],
+        items: [conversation(total), conversation(total - 1)].slice(0, total),
         total_count: total,
         next_cursor: total > 2 ? "next" : null
       }
@@ -125,11 +128,62 @@ it("loads one page for two quick presses, and keeps the keyboard's place", async
   await expect.element(more).toHaveFocus();
   expect(list).toHaveBeenCalledOnce();
 
+  // The button goes with the last page, and the keyboard goes on at what came.
   list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 5, next_cursor: null });
   await userEvent.keyboard("{Enter}");
-  await expect.element(count(m.loaded_all_conversations({ total: 5 }))).toHaveFocus();
+  await expect.element(row(1)).toHaveFocus();
   await expect.element(more).not.toBeInTheDocument();
-  await expect.element(row(1)).toBeInTheDocument();
+  await expect.element(count(m.loaded_all_conversations({ total: 5 }))).toBeInTheDocument();
+});
+
+it.each([
+  ["the next one", 3, 1, 2],
+  ["the one before the last", 2, 2, 2]
+])("goes on at %s after a deletion", async (_, total, nth, goesOnAt) => {
+  openHistory({ total });
+  const button = page.getByRole("button", { name: m.delete_conversation() }).nth(nth - 1);
+  (button.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  await page.getByRole("button", { name: m.delete(), exact: true }).click();
+
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await expect.element(row(goesOnAt)).toHaveFocus();
+});
+
+it("goes on at the heading once every conversation is deleted", async () => {
+  openHistory({ total: 1 });
+  await deleteFirst();
+  await expect.element(page.getByRole("heading", { name: m.history() })).toHaveFocus();
+});
+
+it("goes on at the count when the filter hides what came", async () => {
+  openHistory({ total: 3 });
+  await page.getByRole("textbox").fill("Conversation 3");
+  await expect.element(row(2)).not.toBeInTheDocument();
+  list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 3, next_cursor: null });
+  await page.getByRole("button", { name: m.load_more_conversations() }).click();
+  await expect.element(count(m.loaded_all_conversations({ total: 3 }))).toHaveFocus();
+});
+
+it("deletes the conversation that was chosen, also when the list has changed since", async () => {
+  remove.mockRejectedValueOnce(new Error("offline"));
+  openHistory({ total: 2 });
+  await deleteFirst();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+
+  list.mockResolvedValueOnce({
+    items: [conversation(9), conversation(2), conversation(1)],
+    total_count: 3,
+    next_cursor: null
+  });
+  await opened.chat.reloadHistory();
+  await expect.element(dialog).toHaveTextContent("Conversation 2");
+  await dialog.getByRole("button", { name: m.delete(), exact: true }).click();
+
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(remove.mock.calls.map(([{ id }]) => id)).toEqual(["c2", "c2"]);
 });
 
 it("names no conversation in the address once the open one is deleted", async () => {
@@ -161,8 +215,9 @@ it("leaves everything as it was when a conversation could not be deleted", async
 
   await deleteFirst();
 
-  await vi.waitFor(() => expect(showError).toHaveBeenCalledOnce());
-  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  // Why is said in the dialog, which stays open
+  await expect.element(page.getByRole("alertdialog").getByRole("alert")).toBeVisible();
+  expect(showError).not.toHaveBeenCalled();
   await page.getByRole("button", { name: m.cancel(), exact: true }).click();
   await expect.element(row(2)).toBeVisible();
   await expect.element(count(m.loaded_all_conversations({ total: 2 }))).toBeInTheDocument();

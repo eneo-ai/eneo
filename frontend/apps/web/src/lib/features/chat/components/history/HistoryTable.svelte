@@ -15,7 +15,11 @@
   let { onConversationLoaded }: Props = $props();
 
   const chat = getChatService();
-  const table = Table.createWithStore(toStore(() => chat.loadedConversations));
+  const table = Table.createWithStore(
+    toStore(() => chat.loadedConversations),
+    undefined,
+    { getRowId: ({ id }) => id }
+  );
 
   const viewModel = table.createViewModel([
     table.columnPrimary({
@@ -54,8 +58,11 @@
   ]);
 </script>
 
-<Table.Root
-  {viewModel}
-  resourceName={m.resource_sessions()}
-  emptyMessage={m.no_previous_sessions_found()}
-></Table.Root>
+<div data-focus-region>
+  <h2 tabindex="-1" data-content-heading class="sr-only">{m.history()}</h2>
+  <Table.Root
+    {viewModel}
+    resourceName={m.resource_sessions()}
+    emptyMessage={m.no_previous_sessions_found()}
+  ></Table.Root>
+</div>

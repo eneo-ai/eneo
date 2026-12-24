@@ -57,11 +57,93 @@ function open(conversations: ReturnType<typeof server>, id = "assistant-1") {
   };
 }
 
+/** A service whose conversations are opened when the test answers for each of them. */
+function opening(conversations = server(3)) {
+  const answers: Record<string, { answer: () => void; fail: () => void }> = {};
+  const get = vi.fn(
+    ({ id }: { id: string }) =>
+      new Promise((resolve, reject) => {
+        answers[id] = {
+          answer: () => resolve({ id, name: `No ${id}`, messages: [] }),
+          fail: () => reject(new Error("offline"))
+        };
+      })
+  );
+  const ask = vi.fn(() => new Promise<void>(() => {}));
+  const eneo = { conversations: Object.assign(conversations, { get, ask }) } as never;
+  return { answers, ask, conversations, chat: new ChatService({ ...open(conversations), eneo }) };
+}
+
 const ids = (chat: ChatService) => chat.loadedConversations.map(({ id }) => id).join(" ");
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 beforeEach(() => {
   showError.mockClear();
+});
+
+describe("ChatService opening a conversation", () => {
+  it.each([
+    ["another assistant", ({ chat, conversations }) => chat.init(open(conversations, "a-2"))],
+    ["a new conversation", ({ chat }) => chat.newConversation()],
+    ["the conversation being deleted", ({ chat }) => chat.deleteConversation({ id: "2" })]
+  ] as [string, (opened: ReturnType<typeof opening>) => unknown][])(
+    "leaves the chat alone when it arrives after %s",
+    async (_, change) => {
+      const opened = opening();
+      const asked = opened.chat.loadConversation({ id: "2" });
+      await change(opened);
+      opened.answers["2"].answer();
+
+      expect(await asked).toBeUndefined();
+      expect(opened.chat.currentConversation.id).toBe("");
+    }
+  );
+
+  it("keeps the latest one that was asked for, whichever arrives last", async () => {
+    const { chat, answers } = opening();
+    const [first, latest] = ["2", "1"].map((id) => chat.loadConversation({ id }));
+    answers["1"].answer();
+    expect(await latest).toMatchObject({ id: "1" });
+    answers["2"].answer();
+
+    expect(await first).toBeUndefined();
+    expect(chat.currentConversation.id).toBe("1");
+  });
+
+  it("keeps a question that was asked meanwhile where it was asked", async () => {
+    const { chat, answers, ask } = opening();
+    const asked = chat.loadConversation({ id: "2" });
+    void chat.askQuestion("Vad kostar bygglovet?");
+    answers["2"].answer();
+    await asked;
+
+    expect(ask).toHaveBeenCalledOnce();
+    expect(chat.currentConversation.id).toBe("");
+    expect(chat.currentConversation.messages).toHaveLength(1);
+  });
+
+  it("opens although another conversation is deleted meanwhile", async () => {
+    const { chat, answers } = opening();
+    const asked = chat.loadConversation({ id: "2" });
+    await chat.deleteConversation({ id: "3" });
+    answers["2"].answer();
+    await asked;
+    expect(chat.currentConversation.id).toBe("2");
+  });
+
+  it("reports that it could not be opened only while it is still wanted", async () => {
+    const { chat, answers } = opening();
+    const left = chat.loadConversation({ id: "2" });
+    chat.newConversation();
+    answers["2"].fail();
+    await left;
+    expect(showError).not.toHaveBeenCalled();
+
+    const wanted = chat.loadConversation({ id: "2" });
+    answers["2"].fail();
+    await wanted;
+    expect(showError).toHaveBeenCalledOnce();
+  });
 });
 
 describe("ChatService loading more of the history", () => {
@@ -122,6 +204,35 @@ describe("ChatService loading more of the history", () => {
 
     expect(showError).not.toHaveBeenCalled();
     expect(ids(chat)).toBe("3 2");
+  });
+
+  it("reads the list from the start when it could not be read again", async () => {
+    const conversations = server(2);
+    const chat = new ChatService(open(conversations));
+    const held = holdNextAnswer(conversations);
+    const reload = chat.reloadHistory();
+    held.fail();
+    await reload;
+    expect(chat.hasMoreConversations).toBe(true);
+
+    // The answers since then have made the first page another one.
+    conversations.list.mockImplementation(server(4).list);
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("4 3 2 1");
+    expect(chat.hasMoreConversations).toBe(false);
+  });
+
+  it("shows a conversation once that is on two pages", async () => {
+    const conversations = server(3);
+    const chat = new ChatService(open(conversations));
+    // The server goes on from a time, which the last one shown shares with the next.
+    conversations.list.mockResolvedValueOnce({
+      items: [{ id: "2" }, { id: "1" }],
+      total_count: 3,
+      next_cursor: null
+    });
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("3 2 1");
   });
 
   it("adds one page to a list that is being read again", async () => {
