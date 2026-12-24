@@ -58,8 +58,8 @@ class ApiKeysV2Repository:
         until the transaction ends; deleting the key needs it, so that no new
         row points to the key between the read and the delete. Neither lock keeps
         other transactions from reading the key, so a request that signed in
-        with the key before a change can still finish after it. Recording a use
-        (``last_used_at``) writes the row and waits for either lock.
+        with the key before a change can still finish after it. A use
+        (``last_used_at``) is not recorded while either lock is held.
         """
         query = (
             sa.select(self.table)
@@ -498,32 +498,21 @@ class ApiKeysV2Repository:
     async def update_last_used_at(
         self,
         *,
-        key_id: UUID,
-        tenant_id: UUID,
+        key: ApiKeyV2InDB,
         last_used_at: datetime,
         min_interval_seconds: int,
     ) -> Optional[ApiKeyV2InDB]:
+        """Record a use of ``key``; None when one is recorded within the
+        interval, or another transaction holds the row."""
         cutoff = last_used_at - timedelta(seconds=min_interval_seconds)
-
-        query = (
-            sa.update(self.table)
-            .where(self.table.id == key_id)
-            .where(self.table.tenant_id == tenant_id)
-            .where(
-                sa.or_(
-                    self.table.last_used_at.is_(None),
-                    self.table.last_used_at < cutoff,
-                )
-            )
-            .values(last_used_at=last_used_at)
-            .returning(self.table)
+        return await self._update_matching(
+            sa.or_(
+                self.table.last_used_at.is_(None),
+                self.table.last_used_at < cutoff,
+            ),
+            key=key,
+            last_used_at=last_used_at,
         )
-        record = await self.session.scalar(query)
-
-        if record is None:
-            return None
-
-        return ApiKeyV2InDB.model_validate(record)
 
     async def list_expiring_soon(
         self,
@@ -742,14 +731,15 @@ class ApiKeysV2Repository:
         **values: object,
     ) -> Optional[ApiKeyV2InDB]:
         # Take the row's lock under the same conditions as the update, skipping
-        # the row when another transaction holds it: the job never waits for a
-        # revocation, use or edit in progress, which may take the job's keys in
-        # another order. Such a key is left as it is (None) by this selection's
-        # write; a later selection in the same run, or a later run, can take it.
-        # The conditions in the lock keep the job from locking a row that
+        # the row when another transaction holds it: a sign-in never waits here,
+        # and nor does the maintenance job for a revocation, use or edit in
+        # progress, which may take the job's keys in another order. Such a key is
+        # left as it is (None) by this write; the key's next use, or a later
+        # selection of the job, can take it.
+        # The conditions in the lock keep the caller from locking a row that
         # already fails them in the statement's snapshot; a change committed
         # between that snapshot and the lock can still leave the row unchanged
-        # but locked until the job commits, as Postgres keeps a lock it took
+        # but locked until the caller commits, as Postgres keeps a lock it took
         # before rechecking the row.
         # The update keeps the same filter, so Postgres checks it again on the
         # committed row if it changed while the statement ran (READ COMMITTED).

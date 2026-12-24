@@ -772,7 +772,8 @@ class TestResolveApiKeyScopeWiring:
 
         svc = object.__new__(UserService)
         svc.api_key_auth_resolver = SimpleNamespace(
-            resolve=AsyncMock(return_value=SimpleNamespace(key=key))
+            resolve=AsyncMock(return_value=SimpleNamespace(key=key)),
+            record_use=AsyncMock(),
         )
         svc.repo = SimpleNamespace(
             get_user_by_id=AsyncMock(
@@ -787,7 +788,6 @@ class TestResolveApiKeyScopeWiring:
         svc.space_service = AsyncMock()
         svc.api_key_rate_limiter = None
         svc._session = None
-        svc.api_key_v2_repo = SimpleNamespace(update_last_used_at=AsyncMock())
         svc._log_api_key_auth_failed = AsyncMock()
         svc._maybe_log_api_key_used = AsyncMock()
         svc._enforce_api_key_scope = AsyncMock()
@@ -814,7 +814,6 @@ class TestResolveApiKeyScopeWiring:
             "eneo.users.user_service.get_settings",
             lambda: SimpleNamespace(
                 api_key_enforce_resource_permissions=False,
-                api_key_last_used_min_interval_seconds=0,
             ),
         )
 
@@ -846,7 +845,6 @@ class TestResolveApiKeyScopeWiring:
             "eneo.users.user_service.get_settings",
             lambda: SimpleNamespace(
                 api_key_enforce_resource_permissions=False,
-                api_key_last_used_min_interval_seconds=0,
             ),
         )
 
@@ -1728,7 +1726,8 @@ class TestFileDeleteScopeEnforcement:
 
         svc = object.__new__(UserService)
         svc.api_key_auth_resolver = SimpleNamespace(
-            resolve=AsyncMock(return_value=SimpleNamespace(key=key))
+            resolve=AsyncMock(return_value=SimpleNamespace(key=key)),
+            record_use=AsyncMock(),
         )
         svc.repo = SimpleNamespace(
             get_user_by_id=AsyncMock(
@@ -1743,7 +1742,6 @@ class TestFileDeleteScopeEnforcement:
         svc.space_service = AsyncMock()
         svc.api_key_rate_limiter = None
         svc._session = None
-        svc.api_key_v2_repo = SimpleNamespace(update_last_used_at=AsyncMock())
         svc._build_service_user = AsyncMock(
             return_value=SimpleNamespace(
                 id=key.id,
@@ -1775,7 +1773,6 @@ class TestFileDeleteScopeEnforcement:
             "eneo.users.user_service.get_settings",
             lambda: SimpleNamespace(
                 api_key_enforce_resource_permissions=False,
-                api_key_last_used_min_interval_seconds=0,
             ),
         )
 

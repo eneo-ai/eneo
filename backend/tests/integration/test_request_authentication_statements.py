@@ -1,10 +1,11 @@
 """Statements that authenticating a request sends, beyond what the route reads."""
 
 import asyncio
+import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -12,8 +13,10 @@ from sqlalchemy.engine import Engine
 
 from eneo.authentication import api_key_resolver
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
+from eneo.database import database
 from eneo.database.database import sessionmanager
 from eneo.database.tables.api_keys_v2_table import ApiKeysV2
+from eneo.jobs.job_service import JobService
 from eneo.main.config import get_settings
 from tests.log_capture import emitted
 
@@ -66,7 +69,7 @@ async def test_a_recently_used_api_key_is_not_written_again(
         second = await client.get("/api/v1/jobs/", headers=headers)
 
     assert second.status_code == 200, second.text
-    assert not [s for s in sent if s.lstrip().upper().startswith("UPDATE API_KEYS_V2")]
+    assert not [s for s in sent if "UPDATE api_keys_v2" in s]
     assert await _last_used_at(db_container, admin_user_api_key) == recorded
 
 
@@ -90,6 +93,111 @@ async def test_a_due_api_key_records_its_use(
     recorded = await _last_used_at(db_container, admin_user_api_key)
     assert recorded is not None
     assert recorded > stale + timedelta(seconds=interval)
+
+
+async def test_a_request_that_fails_records_the_use_of_its_key(
+    client, db_container, admin_user_api_key
+) -> None:
+    response = await client.get(
+        f"/api/v1/spaces/{uuid4()}/", headers={"X-API-Key": admin_user_api_key.key}
+    )
+
+    assert response.status_code == 404, response.text
+    assert await _last_used_at(db_container, admin_user_api_key) is not None
+
+
+async def test_a_key_can_delete_the_space_that_it_is_limited_to(
+    client, db_container, admin_user, admin_token: str
+) -> None:
+    """The request signs in, which records the key's use, on one database session
+    and revokes the key on another."""
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    space = await client.post(
+        "/api/v1/spaces/", json={"name": "Own key"}, headers=headers
+    )
+    assert space.status_code == 201, space.text
+    created = await client.post(
+        "/api/v1/api-keys",
+        json={
+            "name": "Own key",
+            "key_type": "sk_",
+            "permission": "admin",
+            "scope_type": "space",
+            "scope_id": space.json()["id"],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+
+    async with asyncio.timeout(20):
+        deleted = await client.delete(
+            f"/api/v1/spaces/{space.json()['id']}/",
+            headers={"X-API-Key": created.json()["secret"]},
+        )
+
+    assert deleted.status_code == 204, deleted.text
+    async with db_container() as container:
+        key = await container.api_key_v2_repo().get(
+            key_id=UUID(created.json()["api_key"]["id"]),
+            tenant_id=admin_user.tenant_id,
+        )
+    assert key.state == "revoked"
+    assert key.last_used_at is not None
+
+
+async def test_a_request_does_not_wait_for_another_with_the_same_key(
+    client, db_container, admin_user_api_key, monkeypatch
+) -> None:
+    """One that runs a model keeps its transaction open until it has an answer."""
+    headers = {"X-API-Key": admin_user_api_key.key}
+    running, answered = asyncio.Event(), asyncio.Event()
+    get_running_jobs = JobService.get_running_jobs
+
+    async def long_running(self):
+        monkeypatch.setattr(JobService, "get_running_jobs", get_running_jobs)
+        running.set()
+        await answered.wait()
+        return await get_running_jobs(self)
+
+    monkeypatch.setattr(JobService, "get_running_jobs", long_running)
+    long_request = asyncio.create_task(client.get("/api/v1/jobs/", headers=headers))
+    try:
+        async with asyncio.timeout(20):
+            await running.wait()
+            assert await _last_used_at(db_container, admin_user_api_key) is not None
+            meanwhile = await client.get("/api/v1/jobs/", headers=headers)
+    finally:
+        answered.set()
+        first = await long_request
+
+    assert meanwhile.status_code == 200, meanwhile.text
+    assert first.status_code == 200, first.text
+
+
+async def test_signing_in_goes_on_when_no_second_connection_is_free(
+    test_settings, db_container, admin_user_api_key, monkeypatch
+) -> None:
+    """The request holds one already: waiting long for another would let a full
+    pool wait for itself."""
+    settings = test_settings.model_copy(
+        update={"db_pool_size": 1, "db_pool_max_overflow": 0, "db_pool_timeout": 30}
+    )
+    monkeypatch.setattr(database, "get_settings", lambda: settings)
+    full = database.DatabaseSessionManager()
+    full.init(test_settings.database_url)
+    monkeypatch.setattr(api_key_resolver, "sessionmanager", full)
+    try:
+        async with full.connect() as only:
+            assert await only.scalar(sa.text("SELECT 1")) == 1
+            async with db_container() as container, asyncio.timeout(3):
+                resolved = await container.api_key_auth_resolver().resolve(
+                    admin_user_api_key.key
+                )
+        assert resolved.key.hash_version == "sha256"
+        async with full.connect() as free_again:
+            assert await free_again.scalar(sa.text("SELECT 1")) == 1
+    finally:
+        await full.close()
 
 
 async def _hash_version(db_container, key) -> str:
@@ -155,6 +263,53 @@ async def test_the_first_use_of_an_old_key_goes_on_with_the_key_as_stored(
     assert resolved.key.hash_version == "hmac_sha256"
 
 
+@pytest.mark.parametrize("column", ["revoked_at", "suspended_at", "expires_at"])
+async def test_an_old_key_that_may_not_sign_in_is_refused_with_either_hash(
+    client, db_container, admin_user_api_key, column: str
+) -> None:
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(ApiKeysV2)
+            .where(_minted(admin_user_api_key))
+            .values({column: datetime.now(timezone.utc) - timedelta(minutes=1)})
+        )
+
+    refusals = []
+    for stored in ("sha256", "hmac_sha256"):
+        assert await _hash_version(db_container, admin_user_api_key) == stored
+        response = await client.get(
+            "/api/v1/jobs/", headers={"X-API-Key": admin_user_api_key.key}
+        )
+        refusals.append((response.status_code, response.json()["detail"]["code"]))
+
+    assert refusals[0][0] == 401
+    assert refusals[0] == refusals[1]
+
+
+async def test_a_key_stored_twice_is_the_one_with_the_current_hash(
+    db_container, admin_user_api_key
+) -> None:
+    """Moving old keys over again adds one that has got the current hash since."""
+    async with db_container() as container:
+        keys = container.api_key_v2_repo()
+        current = await container.api_key_auth_resolver().resolve(
+            admin_user_api_key.key
+        )
+        await keys.create(
+            **current.key.model_dump(
+                include={"tenant_id", "owner_user_id", "scope_type", "permission"}
+                | {"key_type", "key_prefix", "key_suffix", "name", "state"}
+            ),
+            key_hash=hashlib.sha256(admin_user_api_key.key.encode()).hexdigest(),
+            hash_version="sha256",
+        )
+
+    async with db_container() as container:
+        found = await container.api_key_auth_resolver().resolve(admin_user_api_key.key)
+
+    assert found.key.id == current.key.id
+
+
 async def test_an_old_key_does_not_wait_for_a_row_that_points_to_it(
     client, db_container, setup_database, admin_user_api_key
 ) -> None:
@@ -167,7 +322,8 @@ async def test_an_old_key_does_not_wait_for_a_row_that_points_to_it(
             .with_for_update(read=True, key_share=True)
         )
         with emitted(api_key_resolver.logger) as records:
-            meanwhile = await client.get("/api/v1/jobs/", headers=headers)
+            async with asyncio.timeout(20):
+                meanwhile = await client.get("/api/v1/jobs/", headers=headers)
     assert meanwhile.status_code == 200, meanwhile.text
     assert not [r for r in records if r.name == api_key_resolver.__name__]
     assert await _hash_version(db_container, admin_user_api_key) == "sha256"

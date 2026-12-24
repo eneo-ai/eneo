@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from uuid import UUID
 
 from typing_extensions import TypedDict
@@ -23,6 +25,11 @@ from eneo.main.logging import get_logger
 from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
+
+# How long a sign-in waits to store something about its key, from taking a
+# connection to the commit. The request holds one connection already, so a pool
+# that is full of such requests waits for itself until then.
+_KEY_WRITE_SECONDS = 2.0
 
 
 class ResourceDenialContext(TypedDict, total=False):
@@ -237,31 +244,66 @@ class ApiKeyAuthResolver:
 
         return ResolvedApiKey(key=record, plain_key=plain_key, prefix=prefix)
 
+    async def record_use(self, key: ApiKeyV2InDB) -> None:
+        """Store that ``key`` is used now, at most once per interval."""
+        interval = get_settings().api_key_last_used_min_interval_seconds
+        now = datetime.now(timezone.utc)
+        if ApiKeysV2Repository.last_used_is_due(
+            key.last_used_at, at=now, min_interval_seconds=interval
+        ):
+            await self._write_apart(
+                "record the use",
+                key,
+                lambda keys: keys.update_last_used_at(
+                    key=key, last_used_at=now, min_interval_seconds=interval
+                ),
+            )
+
     async def _replace_sha256(
         self, key: ApiKeyV2InDB, hmac_hash: str
     ) -> ApiKeyV2InDB | None:
-        """Store the HMAC of a key that an older version stored as SHA-256.
+        """Store the HMAC of a key that an older version stored as SHA-256. The
+        key is valid with either."""
+        return await self._write_apart(
+            "replace the SHA-256",
+            key,
+            lambda keys: keys.replace_hash(
+                key=key,
+                key_hash=hmac_hash,
+                hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+            ),
+        )
+
+    async def _write_apart(
+        self,
+        what: str,
+        key: ApiKeyV2InDB,
+        write: Callable[[ApiKeysV2Repository], Awaitable[ApiKeyV2InDB | None]],
+    ) -> ApiKeyV2InDB | None:
+        """Change the row of a key that signs in, in a short transaction of its own.
 
         Returns the key as it is stored then, or None when it was left as it is.
 
-        Never on the request's own session. A request can sign in on two of them,
-        and the first keeps its transaction open until the request ends: with the
-        row locked there, the second would wait for its own request. The key is
-        valid with either hash, so what fails here is left to its next use.
+        Never on the request's own session: that one can keep its transaction
+        open until the request ends, which may take as long as a model's answer.
+        With the row locked there, other requests with the key would wait for it,
+        and so would the request itself where it signs in or changes the key on a
+        second session. Signing in does not need the change, so what fails here,
+        or finds the row locked, is left to the key's next use.
         """
         try:
-            async with sessionmanager.session() as session, store_transaction(session):
-                return await ApiKeysV2Repository(session).replace_hash(
-                    key=key,
-                    key_hash=hmac_hash,
-                    hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
-                )
+            async with (
+                sessionmanager.session() as session,
+                store_transaction(session, seconds=_KEY_WRITE_SECONDS),
+            ):
+                return await write(ApiKeysV2Repository(session))
         except Exception as error:
             # Also what the driver itself raises when it cannot connect.
             log_error(
                 logger,
                 logging.WARNING,
-                "Could not replace the SHA-256 of API key %s",
+                "Could not %s of API key %s",
+                what,
                 key.id,
                 error=error,
             )
