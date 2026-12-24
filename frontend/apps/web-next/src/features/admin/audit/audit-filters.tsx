@@ -15,7 +15,7 @@ import { useMemo, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { Typeahead } from "@/components/astryx/typeahead";
 import { browserApi } from "@/lib/api/browser";
-import { formatCalendarDate, isoDate, type IsoDate } from "@/lib/calendar-date";
+import { formatCalendarDate, lastDays, type IsoDate } from "@/lib/calendar-date";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/hooks/use-debounced-value";
 import { adminUsersQueryOptions, MIN_SEARCH_LENGTH } from "@/features/admin/users/users";
 import {
@@ -37,12 +37,6 @@ const PRESET_DAYS = [
   { days: 30, key: "audit_last_30_days" },
   { days: 90, key: "audit_last_90_days" }
 ] as const;
-
-function daysAgo(days: number): Date {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return date;
-}
 
 /** "25 sep. 2026" for a YYYY-MM-DD string. */
 function formatDate(date: string, locale: string): string {
@@ -163,7 +157,7 @@ function PeriodField({ from, to, onChange }: { from?: IsoDate; to?: IsoDate; onC
     () =>
       PRESET_DAYS.map(({ days, key }) => ({
         label: t(key),
-        getRange: () => ({ start: isoDate(daysAgo(days)), end: isoDate(new Date()) })
+        getRange: () => lastDays(days)
       })),
     [t]
   );
