@@ -597,6 +597,104 @@ describe("the add-model wizard's catalog", () => {
     expect(toast.success).toHaveBeenCalledWith("1 modell tillagd");
   });
 
+  describe("a token limit that its field rejects", () => {
+    /** Picks the model without known limits and gives it 32 768 in and 4 096 out. */
+    async function withLimits() {
+      const { dialog, onOpenChange } = await toModels();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+      const limits = within(dialog).getByRole("group", { name: "kommun-llama" });
+      const input = within(limits).getByLabelText<HTMLInputElement>(/^Max indatatokens/);
+      const output = within(limits).getByLabelText<HTMLInputElement>(/^Max utdatatokens/);
+      const enter = (field: HTMLInputElement, value: string) => {
+        fireEvent.change(field, { target: { value } });
+        fireEvent.blur(field);
+      };
+      enter(input, "32768");
+      enter(output, "4096");
+      return {
+        dialog,
+        onOpenChange,
+        input,
+        output,
+        enter,
+        create: (name: RegExp = /^Lägg till 1 modell$/) =>
+          fireEvent.click(within(dialog).getByRole("button", { name }))
+      };
+    }
+
+    // The model still has the limit from before, which is not the one on screen.
+    it.each(["abc", "1024,5", "0", "-5"])("%s creates nothing until corrected", async (typed) => {
+      const { onOpenChange, output, enter, create } = await withLimits();
+      enter(output, typed);
+      create();
+
+      expect(document.activeElement).toBe(output);
+      expect(output.value).toBe(typed);
+      expect(output.getAttribute("aria-invalid")).toBe("true");
+      expect(api.POST).not.toHaveBeenCalled();
+
+      enter(output, "4096");
+      create();
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/tenant-models/completion/", {
+        body: expect.objectContaining({ max_input_tokens: 32768, max_output_tokens: 4096 })
+      });
+    });
+
+    it("no longer counts when its model is taken away", async () => {
+      const { dialog, onOpenChange, input, enter, create } = await withLimits();
+      enter(input, "0");
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+      create();
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    });
+
+    // The model stays picked. Its fields went, and the limit from before was used.
+    it.each([
+      ["without the model", []],
+      ["with its limits", [{ max_input_tokens: 8192, max_output_tokens: 1024 }]]
+    ])("stays when the list is loaded again %s", async (_, known) => {
+      const { dialog, input, enter, create } = await withLimits();
+      enter(input, "0");
+      const answer = api.GET.getMockImplementation()!;
+      const reload = vi.fn(() =>
+        ok([liveModels[0], ...known.map((limits) => ({ ...liveModels[1], ...limits }))])
+      );
+      api.GET.mockImplementation((path: string, options: unknown) =>
+        path.endsWith("/models/") ? reload() : answer(path, options)
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Hämta om modellistan" }));
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+      await act(async () => {});
+
+      expect(input.isConnected).toBe(true);
+      expect(input.value).toBe("0");
+      create();
+      expect(document.activeElement).toBe(input);
+      expect(api.POST).not.toHaveBeenCalled();
+    });
+
+    it("cannot come in while the provider checks the models, or over its refusal", async () => {
+      const { dialog, input, enter, create } = await withLimits();
+      let answer!: (response: unknown) => void;
+      api.POST.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      create();
+      expect(input.matches(":disabled")).toBe(true);
+      await act(async () =>
+        answer({ data: { success: false, error: "Not found" }, response: new Response("{}") })
+      );
+      expect(input.matches(":disabled")).toBe(false);
+
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /^Jag förstår/ }));
+      enter(input, "0");
+      api.POST.mockClear();
+      create(/^Skapa ändå$/);
+      expect(document.activeElement).toBe(input);
+      expect(api.POST).not.toHaveBeenCalled();
+    });
+  });
+
   it("lets a model the catalog does not know be said to reason, with levels of its own", async () => {
     const { dialog, onOpenChange } = await toModels();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
@@ -711,6 +809,76 @@ describe("the add-model wizard's catalog", () => {
     );
   });
 
+  it("keeps what is ticked while a model is looked up by its id", async () => {
+    const { dialog } = await toModels();
+    let found!: (response: unknown) => void;
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, options: unknown) =>
+      path.endsWith("/model-defaults/")
+        ? new Promise((resolve) => (found = resolve))
+        : answer(path, options)
+    );
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    fireEvent.change(id, { target: { value: "kommun-mistral" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+
+    // The next id is already on its way in.
+    fireEvent.change(id, { target: { value: "kommun-mist" } });
+    const other = within(dialog).getByRole<HTMLInputElement>("checkbox", { name: /gpt-5/ });
+    fireEvent.click(other);
+    // Without the model that is on its way, this would create only the other.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+    expect(api.POST).not.toHaveBeenCalled();
+
+    await act(async () =>
+      found({ data: { max_input_tokens: 32768 }, response: new Response("{}") })
+    );
+    const added = within(dialog).getByRole<HTMLInputElement>("checkbox", {
+      name: /kommun-mistral/
+    });
+    expect([added.checked, other.checked]).toEqual([true, true]);
+    expect((id as HTMLInputElement).value).toBe("kommun-mist");
+    expect(within(dialog).getByRole("button", { name: "Lägg till 2 modeller" })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector("[data-astryx-live-region='polite']")?.textContent).toBe(
+        "2 modeller valda"
+      )
+    );
+  });
+
+  it("creates the models the provider has checked, and lets nothing change meanwhile", async () => {
+    const { dialog, onOpenChange } = await toModels();
+    let checked!: (response: unknown) => void;
+    api.POST.mockImplementation((path: string) =>
+      path.endsWith("/validate-model/") ? new Promise((resolve) => (checked = resolve)) : ok({})
+    );
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /gpt-5/ }));
+    const create = within(dialog).getByRole("button", { name: "Lägg till 1 modell" });
+    create.focus();
+    fireEvent.click(create);
+
+    const other = within(dialog).getByRole("checkbox", { name: /kommun-llama/ });
+    const region = within(dialog).getByRole("combobox", { name: /^Hosting-region/ });
+    const fields = [
+      other,
+      region,
+      within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" }),
+      within(dialog).getByRole("button", { name: "Lägg till modell-id" })
+    ];
+    expect(fields.map((field) => field.matches(":disabled"))).toEqual(fields.map(() => true));
+    expect(document.activeElement).toBe(create);
+
+    // Not even a click that comes through adds a model that nobody has checked.
+    fireEvent.click(other);
+    // The arrow and the edge of the box take clicks too, around the disabled button.
+    fireEvent.click(region.parentElement!);
+    expect(region.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => checked({ data: { success: true }, response: new Response("{}") }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const created = api.POST.mock.calls.filter(([path]) => path.includes("/tenant-models/"));
+    expect(created.map(([, { body }]) => body.name)).toEqual(["gpt-5"]);
+  });
+
   it("asks before creating models the provider did not accept", async () => {
     const { dialog, onOpenChange } = await toModels();
     api.POST.mockImplementation((path: string) =>
@@ -806,6 +974,45 @@ describe("the add-model wizard's catalog", () => {
     // Typing again clears it.
     fireEvent.change(id, { target: { value: "kommun-mistral-2" } });
     expect(id.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("leaves out a model that was looked up for another type", async () => {
+    const { dialog } = renderWizard({
+      initialProviderId: "p-vllm",
+      caps: {
+        ...capabilities,
+        providers: { openai: { ...capabilities.providers.openai, modes: ["completion", "image"] } }
+      }
+    });
+    await within(dialog).findByRole("checkbox", { name: /gpt-5/ });
+    const found: ((response: unknown) => void)[] = [];
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, options: unknown) =>
+      path.endsWith("/model-defaults/")
+        ? new Promise((resolve) => found.push(resolve))
+        : answer(path, options)
+    );
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    fireEvent.change(id, { target: { value: "kommun-mistral" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.keyDown(within(dialog).getByRole("combobox", { name: /^Modelltyp/ }), {
+      key: "Enter"
+    });
+    fireEvent.click(await screen.findByRole("option", { name: "Bildgenerering" }));
+    await within(dialog).findByRole("checkbox", { name: /GPT Image 1/ });
+
+    // The new type does not wait for it: the id can be asked for again at once.
+    fireEvent.keyDown(id, { key: "Enter" });
+    const settle = (index: number, limit: number) =>
+      act(async () =>
+        found[index]!({ data: { max_input_tokens: limit }, response: new Response("{}") })
+      );
+    await settle(0, 32768);
+    expect(within(dialog).queryByRole("checkbox", { name: /kommun-mistral/ })).toBeNull();
+    await settle(1, 4096);
+    const added = within(dialog).getByRole("checkbox", { name: /kommun-mistral/ });
+    expect(added).toHaveProperty("checked", true);
+    expect(within(dialog).getByRole("button", { name: "Lägg till 1 modell" })).toBeTruthy();
   });
 
   it("creates an image model with its per-image price and the auto request defaults", async () => {
