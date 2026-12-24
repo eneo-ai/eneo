@@ -272,6 +272,7 @@ async def test_migration_survives_statistics_failure_and_requests_manual_recalcu
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+@pytest.mark.parametrize("small", [True, False], ids=["small", "above-threshold"])
 async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
     db_container,
     completion_model_factory,
@@ -279,6 +280,7 @@ async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
     space_factory,
     admin_user,
     monkeypatch,
+    small,
 ):
     async with db_container() as container:
         session = container.session()
@@ -289,9 +291,15 @@ async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
         # The recount takes the source last. A migration that counts it first
         # holds the row the recount needs next, and needs the one it holds.
         target, source = sorted(model.id for model in models)
+        await container.completion_model_usage_service().recalculate_all_usage_stats(
+            admin_user.tenant_id
+        )
         space = await space_factory(session, "Space")
         await assistant_factory(session, "Assistant", source, space_id=space.id)
 
+    # A large migration counts only its source. The number stored before is 0,
+    # as after the move, but the recount has just written a 1.
+    let_in_after = target if small else source
     migration_pid = asyncio.get_running_loop().create_future()
 
     async def migrate():
@@ -300,6 +308,9 @@ async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
                 await container.session().scalar(sa.text("SELECT pg_backend_pid()"))
             )
             service = container.completion_model_migration_service()
+            monkeypatch.setattr(
+                service.settings, "migration_auto_recalc_threshold", 30 if small else 0
+            )
             return await service.migrate_model_usage(
                 from_model_id=source,
                 to_model_id=target,
@@ -316,7 +327,7 @@ async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
 
             async def let_the_migration_in(stats, model_id, tenant_id):
                 await count(stats, model_id, tenant_id)
-                if model_id == target:
+                if model_id == let_in_after:
                     migrations.append(asyncio.create_task(migrate()))
                     waited.append(
                         await waits_for(
@@ -330,13 +341,16 @@ async def test_a_migration_and_a_recount_at_the_same_time_both_succeed(
     finally:
         await settle(*migrations)
 
-    assert waited == [True]
     assert recount.success
     assert (moved.auto_recalculated, moved.requires_manual_recalculation) == (
-        True,
-        False,
+        small,
+        not small,
     )
-    assert await _assistant_counts(source, target) == {source: 0, target: 1}
+    assert await _assistant_counts(source, target) == {
+        source: 0,
+        target: 1 if small else 0,
+    }
+    assert waited == [True]
 
 
 @pytest.mark.integration

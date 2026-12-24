@@ -596,9 +596,9 @@ class CompletionModelUsageService:
         in the caller's transaction.
 
         Every recount takes the models in the order of their ids and keeps
-        their rows until it commits. Two at the same time (the nightly run and
-        a migration) then wait for each other; a model counted out of order
-        would let them deadlock.
+        their rows until it commits. Of two at the same time (the nightly run
+        and a migration) one then waits for the other to finish; a model counted
+        out of order would let them deadlock.
 
         A savepoint covers both the upsert and the counts. Otherwise a failed
         count could leave zeroes behind or abort every subsequent model.
