@@ -39,7 +39,8 @@ vi.mock("$lib/paraglide/messages", () => ({
     integration_error_oauth_code_rejected: () => "Start the sign-in again.",
     integration_error_oauth_client_rejected: () => "Check the app's secret.",
     integration_error_syncing: () => "Try again after the sync.",
-    request_failed: () => "Request failed."
+    request_failed: () => "Request failed.",
+    error_connecting_to_server: () => "The server could not be reached."
   }
 }));
 
@@ -51,6 +52,12 @@ const SKILL_CONFLICT_CODES = [9048, 9049, 9050, 9051, 9052] as const;
 const NAME_COLLISION = 9017;
 
 describe("getErrorMessage", () => {
+  it("says that the server could not be reached, unless the caller says what failed", () => {
+    const error = new EneoError("Failed to fetch", "CONNECTION", 0, 0);
+    expect(getErrorMessage(error)).toBe("The server could not be reached.");
+    expect(getErrorMessage(error, "The file was not saved.")).toBe("The file was not saved.");
+  });
+
   it("distinguishes a published widget from a required password change", () => {
     expect(getErrorMessage(new EneoError("Fallback", "RESPONSE", 409, 9071))).toBe(
       "Archive the widget before moving the assistant."

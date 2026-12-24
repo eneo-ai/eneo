@@ -41,14 +41,17 @@ export const init: ServerInit = () => {
  */
 function surviveFailedRequest(reason: unknown) {
   if (!(reason instanceof EneoError)) throw reason;
-  // The stack opens with the message, which is what the backend, or a proxy, answered.
+  // Not what was searched for, and not the message, which opens the stack: that is what
+  // the backend answered. When it did not answer, the cause says why.
   const opening = String(reason);
   console.error("unhandled request failure", {
+    endpoint: reason.request.endpoint.split("?")[0],
     stage: reason.stage,
     status: reason.status,
     code: reason.code,
     traceId: reason.getTraceId(),
-    stack: reason.stack?.startsWith(opening) ? reason.stack.slice(opening.length) : undefined
+    stack: reason.stack?.startsWith(opening) ? reason.stack.slice(opening.length) : undefined,
+    cause: reason.cause
   });
 }
 

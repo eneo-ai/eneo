@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { ApiKeyCreatedResponse, ApiKeyScopeType, ApiKeyV2 } from "@eneo/eneo-js";
   import { getEneo } from "$lib/core/Eneo";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
   import { Button } from "$lib/components/ui/button/index.js";
   import Key from "@lucide/svelte/icons/key";
@@ -82,8 +83,7 @@
       keys = response.items ?? [];
     } catch (error) {
       console.error(error);
-      const err = error as { getReadableMessage?: () => string };
-      errorMessage = err?.getReadableMessage?.() ?? m.api_keys_load_error();
+      errorMessage = getErrorMessage(error, m.api_keys_load_error());
     } finally {
       loading = false;
     }
