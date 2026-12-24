@@ -44,14 +44,18 @@
   );
 
   let currentTab = writable("chat");
+  let historyList = $state<HTMLElement>();
   let conversationCount = $state<HTMLElement>();
 
   async function loadMoreConversations() {
-    await chat.loadMoreConversations();
+    const shown = historyList?.querySelectorAll("tbody tr").length ?? 0;
+    const loaded = await chat.loadMoreConversations();
     await tick();
-    // The button goes away with the last page, and the focus with it. The count remains there.
-    if (!chat.hasMoreConversations && document.activeElement === document.body) {
-      conversationCount?.focus({ preventScroll: true });
+    // The button goes away with the last page, and the focus with it. It goes on at the first
+    // row that came, or at the count when the filter hides them all.
+    if (loaded && !chat.hasMoreConversations && document.activeElement === document.body) {
+      const added = historyList?.querySelectorAll("tbody tr")[shown]?.querySelector("button");
+      (added ?? conversationCount)?.focus();
     }
   }
 
@@ -212,17 +216,19 @@
               </div>
             {/await}
 
-            <HistoryTable
-              onConversationLoaded={(conversation) => {
-                const tab = "chat";
-                const nextUrl = `/spaces/${$currentSpace.routeId}/chat/?${getChatQueryParams({ chatPartner: chat.partner, conversation, tab })}`;
-                // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic path with query string
-                pushState(nextUrl, {
-                  conversation,
-                  tab
-                });
-              }}
-            />
+            <div bind:this={historyList}>
+              <HistoryTable
+                onConversationLoaded={(conversation) => {
+                  const tab = "chat";
+                  const nextUrl = `/spaces/${$currentSpace.routeId}/chat/?${getChatQueryParams({ chatPartner: chat.partner, conversation, tab })}`;
+                  // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic path with query string
+                  pushState(nextUrl, {
+                    conversation,
+                    tab
+                  });
+                }}
+              />
+            </div>
 
             <div class="text-secondary flex-col pt-8 pb-12">
               <div class="flex flex-col items-center justify-center gap-2">
