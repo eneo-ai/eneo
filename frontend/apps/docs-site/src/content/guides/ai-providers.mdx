@@ -458,7 +458,7 @@ Some things are always sent: the new question with its attachments, the assistan
 
 The message is shown when nothing more can be left out, when no source would have room in an answer that should build on knowledge, or when the model has already begun to answer or to use its tools.
 
-A question that was refused for its content (`provider_rejected_request`) stays in the conversation too. If the provider then refuses the next question, Eneo sends that one again without the text of the questions that never got an answer, including the names and contents of their files, and without what tools returned earlier in the conversation.
+A question that was refused for its content (`provider_rejected_request`) stays in the conversation too. If the provider then refuses the next question for the same reason, Eneo sends that one again without the text of the questions that never got an answer, including the names and contents of their files, and without what tools returned earlier in the conversation.
 
 What was refused is still in the conversation, so each later question can be refused once before it is answered. A new conversation avoids that.
 
