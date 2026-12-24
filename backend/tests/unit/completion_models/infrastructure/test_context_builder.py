@@ -25,6 +25,7 @@ from eneo.completion_models.infrastructure.context_builder import (
 )
 from eneo.completion_models.infrastructure.message_payload import build_turn_messages
 from eneo.completion_models.infrastructure.static_prompts import (
+    LEFT_OUT_FILES_NOTE,
     LEFT_OUT_NOTE,
     LEFT_OUT_PICTURES_NOTE,
     UNANSWERED_NOTE,
@@ -623,13 +624,53 @@ def test_what_is_no_longer_than_the_note_for_it_is_not_left_out():
     assert (second.arguments, second.result) == ({"id": 17}, calls[1].result)
 
 
+@pytest.mark.parametrize("answer", ["De är skapade.", ""], ids=["answered", "not"])
+def test_a_turn_never_gets_longer_when_something_is_left_out_of_it(answer):
+    # The provider would refuse it once more, for being longer than before.
+    results = ["OK", "Ärende 17 är skapat hos byggnadsnämnden och väntar på svar."]
+    turn = _unanswered(
+        "Skapa ärendena.",
+        answer=answer,
+        files=[_text_file("a.txt", "Två altaner.")],
+        tool_calls=[
+            _tool_call(result, tool_call_id=f"call-{n}", result_status="succeeded")
+            for n, result in enumerate(results * 30)
+        ],
+    )
+
+    sizes = [_ask_after(turn).token_count] + [
+        _ask_after(turn, max_tokens=room, refused=Refusal.TOO_LONG).token_count
+        for room in (10_000, 3_000, 1_500, 0)
+    ]
+
+    assert sizes == sorted(sizes, reverse=True)
+
+
+def test_the_names_of_pictures_that_are_not_shown_take_no_room():
+    # As those of the pages of a document, for a model that takes no pictures.
+    document = _text_file("protokoll.pdf", _text(400))
+    pages = [_image(f"protokoll-sida-{n}") for n in range(50)]
+
+    with_pages, without = (
+        _ask_after(
+            _unanswered("Sammanfatta protokollet.", files=files),
+            vision=False,
+            refused=Refusal.TOO_LONG,
+        )
+        for files in ([document, *pages], [document])
+    )
+
+    assert with_pages == without
+    assert document.text in with_pages.messages[0].question
+
+
 @pytest.mark.parametrize(
     ("answer", "replayed"),
     [("De är lika.", "De är lika."), ("", UNANSWERED_NOTE)],
     ids=["answered", "not"],
 )
-def test_a_question_is_one_line_when_there_is_no_room_for_more(answer, replayed):
-    # Only to name what came with it would take several thousand tokens.
+def test_files_are_only_mentioned_when_there_is_no_room_to_name_them(answer, replayed):
+    # The names would take several thousand tokens.
     before = _sent("Vad är ett bygglov?", _NOW)
     files = [_text_file(f"bilaga-{n}.pdf", "Bilaga.") for n in range(200)]
     turn = _unanswered(
@@ -643,14 +684,18 @@ def test_a_question_is_one_line_when_there_is_no_room_for_more(answer, replayed)
     assert _sent_to_the_model(context) == [
         {"role": "user", "content": before.question},
         {"role": "assistant", "content": before.answer},
-        {"role": "user", "content": LEFT_OUT_NOTE},
+        {
+            "role": "user",
+            "content": f"{turn.question}\n\n{LEFT_OUT_FILES_NOTE}"
+            f"\n\n{LEFT_OUT_PICTURES_NOTE}",
+        },
         {"role": "assistant", "content": replayed},
     ]
 
 
 def test_a_workbook_is_not_shown_instead_of_the_rows_that_were_selected_in_it():
     # A table tool looks the rows up. Where they are goes with the long words.
-    workbook = _text_file("budget.xlsx", "Förskola 1 200")
+    workbook = _text_file("budget.xlsx", f"Förskola {_text(400)}")
     other = _text_file("direktiv.pdf", _text(480))
     selected = f'> (budget.xlsx, file {workbook.id}; sheet "Blad1", source rows [4])'
 
