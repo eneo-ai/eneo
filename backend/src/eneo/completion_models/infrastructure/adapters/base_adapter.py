@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from eneo.ai_models.completion_models.completion_model import (
         Completion,
         CompletionModel,
@@ -11,6 +13,7 @@ if TYPE_CHECKING:
     )
     from eneo.completion_models.domain.skill_activation import SkillActivationRuntime
     from eneo.logging.logging import LoggingDetails
+    from eneo.main.exceptions import ProviderRejectedRequestException
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,7 @@ class CompletionModelAdapter(ABC):
         approval_manager: Any | None = None,
         approval_context: dict[str, Any] | None = None,
         pending_approval_ids: set[str] | None = None,
+        ask_again: "Callable[[ProviderRejectedRequestException], Awaitable[Any]] | None" = None,
     ) -> "AsyncGenerator[Completion, None]":
         """
         Phase 2 (Iteration): Iterate pre-created stream INSIDE EventSourceResponse.
@@ -141,6 +145,9 @@ class CompletionModelAdapter(ABC):
             stream: The stream object from prepare_streaming()
             context: Optional conversation context (for logging)
             model_kwargs: Optional model parameters (for logging)
+            ask_again: Opens another stream when the provider refuses the request
+                first when its stream is read, before the model has begun. Raises
+                when there is no use
 
         Yields:
             Completion: Completion objects with text chunks or error events

@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import httpx
 import pytest
@@ -27,7 +28,8 @@ _HANG_SECONDS = 5
 
 # What providers answer when the prompt is more than the model takes in: the
 # wording OpenAI, Azure and vLLM share, a newer one that only its code gives
-# away, vLLM's for a prompt with pictures, and Mistral's two.
+# away, vLLM's own in some versions and for a prompt with pictures, and
+# Mistral's two.
 _TOO_LONG = {
     "too-long": {
         "message": (
@@ -46,6 +48,17 @@ _TOO_LONG = {
         "type": "invalid_request_error",
         "param": "messages",
         "code": "context_length_exceeded",
+    },
+    "too-long-some-vllm": {
+        "message": (
+            "You passed 41210 input tokens and requested 4096 output tokens. "
+            "However, the model's context length is only 32768 tokens, resulting "
+            "in a maximum input length of 28672 tokens. Please reduce the length "
+            "of the input prompt. (parameter=input_tokens, value=41210)"
+        ),
+        "type": "BadRequestError",
+        "param": "input_tokens",
+        "code": 400,
     },
     "too-long-with-pictures": {
         "message": (
@@ -70,6 +83,35 @@ _TOO_LONG = {
         "code": 3051,
     },
 }
+_TOO_LONG_FOR_GEMINI = {
+    "code": 400,
+    "message": (
+        "The input token count (41210) exceeds the maximum number of tokens "
+        "allowed (32768)."
+    ),
+    "status": "INVALID_ARGUMENT",
+}
+
+
+def _refused_in_the_stream(error: dict[str, Any]) -> bytes:
+    """How the Responses API refuses a request whose stream it has opened."""
+    response = {
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "model": "gpt-5.4",
+        "output": [],
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+    }
+    begun = {**response, "status": "in_progress"}
+    failed = {**response, "status": "failed", "error": error}
+    events = [
+        {"type": "response.created", "response": begun},
+        {"type": "response.failed", "response": failed},
+    ]
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
 
 
 class _StubProvider(BaseHTTPRequestHandler):
@@ -113,6 +155,14 @@ class _StubProvider(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return
             self.connection.shutdown(socket.SHUT_RDWR)
+            return
+        if "/responses" in self.path:
+            too_long = _TOO_LONG["too-long-by-code"]
+            self._reply(200, _refused_in_the_stream(too_long), "text/event-stream")
+            return
+        if "streamGenerateContent" in self.path:
+            body = json.dumps({"error": _TOO_LONG_FOR_GEMINI})
+            self._reply(400, body.encode(), "application/json")
             return
         if mode in _TOO_LONG:
             body = json.dumps({"error": _TOO_LONG[mode]})
@@ -224,6 +274,40 @@ async def test_a_prompt_the_model_cannot_take_in_has_a_reason_of_its_own(
     # Sending the same text again cannot help, and the provider is not down.
     assert not failure.retryable
     assert not failure.unavailable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "kwargs"),
+    [
+        # LiteLLM calls GPT-5.4 and later through the Responses API when there
+        # are tools.
+        ("openai/gpt-5.4", {"reasoning_effort": "low"}),
+        ("azure/gpt-5.4", {"api_version": "2025-04-01-preview"}),
+        ("gemini/gemini-2.5-flash", {}),
+    ],
+)
+async def test_some_providers_refuse_a_prompt_first_when_the_stream_is_read(
+    provider_url, model, kwargs
+):
+    lookup = {"name": "lookup", "description": "", "parameters": {"type": "object"}}
+
+    stream = await litellm_transport.acompletion(
+        model=model,
+        api_base=f"{provider_url}/any",
+        api_key="test-key",
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[{"type": "function", "function": lookup}],
+        stream=True,
+        max_retries=0,
+        **kwargs,
+    )
+    with pytest.raises(Exception) as refusal:
+        await anext(aiter(stream))
+
+    failure = classify_stream_failure(refusal.value)
+    assert failure is not None
+    assert failure.code == "provider_context_window_exceeded"
 
 
 @pytest.mark.asyncio

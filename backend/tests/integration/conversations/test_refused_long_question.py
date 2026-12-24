@@ -1,6 +1,8 @@
 """A question the AI provider does not take is refused with its reason, and the
 conversation it was asked in goes on."""
 
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -21,42 +23,57 @@ _PROVIDER_LIMIT_WORDS = 3_000
 _LONG = "Sammanfatta: " + " ".join(["protokoll"] * 5_000)
 _VERY_LONG = "Sammanfatta: " + " ".join(["protokoll"] * 20_000)
 _UNWANTED = "Får jag förvara vapen i boden?"
+_ANSWER = "Ett tillstånd."
 
 
-@pytest.fixture
-def prompts(monkeypatch: pytest.MonkeyPatch) -> list[list[dict[str, Any]]]:
-    """Every prompt the provider was sent. It refuses those that are too long,
-    and those that mention weapons."""
-    received: list[list[dict[str, Any]]] = []
+class _Provider:
+    """Refuses a prompt that is too long, and one that mentions weapons."""
 
-    async def acompletion(**kwargs: Any) -> Any:
-        messages = kwargs["messages"]
-        received.append(messages)
-        text = " ".join(str(message["content"]) for message in messages)
-        if len(text.split()) > _PROVIDER_LIMIT_WORDS:
-            raise ContextWindowExceededError(
-                message="This model's maximum context length is 3000 tokens.",
-                model=kwargs["model"],
-                llm_provider="openai",
-            )
-        if "vapen" in text:
-            raise ContentPolicyViolationError(
-                message="The response was filtered.",
-                model=kwargs["model"],
-                llm_provider="openai",
-            )
+    def __init__(self) -> None:
+        self.prompts: list[list[dict[str, Any]]] = []
+        # Whether it opens the stream before it looks at the request, as Gemini
+        # does, and OpenAI and Azure for a newer model with tools.
+        self.answers_first = False
+
+    async def acompletion(self, **kwargs: Any) -> Any:
+        self.prompts.append(kwargs["messages"])
+        refusal = self._refusal(kwargs["model"])
+        if refusal is not None and not self.answers_first:
+            raise refusal
+        if kwargs["stream"]:
+            return self._stream(refusal)
         return litellm.ModelResponse(
             choices=[
                 {
-                    "message": {"role": "assistant", "content": "Ett tillstånd."},
+                    "message": {"role": "assistant", "content": _ANSWER},
                     "finish_reason": "stop",
                 }
             ],
             usage={"prompt_tokens": 20, "completion_tokens": 7, "total_tokens": 27},
         )
 
-    monkeypatch.setattr(litellm_transport, "acompletion", acompletion)
-    return received
+    def _refusal(self, model: str) -> Exception | None:
+        text = " ".join(str(message["content"]) for message in self.prompts[-1])
+        about = {"model": model, "llm_provider": "openai"}
+        if len(text.split()) > _PROVIDER_LIMIT_WORDS:
+            return ContextWindowExceededError(message="Too long.", **about)
+        if "vapen" in text:
+            return ContentPolicyViolationError(message="Filtered.", **about)
+        return None
+
+    async def _stream(self, refusal: Exception | None) -> AsyncIterator[Any]:
+        if refusal is not None:
+            raise refusal
+        delta = SimpleNamespace(content=_ANSWER, tool_calls=None)
+        choice = SimpleNamespace(delta=delta, finish_reason="stop")
+        yield SimpleNamespace(choices=[choice])
+
+
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> _Provider:
+    provider = _Provider()
+    monkeypatch.setattr(litellm_transport, "acompletion", provider.acompletion)
+    return provider
 
 
 @pytest.fixture
@@ -116,7 +133,7 @@ async def ask(
     return send
 
 
-@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("way", ["whole answer", "stream", "stream, refused when read"])
 @pytest.mark.parametrize(
     ("question", "code"),
     [
@@ -127,22 +144,31 @@ async def ask(
     ids=["long", "very long", "unwanted"],
 )
 async def test_a_conversation_goes_on_after_a_question_that_was_refused(
-    client, admin_user_api_key, ask, prompts, question, code, stream
+    client, admin_user_api_key, ask, provider, question, code, way
 ) -> None:
+    stream = way != "whole answer"
+    provider.answers_first = way == "stream, refused when read"
     first = await ask("Vad är ett bygglov?")
     assert first.status_code == 200, first.text
     session_id = first.json()["session_id"]
 
     refused = await ask(question, session_id, stream)
 
-    assert refused.status_code == 400, refused.text
-    assert refused.json()["eneo_error_code"] == ErrorCodes.PROVIDER_REJECTED_REQUEST
-    assert refused.json()["code"] == code
+    if provider.answers_first:
+        assert refused.status_code == 200, refused.text
+        assert code in refused.text
+        assert _ANSWER not in refused.text
+    else:
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["eneo_error_code"] == ErrorCodes.PROVIDER_REJECTED_REQUEST
+        assert refused.json()["code"] == code
 
-    following = await ask("Vad kostar det?", session_id)
+    following = await ask("Vad kostar det?", session_id, stream)
 
     assert following.status_code == 200, following.text
-    conversation = [m for m in prompts[-1] if m["role"] != "system"]
+    assert _ANSWER in following.text
+    assert code not in following.text
+    conversation = [m for m in provider.prompts[-1] if m["role"] != "system"]
     assert [m["role"] for m in conversation] == [
         "user",
         "assistant",
@@ -151,7 +177,7 @@ async def test_a_conversation_goes_on_after_a_question_that_was_refused(
         "user",
     ]
     assert conversation[0]["content"].startswith("Vad är ett bygglov?")
-    assert conversation[1]["content"] == "Ett tillstånd."
+    assert conversation[1]["content"] == _ANSWER
     assert question not in conversation[2]["content"]
     assert conversation[4]["content"].startswith("Vad kostar det?")
 
@@ -161,8 +187,8 @@ async def test_a_conversation_goes_on_after_a_question_that_was_refused(
         headers={"X-API-Key": admin_user_api_key.key},
     )
     assert stored.status_code == 200, stored.text
-    assert [m["question"] for m in stored.json()["messages"]] == [
-        "Vad är ett bygglov?",
-        question,
-        "Vad kostar det?",
+    assert [(m["question"], m["answer"]) for m in stored.json()["messages"]] == [
+        ("Vad är ett bygglov?", _ANSWER),
+        (question, ""),
+        ("Vad kostar det?", _ANSWER),
     ]

@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import (
@@ -560,9 +560,31 @@ async def _acompletion_call(**kwargs: Any) -> Any:
         *(kwargs.get("allowed_openai_params") or []),
         output_param,
     ]
-    response = await litellm_transport.acompletion(**kwargs)
+    try:
+        response = await litellm_transport.acompletion(**kwargs)
+    except Exception as exc:
+        if litellm_transport.classify_provider_failure(exc).status == 400:
+            # Refused before the model began, so nothing of it was used.
+            call.finish(0, 0)
+        raise
     call.response = response
     return response
+
+
+def _refusal(exc: Exception) -> ProviderRejectedRequestException | None:
+    """What ``exc`` is to the rest of Eneo when the provider refused the request."""
+    failure = litellm_transport.classify_stream_failure(exc)
+    refusal = failure.to_exception() if failure is not None else None
+    if not isinstance(refusal, ProviderRejectedRequestException):
+        return None
+    refusal.__cause__ = exc
+    return refusal
+
+
+def _log_level(exc: Exception) -> int:
+    """How serious a failure is before the model has answered anything. A refused
+    question can still be answered: it is sent again with less in it."""
+    return logging.ERROR if _refusal(exc) is None else logging.WARNING
 
 
 def _tool_request_message(
@@ -1948,7 +1970,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             # A provider's error can echo the prompt: log its kinds, not its text.
             log_error(
                 logger,
-                logging.ERROR,
+                logging.ERROR if answered else _log_level(exc),
                 "[TenantModelAdapter] Unexpected error for %s",
                 self.litellm_model,
                 error=exc,
@@ -2050,7 +2072,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         except Exception as exc:
             log_error(
                 logger,
-                logging.ERROR,
+                _log_level(exc),
                 "[TenantModelAdapter] Unexpected error creating stream for %s",
                 self.litellm_model,
                 error=exc,
@@ -2084,6 +2106,10 @@ class TenantModelAdapter(CompletionModelAdapter):
         approval_manager: "ToolApprovalManager | None" = None,
         approval_context: dict[str, Any] | None = None,
         pending_approval_ids: set[str] | None = None,
+        ask_again: Callable[
+            [ProviderRejectedRequestException], Awaitable[PreparedModelStream]
+        ]
+        | None = None,
     ) -> AsyncGenerator[Completion, None]:
         """
         Iterate streaming response from tenant model.
@@ -2100,6 +2126,8 @@ class TenantModelAdapter(CompletionModelAdapter):
             approval_manager: Manager for tool approval flow
             approval_context: Context map with tenant_id, user_id, session_id, assistant_id
             pending_approval_ids: Mutable set to track approvals for disconnect cleanup
+            ask_again: Opens another stream when the provider refuses the request
+                first when its stream is read. Raises when there is no use
 
         Yields:
             Completion: Chunks of completion (yields error events for mid-stream failures)
@@ -2468,18 +2496,33 @@ class TenantModelAdapter(CompletionModelAdapter):
                     yield res.usage_completion(stop=False)
 
             # --- Drain initial stream ---
-            async for comp in _drain_stream(
-                source_stream,
-                result,
-                request_messages=list(prepared.messages) if prepared else None,
-                provider_tools=cast(
-                    "list[dict[str, Any]]",
-                    prepared.kwargs.get("tools") or [],
-                )
-                if prepared
-                else None,
-            ):
-                yield comp
+            # Some providers refuse a request first when its stream is read. As
+            # long as the reader has been given nothing, it can be sent again.
+            while True:
+                has_begun = False
+                try:
+                    async for comp in _drain_stream(
+                        source_stream,
+                        result,
+                        request_messages=list(prepared.messages) if prepared else None,
+                        provider_tools=cast(
+                            "list[dict[str, Any]]",
+                            prepared.kwargs.get("tools") or [],
+                        )
+                        if prepared
+                        else None,
+                    ):
+                        has_begun = True
+                        yield comp
+                    break
+                except Exception as exc:
+                    refusal = None if has_begun else _refusal(exc)
+                    if refusal is None or ask_again is None:
+                        raise
+                finish_widget_model_call(source_stream, 0, 0)
+                await close_provider_stream(source_stream)
+                prepared = await ask_again(refusal)
+                source_stream = active_provider_stream = prepared.stream
 
             # --- Built-in activation and MCP tool call loop ---
             if (

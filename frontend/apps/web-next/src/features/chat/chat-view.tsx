@@ -334,6 +334,9 @@ function ConversationView({
   const pendingAbort = useRef<AbortController | null>(null);
   // The last question and its files, for "Försök igen" after an error.
   const [lastQuestion, setLastQuestion] = useState<{ text: string; files: SentFiles } | null>(null);
+  // Whether its text went back to the composer when it failed. A question of
+  // only files has none, and a newer draft is left as it is.
+  const [questionIsBack, setQuestionIsBack] = useState(false);
   const isNewSession = useRef(initialSessionId === null);
   // False once the view unmounted: its stream may still be running.
   const mounted = useRef(false);
@@ -452,6 +455,7 @@ function ConversationView({
         const described = describeChatFailure(failure, streamErrorRef.current, t);
         announce(described.message);
         if (!pending) return;
+        setQuestionIsBack(pending.text !== "" && !input.trim());
         if (streamStartedRef.current) {
           // The accepted turn keeps its server-owned files and history. Only
           // the rejected question text returns, without replacing a newer draft.
@@ -1132,8 +1136,7 @@ function ConversationView({
         })
       );
     }
-    // A question of only files leaves no text to come back.
-    if (input.trim()) contextFacts.push(t("chat_context_draft_preserved"));
+    if (questionIsBack && input.trim()) contextFacts.push(t("chat_context_draft_preserved"));
   }
 
   // Generation failed: one sentence, a retry of the same question and, for

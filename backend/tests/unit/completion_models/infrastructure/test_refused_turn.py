@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import re
+from contextlib import AbstractContextManager, suppress
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -23,6 +26,8 @@ from eneo.ai_models.completion_models.completion_model import (
     CompletionModel,
     ResponseType,
 )
+from eneo.completion_models.infrastructure import refused_turn
+from eneo.completion_models.infrastructure.adapters import tenant_model_adapter
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
     TenantModelAdapter,
 )
@@ -33,25 +38,31 @@ from eneo.main.exceptions import ProviderRejectedRequestException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
 from eneo.model_providers.infrastructure import litellm_transport
 from eneo.questions.question import ToolCallInfo
+from tests.log_capture import emitted
 
 pytestmark = pytest.mark.asyncio
 
 TOO_LONG = "provider_context_window_exceeded"
 REJECTED = "provider_rejected_request"
 
+_QUESTION = "Vad kostar det?"
 _ANSWER = "Det kostar 2 000 kronor."
 
 
 class _Chunks:
-    """A provider stream of ready-made chunks."""
+    """A provider stream of ready-made chunks, or of nothing but a refusal."""
 
-    def __init__(self, *chunks: Any) -> None:
+    def __init__(self, *chunks: Any, refusal: Exception | None = None) -> None:
         self._chunks = iter(chunks)
+        self._refusal = refusal
+        self.aclose = AsyncMock()
 
     def __aiter__(self) -> "_Chunks":
         return self
 
     async def __anext__(self) -> Any:
+        if self._refusal is not None:
+            raise self._refusal
         try:
             return next(self._chunks)
         except StopIteration:
@@ -64,20 +75,35 @@ class _Provider:
     def __init__(self, *, words: int = 1_000_000, unwanted: str | None = None) -> None:
         self.words = words
         self.unwanted = unwanted
+        # Whether it opens the stream before it looks at the request.
+        self.answers_first = False
         self.prompts: list[list[dict[str, Any]]] = []
+        self.streams: list[_Chunks] = []
         # Asked for in the answer to the first request it takes in.
         self.tool_call: str | None = None
 
     async def __call__(self, **kwargs: Any) -> Any:
         self.prompts.append(copy.deepcopy(kwargs["messages"]))
+        refusal = self._refusal(kwargs["model"])
+        if refusal is not None and not self.answers_first:
+            raise refusal
+        if refusal is not None:
+            answer = _Chunks(refusal=refusal)
+        else:
+            tool, self.tool_call = self.tool_call, None
+            answer = _answer(tool, stream=kwargs["stream"])
+        if kwargs["stream"]:
+            self.streams.append(answer)
+        return answer
+
+    def _refusal(self, model: str) -> Exception | None:
         prompt = self.last_prompt
-        refusal = {"model": kwargs["model"], "llm_provider": "openai"}
+        about = {"model": model, "llm_provider": "openai"}
         if self.unwanted is not None and self.unwanted in prompt:
-            raise ContentPolicyViolationError(message="content_filter", **refusal)
+            return ContentPolicyViolationError(message="content_filter", **about)
         if len(prompt.split()) > self.words:
-            raise ContextWindowExceededError(message="too long", **refusal)
-        tool, self.tool_call = self.tool_call, None
-        return _answer(tool, stream=kwargs["stream"])
+            return ContextWindowExceededError(message="too long", **about)
+        return None
 
     @property
     def last_prompt(self) -> str:
@@ -146,7 +172,7 @@ class _Tools:
         return False
 
 
-def _model() -> CompletionModel:
+def _model(max_input_tokens: int) -> CompletionModel:
     now = datetime.now(timezone.utc)
     return CompletionModel(
         id=uuid4(),
@@ -155,9 +181,7 @@ def _model() -> CompletionModel:
         name="test-model",
         nickname="Testmodellen",
         family="openai",
-        # Far more than the provider takes in, as when a model is served with a
-        # smaller context than its maker says.
-        max_input_tokens=100_000,
+        max_input_tokens=max_input_tokens,
         max_output_tokens=4_000,
         is_deprecated=False,
         stability="stable",
@@ -178,18 +202,73 @@ def _said(question: str, answer: str, **turn: Any) -> SimpleNamespace:
     return SimpleNamespace(question=question, answer=answer, **{**fields, **turn})
 
 
-@pytest.fixture(params=[False, True], ids=["whole answer", "stream"])
-def stream(request: pytest.FixtureRequest) -> bool:
+def _looked_up(result: str) -> ToolCallInfo:
+    """The model read a file in the turn."""
+    return ToolCallInfo(
+        server_name="files",
+        tool_name="read_file",
+        tool_call_id="call-1",
+        arguments={"name": "beslut.pdf"},
+        result=result,
+        result_status="succeeded",
+        mcp_tool_name="files__read_file",
+    )
+
+
+def _knowledge(chunks: int) -> list[InfoBlobChunkInDBWithScore]:
+    """What was found for the question, the best match first."""
+    return [
+        InfoBlobChunkInDBWithScore(
+            id=uuid4(),
+            text=f"stycke-{n} " + "regel " * 200,
+            chunk_no=n,
+            info_blob_id=uuid4(),
+            info_blob_title=f"Dokument {n}",
+            tenant_id=uuid4(),
+            embedding=[0.0],
+            score=1 - n / 100,
+        )
+        for n in range(chunks)
+    ]
+
+
+def _logged() -> AbstractContextManager[list[logging.LogRecord]]:
+    return emitted(refused_turn.logger, tenant_model_adapter.logger)
+
+
+def _errors(records: list[logging.LogRecord]) -> list[str]:
+    return [r.getMessage() for r in records if r.levelno >= logging.ERROR]
+
+
+@pytest.fixture(params=["whole answer", "stream", "stream, refused when read"])
+def way(request: pytest.FixtureRequest) -> str:
+    """How the answer is given, and when a refusal of it comes.
+
+    Gemini, and OpenAI and Azure for a newer model with tools, refuse a request
+    first when its stream is read.
+    """
     return request.param
 
 
 @pytest.fixture
-def ask(monkeypatch: pytest.MonkeyPatch, stream: bool) -> Callable[..., Any]:
-    """Ask "Vad kostar det?" after the given turns and read the whole answer."""
+def ask(monkeypatch: pytest.MonkeyPatch, way: str) -> Callable[..., Any]:
+    """Ask a question after the given turns and read the whole answer.
 
-    async def send(provider: _Provider, *turns: SimpleNamespace, **kwargs: Any):
+    Eneo counts with far more room than the provider has, as when a model is
+    served with a smaller context than its maker says.
+    """
+    stream = way != "whole answer"
+
+    async def send(
+        provider: _Provider,
+        *turns: SimpleNamespace,
+        question: str = _QUESTION,
+        max_input_tokens: int = 100_000,
+        **kwargs: Any,
+    ):
+        provider.answers_first = way == "stream, refused when read"
         monkeypatch.setattr(litellm_transport, "acompletion", provider)
-        model = _model()
+        model = _model(max_input_tokens)
         adapter = TenantModelAdapter(
             model=model, credential_resolver=Mock(), provider_type="openai"
         )
@@ -214,7 +293,7 @@ def ask(monkeypatch: pytest.MonkeyPatch, stream: bool) -> Callable[..., Any]:
             ]
         response = await service.get_response(
             model=model,
-            text_input="Vad kostar det?",
+            text_input=question,
             session=SimpleNamespace(
                 id=uuid4(),
                 user_id=uuid4(),
@@ -229,7 +308,9 @@ def ask(monkeypatch: pytest.MonkeyPatch, stream: bool) -> Callable[..., Any]:
         chunks = [chunk async for chunk in response.completion]
         for chunk in chunks:
             if chunk.response_type == ResponseType.ERROR:
-                raise AssertionError(chunk.error)
+                raise ProviderRejectedRequestException(
+                    chunk.error, code=chunk.error_reason
+                )
         return response, "".join(chunk.text or "" for chunk in chunks)
 
     return send
@@ -284,59 +365,157 @@ async def test_a_long_conversation_goes_on_when_the_provider_takes_in_less_than_
     assert "svar-0 " not in provider.last_prompt
 
 
-async def test_a_tool_result_that_was_too_long_does_not_block_the_conversation(
-    ask,
+@pytest.mark.parametrize(
+    ("answered", "unanswered"),
+    [(30, []), (12, [_said("protokoll " * 20_000, "")])],
+    ids=["many questions", "and one that was refused"],
+)
+async def test_the_conversation_goes_on_even_if_the_limit_in_eneo_is_several_times_too_high(
+    ask, answered: int, unanswered: list[SimpleNamespace]
 ) -> None:
     provider = _Provider(words=3_000)
-    # The model wrote a line and looked something up. That was too long, so the
-    # question ended there, with the line as its answer.
-    lookup = ToolCallInfo(
-        server_name="files",
-        tool_name="read_file",
-        tool_call_id="call-1",
-        arguments={"name": "beslut.pdf"},
-        result="protokoll " * 4_000,
-        mcp_tool_name="files__read_file",
-    )
 
     _, answer = await ask(
         provider,
-        _said("Vad beslutade nämnden?", "Jag läser protokollet.", tool_calls=[lookup]),
+        *(
+            _said(f"fråga-{n} " + "ord " * 300, f"svar-{n} " * 200)
+            for n in range(answered)
+        ),
+        *unanswered,
     )
 
     assert answer == _ANSWER
+    assert f"svar-{answered - 1} " in provider.last_prompt
+    assert len(provider.prompts) > 2
+
+
+async def test_a_long_question_does_not_cost_the_whole_conversation(ask) -> None:
+    # Most of the request is the question itself, which is always sent whole.
+    # There is room for more than half of the conversation next to it.
+    provider = _Provider(words=5_000)
+
+    _, answer = await ask(
+        provider,
+        *(_said(f"fråga-{n} " + "ord " * 300, f"svar-{n} " * 200) for n in range(6)),
+        question="protokoll " * 2_500,
+    )
+
+    assert answer == _ANSWER
+    assert "svar-5 " in provider.last_prompt
+    assert "svar-4 " in provider.last_prompt
+
+
+async def test_the_last_answer_is_never_left_out_unseen(ask) -> None:
+    # "Shorter, please" means nothing without it. If not even that has room, the
+    # person is told so instead.
+    turn = _said("Skriv en rapport.", "rapport " * 4_000)
+
+    with pytest.raises(ProviderRejectedRequestException) as refusal:
+        await ask(_Provider(words=3_000), turn, question="Kortare, tack.")
+    assert refusal.value.code == TOO_LONG
+
+    provider = _Provider(words=4_500)
+    older = _said("ord " * 1_000, "Ett svar.")
+    _, answer = await ask(provider, older, turn, question="Kortare, tack.")
+
+    assert answer == _ANSWER
+    assert turn.answer.strip() in provider.last_prompt
+
+
+async def test_a_conversation_goes_on_when_it_was_refused_for_two_reasons(ask) -> None:
+    # What was refused for what it says stays out when the rest is cut.
+    provider = _Provider(words=3_000, unwanted="vapen")
+
+    _, answer = await ask(
+        provider,
+        *(_said(f"fråga-{n} " + "ord " * 300, f"svar-{n} " * 200) for n in range(8)),
+        _said("Får jag förvara vapen i boden?", ""),
+    )
+
+    assert answer == _ANSWER
+    assert "svar-7 " in provider.last_prompt
+
+
+@pytest.mark.parametrize(
+    ("limits", "result"),
+    [({"words": 3_000}, "protokoll " * 4_000), ({"unwanted": "vapen"}, "Om vapen.")],
+    ids=["too long", "for what it says"],
+)
+async def test_a_tool_result_that_was_refused_does_not_block_the_conversation(
+    ask, limits: dict[str, Any], result: str
+) -> None:
+    provider = _Provider(**limits)
+    # The model wrote a line and read a file. The provider refused what was in
+    # it, so the question ended there, with the line as its answer.
+    turn = _said(
+        "Vad beslutade nämnden?",
+        "Jag läser protokollet.",
+        tool_calls=[_looked_up(result)],
+    )
+
+    _, answer = await ask(provider, turn)
+
+    assert answer == _ANSWER
     prompt = provider.last_prompt
-    assert "protokoll protokoll" not in prompt
+    assert result not in prompt
     # The model still knows what it was asked, what it said and what it did.
     assert "Vad beslutade nämnden?" in prompt
     assert "Jag läser protokollet." in prompt
     assert "beslut.pdf" in prompt
+    assert "succeeded" in prompt
 
 
 async def test_knowledge_gives_way_when_the_provider_takes_in_less_than_eneo_thinks(
     ask,
 ) -> None:
     provider = _Provider(words=5_000)
-    chunks = [
-        InfoBlobChunkInDBWithScore(
-            id=uuid4(),
-            text=f"stycke-{n} " + "regel " * 200,
-            chunk_no=n,
-            info_blob_id=uuid4(),
-            info_blob_title=f"Dokument {n}",
-            tenant_id=uuid4(),
-            embedding=[0.0],
-            score=1 - n / 100,
-        )
-        for n in range(40)
-    ]
 
-    _, answer = await ask(provider, info_blob_chunks=chunks, version=2)
+    _, answer = await ask(provider, info_blob_chunks=_knowledge(40), version=2)
 
     assert answer == _ANSWER
     # The best match is the last to go.
     assert "stycke-0 " in provider.last_prompt
     assert "stycke-39 " not in provider.last_prompt
+
+
+async def test_no_answer_is_asked_for_without_the_sources_it_should_build_on(
+    ask,
+) -> None:
+    # There is room for the question, but not for what was found for it too. An
+    # answer without that would be the model's own, and look like any other.
+    provider = _Provider(words=3_600)
+
+    with pytest.raises(ProviderRejectedRequestException) as refusal:
+        await ask(
+            provider,
+            question="ord " * 3_500,
+            info_blob_chunks=_knowledge(3),
+            version=2,
+        )
+
+    assert refusal.value.code == TOO_LONG
+    assert "stycke-0 " in provider.last_prompt
+
+
+async def test_nothing_is_left_out_until_the_provider_has_refused(ask) -> None:
+    # The person stopped the answer before its first word. With what was found
+    # for the next question there is still room for all of it, and the next
+    # question can be about it.
+    document = "protokoll " * 3_000
+    provider = _Provider()
+
+    await ask(
+        provider,
+        _said(document, ""),
+        question="Sammanfatta det.",
+        info_blob_chunks=_knowledge(1),
+        version=2,
+        max_input_tokens=16_000,
+    )
+
+    assert len(provider.prompts) == 1
+    assert document.strip() in provider.last_prompt
+    assert "stycke-0 " in provider.last_prompt
 
 
 async def test_the_detailed_log_holds_the_request_that_was_answered(ask) -> None:
@@ -367,30 +546,75 @@ async def test_a_question_the_provider_does_not_want_is_refused_with_its_reason(
     assert len(provider.prompts) == 1
 
 
-async def test_a_question_is_sent_at_most_twice(ask) -> None:
+async def test_a_question_is_sent_at_most_four_times(ask) -> None:
     provider = _Provider(words=2)
     tools = _Tools()
+    turns = [_said("ord " * 300, "svar " * 200) for _ in range(100)]
 
     with pytest.raises(ProviderRejectedRequestException) as refusal:
-        await ask(provider, _said("protokoll " * 4_000, ""), tools=tools)
+        await ask(provider, *turns, tools=tools)
 
     assert refusal.value.code == TOO_LONG
-    assert len(provider.prompts) == 2
+    assert len(provider.prompts) == 4
     tools.close.assert_awaited_once()
+    # No refused request is left open.
+    assert all(stream.aclose.await_count for stream in provider.streams)
 
 
-async def test_a_question_is_not_started_over_once_a_tool_has_run(ask, stream) -> None:
+async def test_a_question_is_not_started_over_once_a_tool_has_run(ask) -> None:
     # The tool's answer makes the turn's second request too long. There is a
     # question to leave out, but starting over would run the tool again.
     provider = _Provider(words=3_000)
     provider.tool_call = _Tools.name
     tools = _Tools()
 
-    with pytest.raises((ProviderRejectedRequestException, AssertionError)):
+    with (
+        _logged() as records,
+        pytest.raises(ProviderRejectedRequestException) as refusal,
+    ):
         await ask(provider, _said("ord " * 1_000, ""), tools=tools)
 
+    assert refusal.value.code == TOO_LONG
     assert tools.runs == 1
     assert len(provider.prompts) == 2
+    assert _errors(records)
+
+
+@pytest.mark.parametrize(
+    ("limit", "turns", "expected"),
+    [
+        (3_000, [_said("protokoll " * 4_000, "")], ["Sending it again with"]),
+        (2, [], ["It is not sent again."]),
+        (
+            2,
+            [_said("protokoll " * 4_000, "")],
+            ["Sending it again with", "It is not sent again."],
+        ),
+    ],
+    ids=["answered with less", "nothing to leave out", "refused twice"],
+)
+async def test_the_log_tells_how_large_every_refused_request_was(
+    ask, limit: int, turns: list[SimpleNamespace], expected: list[str]
+) -> None:
+    # So that an operator can see that the model's limit in Eneo is too high.
+    with _logged() as records, suppress(ProviderRejectedRequestException):
+        await ask(_Provider(words=limit), *turns)
+
+    lines = [
+        record.getMessage()
+        for record in records
+        if "refused a request" in record.getMessage()
+    ]
+    assert len(lines) == len(expected)
+    for line, outcome in zip(lines, expected):
+        assert f"openai/test-model ({TOO_LONG})" in line
+        assert re.search(r"\d+ estimated tokens", line)
+        assert "limit in Eneo is 100000" in line
+        assert outcome in line
+        # Nothing of what was written.
+        assert "protokoll" not in line and "kostar" not in line
+    # A question that got its answer in the end is no error.
+    assert bool(_errors(records)) == ("It is not sent again." in expected)
 
 
 async def test_a_request_that_eneo_stopped_itself_is_not_sent_again(ask) -> None:
