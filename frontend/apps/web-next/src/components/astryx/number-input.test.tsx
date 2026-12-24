@@ -84,9 +84,30 @@ describe("NumberInput", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  // Copied from a page in English, where it is 128 thousand. In Swedish it is 128.
+  it.each(["128,000", "128.000"])("does not take %s for a much smaller number", (text) => {
+    const { field, onChange, write, leave } = renderField({ min: 1 });
+    write(text);
+    leave();
+    expect(field.value).toBe(text);
+    expect(problem(field)).toMatch(/Ange ett heltal, 1 eller högre\./);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not change when the page is scrolled with the pointer over it", () => {
+    const { field, onChange } = renderField();
+    act(() => field.focus());
+    fireEvent.wheel(field, { deltaY: 100 });
+    fireEvent.wheel(field, { deltaY: -100 });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(field.value).toBe("50000");
+  });
+
   it.each([
     ["1000", [[1000]]],
     ["2000000", [[2_000_000]]],
+    ["128 000", [[128_000]]],
+    ["1.500.000", [[1_500_000]]],
     // As it was: nothing to commit, but the field is no longer in error.
     ["50000", []]
   ])("takes the correction %s", (text, commits) => {
@@ -123,7 +144,7 @@ describe("NumberInput", () => {
 
       setRange({ min: 100, max: 2_000_000 });
       expect(field.value).toBe("500");
-      expect(problem(field)).toMatch(/Talet är tillåtet nu\. Tryck på Enter i fältet/);
+      expect(problem(field)).toMatch(/Talet är tillåtet nu\. Gå till fältet/);
       expect(onEntryErrorChange).toHaveBeenLastCalledWith(refused);
       expect(onChange).not.toHaveBeenCalled();
       await expectNoAxeViolations(document.body);
