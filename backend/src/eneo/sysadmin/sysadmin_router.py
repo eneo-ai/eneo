@@ -1166,7 +1166,11 @@ async def _migrate_as_sysadmin(
         "specific tenant. A refused migration answers 422 with the reason in "
         "`message`. A migration that broke off for a technical reason answers "
         "500. When the migration itself failed, `message` has the migration ID "
-        "that finds the log entry; otherwise it names the tenant."
+        "that finds the log entry; otherwise it names the tenant. "
+        "`force_override` moves the usage although spaces require a higher "
+        "security classification than the new model has. The spaces keep their "
+        "requirement: assistants, apps and services there refuse the model until "
+        "it has a sufficient classification."
     ),
     responses=responses.get_responses([400, 403, 404, 500]),
 )

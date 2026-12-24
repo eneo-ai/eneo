@@ -17,6 +17,7 @@ from eneo.database.tables.app_table import Apps
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.database.tables.tenant_table import Tenants
 from eneo.main.exceptions import ValidationException
 
 
@@ -787,6 +788,8 @@ class TestCompletionModelMigration:
                 session, "gpt-4o", provider="openai", family="openai"
             )
 
+            tenant = await session.get_one(Tenants, admin_user.tenant_id)
+            tenant.security_enabled = True
             classification = SecurityClassification(
                 tenant_id=admin_user.tenant_id,
                 name="confidential",
@@ -839,6 +842,8 @@ class TestCompletionModelMigration:
                 session, "gpt-4o", provider="openai", family="openai"
             )
 
+            tenant = await session.get_one(Tenants, admin_user.tenant_id)
+            tenant.security_enabled = True
             classification = SecurityClassification(
                 tenant_id=admin_user.tenant_id,
                 name="confidential",

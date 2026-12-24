@@ -30,6 +30,9 @@ from eneo.ai_models.migration.base_migration_service import BaseModelMigrationSe
 from eneo.ai_models.migration.model_migration_history_repo import (
     ModelMigrationHistoryRepo,
 )
+from eneo.completion_models.application.completion_model_migration_service import (
+    CompletionModelMigrationService,
+)
 from eneo.completion_models.application.completion_model_usage_service import (
     CompletionModelUsageService,
 )
@@ -51,6 +54,7 @@ from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.security_classifications_table import SecurityClassification
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.database.tables.tenant_table import Tenants
 from eneo.events import (
     EventHandler,
     EventPublisher,
@@ -255,9 +259,48 @@ async def _broken_code(session: AsyncSession) -> None:
     raise chained_error()
 
 
+def _break(monkeypatch, step: str, failure) -> None:
+    """Let `failure` strike before, while or after the references move."""
+    if step == "before":
+
+        async def check(self, *args) -> None:
+            await failure(self.session)
+
+        monkeypatch.setattr(
+            CompletionModelMigrationService, "_validate_migration_compatibility", check
+        )
+    elif step == "while":
+        migrate_entity_type = BaseModelMigrationService._migrate_entity_type
+
+        async def migrate(self, entity_type, *args):
+            if entity_type == MIGRATABLE_ENTITY_TYPES[-1]:
+                await failure(self.session)
+            return await migrate_entity_type(self, entity_type, *args)
+
+        monkeypatch.setattr(BaseModelMigrationService, "_migrate_entity_type", migrate)
+    else:
+        update_history = ModelMigrationHistoryRepo.update_migration_history
+
+        async def note(self, *args, **values):
+            if values["status"] == "completed":
+                await failure(self.session)
+            return await update_history(self, *args, **values)
+
+        monkeypatch.setattr(ModelMigrationHistoryRepo, "update_migration_history", note)
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["operator", "operator_all", "administrator"])
+@pytest.mark.parametrize(
+    ("route", "step"),
+    [
+        ("operator", "before"),
+        ("operator", "while"),
+        ("operator", "after"),
+        ("operator_all", "while"),
+        ("administrator", "while"),
+    ],
+)
 @pytest.mark.parametrize(
     ("failure", "cause"),
     [
@@ -276,6 +319,7 @@ async def test_a_technical_failure_moves_nothing_and_keeps_its_text_to_itself(
     assistant_factory,
     monkeypatch,
     route,
+    step,
     failure,
     cause,
 ):
@@ -302,22 +346,18 @@ async def test_a_technical_failure_moves_nothing_and_keeps_its_text_to_itself(
     model_of_assistant = select(Assistants.completion_model_id).where(
         Assistants.id == assistant_id
     )
-    migrate_entity_type = BaseModelMigrationService._migrate_entity_type
     raised: list[str] = []
 
-    async def fail_on_the_last_kind(self, entity_type, *args):
-        if entity_type != MIGRATABLE_ENTITY_TYPES[-1]:
-            return await migrate_entity_type(self, entity_type, *args)
-        assert await self.session.scalar(model_of_assistant) == target_id
+    async def fail(session: AsyncSession) -> None:
+        moved = await session.scalar(model_of_assistant)
+        assert moved == (source_id if step == "before" else target_id)
         try:
-            await failure(self.session)
+            await failure(session)
         except Exception as error:
             raised.append(type(error).__name__)
             raise
 
-    monkeypatch.setattr(
-        BaseModelMigrationService, "_migrate_entity_type", fail_on_the_last_kind
-    )
+    _break(monkeypatch, step, fail)
 
     with emitted(logging.getLogger("eneo")) as records:
         if route == "administrator":
@@ -487,8 +527,13 @@ async def test_operator_override_of_a_classification_needs_both_flags(
         session = container.session()
         source = await completion_model_factory(session, "gpt-4", provider="openai")
         target = await completion_model_factory(session, "gpt-5", provider="openai")
+        await session.execute(
+            sa.update(Tenants)
+            .where(Tenants.id == admin_user.tenant_id)
+            .values(security_enabled=True)
+        )
         classification = SecurityClassification(
-            tenant_id=admin_user.tenant_id, name="Confidential", security_level=2
+            tenant_id=admin_user.tenant_id, name="Lowest", security_level=0
         )
         session.add(classification)
         await session.flush()
@@ -526,10 +571,7 @@ async def test_operator_override_of_a_classification_needs_both_flags(
     )
     for confirm in (False, True):
         refusal = await migrate(confirm=confirm, override=False)
-        assert isinstance(refusal, str)
-        assert refusal.startswith(
-            f"Migration blocked by security classification: {blocker}"
-        )
+        assert refusal == f"Migration blocked by security classification: {blocker}"
     with emitted(logging.getLogger("eneo")) as records:
         unconfirmed = await migrate(confirm=False, override=True)
         assert isinstance(unconfirmed, str)
@@ -547,6 +589,12 @@ async def test_operator_override_of_a_classification_needs_both_flags(
         )
     history = await _migration_history(db_container)
     assert [row.status for row in history] == ["failed"] * 3 + ["completed"]
+    assert [row.error_message for row in history] == [
+        refusal,
+        refusal,
+        unconfirmed,
+        None,
+    ]
     assert {row.initiated_by for row in history} == {system_id}
 
 
