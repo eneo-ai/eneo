@@ -569,7 +569,7 @@
       }
       if (search !== latestUserSearch) return;
       userSearchResults = found;
-      showUserDropdown = found.length > 0;
+      showUserDropdown = true; // whom it found, or that it found nobody
       isSearchingUsers = false;
       userSearchCompleted = true; // for the empty state, also after an error
     }, 300);
@@ -605,8 +605,9 @@
     suggestUsers(searchQuery);
   }
 
-  // Click outside handler for scope dropdown
-  function handleClickOutside(event: MouseEvent) {
+  // These lists lie over the filters, so they go when the reader turns to
+  // something else, with the mouse or the keyboard.
+  function handleInteractionOutside(event: Event) {
     const target = event.target as HTMLElement;
     if (showScopeDropdown && !target.closest(".scope-dropdown-container")) {
       showScopeDropdown = false;
@@ -837,7 +838,7 @@
   <title>Eneo.ai – {m.admin()} – {m.audit_logs()}</title>
 </svelte:head>
 
-<svelte:window onclick={handleClickOutside} />
+<svelte:window onclick={handleInteractionOutside} onfocusin={handleInteractionOutside} />
 
 <p class="sr-only" role="status">
   {accessStatus || (exportStatus === "cancelling" ? m.audit_export_cancelling() : "")}
@@ -1300,7 +1301,7 @@
                   onfocus={() =>
                     searchScope === "user" &&
                     searchQuery.length >= 3 &&
-                    userSearchResults.length > 0 &&
+                    (userSearchResults.length > 0 || userSearchCompleted) &&
                     (showUserDropdown = true)}
                   placeholder={searchScope === "entity"
                     ? m.audit_search_placeholder_entity()
@@ -1366,7 +1367,7 @@
                 {/if}
 
                 <!-- Empty state for user search (only shows after search completes with 0 results) -->
-                {#if searchScope === "user" && searchQuery.length >= 3 && userSearchCompleted && userSearchResults.length === 0}
+                {#if searchScope === "user" && showUserDropdown && searchQuery.length >= 3 && userSearchCompleted && userSearchResults.length === 0}
                   <div
                     class="border-default bg-primary absolute top-full right-0 left-0 z-20 mt-2 rounded-lg border p-4 shadow-lg"
                     transition:fade={{ duration: 150 }}

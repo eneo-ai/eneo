@@ -118,6 +118,7 @@ const chip = (name: string) =>
 const searchChip = () => page.getByRole("button", { name: /faktura/ });
 const exportButton = () =>
   page.getByRole("button", { name: m.audit_export_with_count({ count: 250 }) });
+const applyButton = () => page.getByRole("button", { name: m.audit_apply_filters(), exact: true });
 const press = (name: string) => page.getByRole("button", { name, exact: true }).first().click();
 
 beforeEach(async () => {
@@ -178,6 +179,7 @@ describe("the filters in use", () => {
   });
 
   test("a text that turns into a search for a user names nobody yet", async () => {
+    users.list.mockReturnValue(later().answer);
     opened.search = "?actor_id=user-1";
     openPage({ ...noFilters, actor_id: "user-1" });
     await userEvent.fill(searchField(), "faktura");
@@ -227,7 +229,9 @@ describe("the filters in use", () => {
     ["cleared", () => press(m.audit_search_clear())],
     ["changed", () => userEvent.fill(userField(), "anna@")]
   ])("a user whose address is %s in the search is no longer chosen", async (_how, letGo) => {
-    users.list.mockResolvedValue({ items: [{ id: "user-2", email: "bo@example.com" }] });
+    users.list
+      .mockResolvedValueOnce({ items: [{ id: "user-2", email: "bo@example.com" }] })
+      .mockReturnValue(later().answer);
     openPage();
     await searchUsers("bo@");
     await page.getByRole("option", { name: "bo@example.com" }).click();
@@ -259,8 +263,11 @@ describe("the filters in use", () => {
     expect(page.getByRole("option", { name: "bo@example.com" }).query()).toBeNull();
 
     // Too short again before the lookup has started
-    await userEvent.fill(userField(), "bo@");
-    await userEvent.fill(userField(), "bo");
+    const field = userField().element() as HTMLInputElement;
+    for (const text of ["bo@", "bo"]) {
+      field.value = text;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(users.list).toHaveBeenCalledOnce();
   });
@@ -278,6 +285,33 @@ describe("the filters in use", () => {
     await expect.element(bo).toBeVisible();
     await userEvent.fill(userField(), "anna@");
     await expect.element(bo).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["nobody", "a click"],
+    ["nobody", "the keyboard"],
+    ["a user", "a click"],
+    ["a user", "the keyboard"]
+  ])("a search that found %s gives the filters back to %s", async (found, how) => {
+    const bo = { id: "user-2", email: "bo@example.com" };
+    users.list.mockResolvedValue({ items: found === "nobody" ? [] : [bo] });
+    openPage();
+    await searchUsers("bo@");
+    // It lies over the other filters and the button that applies them.
+    const answer =
+      found === "nobody"
+        ? page.getByText(m.audit_no_users_found())
+        : page.getByRole("option", { name: bo.email });
+    await expect.element(answer).toBeVisible();
+
+    if (how === "a click") await page.getByText(log.description).click();
+    else applyButton().element().focus();
+    await expect.element(answer).not.toBeInTheDocument();
+    await press(m.audit_apply_filters());
+    expect(audit.list).toHaveBeenCalledExactlyOnceWith({ page: 1, page_size: 100, ...noFilters });
+
+    await userField().click();
+    await expect.element(answer).toBeVisible();
   });
 
   test("the list, the export and the address hold the same day", async () => {
@@ -638,10 +672,10 @@ describe("an export that is over", () => {
 
   test.each([400, 404])("stays cancelled when the server says it was over (%i)", async (status) => {
     const files = downloads();
+    audit.exportStatus.mockReturnValueOnce(later().answer).mockResolvedValue(completed);
     openPage();
     await exportButton().click();
     await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
-    audit.exportStatus.mockResolvedValue(completed);
     audit.cancelExport.mockRejectedValueOnce(refused(status));
     await press(m.audit_cancel());
 
@@ -663,6 +697,7 @@ describe("an export that is over", () => {
       openPage();
       await exportButton().click();
       if (when === "after") {
+        audit.exportStatus.mockReturnValueOnce(later().answer);
         job.resolve({ job_id: "job-1" });
         await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
       }
