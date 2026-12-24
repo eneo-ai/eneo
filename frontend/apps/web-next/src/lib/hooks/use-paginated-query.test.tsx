@@ -39,6 +39,11 @@ function show() {
       after[cursor] = null;
       after[before] = null;
     },
+    /** There are rows on the page at `cursor` again. */
+    fill(cursor: string, before: string) {
+      emptied.delete(cursor);
+      after[before] = cursor;
+    },
     items: () => view.result.current.items,
     /** Whether the hook knows of no page to show: neither rows, nor that there are none. */
     isLoading: () => view.result.current.isPending,
@@ -134,6 +139,25 @@ describe("usePaginatedQuery", () => {
     expect(list.isLoading()).toBe(true);
     await release();
     expect(await list.shows("a:first")).toEqual({ page: 1, isPaged: true, hasNextPage: false });
+  });
+
+  it("reads a page that was emptied again when there are rows on it", async () => {
+    const list = show();
+    await list.shows("a:first");
+    list.turn(1);
+    await list.shows("a:second");
+    list.end("second", "first");
+    await list.refresh();
+    await list.shows("a:first");
+    await list.refresh();
+    await waitFor(() => expect(list.pager().hasNextPage).toBe(false));
+
+    list.fill("second", "first");
+    await list.refresh();
+    await waitFor(() => expect(list.pager().hasNextPage).toBe(true));
+    list.turn(1);
+    expect(list.pager().page).toBe(2);
+    expect((await list.shows("a:second")).page).toBe(2);
   });
 
   it("keeps its pager when a page cannot be read", async () => {

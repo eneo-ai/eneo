@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import type { CursorPage } from "@/lib/api/pagination";
 
 type Page = { items: unknown[]; next_cursor?: string | null };
@@ -11,6 +11,8 @@ type Pages = {
   page: number;
   /** Whether the list has had more than one page since it was opened. */
   isPaged: boolean;
+  /** The last page someone was led back from, as it was read: without rows. */
+  emptied?: Page;
 };
 
 const firstPage = (list: string): Pages => ({
@@ -44,7 +46,14 @@ export function useCursorPages(list: unknown) {
   const [kept, setKept] = useState(() => firstPage(key));
   const pages = kept.list === key ? kept : firstPage(key);
   if (pages !== kept) setKept(pages);
-  const { starts, page } = pages;
+  const { starts, page, emptied } = pages;
+
+  // Kept in the cache, an emptied page would lead back at once whoever turns to it
+  // later, also when there are rows on it again.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (emptied) queryClient.removeQueries({ predicate: ({ state }) => state.data === emptied });
+  }, [queryClient, emptied]);
 
   return {
     cursor: starts[page - 1],
@@ -56,7 +65,7 @@ export function useCursorPages(list: unknown) {
         const known = starts.slice(0, page);
         if (!next_cursor && items.length === 0 && page > 1) {
           // Its rows have left the list since it was opened: the page before is the last.
-          setKept({ ...pages, starts: known.slice(0, -1), page: page - 1 });
+          setKept({ ...pages, starts: known.slice(0, -1), page: page - 1, emptied: read.data });
         } else if (next_cursor && next_cursor !== starts[page]) {
           setKept({ ...pages, starts: [...known, next_cursor], isPaged: true });
         } else if (!next_cursor && starts.length > page) {
