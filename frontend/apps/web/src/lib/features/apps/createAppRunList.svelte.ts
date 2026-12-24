@@ -10,6 +10,7 @@ class AppRunList {
   /** Not set until the runs have been read. */
   runs = $state.raw<AppRunSparse[]>();
   reading = $state(false);
+  /** The runs that were read before that stay, but may no longer be all of them. */
   failed = $state(false);
   #list: () => Promise<AppRunSparse[]>;
   #changed = false;
@@ -33,8 +34,7 @@ class AppRunList {
         this.failed = false;
       } catch (error) {
         console.error(error);
-        // Runs that are shown stay. They are read again with the next change.
-        this.failed = !this.runs;
+        this.failed = true;
       }
     } while (this.#changed);
     this.reading = false;
@@ -89,7 +89,7 @@ export function createAppRunList(getApp: () => App) {
     get runs() {
       return list.runs;
     },
-    /** They could not be read, and there are none to show. */
+    /** They could not be read the last time. Those from before stay. */
     get failed() {
       return list.failed;
     },

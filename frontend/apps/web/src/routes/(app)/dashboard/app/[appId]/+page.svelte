@@ -85,15 +85,16 @@
       {/key}
     {:else}
       <div class="p-4" role="region" aria-label={m.results()} tabindex="-1">
-        {#if results.runs}
-          <DashboardAppResultsTable results={results.runs} app={data.app} />
-        {:else if results.failed}
+        {#if results.failed}
           <LoadError
             message={m.app_results_load_failed()}
             loading={results.reading}
             onretry={results.retry}
           />
-        {:else}
+        {/if}
+        {#if results.runs && (results.runs.length > 0 || !results.failed)}
+          <DashboardAppResultsTable results={results.runs} app={data.app} />
+        {:else if !results.failed}
           <div class="flex justify-center py-8">
             <IconLoadingSpinner class="animate-spin" />
           </div>

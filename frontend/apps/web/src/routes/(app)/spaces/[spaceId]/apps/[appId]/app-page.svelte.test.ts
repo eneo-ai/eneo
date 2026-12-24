@@ -179,17 +179,32 @@ describe("results of the app that is open", () => {
     expect(api.list.mock.calls).toEqual(["a1", "a2"].map((id) => [{ app: { id } }]));
   });
 
-  it("stay when they could not be read again", async () => {
+  it("stay when they could not be read again, and the page says so", async () => {
     api.list.mockResolvedValueOnce(runs("one"));
-    await openResults("a1");
+    const { container } = await openResults("a1");
     await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one"]));
     api.list.mockRejectedValueOnce(new Error("offline"));
 
     runChanged("a1");
-    await settled();
 
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
     expect(links()).toEqual(["a1/results/run-one"]);
+    await expectNoAxeViolations(container);
+    api.list.mockResolvedValueOnce(runs("one", "newer"));
+    await page.getByRole("button", { name: m.retry() }).click();
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one", "a1/results/run-newer"]));
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("are not said to be none when the first one could not be read", async () => {
+    await openResults("a1");
+    await expect.element(page.getByText(m.no_previous_results_found())).toBeVisible();
+    api.list.mockRejectedValueOnce(new Error("offline"));
+
+    runChanged("a1");
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
+    await expect.element(page.getByText(m.no_previous_results_found())).not.toBeInTheDocument();
   });
 
   it("do not get a deleted run back from an answer from before that", async () => {
