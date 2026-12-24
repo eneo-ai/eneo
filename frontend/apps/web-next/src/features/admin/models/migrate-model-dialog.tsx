@@ -164,6 +164,7 @@ function MigrateModelForm({ model, kind, open, onOpenChange }: MigrateModelDialo
       !candidate.deprecation_date &&
       !candidate.migrated_to_model_id
   );
+  const target = targets.find((candidate) => candidate.id === targetId);
   const warningCodes = validation.data?.warning_codes ?? [];
   const warnings = validation.data?.warnings ?? [];
   const messages = Array.from(
@@ -171,7 +172,7 @@ function MigrateModelForm({ model, kind, open, onOpenChange }: MigrateModelDialo
     (_, index) => {
       const code = warningCodes[index];
       return {
-        text: migrationWarningLabel(t, warnings[index] ?? code ?? "", code),
+        text: migrationWarningLabel(t, warnings[index] ?? code ?? "", code, target),
         severity: isMigrationSecurityBlockerCode(code)
           ? "security"
           : code?.split(":")[0] === "kwargs_reset"
@@ -203,9 +204,7 @@ function MigrateModelForm({ model, kind, open, onOpenChange }: MigrateModelDialo
     details.isPending ||
     details.isError ||
     (targetId !== "" && (validation.isPending || validation.isError));
-  const targetProblem = targets.some((target) => target.id === targetId)
-    ? null
-    : t("form_problem_choose_target_model");
+  const targetProblem = target ? null : t("form_problem_choose_target_model");
   const overrideProblem =
     needsAck && !acknowledged
       ? t(

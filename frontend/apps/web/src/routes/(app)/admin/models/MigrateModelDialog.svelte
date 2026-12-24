@@ -87,11 +87,8 @@
     return mod.nickname ? mod.nickname : mod.name;
   }
 
-  const selectedTargetLabel = $derived(
-    availableTargets.find((mod) => mod.id === targetModelId)
-      ? labelFor(availableTargets.find((mod) => mod.id === targetModelId)!)
-      : ""
-  );
+  const selectedTarget = $derived(availableTargets.find((mod) => mod.id === targetModelId));
+  const selectedTargetLabel = $derived(selectedTarget ? labelFor(selectedTarget) : "");
   const sourceAlreadyMigrated = $derived(!!sourceModel.migrated_to_model_id);
 
   // --- Validation -------------------------------------------------------
@@ -108,18 +105,18 @@
   const blockerMsgs = $derived(
     validationCodes
       .filter((c) => classifyMigrationCode(c) === "blocker")
-      .map(translateMigrationWarning)
+      .map((c) => translateMigrationWarning(c, selectedTarget))
   );
   const warningMsgs = $derived([
     ...validationCodes
       .filter((c) => classifyMigrationCode(c) === "warning")
-      .map(translateMigrationWarning),
+      .map((c) => translateMigrationWarning(c, selectedTarget)),
     ...fallbackWarnings
   ]);
   const infoMsgs = $derived(
     validationCodes
       .filter((c) => classifyMigrationCode(c) === "info")
-      .map(translateMigrationWarning)
+      .map((c) => translateMigrationWarning(c, selectedTarget))
   );
   const hasSecurityBlocker = $derived(blockerMsgs.length > 0);
 

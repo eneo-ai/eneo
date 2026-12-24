@@ -386,12 +386,12 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "See which model migrations a system administrator starts",
-            "sv": "Se vilka modellbyten en systemadministratör startar"
+            "en": "See who started a model migration and what stops it",
+            "sv": "Se vem som startade ett modellbyte och vad som hindrar det"
           },
           "body": {
-            "en": "In the model migration history, you now see “System” for new migrations started by a system administrator. Previously, a user in your organisation could appear to have started the migration.",
-            "sv": "I migreringshistoriken för modeller ser du nu ”System” när en systemadministratör startar ett nytt modellbyte. Tidigare kunde en användare i din organisation stå som ansvarig för bytet."
+            "en": "In the model migration history, you now see “System” for new migrations started by a system administrator. Previously, a user in your organisation could appear to have started the migration. When spaces require a higher security classification than the new model has, the warning now names the new model’s own classification, or says that it has none. It also counts spaces that require the lowest classification, which it left out before.",
+            "sv": "I migreringshistoriken för modeller ser du nu ”System” när en systemadministratör startar ett nytt modellbyte. Tidigare kunde en användare i din organisation stå som ansvarig för bytet. När ytor kräver högre säkerhetsklassificering än den nya modellen har visar varningen nu vilken klassificering modellen har, eller att den saknar en. Den räknar också ytor som kräver den lägsta klassificeringen, vilket den inte gjorde tidigare."
           }
         },
         {

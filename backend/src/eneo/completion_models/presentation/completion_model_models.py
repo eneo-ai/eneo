@@ -46,7 +46,8 @@ class ModelMigrationRequest(BaseModel):
     entity_types: Optional[List[str]] = None  # If None, migrate all types
     confirm_migration: bool = False
     # Overrides hard blockers (security classification) that confirm_migration
-    # cannot bypass. Admin-only escape hatch.
+    # cannot bypass. Admin-only escape hatch: the spaces keep their requirement
+    # and refuse the model until it has a sufficient classification.
     force_override: bool = False
 
 
