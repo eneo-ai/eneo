@@ -62,7 +62,7 @@ const failedRequest = () =>
     404,
     9000,
     { message: `${PRIVATE} was not found` },
-    { endpoint: "/api/v1/apps/a1/" },
+    { endpoint: `GET@https://eneo.example.com/api/v1/apps/a1/?search=${PRIVATE}` },
     new Headers({ "x-trace-id": TRACE_ID })
   );
 
@@ -117,13 +117,30 @@ describe("init", () => {
     expect(await ended()).toBeUndefined();
     // Where it failed, and nothing of what the answer said.
     expect(logged).toHaveBeenCalledExactlyOnceWith("unhandled request failure", {
+      endpoint: "GET@https://eneo.example.com/api/v1/apps/a1/",
       stage: "RESPONSE",
       status: 404,
       code: 9000,
       traceId: TRACE_ID,
+      cause: undefined,
       stack: expect.stringMatching(/^\n {4}at .*hooks\.server\.init\.test\.ts/)
     });
     expect(JSON.stringify(logged.mock.calls)).not.toContain(PRIVATE);
+  });
+
+  it("logs why the backend could not be reached", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await init();
+    const cause = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+    const failure = new EneoError("fetch failed", "CONNECTION", 0, 0);
+
+    void Promise.reject(Object.assign(failure, { cause }));
+
+    expect(await ended()).toBeUndefined();
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      "unhandled request failure",
+      expect.objectContaining({ stage: "CONNECTION", cause })
+    );
   });
 
   it("ends the server, as Node does, for anything else that nothing handles", async () => {

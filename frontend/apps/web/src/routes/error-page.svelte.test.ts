@@ -142,6 +142,13 @@ describe("error page", () => {
       .toHaveTextContent("error_status_message:502,request_failed");
   });
 
+  test("has no status to show when the server did not answer", async () => {
+    showError({ status: 0, message: "", code: 0 });
+
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect.element(heading).toHaveTextContent(/^error_connecting_to_server$/);
+  });
+
   test("shows the trace id and copies it for a support report", async () => {
     showError({ status: 404, message: "Space not found", code: 0, traceId: TRACE_ID });
 

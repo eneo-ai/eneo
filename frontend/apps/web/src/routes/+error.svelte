@@ -24,7 +24,12 @@
   const message = $derived(
     getErrorCodeMessage(appError.code) ?? (appError.message || m.request_failed())
   );
-  const heading = $derived(m.error_status_message({ status: appError.status, message }));
+  // There is no status when the server did not answer.
+  const heading = $derived(
+    appError.status
+      ? m.error_status_message({ status: appError.status, message })
+      : m.error_connecting_to_server()
+  );
   const redirectTo = $derived(recoveryRoute(appError));
   const expired = $derived(appError.status === 401 && redirectTo === undefined);
   // The service works; neither waiting nor deleting cookies opens such a page.

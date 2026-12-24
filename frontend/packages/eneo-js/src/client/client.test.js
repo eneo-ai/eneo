@@ -79,3 +79,34 @@ describe("an answer that is not JSON", () => {
     });
   }
 });
+
+describe("a failure without words for the user", () => {
+  const refused = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+  const failures = {
+    "the server cannot be reached": () => Promise.reject(refused),
+    "the server fails": async () => Response.json({ detail: "a secret" }, { status: 500 }),
+    "the answer says nothing": async () => new Response("", { status: 404 }),
+    "something else than an error is thrown": () => Promise.reject("stopped")
+  };
+
+  for (const [name, fetch] of Object.entries(failures)) {
+    it(`leaves it to the caller to say so when ${name}`, async () => {
+      const client = createClient({ baseUrl: "https://eneo.example.se", fetch });
+
+      await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), (error) => {
+        assert.ok(error instanceof EneoError);
+        assert.equal(error.getReadableMessage(), "");
+        assert.notEqual(error.message, "", "for the log");
+        return true;
+      });
+    });
+  }
+
+  it("keeps what failed, for the log", async () => {
+    const client = createClient({
+      baseUrl: "https://eneo.example.se",
+      fetch: () => Promise.reject(refused)
+    });
+    await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), { cause: refused });
+  });
+});
