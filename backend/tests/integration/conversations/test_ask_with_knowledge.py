@@ -1,6 +1,7 @@
 """An assistant that searches its knowledge before it answers does so on every
 version of the chat API. The apps ask with different versions."""
 
+import json
 import re
 from typing import Any
 from uuid import uuid4
@@ -109,6 +110,16 @@ async def test_an_assistant_with_knowledge_answers_from_it(
 
     assert response.status_code == 200, response.text
     assert "avgörs inom tio veckor" in prompts[0]
+    if version == 3 and stream:
+        # The React app reads no other framing than this one.
+        assert response.headers["x-vercel-ai-ui-message-stream"] == "v1"
+        events = [
+            json.loads(line.removeprefix("data: "))
+            for line in response.text.splitlines()
+            if line.startswith("data: {")
+        ]
+        titles = [e["title"] for e in events if e["type"] == "source-document"]
+        assert titles == ["Regler för bygglov"]
     history = await client.get(
         f"/api/v1/conversations/?assistant_id={assistant_id}", headers=headers
     )
@@ -117,6 +128,8 @@ async def test_an_assistant_with_knowledge_answers_from_it(
         f"/api/v1/conversations/{conversation['id']}/", headers=headers
     )
     (message,) = stored.json()["messages"]
-    assert message["answer"].startswith("Tio veckor.")
     (source,) = message["references"]
     assert source["metadata"]["title"] == "Regler för bygglov"
+    # From version 2 on, the model can point out what it answers from.
+    citation = "" if version == 1 else f' <inref id="{source["id"][:8]}"/>'
+    assert message["answer"] == f"Tio veckor.{citation}"
