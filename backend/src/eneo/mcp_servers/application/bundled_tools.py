@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import time
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -50,6 +51,7 @@ from eneo.mcp_servers.infrastructure.client.mcp_client import (
 from eneo.mcp_servers.infrastructure.repo_impl.mcp_server_tool_repo_impl import (
     store_own_catalog,
 )
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.audit.application.audit_service import AuditService
@@ -87,8 +89,12 @@ async def live_bundled_catalog(server: MCPServer) -> list[dict[str, Any]] | None
         async with MCPClient(server) as client:
             catalog = await client.list_tools()
     except MCPClientError as exc:
-        logger.warning(
-            "Could not list the bundled runtime's tools at %s: %s", endpoint, exc
+        log_error(
+            logger,
+            logging.WARNING,
+            "Could not list the bundled runtime's tools at %s",
+            endpoint,
+            error=exc,
         )
         return None
     _catalogs[endpoint] = (now, catalog)
@@ -159,8 +165,12 @@ async def _record_stored_catalog(
             },
         )
     except Exception as exc:
-        logger.warning(
-            "Could not audit the stored catalog of '%s': %s", server.name, exc
+        log_error(
+            logger,
+            logging.WARNING,
+            "Could not audit the stored catalog of '%s'",
+            server.name,
+            error=exc,
         )
 
 
@@ -198,10 +208,12 @@ async def keep_stored_catalog_current(
                     )
         await store_own_catalog(server.id, server.tenant_id, tool_defs)
     except Exception as exc:
-        logger.warning(
-            "Could not store the bundled runtime's catalog for '%s': %s",
+        log_error(
+            logger,
+            logging.WARNING,
+            "Could not store the bundled runtime's catalog for '%s'",
             server.name,
-            exc,
+            error=exc,
         )
         return {}
     _kept[server.id] = fingerprint

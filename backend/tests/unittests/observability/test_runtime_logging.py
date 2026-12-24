@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from contextlib import redirect_stdout
@@ -176,22 +177,43 @@ async def test_the_database_password_is_not_logged_when_the_pool_starts(password
     assert SENTINEL not in repr([record.__dict__ for record in records])
 
 
-@pytest.mark.parametrize(("loglevel", "printed"), [("INFO", 0), ("DEBUG", 3)])
-def test_other_packages_print_no_answer_they_cannot_read(loglevel: str, printed: int):
+@pytest.mark.parametrize(
+    ("loglevel", "printed"),
+    [
+        ("INFO", set()),
+        (
+            "DEBUG",
+            {
+                "MCP transport",
+                "MCP session",
+                "Pydantic",
+                "LiteLLM",
+                "LiteLLM Proxy",
+                "LiteLLM Router",
+            },
+        ),
+    ],
+)
+def test_other_packages_print_no_answer_they_cannot_read(
+    loglevel: str, printed: set[str]
+):
     """In its own process: the packages are imported after the setup has run."""
     program = """
 import logging
 import eneo.main.logging
 import mcp.client.streamable_http, mcp.shared.session
+from litellm._logging import verbose_logger, verbose_proxy_logger, verbose_router_logger
 from pydantic import BaseModel
 
 class Answer(BaseModel):
     tokens: int
 
-mcp.client.streamable_http.logger.error("Error parsing: %s", "a private answer")
-session = compile("logging.warning('a private answer')", mcp.shared.session.__file__, "exec")
+mcp.client.streamable_http.logger.error("private answer: %s", "MCP transport")
+session = compile("logging.warning('private answer: MCP session')", mcp.shared.session.__file__, "exec")
 exec(session)
-Answer.model_construct(tokens="a private answer").model_dump()
+Answer.model_construct(tokens="private answer: Pydantic").model_dump()
+for litellm in (verbose_logger, verbose_proxy_logger, verbose_router_logger):
+    litellm.error("private answer: %s", litellm.name)
 logging.error("a setting is missing")
 """
     run = subprocess.run(
@@ -203,7 +225,7 @@ logging.error("a setting is missing")
     )
 
     output = run.stdout + run.stderr
-    assert output.count("a private answer") == printed
+    assert set(re.findall(r"private answer: ([\w ]+)", output)) == printed
     # Eneo's settings report through the root logger.
     assert "a setting is missing" in output
 

@@ -1,3 +1,4 @@
+import logging
 import os
 import pathlib
 from typing import Any
@@ -13,6 +14,7 @@ from eneo.audit.domain.entity_types import EntityType
 from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
 from eneo.database.database import sessionmanager
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.roles.role import RoleCreate
 from eneo.roles.roles_repo import RolesRepository
 
@@ -213,11 +215,17 @@ async def seed_roles_for_all_tenants() -> None:
             for tenant_id, default_role_id in tenants:
                 try:
                     await _seed_tenant_roles(tenant_id, default_role_id, templates)
-                except Exception:
+                except Exception as error:
                     # Log with tenant_id so operators can recover the one
                     # tenant that failed instead of debugging a blanket
                     # traceback. Then re-raise so boot fails fast.
-                    logger.exception("Failed to seed roles for tenant %s", tenant_id)
+                    log_error(
+                        logger,
+                        logging.ERROR,
+                        "Failed to seed roles for tenant %s",
+                        tenant_id,
+                        error=error,
+                    )
                     raise
         finally:
             await conn.execute(

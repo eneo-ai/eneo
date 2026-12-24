@@ -12,6 +12,7 @@ from eneo.object_content.object_store_connection import (
     ObjectStoreConnectionDatabaseUnavailable,
     ObjectStoreCredentialDataInvalid,
 )
+from eneo.object_content.runtime import ObjectContentRuntime
 from eneo.worker.worker import Worker
 from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 
@@ -120,6 +121,39 @@ async def test_a_failed_start_is_logged_once_with_the_reason_eneo_wrote(
     [record] = logged_errors(records, type(failure).__name__)
     assert record.getMessage().startswith(f"{line} at ")
     assert SENTINEL not in OTELJSONFormatter().format(record)
+
+
+@pytest.mark.asyncio
+async def test_a_setting_object_storage_refuses_is_named(
+    monkeypatch: pytest.MonkeyPatch, services: SimpleNamespace
+) -> None:
+    """The settings are read when the runtime starts, before it connects."""
+    monkeypatch.setattr(
+        lifespan_module, "object_content_runtime", ObjectContentRuntime()
+    )
+    for name, value in {
+        "ENDPOINT_URL": f"https://storage.example/{SENTINEL}",
+        "BUCKET": "files",
+        "ACCESS_KEY_ID": SENTINEL,
+        "SECRET_ACCESS_KEY": SENTINEL,
+        "DEPLOYMENT_ID": "7cbf4d29-5f0b-4f8e-9c63-0a4c3a1f1f0e",
+    }.items():
+        monkeypatch.setenv(f"OBJECT_CONTENT_{name}", value)
+    monkeypatch.delenv("OBJECT_CONTENT_REGION", raising=False)
+
+    with (
+        emitted(lifespan_module.logger) as records,
+        pytest.raises(ObjectContentConfigurationError),
+    ):
+        await lifespan_module.startup()
+
+    [record] = logged_errors(records, "ObjectContentConfigurationError")
+    assert record.getMessage().startswith(
+        "Startup failed: Object storage settings are not valid: "
+        "OBJECT_CONTENT_ENDPOINT_URL: endpoint_url must not contain a path, query, "
+        "or fragment; OBJECT_CONTENT_REGION: Field required: "
+        "ObjectContentConfigurationError <- ValidationError at "
+    )
 
 
 @pytest.mark.asyncio
