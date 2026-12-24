@@ -17,7 +17,6 @@ import { blockingError, ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
-import { toastApiError } from "@/lib/api/toast";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { toast } from "@/lib/toast";
 import {
@@ -265,9 +264,9 @@ export function OrganizationSkillPublication({
         };
         await beginRollout(revisionId, scope, reviewed, rollout);
       } else if (!reviewed?.summary) {
-        // Without counts nobody knows what is left: the last receipt stays.
-        if (usage.error) toastApiError(usage.error, t);
-        else toast.error(t("organization_skills_adoption_error_title"));
+        // Without counts nobody knows what is left: the last receipt stays, and
+        // the failure shows above the button.
+        if (!usage.error) toast.error(t("organization_skills_adoption_error_title"));
         return;
       } else {
         const left = bindingsToAdvance(reviewed.summary, revisionId);
@@ -276,11 +275,20 @@ export function OrganizationSkillPublication({
           apps: left.apps > 0,
           personalChat: left.personalChat
         };
-        if (scope.assistants || scope.apps || scope.personalChat) {
+        // Counted by the server, against the version that is approved now.
+        const isBehind = reviewed.summary.behind_published_count > 0;
+        if (isBehind && (scope.assistants || scope.apps || scope.personalChat)) {
           await beginRollout(revisionId, scope, reviewed);
         } else {
-          // Updated since the counts on the page were read: the last receipt still holds.
-          toast.info(t("organization_skills_rollout_none_left"));
+          // Updated since the counts on the page were read, or behind a version that
+          // was approved since: the last receipt still holds.
+          toast.info(
+            t(
+              isBehind
+                ? "skills_rollout_publication_changed"
+                : "organization_skills_rollout_none_left"
+            )
+          );
           rescueToHeading();
         }
       }
@@ -419,7 +427,7 @@ export function OrganizationSkillPublication({
           ) : null}
         </div>
       )}
-      {showsWhatIsLeft && blockingError(adoption) && (
+      {showsWhatIsLeft && (adoption.isError || blockingError(adoption)) && (
         <ListError
           error={adoption.error}
           title={t("organization_skills_rollout_count_error_title")}
