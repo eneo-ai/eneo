@@ -8,6 +8,7 @@
   import * as Select from "$lib/components/ui/select/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
   import { dialogLayout } from "$lib/components/dialogLayout.js";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
   import { getEneo } from "$lib/core/Eneo";
   import type { ImageModel, SecurityClassification, UserGroup, components } from "@eneo/eneo-js";
@@ -161,7 +162,7 @@
       modelWizardMounted = true;
       modelWizardOpen.set(true);
     } catch (error) {
-      errorMessage = error instanceof Error ? error.message : m.tools_readiness_unknown();
+      errorMessage = getErrorMessage(error, m.tools_readiness_unknown());
       configurationSuspended.set(false);
     }
   }
@@ -419,11 +420,10 @@
 
       $openController = false;
     } catch (error: unknown) {
-      const err = error as { message?: string; body?: { message?: string } };
-      errorMessage =
-        err?.message ||
-        err?.body?.message ||
-        (isEditMode ? m.failed_update_mcp_server() : m.failed_create_mcp_server());
+      errorMessage = getErrorMessage(
+        error,
+        isEditMode ? m.failed_update_mcp_server() : m.failed_create_mcp_server()
+      );
     } finally {
       submitting = false;
     }

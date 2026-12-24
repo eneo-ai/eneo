@@ -10,7 +10,7 @@
   } from "@eneo/eneo-js";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
-  import CrawlLoadError from "$lib/features/knowledge/CrawlLoadError.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
   import * as Table from "$lib/components/ui/table/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -203,7 +203,7 @@
     </Dialog.Header>
 
     {#if loadFailed}
-      <CrawlLoadError
+      <LoadError
         message={m.admin_crawler_details_error()}
         loading={loading || busy}
         onretry={() => loadDetails()}
@@ -334,7 +334,7 @@
               </Button>
             </div>
             {#if historyFailed}
-              <CrawlLoadError
+              <LoadError
                 message={m.admin_crawler_history_error()}
                 loading={historyLoading}
                 onretry={loadHistory}
@@ -419,7 +419,7 @@
                 <RefreshCw data-icon="inline-start" />{m.refresh()}
               </Button>
             </div>
-            {#if matchesFailed}<CrawlLoadError
+            {#if matchesFailed}<LoadError
                 message={m.admin_crawler_matches_error()}
                 loading={matchesLoading}
                 onretry={loadMatches}

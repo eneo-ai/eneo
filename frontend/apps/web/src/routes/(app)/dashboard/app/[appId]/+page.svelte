@@ -2,36 +2,18 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { fade, fly } from "svelte/transition";
   import { quadInOut } from "svelte/easing";
-  import { onMount } from "svelte";
-  import { getEneoSocket } from "$lib/core/EneoSocket";
-  import { getEneo } from "$lib/core/Eneo";
-  import type { AppRunSparse } from "@eneo/eneo-js";
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
+  import { IconLoadingSpinner } from "@eneo/icons/loading-spinner";
+  import LoadError from "$lib/components/LoadError.svelte";
+  import { createAppRunList } from "$lib/features/apps/createAppRunList.svelte";
   import DashboardAppRunView from "./DashboardAppRunView.svelte";
   import DashboardAppResultsTable from "./DashboardAppResultsTable.svelte";
 
-  export let data;
+  const { data } = $props();
 
-  const eneo = getEneo();
-
-  let results: AppRunSparse[] = [];
-  let activeTab: "run" | "results" = "run";
-
-  async function updateResultsFromPageLoad(pageData: { results: Promise<AppRunSparse[]> }) {
-    results = await pageData.results;
-  }
-  $: updateResultsFromPageLoad(data);
-
-  const { subscribe } = getEneoSocket();
-
-  onMount(() => {
-    return subscribe("app_run_updates", async (update) => {
-      if (update.app_id === data.app.id) {
-        results = await eneo.apps.runs.list({ app: data.app });
-      }
-    });
-  });
+  const results = createAppRunList(() => data.app);
+  let activeTab = $state<"run" | "results">("run");
 </script>
 
 <svelte:head>
@@ -80,7 +62,7 @@
       class:text-primary={activeTab === "run"}
       class:border-transparent={activeTab !== "run"}
       class:text-secondary={activeTab !== "run"}
-      on:click={() => (activeTab = "run")}
+      onclick={() => (activeTab = "run")}
     >
       {m.run()}
     </button>
@@ -90,7 +72,7 @@
       class:text-primary={activeTab === "results"}
       class:border-transparent={activeTab !== "results"}
       class:text-secondary={activeTab !== "results"}
-      on:click={() => (activeTab = "results")}
+      onclick={() => (activeTab = "results")}
     >
       {m.results()}
     </button>
@@ -98,10 +80,25 @@
 
   <div class="flex-grow overflow-y-auto">
     {#if activeTab === "run"}
-      <DashboardAppRunView />
+      {#key data.app.id}
+        <DashboardAppRunView />
+      {/key}
     {:else}
-      <div class="p-4">
-        <DashboardAppResultsTable {results} app={data.app} />
+      <div class="p-4" role="region" aria-label={m.results()} tabindex="-1">
+        {#if results.failed}
+          <LoadError
+            message={m.app_results_load_failed()}
+            loading={results.reading}
+            onretry={results.retry}
+          />
+        {/if}
+        {#if results.runs && (results.runs.length > 0 || !results.failed)}
+          <DashboardAppResultsTable results={results.runs} app={data.app} />
+        {:else if !results.failed}
+          <div class="flex justify-center py-8">
+            <IconLoadingSpinner class="animate-spin" />
+          </div>
+        {/if}
       </div>
     {/if}
   </div>

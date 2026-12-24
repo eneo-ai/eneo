@@ -10,6 +10,7 @@
 
 <script lang="ts">
   import { getEneo } from "$lib/core/Eneo";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -62,7 +63,7 @@
       loadedFor = modelId;
     } catch (err: unknown) {
       console.error("[ModelUsageSection] Failed to load usage:", err);
-      loadError = err instanceof Error ? err.message : m.model_usage_load_failed();
+      loadError = getErrorMessage(err, m.model_usage_load_failed());
     } finally {
       isLoading = false;
     }

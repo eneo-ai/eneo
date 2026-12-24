@@ -15,7 +15,7 @@ function shiftDays(date: Date, days: number): Date {
 
 /** The last `days` days up to and including today. */
 export function insightRangeOfDays(days: number, now = new Date()): InsightRange {
-  return { start: isoDate(shiftDays(now, -days)), end: isoDate(now) };
+  return { start: isoDate(shiftDays(now, 1 - days)), end: isoDate(now) };
 }
 
 /** The date after `date`, as YYYY-MM-DD. */

@@ -1,6 +1,6 @@
-import { page } from "@vitest/browser/context";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import { expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../../../../app.css";
 import { m } from "$lib/paraglide/messages";
 import { expectNoAxeViolations } from "$lib/test/axe";
@@ -18,7 +18,22 @@ vi.mock("$app/stores", async () => {
   const { readable } = await import("svelte/store");
   return { page: readable({ url: new URL("https://eneo.test/spaces/s1/apps/a1"), state: {} }) };
 });
-vi.mock("$lib/core/EneoSocket", () => ({ getEneoSocket: () => ({ subscribe: () => () => {} }) }));
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  remove: vi.fn(),
+  listeners: new Set<(update: { app_id: string }) => void>()
+}));
+vi.mock("$lib/core/Eneo", () => ({
+  getEneo: () => ({ apps: { runs: { list: api.list, delete: api.remove } } })
+}));
+vi.mock("$lib/core/EneoSocket", () => ({
+  getEneoSocket: () => ({
+    subscribe: (_: string, listener: (update: { app_id: string }) => void) => {
+      api.listeners.add(listener);
+      return () => api.listeners.delete(listener);
+    }
+  })
+}));
 vi.mock("$lib/features/spaces/SpacesManager", async () => {
   const { readable } = await import("svelte/store");
   const currentSpace = { routeId: "s1", name: "Kansliet", applications: { apps: [] } };
@@ -29,26 +44,66 @@ vi.mock("./run/AppRunView.svelte", async () => {
   const { createRawSnippet } = await import("svelte");
   return { default: createRawSnippet(() => ({ render: () => "<p>The run form</p>" })) };
 });
-vi.mock("./results/AppResultsTable.svelte", () => ({ default: () => {} }));
 
 import AppPage from "./+page.svelte";
 
-it("opens the form for a new run from the results", async () => {
-  const { container } = render(AppPage, {
-    data: {
-      currentSpace: { name: "Kansliet", personal: false },
-      app: { id: "a1", name: "Sammanfatta", permissions: ["read"] },
-      results: []
-    }
-  } as never);
-  container.style.cssText =
+const runs = (...texts: string[]) =>
+  texts.map((text) => ({
+    id: `run-${text}`,
+    input: { files: [], text },
+    status: "complete",
+    created_at: "2026-12-22T09:00:00Z"
+  }));
+
+const app = (id: string) => ({
+  data: {
+    currentSpace: { name: "Kansliet", personal: false },
+    app: { id, name: id, permissions: ["read"] }
+  }
+});
+
+/** The next time an app's results are asked for, they come when the test lets them. */
+function holdResults() {
+  let answer!: (runs: unknown[]) => void;
+  let fail!: () => void;
+  const results = new Promise<unknown[]>((resolve, reject) => {
+    answer = resolve;
+    fail = () => reject(new Error("offline"));
+  });
+  api.list.mockReturnValueOnce(results);
+  return { answer, fail };
+}
+
+const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+
+async function openResults(id: string) {
+  const view = render(AppPage, app(id) as never);
+  view.container.style.cssText =
     "position: relative; z-index: 10; display: flex; height: 100dvh; width: 100%;";
-  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
-
-  const runForm = page.getByText("The run form");
-  await expect.element(runForm).toBeVisible();
-
   await tab(m.results()).click();
+  return {
+    container: view.container,
+    switchTo: (next: string) => view.rerender(app(next) as never)
+  };
+}
+
+/** Where the listed results lead. */
+const links = () =>
+  [...document.querySelectorAll<HTMLAnchorElement>("tbody a")].map((link) =>
+    link.getAttribute("href")?.replace(/^.*\/apps\//, "")
+  );
+const settled = () => new Promise((resolve) => setTimeout(resolve, 30));
+const runChanged = (app_id: string) => api.listeners.forEach((listener) => listener({ app_id }));
+
+beforeEach(() => {
+  api.list.mockReset().mockResolvedValue([]);
+  api.remove.mockReset().mockResolvedValue(undefined);
+  api.listeners.clear();
+});
+
+it("opens the form for a new run from the results", async () => {
+  const { container } = await openResults("a1");
+  const runForm = page.getByText("The run form");
   await expect.element(tab(m.results())).toHaveAttribute("aria-selected", "true");
   await expect.element(runForm).not.toBeVisible();
 
@@ -57,4 +112,133 @@ it("opens the form for a new run from the results", async () => {
   await expect.element(tab(m.run())).toHaveAttribute("aria-selected", "true");
   await expect.element(runForm).toBeVisible();
   await expectNoAxeViolations(container);
+});
+
+describe("results of the app that is open", () => {
+  it("are not replaced when those of the app before it come last", async () => {
+    const first = holdResults();
+    const { switchTo } = await openResults("a1");
+
+    api.list.mockResolvedValueOnce(runs("two"));
+    await switchTo("a2");
+    await vi.waitFor(() => expect(links()).toEqual(["a2/results/run-two"]));
+    first.answer(runs("one"));
+    await settled();
+    expect(links()).toEqual(["a2/results/run-two"]);
+
+    const firstAgain = holdResults();
+    await switchTo("a1");
+    expect(links()).toEqual([]);
+    firstAgain.answer(runs("one", "newer"));
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one", "a1/results/run-newer"]));
+    expect(api.list.mock.calls).toEqual(["a1", "a2", "a1"].map((id) => [{ app: { id } }]));
+  });
+
+  it("are not replaced by an update of the app before it", async () => {
+    api.list.mockResolvedValueOnce(runs("one"));
+    const { switchTo } = await openResults("a1");
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one"]));
+    const update = holdResults();
+    runChanged("a1");
+
+    api.list.mockResolvedValueOnce(runs("two"));
+    await switchTo("a2");
+    await vi.waitFor(() => expect(links()).toEqual(["a2/results/run-two"]));
+    update.answer(runs("one", "newer"));
+    await settled();
+    expect(links()).toEqual(["a2/results/run-two"]);
+
+    runChanged("a1");
+    expect(api.list).toHaveBeenCalledTimes(3);
+  });
+
+  it("are read once more, and not at the same time, when runs change while they are read", async () => {
+    api.list.mockResolvedValueOnce(runs("one"));
+    await openResults("a1");
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one"]));
+    const update = holdResults();
+    api.list.mockResolvedValueOnce(runs("one", "two", "three"));
+
+    runChanged("a1");
+    runChanged("a1");
+    runChanged("a1");
+    expect(api.list).toHaveBeenCalledTimes(2);
+    update.answer(runs("one", "two"));
+
+    await vi.waitFor(() => expect(links()).toHaveLength(3));
+    expect(api.list).toHaveBeenCalledTimes(3);
+  });
+
+  it("are not read once more when the app is left while they are read", async () => {
+    const first = holdResults();
+    const { switchTo } = await openResults("a1");
+    runChanged("a1");
+    await switchTo("a2");
+    first.answer(runs("one"));
+    await settled();
+    expect(api.list.mock.calls).toEqual(["a1", "a2"].map((id) => [{ app: { id } }]));
+  });
+
+  it("stay when they could not be read again, and the page says so", async () => {
+    api.list.mockResolvedValueOnce(runs("one"));
+    const { container } = await openResults("a1");
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one"]));
+    api.list.mockRejectedValueOnce(new Error("offline"));
+
+    runChanged("a1");
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
+    expect(links()).toEqual(["a1/results/run-one"]);
+    await expectNoAxeViolations(container);
+    api.list.mockResolvedValueOnce(runs("one", "newer"));
+    await page.getByRole("button", { name: m.retry() }).click();
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one", "a1/results/run-newer"]));
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("are not said to be none when the first one could not be read", async () => {
+    await openResults("a1");
+    await expect.element(page.getByText(m.no_previous_results_found())).toBeVisible();
+    api.list.mockRejectedValueOnce(new Error("offline"));
+
+    runChanged("a1");
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
+    await expect.element(page.getByText(m.no_previous_results_found())).not.toBeInTheDocument();
+  });
+
+  it("do not get a deleted run back from an answer from before that", async () => {
+    api.list.mockResolvedValueOnce(runs("one", "two"));
+    await openResults("a1");
+    await vi.waitFor(() => expect(links()).toHaveLength(2));
+    const update = holdResults();
+    runChanged("a1");
+
+    await page.getByRole("button", { name: m.actions() }).first().click();
+    await page.getByRole("menuitem", { name: m.delete() }).click();
+    await page.getByRole("button", { name: m.delete(), exact: true }).click();
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-two"]));
+    expect(api.remove).toHaveBeenCalledWith(expect.objectContaining({ id: "run-one" }));
+    update.answer(runs("one", "two"));
+    await settled();
+
+    expect(links()).toEqual(["a1/results/run-two"]);
+  });
+
+  it("can be asked for again when they could not be loaded", async () => {
+    const first = holdResults();
+    const { container } = await openResults("a1");
+    await expect.element(page.getByText(m.no_previous_results_found())).not.toBeInTheDocument();
+    first.fail();
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
+    await expectNoAxeViolations(container);
+    api.list.mockResolvedValueOnce(runs("one"));
+    (page.getByRole("button", { name: m.retry() }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one"]));
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("tabpanel", { name: m.results() })).toHaveFocus();
+  });
 });
