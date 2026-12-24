@@ -144,6 +144,24 @@ describe("figures on the insights page", () => {
     expect(header()).toContain(m.insights_period_one({ date: "23/12" }));
   });
 
+  it("are not shown for the period before while the new ones are loaded", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    const answers = [
+      hold(api.getAggregated, usage(7)),
+      hold(api.getAssistantActivity, activity(7)),
+      hold(api.getSummary, tokens(7))
+    ];
+
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(2));
+    await settled();
+    expect(document.querySelectorAll(".stat-number")).toHaveLength(0);
+
+    answers.forEach((answer) => answer());
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+  });
+
   it("are not replaced by late answers for a period that was chosen before", async () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
@@ -208,8 +226,8 @@ describe("a comparison with the period before", () => {
   const trend = () =>
     page
       .getByText(m.conversations_started(), { exact: true })
-      .element()
-      .closest(".stat-card")
+      .query()
+      ?.closest(".stat-card")
       ?.querySelector(".trend-badge")
       ?.textContent?.trim();
 

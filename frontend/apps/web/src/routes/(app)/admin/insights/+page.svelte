@@ -13,7 +13,6 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import GitCompare from "@lucide/svelte/icons/git-compare";
-  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Clock from "@lucide/svelte/icons/clock";
   import Cpu from "@lucide/svelte/icons/cpu";
   import ExternalLink from "@lucide/svelte/icons/external-link";
@@ -26,7 +25,8 @@
   import { writable } from "svelte/store";
   import { m } from "$lib/paraglide/messages";
   import LoadError from "$lib/components/LoadError.svelte";
-  import { PeriodFigures } from "$lib/features/insights/PeriodFigures.svelte";
+  import { ChosenPeriod } from "$lib/features/insights/ChosenPeriod.svelte";
+  import { PeriodFigures, retryFailed } from "$lib/features/insights/PeriodFigures.svelte";
 
   const eneo = getEneo();
   let selectedTab = writable<string>();
@@ -44,22 +44,9 @@
     end: period.start.subtract({ days: 1 })
   });
 
-  /** What the date picker holds: also a date that is being typed, or only one of the two. */
-  let dateRange = $state(lastDays(30));
-  /** What the figures are for. */
-  let period = $state.raw<Period>(lastDays(30));
+  const chosen = new ChosenPeriod();
+  const period = $derived(chosen.value);
   let showComparison = $state(false);
-
-  // A date that is typed changes with every digit, so wait until it stands still.
-  const SETTLE_DELAY = 300; // ms
-  $effect(() => {
-    const { start, end } = dateRange;
-    if (!start || !end || end.compare(start) < 0) return;
-    const timer = setTimeout(() => {
-      if (start.compare(period.start) || end.compare(period.end)) period = { start, end };
-    }, SETTLE_DELAY);
-    return () => clearTimeout(timer);
-  });
 
   /** The API includes both ends, so the period ends right before its last midnight. */
   const query = (period: Period) => {
@@ -93,9 +80,7 @@
 
   let analyticsData = $derived(usage.value?.data);
   /** Only when both periods have been loaded. */
-  let comparisonData = $derived(
-    showComparison && !usage.loading && !previousUsage.loading ? previousUsage.value : undefined
-  );
+  let comparisonData = $derived(usage.value && previousUsage.value);
 
   const sumCounts = (rows: { count: number }[]) => {
     let total = 0;
@@ -203,9 +188,9 @@
     { label: "90d", days: 90 }
   ];
 
-  // Derived: compute active preset once per dateRange change instead of per-button render
+  // Derived: compute active preset once per change of the dates instead of per-button render
   let activePresetDays = $derived.by(() => {
-    const { start, end } = dateRange;
+    const { start, end } = chosen.range;
     if (!start || !end) return null;
     const preset = presets.find(({ days }) => {
       const last = lastDays(days);
@@ -215,21 +200,17 @@
   });
 
   function setPreset(days: number) {
-    dateRange = lastDays(days);
-    period = lastDays(days);
+    chosen.choose(lastDays(days));
   }
 
   // Derived: tokens per conversation
   let tokensPerConversation = $derived.by(() => {
-    if (!tokens.value || tokens.loading || usage.loading || sessionTotal === 0) return null;
+    if (!tokens.value || sessionTotal === 0) return null;
     return Math.round(tokens.value.total_token_usage / sessionTotal);
   });
 
   /** Asks again for all figures that could not be loaded. */
-  const retry = async () => {
-    const failed = [usage, previousUsage, activity, tokens].filter((figures) => figures.failed);
-    await Promise.all(failed.map((figures) => figures.show()));
-  };
+  const retry = () => retryFailed([usage, previousUsage, activity, tokens]);
 </script>
 
 <svelte:head>
@@ -255,7 +236,7 @@
             >
               <!-- Date Range Picker Toolbar -->
               <div slot="toolbar" class="flex items-center gap-4">
-                <DateRangePicker bind:value={dateRange} />
+                <DateRangePicker bind:value={chosen.range} />
                 <!-- Quick preset chips -->
                 <div class="flex gap-1.5">
                   {#each presets as preset (preset.days)}
@@ -385,18 +366,6 @@
                       timeframe={midnights(usage.value.period)}
                       {partialDataInfo}
                     ></InteractiveGraph>
-                    {#if usage.loading}
-                      <div
-                        class="pointer-events-none absolute inset-0 flex items-center justify-center bg-[var(--background-primary)]/50"
-                      >
-                        <div
-                          class="flex items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--background-primary)] px-3 py-1.5 text-xs text-[var(--text-secondary)] shadow-sm"
-                        >
-                          <RefreshCw class="h-3 w-3 animate-spin" />
-                          <span>{m.refresh()}...</span>
-                        </div>
-                      </div>
-                    {/if}
 
                     <!-- Stat Cards Panel - Nordic Precision v4 (Uniform Cards with Scroll) -->
                     <div
@@ -600,16 +569,11 @@
                           {#if activity.value}
                             <div class="flex items-center justify-end gap-2">
                               <span
-                                class="stat-number text-right text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)] {activity.loading
-                                  ? 'opacity-60'
-                                  : ''}"
+                                class="stat-number text-right text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)]"
                                 style="--delay: 200ms"
                               >
                                 {formatNumber(activity.value.active_user_count, "compact")}
                               </span>
-                              {#if activity.loading}
-                                <RefreshCw class="h-3 w-3 animate-spin text-[var(--text-muted)]" />
-                              {/if}
                             </div>
                           {:else if activity.loading}
                             <div
@@ -641,9 +605,7 @@
                           {#if activity.value}
                             <div class="flex items-baseline justify-end gap-1.5">
                               <span
-                                class="stat-number text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)] {activity.loading
-                                  ? 'opacity-60'
-                                  : ''}"
+                                class="stat-number text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)]"
                                 style="--delay: 250ms"
                               >
                                 {formatNumber(activity.value.active_assistant_count, "compact")}
@@ -658,9 +620,6 @@
                               {:else}
                                 <span class="text-lg font-normal text-[var(--text-muted)]">/ 0</span
                                 >
-                              {/if}
-                              {#if activity.loading}
-                                <RefreshCw class="h-3 w-3 animate-spin text-[var(--text-muted)]" />
                               {/if}
                             </div>
                           {:else if activity.loading}
@@ -733,16 +692,11 @@
                             </div>
                             <div class="flex items-center justify-end gap-2">
                               <span
-                                class="stat-number text-right text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)] {tokens.loading
-                                  ? 'opacity-60'
-                                  : ''}"
+                                class="stat-number text-right text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)]"
                                 style="--delay: 300ms"
                               >
                                 {formatNumber(tokens.value.total_token_usage, "compact")}
                               </span>
-                              {#if tokens.loading}
-                                <RefreshCw class="h-3 w-3 animate-spin text-[var(--text-muted)]" />
-                              {/if}
                             </div>
                           {:else if tokens.loading}
                             <div
