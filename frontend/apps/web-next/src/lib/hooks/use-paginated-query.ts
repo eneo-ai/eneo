@@ -1,12 +1,91 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import type { CursorPage } from "@/lib/api/pagination";
 
+type Page = { items: unknown[]; next_cursor?: string | null };
+
+type Pages = {
+  list: string;
+  /** Where each page known so far starts, in order; the first needs no cursor. */
+  starts: (string | undefined)[];
+  page: number;
+  /** Whether the list has had more than one page since it was opened. */
+  isPaged: boolean;
+  /** The last page someone was led back from, as it was read: without rows. */
+  emptied?: Page;
+};
+
+const firstPage = (list: string): Pages => ({
+  list,
+  starts: [undefined],
+  page: 1,
+  isPaged: false
+});
+
 /**
- * Page-by-page navigation over a cursor-paginated endpoint. Keeps a stack of
- * visited cursors so "previous" works without the backend's previous_cursor.
- * Reset (e.g. on filter change) by changing the queryKey.
+ * A paged query's `placeholderData`: the page someone leaves stays in view while
+ * the next one loads. An empty one does not, as it would say that there is nothing
+ * in a list that is still on its way.
  */
+export function keepPreviousPage<TPage extends { items: unknown[] }>(previous?: TPage) {
+  return previous?.items.length ? previous : undefined;
+}
+
+/**
+ * The page someone is on in a cursor-paged list, for Astryx's `Pagination`.
+ * Another `list` (its filters changed) starts at its first page. The query that
+ * reads the page at `cursor` keeps the one before it in view
+ * (`keepPreviousPage`); `pager(query)`, called while rendering, is what the
+ * pager shows.
+ *
+ * Nothing but another list takes the pager, and the focus in it, away: not a
+ * page that loads or cannot be read, and not a refresh that leaves one page.
+ */
+export function useCursorPages(list: unknown) {
+  const key = JSON.stringify(list);
+  const [kept, setKept] = useState(() => firstPage(key));
+  const pages = kept.list === key ? kept : firstPage(key);
+  if (pages !== kept) setKept(pages);
+  const { starts, page, emptied } = pages;
+
+  // Kept in the cache, an emptied page would lead back at once whoever turns to it
+  // later, also when there are rows on it again.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (emptied) queryClient.removeQueries({ predicate: ({ state }) => state.data === emptied });
+  }, [queryClient, emptied]);
+
+  return {
+    cursor: starts[page - 1],
+    pager(read: { data?: Page; isPlaceholderData: boolean }) {
+      // The page someone is on knows where the next one starts. While it loads, the
+      // page before it is in view, and what was known stays.
+      if (read.data && !read.isPlaceholderData) {
+        const { items, next_cursor } = read.data;
+        const known = starts.slice(0, page);
+        if (!next_cursor && items.length === 0 && page > 1) {
+          // Its rows have left the list since it was opened: the page before is the last.
+          setKept({ ...pages, starts: known.slice(0, -1), page: page - 1, emptied: read.data });
+        } else if (next_cursor && next_cursor !== starts[page]) {
+          setKept({ ...pages, starts: [...known, next_cursor], isPaged: true });
+        } else if (!next_cursor && starts.length > page) {
+          setKept({ ...pages, starts: known });
+        }
+      }
+      return {
+        page,
+        hasNextPage: starts[page] !== undefined,
+        isPaged: pages.isPaged,
+        /** To a page that is known: the next one, or any before it. */
+        turnTo(to: number) {
+          if (to <= starts.length) setKept({ ...pages, page: to });
+        }
+      };
+    }
+  };
+}
+
+/** A cursor-paged list, one page at a time, with its pager (`useCursorPages`). */
 export function usePaginatedQuery<TItem>({
   queryKey,
   fetchPage,
@@ -19,35 +98,17 @@ export function usePaginatedQuery<TItem>({
   /** False while the page shows something else in the list's place. */
   enabled?: boolean;
 }) {
-  // The stack is bound to the queryKey: when the key changes (filter change),
-  // pagination restarts from the first page.
-  const keyHash = JSON.stringify(queryKey);
-  const [pages, setPages] = useState<{ key: string; stack: string[] }>({
-    key: keyHash,
-    stack: []
-  });
-  const cursorStack = pages.key === keyHash ? pages.stack : [];
-  const cursor = cursorStack[cursorStack.length - 1];
-
+  const { cursor, pager } = useCursorPages(queryKey);
   const query = useQuery({
     queryKey: [...queryKey, { cursor, limit }],
     queryFn: () => fetchPage({ cursor, limit }),
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage,
     enabled
   });
-
-  const nextCursor = query.data?.next_cursor ?? undefined;
-
   return {
     ...query,
     items: query.data?.items ?? [],
     totalCount: query.data?.total_count,
-    hasNextPage: nextCursor !== undefined && nextCursor !== null,
-    hasPreviousPage: cursorStack.length > 0,
-    nextPage: () => {
-      if (nextCursor) setPages({ key: keyHash, stack: [...cursorStack, nextCursor] });
-    },
-    previousPage: () => setPages({ key: keyHash, stack: cursorStack.slice(0, -1) }),
-    resetPages: () => setPages({ key: keyHash, stack: [] })
+    ...pager(query)
   };
 }

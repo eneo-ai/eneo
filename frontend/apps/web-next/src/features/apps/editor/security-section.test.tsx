@@ -70,6 +70,17 @@ it.each([
   }
 );
 
+it("shows the days as they were saved, also when that changed nothing", async () => {
+  state.space = makeSpace({ permissions: ["read", "edit"] });
+  renderInApp(<Page />);
+  fireEvent.change(retention(), { target: { value: "014" } });
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await waitFor(() =>
+    expect(api.PATCH.mock.calls[0]?.[1].body).toEqual({ data_retention_days: 14 })
+  );
+  await waitFor(() => expect((retention() as HTMLInputElement).value).toBe("14"));
+});
+
 it("preserves the shared 2555-day bound and a deliberate clear to inherited retention", async () => {
   state.space = makeSpace({ overrides: { data_retention_days: 90 } });
   renderInApp(<Page />);

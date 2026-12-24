@@ -26,6 +26,7 @@ import { Card } from "@/components/ui/card";
 import { storageQueryOptions, type StorageModel } from "@/features/storage/storage";
 import { browserApi } from "@/lib/api/browser";
 import { formatBytes } from "@/lib/format";
+import { useLastAnswer } from "@/lib/hooks/use-last-answer";
 import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
 import { MemberStack } from "@/features/spaces/members/member-stack";
 import {
@@ -516,7 +517,8 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
   });
   const settled = usage.data !== undefined && !usage.isPlaceholderData;
   const total = usage.data?.total_users ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / USER_USAGE_PAGE_SIZE));
+  const counted = useLastAnswer([view.range, view.search], usage);
+  const totalPages = Math.max(1, Math.ceil((counted?.total_users ?? 0) / USER_USAGE_PAGE_SIZE));
   const shown = t("pagination_showing_range", {
     start: (view.page - 1) * USER_USAGE_PAGE_SIZE + 1,
     end: Math.min(view.page * USER_USAGE_PAGE_SIZE, total),
@@ -599,20 +601,21 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
                   onSort={(sortBy, sortOrder) => onChange({ sortBy, sortOrder })}
                 />
                 <CostNote ratecard={ratecard} />
-                {/* Never disabled while a page loads: the previous page stays (aria-busy). */}
-                {total > USER_USAGE_PAGE_SIZE || view.page > 1 ? (
-                  <Pagination
-                    variant="input"
-                    page={Math.min(view.page, totalPages)}
-                    totalPages={totalPages}
-                    onChange={(page) => onChange({ page })}
-                    label={t("admin_users_pagination")}
-                  />
-                ) : null}
               </div>
             )
           }
         </QueryStateBoundary>
+        {/* Never disabled while a page loads: the previous page stays (aria-busy).
+            Outside the boundary: it stays when a page cannot be read. */}
+        {totalPages > 1 ? (
+          <Pagination
+            variant="input"
+            page={Math.min(view.page, totalPages)}
+            totalPages={totalPages}
+            onChange={(page) => onChange({ page })}
+            label={t("admin_users_pagination")}
+          />
+        ) : null}
       </Card>
     </div>
   );

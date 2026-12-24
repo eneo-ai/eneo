@@ -278,6 +278,41 @@ it.each(["A", "B"])(
   }
 );
 
+it.each(["before", "after"])(
+  "shows a second save as it was sent when its answer renders %s it",
+  async (order) => {
+    let request = Promise.withResolvers<void>();
+    function editor(saved: string) {
+      return (
+        <ResourceEditor save={() => request.promise}>
+          <NameField saved={saved} />
+          <EditorSaveBar />
+        </ResourceEditor>
+      );
+    }
+    const { rerender } = renderInApp(editor("A"));
+    change("name", "B");
+    fireEvent.click(saveButton());
+    change("name", "C");
+    await act(async () => request.resolve());
+    rerender(editor("B"));
+    expect(field("name").value).toBe("C");
+
+    // Saved again without another keystroke since the first answer.
+    request = Promise.withResolvers<void>();
+    fireEvent.click(saveButton());
+    if (order === "before") rerender(editor("C"));
+    await act(async () => request.resolve());
+    expect(field("name").value).toBe("C");
+    expect(beforeUnload()).toBe(false);
+    rerender(editor("C"));
+    expect(field("name").value).toBe("C");
+    // The server's word is the last one, whatever was sent.
+    rerender(editor("C (2)"));
+    expect(field("name").value).toBe("C (2)");
+  }
+);
+
 it("keeps the original clean when the intermediate save fails", async () => {
   const { save } = show("assistants");
   const request = Promise.withResolvers<never>();
@@ -329,6 +364,28 @@ it.each([
     expect(field(id).value).toBe(original.name);
   }
 );
+
+it.each([
+  ["assistants", "assistant-name"],
+  ["apps", "app-name"],
+  ["group-chats", "group-chat-name"]
+] as const)("keeps the space typed after the name of %s while it is saved", async (kind, id) => {
+  const { save } = show(kind);
+  const request = Promise.withResolvers<ReturnType<typeof ok>>();
+  save.mockImplementationOnce(() => request.promise);
+  change(id, "Nytt");
+  fireEvent.click(saveButton());
+  change(id, "Nytt ");
+  await act(async () => request.resolve(ok({ ...original, name: "Nytt" })));
+  await waitFor(() => expect(screen.queryByText("Sparar…")).toBeNull());
+  expect(field(id).value).toBe("Nytt ");
+
+  change(id, "Nytt namn");
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(beforeUnload()).toBe(false));
+  expect(save.mock.calls.map((call) => call[1].body.name)).toEqual(["Nytt", "Nytt namn"]);
+  expect(field(id).value).toBe("Nytt namn");
+});
 
 it("announces the save when a field outside it is changed and changed back", async () => {
   const { save } = show("group-chats");

@@ -88,6 +88,9 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   can be scrolled from the keyboard.
 - When the focused element disappears (row deleted, dialog closed), move focus
   somewhere logical: the next row, the list heading or the trigger.
+- A button that its own press turns off ("Next" on the last page, "Stop") stays
+  focusable: `aria-disabled`, never `disabled`, which drops focus to the top of
+  the page. Astryx's buttons do this; turn a list's pages with its `Pagination`.
 - Focus never moves by itself on page load or on input (no `autoFocus`; lint).
   Receiving focus or changing a value never navigates or submits.
 
@@ -316,9 +319,10 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   screen Return adds a line, so a half-written question is never sent by a
   tap. ⌘ or Ctrl+Return and Send always send, and Return that commits an input
   method's word never does. The hint is in the field's description, and the
-  keys show beside Send where there is a mouse or trackpad. Send is never disabled: an
-  empty draft or a full context is explained at the field (`aria-describedby`,
-  `aria-invalid`), announced with `useAnnounce`, and focus stays in the field.
+  keys show beside Send where there is a mouse or trackpad. Send is never disabled: what
+  stops a question (an empty draft, no connection) is explained at the field
+  (`aria-describedby`, `aria-invalid`), announced with `useAnnounce`, and focus stays in the
+  field. An estimate that exceeds the context window is a warning, not a stop.
 
 ### 11. Images and icons (1.1.1, 4.1.2)
 

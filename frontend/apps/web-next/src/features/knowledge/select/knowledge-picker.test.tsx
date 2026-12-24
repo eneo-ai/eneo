@@ -201,6 +201,48 @@ describe("KnowledgePicker", () => {
     });
   });
 
+  it("turns a source's pages without losing the keyboard's place or submitting the form around it", async () => {
+    const collection = makeCollection({ name: "Riktlinjer", metadata: { num_info_blobs: 12 } });
+    state.space = makeSpace({ collections: [collection] });
+    const files = Array.from({ length: 12 }, (_, index) => ({
+      id: `file-${index + 1}`,
+      metadata: { title: `Fil ${index + 1}` }
+    }));
+    api.GET.mockResolvedValue({ data: { items: files }, response: new Response("{}") });
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+    renderInApp(
+      <form onSubmit={onSubmit}>
+        <KnowledgePicker
+          origin="personal"
+          selections={{
+            collections: [collection as unknown as Collection],
+            websites: [],
+            integrationKnowledge: []
+          }}
+          onChange={() => {}}
+        />
+      </form>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Riktlinjer" }));
+    const pages = within(await screen.findByRole("navigation", { name: "Bläddra i Riktlinjer" }));
+    const next = pages.getByRole("button", { name: "Gå till nästa sida" });
+    const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
+
+    next.focus();
+    fireEvent.click(next);
+    expect(pages.getByText("Sida 2 av 2")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Fil 12" })).toBeTruthy();
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+
+    previous.focus();
+    fireEvent.click(previous);
+    expect(screen.getByRole("button", { name: "Fil 1" })).toBeTruthy();
+    expect(previous.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(previous);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("loads website cursors only on demand and retains earlier rows when the next page fails", async () => {
     const website = makeWebsite({ name: "Handbok" });
     state.space = makeSpace({ websites: [website] });

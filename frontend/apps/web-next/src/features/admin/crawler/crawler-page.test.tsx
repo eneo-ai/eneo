@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNameToHoldVisibleText, expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
@@ -86,10 +86,10 @@ const schedule = () => ({
   ]
 });
 
-const details = () => ({
-  run: run(),
-  website_id: "website-1",
-  website_name: "Intranätet",
+const details = (id = "run-1") => ({
+  run: run({ id }),
+  website_id: id === "run-1" ? "website-1" : "website-2",
+  website_name: id === "run-1" ? "Intranätet" : "Diariet",
   website_url: "https://intranet.example.se",
   space_name: "HR",
   space_id: "space-1",
@@ -113,12 +113,17 @@ const state = vi.hoisted(() => ({
    * Replaces the overview response; `null` leaves the request pending. A
    * promise answers when it settles, and fails the read when it rejects.
    */
-  overview: undefined as (() => unknown) | null | undefined
+  overview: undefined as (() => unknown) | null | undefined,
+  /** Replaces the crawl history of a website, as the overview above. */
+  history: undefined as ((cursor: unknown) => unknown) | undefined
 }));
 
 vi.mock("@/lib/api/browser", () => ({
   browserApi: {
-    GET: (path: string, options?: { params?: { query?: Record<string, unknown> } }) => {
+    GET: (
+      path: string,
+      options?: { params?: { query?: Record<string, unknown>; path?: { id: string } } }
+    ) => {
       state.requests.push({ path, query: options?.params?.query });
       if (path === "/api/v1/admin/crawler/" && state.overview === null) {
         return new Promise(() => {});
@@ -129,9 +134,13 @@ vi.mock("@/lib/api/browser", () => ({
           : path === "/api/v1/admin/crawler/websites/"
             ? schedule()
             : path === "/api/v1/admin/crawler/runs/{id}/"
-              ? details()
+              ? details(options?.params?.path?.id)
               : path === "/api/v1/admin/crawler/websites/{id}/runs/"
-                ? { items: [run()], total_count: 1, next_cursor: null }
+                ? (state.history?.(options?.params?.query?.cursor) ?? {
+                    items: [run()],
+                    total_count: 1,
+                    next_cursor: null
+                  })
                 : path === "/api/v1/admin/crawler/websites/{id}/matches/"
                   ? { items: [], next_cursor: null }
                   : {
@@ -161,6 +170,7 @@ afterEach(() => {
   state.requests = [];
   state.posted = [];
   state.overview = undefined;
+  state.history = undefined;
 });
 
 const show = () =>
@@ -215,6 +225,24 @@ describe("CrawlerPage", () => {
     fireEvent.click(within(tabs).getByRole("tab", { name: "Schema" }));
     await waitFor(() => expect(lastOverviewQuery()).toMatchObject({ view: "all", limit: 1 }));
     expect(screen.getByRole("tab", { name: "Schema" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("says that a view is empty only once it has been read", async () => {
+    state.overview = () => ({ ...overview(), items: [] });
+    show();
+    expect(await screen.findByText(/^Inga pågående körningar eller avslutade/)).toBeTruthy();
+
+    let answer!: (data: unknown) => void;
+    const answered = new Promise((resolve) => (answer = resolve));
+    state.overview = () => answered;
+    fireEvent.click(screen.getByRole("tab", { name: "Pågående" }));
+    await waitFor(() => expect(lastOverviewQuery()).toMatchObject({ view: "active" }));
+    expect(screen.queryByText("Inga aktiva körningar")).toBeNull();
+    // What stands above the list stays.
+    expect(screen.getByRole("group", { name: "Idag" })).toBeTruthy();
+
+    answer({ ...overview(), items: [] });
+    expect(await screen.findByText("Inga aktiva körningar")).toBeTruthy();
   });
 
   it("replaces the day cards with an empty state that leads to the websites when nothing has run", async () => {
@@ -349,6 +377,171 @@ describe("CrawlerPage", () => {
     fireEvent.click(within(confirm).getByRole("button", { name: "Försök köra igen" }));
 
     await waitFor(() => expect(state.posted).toEqual(["/api/v1/admin/crawler/websites/{id}/run/"]));
+  });
+
+  describe("turning the pages of its lists", () => {
+    /** Two pages, and a way to hold back the next answer. */
+    function twoPages<T>(page: (name: string) => T) {
+      let held: Promise<unknown> = Promise.resolve();
+      return {
+        answer: (cursor: unknown) =>
+          held.then(() => ({
+            ...page(cursor ? "Sida två" : "Sida ett"),
+            next_cursor: cursor ? null : "2"
+          })),
+        hold() {
+          let release!: (value?: unknown) => void;
+          held = new Promise((resolve) => (release = resolve));
+          return release;
+        }
+      };
+    }
+    const button = (to: "nästa" | "föregående") =>
+      screen.getByRole("button", { name: `Gå till ${to} sida` });
+
+    it("keeps the pager and the keyboard's place while the first page is read again", async () => {
+      const list = twoPages((name) => ({
+        ...overview(),
+        items: [{ ...overview().items[0], website_name: name }]
+      }));
+      state.overview = () => list.answer(lastOverviewQuery()?.cursor);
+      const { queryClient } = show();
+      await screen.findByRole("button", { name: "Sida ett" });
+      fireEvent.click(button("nästa"));
+      await screen.findByRole("button", { name: "Sida två" });
+      queryClient.removeQueries({ type: "inactive" });
+
+      const release = list.hold();
+      const previous = button("föregående");
+      previous.focus();
+      fireEvent.click(previous);
+      expect(previous.isConnected).toBe(true);
+      expect(document.activeElement).toBe(previous);
+      release();
+      await screen.findByRole("button", { name: "Sida ett" });
+      expect(document.activeElement).toBe(previous);
+    });
+
+    it("keeps the keyboard's place when a refresh leaves a single page", async () => {
+      let isLong = true;
+      state.overview = () => ({ ...overview(), next_cursor: isLong ? "2" : null });
+      const { queryClient } = show();
+      await screen.findByRole("button", { name: "Intranätet" });
+      const next = button("nästa");
+      next.focus();
+      isLong = false;
+      await act(() => queryClient.refetchQueries({ type: "active" }));
+      await waitFor(() => expect(next.getAttribute("aria-disabled")).toBe("true"));
+      expect(document.activeElement).toBe(next);
+    });
+
+    it("keeps a website's history and its pager in view while the next page loads", async () => {
+      const history = twoPages((name) => ({ items: [run({ id: name })], total_count: 2 }));
+      state.history = history.answer;
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Intranätet" }));
+      const dialog = await screen.findByRole("dialog", { name: "Intranätet" });
+      fireEvent.click(await within(dialog).findByRole("tab", { name: "Historik" }));
+      const next = await within(dialog).findByRole("button", { name: "Gå till nästa sida" });
+
+      const release = history.hold();
+      next.focus();
+      fireEvent.click(next);
+      expect(next.isConnected).toBe(true);
+      expect(document.activeElement).toBe(next);
+      expect(within(dialog).getByRole("table", { name: "Historik" })).toBeTruthy();
+      release();
+      await waitFor(() => expect(next.getAttribute("aria-disabled")).toBe("true"));
+      expect(document.activeElement).toBe(next);
+      expect(state.requests.at(-1)?.query?.cursor).toBe("2");
+    });
+
+    it("keeps the retry button of a page under the keyboard until the page has come", async () => {
+      const history = twoPages((name) => ({ items: [run({ id: name })], total_count: 2 }));
+      let answer: (cursor: unknown) => unknown = history.answer;
+      state.history = (cursor) => answer(cursor);
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Intranätet" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Intranätet" }));
+      fireEvent.click(await dialog.findByRole("tab", { name: "Historik" }));
+      const next = await dialog.findByRole("button", { name: "Gå till nästa sida" });
+      answer = () => Promise.reject(new Error("away"));
+      fireEvent.click(next);
+      const retry = await dialog.findByRole("button", { name: /^Försök igen/ });
+
+      let fail!: () => void;
+      answer = () => new Promise((_, reject) => (fail = () => reject(new Error("away"))));
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      expect(document.activeElement).toBe(retry);
+      expect(dialog.queryByRole("table", { name: "Historik" })).toBeNull();
+      fail();
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBeNull());
+      expect(document.activeElement).toBe(retry);
+
+      answer = history.answer;
+      fireEvent.click(retry);
+      expect(await dialog.findByRole("table", { name: "Historik" })).toBeTruthy();
+      expect(retry.isConnected).toBe(false);
+    });
+
+    it("keeps the retry button of the crawler's own list too", async () => {
+      const list = twoPages(overview);
+      let answer: (cursor: unknown) => unknown = list.answer;
+      state.overview = () => answer(lastOverviewQuery()?.cursor);
+      show();
+      await screen.findByRole("button", { name: "Intranätet" });
+      answer = () => Promise.reject(new Error("away"));
+      fireEvent.click(button("nästa"));
+      const failure = await screen.findByText("Kunde inte hämta crawleröversikten.");
+      const retry = screen.getByRole("button", { name: /^Försök igen/ });
+
+      answer = () => new Promise(() => {});
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      expect(document.activeElement).toBe(retry);
+      expect(failure.isConnected).toBe(true);
+      expect(screen.queryByRole("button", { name: "Intranätet" })).toBeNull();
+    });
+
+    it("never shows one website's history under another's name", async () => {
+      const [first] = overview().items;
+      state.overview = () => ({
+        ...overview(),
+        items: [
+          first,
+          { ...first, run: run({ id: "run-2" }), website_id: "website-2", website_name: "Diariet" }
+        ]
+      });
+      const history = twoPages(() => ({ items: [run()], total_count: 11 }));
+      state.history = history.answer;
+      show();
+      const open = async (website: string) => {
+        fireEvent.click(await screen.findByRole("button", { name: website }));
+        const dialog = within(await screen.findByRole("dialog", { name: website }));
+        await dialog.findByRole("tab", { name: "Historik" });
+        return dialog;
+      };
+      const close = async (dialog: Awaited<ReturnType<typeof open>>) => {
+        fireEvent.click(dialog.getByRole("button", { name: "Stäng" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      };
+      // The details of both have been read, so nothing but the history is waited for.
+      await close(await open("Diariet"));
+      const intranet = await open("Intranätet");
+      fireEvent.click(intranet.getByRole("tab", { name: "Historik" }));
+      expect(await intranet.findByRole("table", { name: "Historik" })).toBeTruthy();
+      await close(intranet);
+
+      const release = history.hold();
+      const diary = await open("Diariet");
+      expect(diary.getByRole("tab", { name: "Historik", selected: true })).toBeTruthy();
+      expect(diary.queryByRole("table", { name: "Historik" })).toBeNull();
+      release();
+      expect(await diary.findByRole("table", { name: "Historik" })).toBeTruthy();
+    });
   });
 
   it("leaves out the last run of a scheduler that never ran, and starts the issues link on the gutter", async () => {
