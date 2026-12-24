@@ -281,11 +281,11 @@
           },
           "title": {
             "en": "Try again when an app's results do not load",
-            "sv": "Försök igen när en apps resultat inte hämtas"
+            "sv": "Försök igen när en apps resultat inte kunde hämtas"
           },
           "body": {
-            "en": "The results of an app now tell you when they could not be loaded, and let you try again. When you go straight to another app, you only see that app's results, and its form starts empty.",
-            "sv": "En apps resultat talar nu om när de inte kunde hämtas och låter dig försöka igen. När du går direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt."
+            "en": "When an app's results could not be loaded, the page now says so and lets you try again. When you go straight to another app, you only see that app's results, and its form starts empty.",
+            "sv": "När en apps resultat inte kunde hämtas säger sidan nu det och låter dig försöka igen. Går du direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt."
           }
         },
         {
@@ -310,8 +310,8 @@
             "sv": "Läs ett tydligt fel när servern inte svarar"
           },
           "body": {
-            "en": "When the server could not be reached, such as during an update, an error message could show technical code. It now says that something went wrong, or that an upload was too large.",
-            "sv": "När servern inte gick att nå, till exempel under en uppdatering, kunde ett felmeddelande visa teknisk kod. Nu står det att något gick fel, eller att en uppladdning var för stor."
+            "en": "When the server could not be reached, such as during an update, an error message could show technical code. It now says that the connection to the server failed, that something went wrong, or that an upload was too large.",
+            "sv": "När servern inte gick att nå, till exempel under en uppdatering, kunde ett felmeddelande visa teknisk kod. Nu står det att anslutningen till servern misslyckades, att något gick fel eller att en uppladdning var för stor."
           }
         },
         {
@@ -459,16 +459,13 @@
           "type": "fixed",
           "area": "admin",
           "audience": "admin",
-          "permissions": {
-            "allOf": ["insights"]
-          },
           "title": {
             "en": "See the right number of days in Insights and Usage",
             "sv": "Se rätt antal dagar under Insikter och Användning"
           },
           "body": {
-            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. The figures in Insights always belong to the period you have chosen, and if they cannot be loaded the page says so and lets you try again.",
-            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffrorna under Insikter hör alltid till den period du har valt, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
+            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. The figures always belong to the period you have chosen, also in the Insights of an assistant, and if they cannot be loaded the page says so and lets you try again.",
+            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffrorna hör alltid till den period du har valt, även under en assistents Insikter, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
           }
         },
         {
