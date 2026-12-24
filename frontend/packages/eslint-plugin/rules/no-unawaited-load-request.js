@@ -3,9 +3,10 @@
  * nothing handles such a request that fails, and Node ends the process for everyone. The
  * page would also have to tell late data apart from data for a page that is no longer open.
  *
- * Looks at the object that `load` itself returns, for calls that start with `eneo`, written
- * there or held in a variable. It does not see a request that another function sends or that
- * a spread or a later assignment adds.
+ * SvelteKit waits for what `load` returns, but not for what is inside it. This looks inside,
+ * for calls that start with `eneo`, written there or held in a variable. It does not see a
+ * request that another function sends, that goes by another name than `eneo`, or that a
+ * spread or a later assignment adds.
  */
 
 const FUNCTIONS = new Set([
@@ -13,6 +14,13 @@ const FUNCTIONS = new Set([
   "FunctionExpression",
   "FunctionDeclaration",
 ]);
+
+/** What `… as T`, `… satisfies T` and `…!` hold. */
+const withoutType = (node) => {
+  let value = node;
+  while (value.type.startsWith("TS")) value = value.expression;
+  return value;
+};
 
 /** `load = (…) satisfies PageLoad` and `load = … as PageLoad` hold the function inside. */
 const isLoad = (fn) => {
@@ -31,14 +39,15 @@ const enclosingFunction = (node) => {
 /** The calls of `eneo.apps.list().then(sort)`, last one first, or none for another value. */
 const requestCalls = (node) => {
   const calls = [];
-  let current = node;
+  let current = withoutType(node);
   while (
     current.type === "CallExpression" ||
     current.type === "MemberExpression"
   ) {
     if (current.type === "CallExpression") calls.push(current);
-    current =
-      current.type === "CallExpression" ? current.callee : current.object;
+    current = withoutType(
+      current.type === "CallExpression" ? current.callee : current.object,
+    );
   }
   return current.type === "Identifier" && current.name === "eneo" ? calls : [];
 };
@@ -46,7 +55,7 @@ const requestCalls = (node) => {
 const method = (call) => call.callee.property?.name;
 
 const handlesFailure = (call) =>
-  method(call) === "catch" ||
+  (method(call) === "catch" && call.arguments.length > 0) ||
   (method(call) === "then" && call.arguments.length > 1);
 
 /** @type {import("eslint").Rule.RuleModule} */
@@ -84,20 +93,26 @@ const rule = {
       variable.references.some(
         ({ identifier: { parent } }) =>
           parent.type === "MemberExpression" &&
-          parent.property.name === "catch",
+          parent.parent.callee === parent &&
+          handlesFailure(parent.parent),
       );
 
-    function check(value) {
+    function check(node) {
+      const value = withoutType(node);
       switch (value.type) {
         case "ObjectExpression":
           for (const property of value.properties)
             if (property.type === "Property") check(property.value);
+          break;
+        case "ArrayExpression":
+          for (const element of value.elements) if (element) check(element);
           break;
         case "ConditionalExpression":
           check(value.consequent);
           check(value.alternate);
           break;
         case "LogicalExpression":
+          check(value.left);
           check(value.right);
           break;
         case "Identifier": {
@@ -117,6 +132,7 @@ const rule = {
           const isPromiseOfMany =
             value.callee.type === "MemberExpression" &&
             value.callee.object.name === "Promise" &&
+            method(value) !== "allSettled" &&
             value.arguments[0]?.type === "ArrayExpression";
           if (
             isUnhandledRequest(value) ||
@@ -130,14 +146,22 @@ const rule = {
       }
     }
 
+    function checkReturned(node) {
+      const value = withoutType(node);
+      if (value.type === "ConditionalExpression") {
+        checkReturned(value.consequent);
+        checkReturned(value.alternate);
+      } else if (value.type === "ObjectExpression") check(value);
+    }
+
     return {
       ReturnStatement(node) {
         const fn = enclosingFunction(node);
-        if (fn && isLoad(fn) && node.argument) check(node.argument);
+        if (fn && isLoad(fn) && node.argument) checkReturned(node.argument);
       },
       ArrowFunctionExpression(node) {
         if (isLoad(node) && node.body.type !== "BlockStatement")
-          check(node.body);
+          checkReturned(node.body);
       },
     };
   },

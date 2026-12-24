@@ -27,6 +27,13 @@ ruleTester.run("no-unawaited-load-request", rule, {
     load(
       `const adoption = eneo.skills.getAdoption({ id }); adoption.catch(() => {}); return { adoption };`,
     ),
+    load(
+      `return { all: Promise.allSettled([eneo.apps.list(), eneo.spaces.list()]) };`,
+    ),
+    // SvelteKit waits for what `load` returns, only not for what is inside it.
+    load(`return eneo.apps.get({ id });`),
+    load(`return isAdmin ? eneo.apps.get({ id }) : { app: null };`),
+    `export const load = ({ eneo }) => eneo.apps.get({ id });`,
     // Not requests.
     load(`return { eneo, icon: eneo.icons.url({ id }) };`),
     load(`return { store: createStore(eneo), user };`),
@@ -63,6 +70,36 @@ ruleTester.run("no-unawaited-load-request", rule, {
     {
       code: load(
         `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()]) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `return { all: [eneo.apps.list(), await eneo.spaces.list()] };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `return { apps: eneo.apps.list() as Promise<App[]>, spaces: (eneo.spaces.list() satisfies Request)! };`,
+      ),
+      errors: [...errors, ...errors],
+    },
+    {
+      code: load(
+        `return isAdmin ? { apps: (eneo.apps.list() as Request).then(sort) } : {};`,
+      ),
+      errors,
+    },
+    {
+      code: load(`return { apps: eneo.apps.list() ?? [] };`),
+      errors,
+    },
+    // Without a function, `catch` handles nothing.
+    { code: load(`return { apps: eneo.apps.list().catch() };`), errors },
+    {
+      code: load(
+        `const apps = eneo.apps.list(); apps.catch(); return { apps };`,
       ),
       errors,
     },
