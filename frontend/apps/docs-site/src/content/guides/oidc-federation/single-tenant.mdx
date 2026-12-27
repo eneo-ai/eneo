@@ -158,8 +158,10 @@ The frontend environment template (`env_frontend.template`) carries `PUBLIC_ORIG
 
 ### Restart and test
 
+Recreate the services with the same files and profiles used for deployment. `docker compose restart` keeps the old values:
+
 ```bash
-docker compose restart backend
+docker compose --env-file .env --env-file release.env up -d
 ```
 
 Visit your Eneo instance. The login page detects the OIDC configuration and redirects you to your IdP automatically; after signing in you land back in Eneo. To reach the username/password form instead, open `/login?showUsernameAndPassword=true`.
@@ -171,7 +173,7 @@ Visit your Eneo instance. The login page detects the OIDC configuration and redi
 To update your OIDC settings:
 
 1. Edit the `OIDC_*` variables in your `.env` file
-2. Restart the backend: `docker compose restart backend`
+2. Recreate the services: `docker compose --env-file .env --env-file release.env up -d`
 
 If you need to change settings without restarting, use the [API configuration](#api-configuration) instead. To let the organisation's administrators change the client ID, client secret and allowed email domains themselves, [move the settings into Eneo](#move-the-settings-into-eneo).
 

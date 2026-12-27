@@ -1006,15 +1006,16 @@ Enable detailed logging for troubleshooting:
 LOGLEVEL=DEBUG
 ```
 
-Then restart and view logs:
+Then recreate the services, with the same files and profiles used for deployment,
+and view the logs. `docker compose restart` keeps the old value.
 
 ```bash
-docker compose restart backend
+docker compose --env-file .env --env-file release.env up -d
 docker compose logs -f backend
 ```
 
 <Callout type="warning">
-  `DEBUG` lets other packages write to the log, and their lines can quote conversations and documents. Use it only while you troubleshoot. Then set `LOGLEVEL=INFO` again and delete that log.
+  `DEBUG` lets other packages write to the log, and their lines can quote conversations and documents. Use it only while you troubleshoot. Then set `LOGLEVEL=INFO` again, run the same `up -d` command and delete that log.
 </Callout>
 
 ### Service Health Checks
