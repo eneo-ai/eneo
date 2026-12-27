@@ -258,13 +258,15 @@ describe("ExportDialog", () => {
   });
 
   it.each([
-    { status: 401, listAsks: true },
-    { status: 500, listAsks: false }
+    { request: "start", status: 401, listAsks: true },
+    { request: "start", status: 500, listAsks: false },
+    { request: "cancellation", status: 401, listAsks: true },
+    { request: "cancellation", status: 500, listAsks: false }
   ])(
-    "after it is closed, tells the list about a refusal ($status) only when access has ended",
-    async ({ status, listAsks }) => {
-      let refuse: (error: Error) => void = () => {};
-      api.POST.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    "after it is closed, tells the list about a refused $request ($status) only when access has ended",
+    async ({ request, status, listAsks }) => {
+      let start: (answer: object | Promise<never>) => void = () => {};
+      api.POST.mockReturnValueOnce(new Promise((resolve) => (start = resolve)));
       const queryClient = testQueryClient();
       queryClient.setQueryData(AUDIT_LOGS_KEY, {});
       renderInApp(
@@ -278,9 +280,14 @@ describe("ExportDialog", () => {
       fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
       await flush();
       fireEvent.click(screen.getByRole("button", { name: "Stäng" }));
-      refuse(new EneoApiError("Refused", { status }));
+      const refusal = Promise.reject(new EneoApiError("Refused", { status }));
+      if (request === "cancellation") {
+        api.POST.mockReturnValueOnce(refusal);
+        start({ data: { job_id: "job-1" }, response: new Response("{}") });
+      } else start(refusal);
       await flush();
 
+      expect(cancelled()).toEqual(request === "cancellation" ? ["job-1"] : []);
       expect(queryClient.getQueryState(AUDIT_LOGS_KEY)?.isInvalidated).toBe(listAsks);
       expect(toastApiError).not.toHaveBeenCalled();
     }

@@ -519,7 +519,7 @@ describe("access that ends while the log is open", () => {
   const heading = () => page.getByRole("heading", { name: m.audit_access_ended_title() });
   const said = () => page.getByRole("status").element().textContent;
 
-  test("is not ended again by a list that was asked for before it", async () => {
+  test("opens with the list that was asked for before it, which does not end it again", async () => {
     const [status, list] = [later(), later()];
     audit.exportStatus.mockReturnValueOnce(status.answer);
     audit.list.mockReturnValueOnce(list.answer);
@@ -529,6 +529,9 @@ describe("access that ends while the log is open", () => {
     status.reject(accessHasEnded());
     await giveReason();
     await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
+    expect(goto).toHaveBeenCalledExactlyOnceWith("/admin/audit-logs?page=3&page_size=100", {
+      invalidateAll: true
+    });
 
     list.reject(accessHasEnded());
     await settled();
@@ -586,6 +589,24 @@ describe("access that ends while the log is open", () => {
       .toHaveTextContent(m.audit_export_cancel_accepted());
     expect(audit.cancelExport.mock.calls).toEqual([[{ job_id: "job-1" }], [{ job_id: "job-1" }]]);
     expect(files.calls).toHaveLength(0);
+  });
+
+  test("cancels an export that has no id yet once, when it gets one", async () => {
+    const job = later();
+    audit.requestExport.mockReturnValueOnce(job.answer);
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    openPage();
+    await exportButton().click();
+    await press(m.audit_cancel());
+    await press(m.audit_next());
+    await giveReason();
+    await expect.element(heading()).not.toBeInTheDocument();
+
+    job.resolve({ job_id: "job-1" });
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
   });
 
   test("leaves whoever gives a new reason in the log", async () => {
@@ -670,22 +691,25 @@ describe("an export that is over", () => {
     expect(audit.exportStatus).not.toHaveBeenCalled();
   });
 
-  test.each([400, 404])("stays cancelled when the server says it was over (%i)", async (status) => {
-    const files = downloads();
-    audit.exportStatus.mockReturnValueOnce(later().answer).mockResolvedValue(completed);
-    openPage();
-    await exportButton().click();
-    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
-    audit.cancelExport.mockRejectedValueOnce(refused(status));
-    await press(m.audit_cancel());
+  test.each([400, 404])(
+    "is not downloaded when it was over (%i) before it was cancelled",
+    async (status) => {
+      const files = downloads();
+      audit.exportStatus.mockReturnValueOnce(later().answer).mockResolvedValue(completed);
+      openPage();
+      await exportButton().click();
+      await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+      audit.cancelExport.mockRejectedValueOnce(refused(status));
+      await press(m.audit_cancel());
 
-    await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent(m.audit_export_cancel_accepted());
-    await settled();
-    expect(files.calls).toHaveLength(0);
-    expect(audit.exportStatus).toHaveBeenCalledOnce();
-  });
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent(m.audit_export_cancel_too_late());
+      await settled();
+      expect(files.calls).toHaveLength(0);
+      expect(audit.exportStatus).toHaveBeenCalledOnce();
+    }
+  );
 
   test.each(["before", "after"])(
     "goes on when it cannot be cancelled, asked %s it has an id",

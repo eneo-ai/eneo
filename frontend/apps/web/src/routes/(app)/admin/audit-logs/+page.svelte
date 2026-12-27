@@ -66,6 +66,8 @@
   // What the latest request for the list asks for, while it is on its way
   let latestRequest = 0;
   let askedFilters = untrack(() => data.filters);
+  let askedPage = 1;
+  const askedQuery = () => ({ page: askedPage, page_size: pageSize, ...askedFilters });
 
   // Only sync from load function data when NOT using client-side filtering
   // This prevents the effect from overwriting state during manual filtering
@@ -139,8 +141,11 @@
       useClientSideData = false;
       accessEnded = false;
       accessStatus = "";
-      if (exportStatus === "cancelling") void sendCancellation();
-      else if (isExporting) void pollExport();
+      // An export that has no id yet goes on by itself when it gets one.
+      if (exportJobId) {
+        if (exportStatus === "cancelling") void sendCancellation();
+        else if (isExporting) void pollExport();
+      }
 
       // Whoever gave the reason lost their place with the form, and continues in the log.
       await tick();
@@ -457,8 +462,10 @@
     useClientSideData = true; // keeps the answer the page loaded with from opening the log again
     hasSessionState = false;
     accessEnded = true;
-    // The page loads again once there is a new reason. A list still on its way
-    // must not end the new access with a refusal it got under the old one.
+    // The page loads again once there is a new reason, with the list asked for last.
+    // One still on its way must not end the new access with a refusal it got under
+    // the old one.
+    if (isFiltering) putInAddress();
     latestRequest += 1;
     isFiltering = false;
     if (exportJobId) stopPolling(); // until there is a new reason
@@ -472,30 +479,30 @@
     else accessStatus = m.audit_access_ended_title();
   }
 
+  // Without a navigation, which would load the page again. Filters that the
+  // server refuses stay out of the address, or a reload would show the error.
+  function putInAddress() {
+    const params = new SvelteURLSearchParams();
+    for (const [name, value] of Object.entries(askedQuery())) {
+      if (value) params.set(name, String(value));
+    }
+    if (activeTab === "config") params.set("tab", "config");
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic query string built from URLSearchParams
+    replaceState(`/admin/audit-logs?${params}`, {});
+  }
+
   async function showLogs(filters: typeof listFilters, pageNumber: number) {
     // Mark that we're using client-side filtering (prevents $effect from overwriting state)
     useClientSideData = true;
 
     const request = ++latestRequest;
     askedFilters = filters;
-
-    const query = { page: pageNumber, page_size: pageSize, ...filters };
-    // Without a navigation, which would load the page again. Filters that the
-    // server refuses stay out of the address, or a reload would show the error.
-    function putInAddress() {
-      const params = new SvelteURLSearchParams();
-      for (const [name, value] of Object.entries(query)) {
-        if (value) params.set(name, String(value));
-      }
-      if (activeTab === "config") params.set("tab", "config");
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic query string built from URLSearchParams
-      replaceState(`/admin/audit-logs?${params}`, {});
-    }
+    askedPage = pageNumber;
 
     // Fetch data directly without triggering load function
     try {
       isFiltering = true;
-      const response = await eneo.audit.list(serverFilters(query));
+      const response = await eneo.audit.list(serverFilters(askedQuery()));
       if (request !== latestRequest) return;
       putInAddress();
       logs = response.logs || [];
@@ -506,8 +513,7 @@
       listFilters = filters;
     } catch (error: unknown) {
       if (request !== latestRequest) return;
-      if (hasAccessEnded(error)) putInAddress();
-      else toastError(error);
+      if (!hasAccessEnded(error)) toastError(error);
     } finally {
       if (request === latestRequest) isFiltering = false;
     }
@@ -663,7 +669,7 @@
 
   /** Ask how the export is going, again and again until it is over. */
   async function pollExport() {
-    if (!exportJobId) return; // it starts once the job exists
+    if (!exportJobId) return;
     const step = stopPolling();
     try {
       const status = await eneo.audit.exportStatus({ job_id: exportJobId });
@@ -721,6 +727,7 @@
 
   async function sendCancellation() {
     const step = stopPolling();
+    let wasOver = false;
     try {
       const { job_id } = await exportRequest;
       await eneo.audit.cancelExport({ job_id });
@@ -733,10 +740,11 @@
         void pollExport(); // it still runs
         return;
       }
+      wasOver = true;
     }
     if (step !== exportStep) return;
     exportStatus = "cancelled";
-    exportError = m.audit_export_cancel_accepted();
+    exportError = wasOver ? m.audit_export_cancel_too_late() : m.audit_export_cancel_accepted();
     isExporting = false;
   }
 
