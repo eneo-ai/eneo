@@ -1057,6 +1057,29 @@ async def test_hiding_sources_also_withholds_previously_buffered_tool_references
     assert text.reference_chunks is None
 
 
+async def test_a_resource_is_released_however_the_model_cites_it_and_wherever_a_chunk_ends():
+    ref = _mcp_ref()
+    answer = f'Open <inref   id="{str(ref.id)[:8]}" />.'
+    for cut in range(len(answer) + 1):
+        widget = _widget()
+        view = VisitorView(widget)
+        repo = AsyncMock()
+        repo.get.return_value = widget
+        tool = Completion(
+            response_type=ResponseType.TOOL_CALL, mcp_tool_references=[ref]
+        )
+
+        events = [
+            event
+            for chunk in (tool, _text(answer[:cut]), _text(answer[cut:]))
+            for event in await view.stream_events(chunk, repo)
+        ]
+
+        released = [r for event in events for r in event.mcp_tool_references or []]
+        assert [r.uri for r in released] == [ref.uri], cut
+        assert "".join(event.text or "" for event in events) == answer
+
+
 async def test_switching_off_sources_in_the_middle_of_a_citation_withholds_the_whole_tag():
     widget = _widget()
     view = VisitorView(widget)

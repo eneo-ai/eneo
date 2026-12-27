@@ -18,8 +18,9 @@ from eneo.ai_models.completion_models.completion_model import (
 )
 from eneo.assistants.api.assistant_models import AssistantResponse
 from eneo.assistants.reference_tags import (
-    INLINE_REFERENCE_PATTERN,
+    InlineReferenceReader,
     InlineReferenceStripper,
+    cited_source_ids,
     strip_inline_references,
 )
 from eneo.completion_models.domain.skill_activation import SKILL_ACTIVATION_TOOL_NAME
@@ -70,10 +71,6 @@ SHOWN_CALL_FIELDS = (
     "is_bundled",
 )
 
-# A citation marker split across two text chunks is found in the tail of the
-# previous chunk plus the next one.
-_MARKER_TAIL = len('<inref id="00000000"/>') - 1
-
 # Stands in for the identifiers a knowledge reference carries but a visitor
 # has no use for; the public shape keeps its required fields.
 _NIL_UUID = UUID(int=0)
@@ -111,7 +108,7 @@ class VisitorView:
         self.widget = widget.model_copy()
         self._reference_count = 0
         self._uncited: dict[str, McpToolReference] = {}
-        self._tail = ""
+        self._cited = InlineReferenceReader()
         self._citations = InlineReferenceStripper()
 
     # --- ask ----------------------------------------------------------------
@@ -273,14 +270,9 @@ class VisitorView:
         ]
 
     def _newly_cited(self, text: str) -> list[Completion]:
-        if not self._uncited or not text:
-            self._tail = (self._tail + text)[-_MARKER_TAIL:]
-            return []
-        window = self._tail + text
-        self._tail = window[-_MARKER_TAIL:]
         cited = [
             self._uncited.pop(short_id)
-            for short_id in dict.fromkeys(INLINE_REFERENCE_PATTERN.findall(window))
+            for short_id in self._cited.read(text)
             if short_id in self._uncited
         ]
         if not cited:
@@ -316,7 +308,7 @@ class VisitorView:
                 continue
             sources: list[WidgetSpecialistSource] = []
             if self.widget.show_sources:
-                cited = set(INLINE_REFERENCE_PATTERN.findall(item.answer))
+                cited = cited_source_ids(item.answer)
                 for ref in item.references:
                     if str(ref.id)[:8] not in cited:
                         continue

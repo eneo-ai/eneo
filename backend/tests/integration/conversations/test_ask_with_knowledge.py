@@ -3,6 +3,7 @@ version of the chat API. The apps ask with different versions."""
 
 import json
 import re
+from itertools import product
 from typing import Any
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 
 @pytest.fixture
-def prompts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def prompts(monkeypatch: pytest.MonkeyPatch, tag: str) -> list[str]:
     """What the model was sent. It cites the source it was given, if it can."""
     received: list[str] = []
 
@@ -25,7 +26,7 @@ def prompts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         prompt = "\n".join(str(message["content"]) for message in kwargs["messages"])
         received.append(prompt)
         source = re.search(r"source_id: (\w{8})", prompt)
-        citation = f' <inref id="{source.group(1)}"/>' if source else ""
+        citation = f" {tag.format(source.group(1))}" if source else ""
         return await litellm.acompletion(
             model=kwargs["model"],
             messages=kwargs["messages"],
@@ -91,10 +92,19 @@ async def assistant_id(
     return assistant["id"]
 
 
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("version", [1, 2, 3])
+AS_ASKED_FOR = '<inref id="{}"/>'
+
+
+@pytest.mark.parametrize(
+    ("version", "stream", "tag"),
+    [
+        *product((1, 2, 3), (False, True), (AS_ASKED_FOR,)),
+        # The apps show this as a citation too, so its source has to stay.
+        (3, True, '<inref id="{}" />'),
+    ],
+)
 async def test_an_assistant_with_knowledge_answers_from_it(
-    client, admin_user_api_key, assistant_id, prompts, version, stream
+    client, admin_user_api_key, assistant_id, prompts, version, stream, tag
 ) -> None:
     headers = {"X-API-Key": admin_user_api_key.key}
 
@@ -131,5 +141,5 @@ async def test_an_assistant_with_knowledge_answers_from_it(
     (source,) = message["references"]
     assert source["metadata"]["title"] == "Regler för bygglov"
     # From version 2 on, the model can point out what it answers from.
-    citation = "" if version == 1 else f' <inref id="{source["id"][:8]}"/>'
+    citation = "" if version == 1 else f" {tag.format(source['id'][:8])}"
     assert message["answer"] == f"Tio veckor.{citation}"
