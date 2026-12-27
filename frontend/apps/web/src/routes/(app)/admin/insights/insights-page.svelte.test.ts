@@ -129,7 +129,17 @@ describe("figures on the insights page", () => {
     const end = "2026-12-23T22:59:59.999999Z";
     expect(api.getAggregated).toHaveBeenLastCalledWith({ start, end });
     expect(api.getAssistantActivity).toHaveBeenLastCalledWith({ start, end });
-    expect(api.getSummary).toHaveBeenLastCalledWith({ startDate: start, endDate: end });
+  });
+
+  it("count tokens as Usage does, which the card links to", async () => {
+    openInsights();
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+
+    expect(api.getSummary).toHaveBeenLastCalledWith({
+      startDate: "2026-12-17",
+      endDate: "2026-12-24"
+    });
   });
 
   it("are for one day when the period begins and ends on it", async () => {

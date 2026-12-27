@@ -13,18 +13,25 @@ export class ChosenPeriod {
   range = $state.raw<{ [Day in keyof Period]: Period[Day] | undefined }>(lastDays(30));
   /** What to show figures for. Another object only when the days are others. */
   value = $state.raw<Period>(lastDays(30));
+  #onchange?: () => void;
 
   constructor(onchange?: () => void) {
+    this.#onchange = onchange;
     $effect(() => {
       const { start, end } = this.range;
-      if (!start || !end || end.compare(start) < 0) return;
-      const timer = setTimeout(() => {
-        if (!start.compare(this.value.start) && !end.compare(this.value.end)) return;
-        this.value = { start, end };
-        onchange?.();
-      }, SETTLE_DELAY);
+      if (!start || !end) return;
+      const timer = setTimeout(() => this.settle(), SETTLE_DELAY);
       return () => clearTimeout(timer);
     });
+  }
+
+  /** Takes the dates in the date picker without a wait, for when something is asked about them. */
+  settle() {
+    const { start, end } = this.range;
+    if (!start || !end || end.compare(start) < 0) return;
+    if (!start.compare(this.value.start) && !end.compare(this.value.end)) return;
+    this.value = { start, end };
+    this.#onchange?.();
   }
 
   /** For a choice that is made at once, such as one of the ready-made periods. */
