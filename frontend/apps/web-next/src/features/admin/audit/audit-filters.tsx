@@ -23,6 +23,7 @@ import {
   auditActionConfigQueryOptions,
   auditSearchTooShort,
   categoryLabel,
+  MAX_LOG_SEARCH_LENGTH,
   MIN_LOG_SEARCH_LENGTH,
   type ActionType,
   type AuditFilters,
@@ -291,6 +292,7 @@ export function AuditFilterBar({
           <TextInput
             label={t("search")}
             placeholder={t("audit_search_placeholder_entity")}
+            maxLength={MAX_LOG_SEARCH_LENGTH}
             status={
               auditSearchTooShort(filters.search)
                 ? {

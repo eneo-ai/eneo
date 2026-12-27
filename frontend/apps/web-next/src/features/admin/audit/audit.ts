@@ -15,8 +15,9 @@ export type ExportJobRequest = Schema<"ExportJobRequest">;
 export type AuditExportFormat = NonNullable<ExportJobRequest["format"]>;
 
 export const AUDIT_PAGE_SIZE = 100;
-/** The server refuses a shorter search in the log. */
+/** The server refuses a shorter or longer search in the log. */
 export const MIN_LOG_SEARCH_LENGTH = 3;
+export const MAX_LOG_SEARCH_LENGTH = 100;
 export const AUDIT_LOGS_KEY = ["audit-logs"];
 export const AUDIT_CONFIG_KEY = ["audit-config"];
 export const AUDIT_ACTION_CONFIG_KEY = ["audit-action-config"];

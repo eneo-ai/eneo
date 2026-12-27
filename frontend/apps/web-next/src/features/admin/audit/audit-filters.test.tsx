@@ -45,7 +45,9 @@ describe("AuditFilterBar", () => {
       <AuditFilterBar filters={DEFAULT_AUDIT_FILTERS} onChange={onChange} />
     );
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Sök" }), { target: { value: "anna" } });
+    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Sök" });
+    expect(search.maxLength).toBe(100); // the server refuses a longer one
+    fireEvent.change(search, { target: { value: "anna" } });
     expect(onChange).toHaveBeenCalledWith({ search: "anna" });
     expect(screen.getByRole("button", { name: "Filter" })).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Filter" })).toBeNull();
