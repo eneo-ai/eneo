@@ -202,12 +202,13 @@
   let inputError = $state<{ message: string; details?: string; isContextError?: boolean } | null>(
     null
   );
-  let errorInputSnapshot = { question: "", attachmentIds: "" };
+  // What the input held when the error came. A question can be nothing but files.
+  let errorInputSnapshot: { question: string; attachmentIds: string } | null = null;
 
   const startNewConversation = () => {
     inputError = null;
     clearUploadError();
-    errorInputSnapshot = { question: "", attachmentIds: "" };
+    errorInputSnapshot = null;
     if (onNewConversation) onNewConversation();
     else chat.whenLeavable(() => chat.newConversation());
   };
@@ -314,9 +315,9 @@
       .sort()
       .join(",");
     const snap = errorInputSnapshot;
-    if (snap.question && (q !== snap.question || currentIds !== snap.attachmentIds)) {
+    if (snap && (q !== snap.question || currentIds !== snap.attachmentIds)) {
       inputError = null;
-      errorInputSnapshot = { question: "", attachmentIds: "" };
+      errorInputSnapshot = null;
     }
   });
 
