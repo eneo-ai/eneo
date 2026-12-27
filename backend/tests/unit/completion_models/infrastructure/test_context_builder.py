@@ -1089,6 +1089,19 @@ def test_the_best_source_is_sent_again_even_if_there_is_no_room_for_it():
     assert again.token_count == again.required_token_count
 
 
+@pytest.mark.parametrize("refused", [Refusal.NONE, *Refusal])
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_a_question_without_sources_is_sent_whatever_the_version(version, refused):
+    # The version tells how sources are written, and there are none here. The
+    # chat API passes on its version 3, which names a framing of the stream.
+    turn = _sent("Vad är ett bygglov?", _NOW)
+
+    context = _ask_after(turn, version=version, refused=refused)
+
+    assert context == _ask_after(turn, refused=refused)
+    assert 0 < context.required_token_count < context.token_count
+
+
 @pytest.mark.parametrize("refused", list(Refusal))
 def test_a_refused_conversation_is_the_same_when_nothing_can_be_left_out(refused):
     turns = [_sent("Vad är ett bygglov?", _NOW), _sent("Vad kostar det?", _NOW)]
