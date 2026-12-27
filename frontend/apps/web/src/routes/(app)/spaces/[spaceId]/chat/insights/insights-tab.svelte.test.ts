@@ -11,6 +11,8 @@ vi.mock("$lib/core/Eneo", () => ({
     analytics: { insights: { statistics: api.statistics, conversations: { list: api.list } } }
   })
 }));
+const settings = { default_timezone: "Europe/Stockholm" };
+vi.mock("$lib/core/AppContext", () => ({ getAppContext: () => ({ settings }) }));
 const chat = $state({ partner: { type: "assistant", id: "a1", name: "Klarspråk" } });
 vi.mock("$lib/features/chat/ChatService.svelte", () => ({ getChatService: () => chat }));
 

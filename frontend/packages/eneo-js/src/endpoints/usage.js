@@ -8,7 +8,7 @@ export function initUsage(client) {
     tokens: {
       /**
        * List token usage status for current tenant
-       * @param {{startDate: string, endDate: string}} [params] Define start and end date for data; Expects UTC time string.
+       * @param {{startDate: string, endDate: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
        * @throws {EneoError}
        * */
       getSummary: async (params) => {
@@ -26,7 +26,7 @@ export function initUsage(client) {
 
       /**
        * List token usage status aggregated by users for current tenant
-       * @param {{startDate: string, endDate: string, page: number, perPage: number, sortBy: import("../types/resources").UserSortBy, sortOrder: "asc" | "desc", search?: string}} [params] Define start and end date for data; Expects UTC time string.
+       * @param {{startDate: string, endDate: string, page: number, perPage: number, sortBy: import("../types/resources").UserSortBy, sortOrder: "asc" | "desc", search?: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
        * @throws {EneoError}
        * */
       getUsersSummary: async (params) => {
@@ -50,7 +50,7 @@ export function initUsage(client) {
       /**
        * Get summary for a specific user without fetching all users
        * @param {string} userId User ID to get summary for
-       * @param {{startDate: string, endDate: string}} [params] Define start and end date for data; Expects UTC time string.
+       * @param {{startDate: string, endDate: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
        * @throws {EneoError}
        * */
       getUserSummary: async (userId, params) => {
@@ -72,7 +72,7 @@ export function initUsage(client) {
       /**
        * Get model breakdown for a specific user
        * @param {string} userId User ID to get breakdown for
-       * @param {{startDate: string, endDate: string}} [params] Define start and end date for data; Expects UTC time string.
+       * @param {{startDate: string, endDate: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
        * @throws {EneoError}
        * */
       getUserModelBreakdown: async (userId, params) => {

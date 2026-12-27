@@ -69,7 +69,7 @@
 <Settings.Group title={m.usage_by_user()}>
   <Settings.Row title={m.usage_by_user_description()} description="" fullWidth>
     <div slot="toolbar" class="mb-4">
-      <DateRangePicker bind:value={chosen.range}></DateRangePicker>
+      <DateRangePicker bind:value={chosen.range} timeZone={chosen.timeZone}></DateRangePicker>
     </div>
 
     <form

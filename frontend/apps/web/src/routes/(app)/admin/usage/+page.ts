@@ -5,7 +5,7 @@
 import { lastDays, periodQuery } from "$lib/core/helpers/period";
 
 export const load = async (event) => {
-  const { eneo } = await event.parent();
+  const { eneo, settings } = await event.parent();
 
   // We pull the model list alongside the token stats so the per-row "estimated
   // cost" column can apply the current ratecard without a second round-trip.
@@ -15,7 +15,7 @@ export const load = async (event) => {
   const [spaces, storageStats, tokenStats, models] = await Promise.all([
     eneo.usage.storage.listSpaces().then((s) => s.sort((a, b) => b.size - a.size)),
     eneo.usage.storage.getSummary(),
-    eneo.usage.tokens.getSummary(periodQuery(lastDays(30))),
+    eneo.usage.tokens.getSummary(periodQuery(lastDays(30, settings.default_timezone))),
     eneo.models.list()
   ]);
 

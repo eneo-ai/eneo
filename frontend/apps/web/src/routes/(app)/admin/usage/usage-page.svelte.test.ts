@@ -30,7 +30,12 @@ vi.mock("$lib/core/Eneo", () => ({
   getEneo: () => ({ usage: { tokens: api }, models: { list: async () => models } })
 }));
 
+// The 24th there already when the tests begin, but not in the browser.
+const settings = { default_timezone: "Pacific/Kiritimati" };
+vi.mock("$lib/core/AppContext", () => ({ getAppContext: () => ({ settings }) }));
+
 import { goto } from "$app/navigation";
+import { load } from "./+page";
 import UsagePage from "./+page.svelte";
 import UserPage from "./users/[userId]/+page.svelte";
 
@@ -86,7 +91,7 @@ const shown = (name: "model" | "user") => [
 const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 const retry = page.getByRole("button", { name: m.retry(), exact: true });
 
-/** The period begins on 24 November. Each press begins it a day later. */
+/** The period begins on 25 November. Each press begins it a day later. */
 async function beginLater(picker = 0) {
   const parts = document.querySelectorAll<HTMLElement>('[role="spinbutton"][data-segment="day"]');
   // Each picker has two dates.
@@ -121,6 +126,18 @@ describe("the usage of each model and user", () => {
     container.style.cssText = "display: flex; height: 100dvh; width: 100%;";
     return container;
   }
+
+  it("is for the last 30 days where the installation is, also when it comes with the page", async () => {
+    const storage = { listSpaces: async () => [], getSummary: async () => ({}) };
+    const eneo = { usage: { storage, tokens: api }, models: { list: async () => models } };
+    await load({ parent: async () => ({ eneo, settings }) } as never);
+    openUsage();
+    await vi.waitFor(() => expect(api.getUsersSummary).toHaveBeenCalledOnce());
+
+    const last30Days = { startDate: "2026-11-25", endDate: "2026-12-25" };
+    expect(api.getSummary).toHaveBeenCalledExactlyOnceWith(last30Days);
+    expect(api.getUsersSummary).toHaveBeenCalledWith(expect.objectContaining(last30Days));
+  });
 
   it("begins with the figures that came with the page", async () => {
     openUsage();

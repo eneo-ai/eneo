@@ -7,13 +7,13 @@ import type { Assistant } from "@eneo/eneo-js";
 import { lastDays } from "$lib/core/helpers/period";
 
 export const load = async (event) => {
-  const { eneo } = await event.parent();
+  const { eneo, settings } = await event.parent();
 
   event.depends("insights:assistant");
 
   const id = event.params.assistantId;
   const searchParams = event.url.searchParams;
-  const defaults = lastDays(30);
+  const defaults = lastDays(30, settings.default_timezone);
 
   const fromQuery = searchParams.get("from");
   const toQuery = searchParams.get("to");

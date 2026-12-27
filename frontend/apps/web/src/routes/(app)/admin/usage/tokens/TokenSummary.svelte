@@ -62,7 +62,7 @@
   <Settings.Group title={m.details()}>
     <Settings.Row title={m.usage_by_model()} description={m.see_token_usage_by_model()} fullWidth>
       <div slot="toolbar">
-        <DateRangePicker bind:value={chosen.range}></DateRangePicker>
+        <DateRangePicker bind:value={chosen.range} timeZone={chosen.timeZone}></DateRangePicker>
       </div>
       {#if usage.failed}
         <LoadError

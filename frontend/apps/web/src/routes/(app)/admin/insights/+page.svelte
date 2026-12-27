@@ -19,7 +19,7 @@
   import Users from "@lucide/svelte/icons/users";
   import Activity from "@lucide/svelte/icons/activity";
   import { formatNumber } from "$lib/core/formatting/formatNumber";
-  import { countDays, lastDays, type Period } from "$lib/core/helpers/period";
+  import { countDays, periodQuery, type Period } from "$lib/core/helpers/period";
 
   import InteractiveGraph from "./InteractiveGraph.svelte";
   import { writable } from "svelte/store";
@@ -31,13 +31,6 @@
   const eneo = getEneo();
   let selectedTab = writable<string>();
 
-  const STOCKHOLM_TZ = "Europe/Stockholm";
-  /** The midnights that a period runs between, where the chart has its days. */
-  const midnights = ({ start, end }: Period) => ({
-    start: start.toDate(STOCKHOLM_TZ).toISOString(),
-    end: end.add({ days: 1 }).toDate(STOCKHOLM_TZ).toISOString()
-  });
-
   /** As many days, right before the period. */
   const daysBefore = (period: Period) => ({
     start: period.start.subtract({ days: countDays(period) }),
@@ -48,11 +41,9 @@
   const period = $derived(chosen.value);
   let showComparison = $state(false);
 
-  /** The API includes both ends, so the period ends right before its last midnight. */
   const query = (period: Period) => {
-    const { start, end } = midnights(period);
-    const last = new Date(Date.parse(end) - 1).toISOString();
-    return { start, end: last.replace(".999Z", ".999999Z") };
+    const { startDate: start, endDate: end } = periodQuery(period);
+    return { start, end };
   };
   const usage = new PeriodFigures(
     () => period,
@@ -72,10 +63,7 @@
   );
   const tokens = new PeriodFigures(
     () => period,
-    (period) => {
-      const { start: startDate, end: endDate } = query(period);
-      return eneo.usage.tokens.getSummary({ startDate, endDate });
-    }
+    (period) => eneo.usage.tokens.getSummary(periodQuery(period))
   );
 
   let analyticsData = $derived(usage.value?.data);
@@ -172,7 +160,7 @@
     }
     if (!earliest) return null;
 
-    const start = toCalendarDate(parseAbsolute(earliest, STOCKHOLM_TZ));
+    const start = toCalendarDate(parseAbsolute(earliest, chosen.timeZone));
     if (start.compare(period.start) <= 0) return null;
     return {
       actualStart: start.toString(),
@@ -193,14 +181,14 @@
     const { start, end } = chosen.range;
     if (!start || !end) return null;
     const preset = presets.find(({ days }) => {
-      const last = lastDays(days);
+      const last = chosen.lastDays(days);
       return start.compare(last.start) === 0 && end.compare(last.end) === 0;
     });
     return preset?.days ?? null;
   });
 
   function setPreset(days: number) {
-    chosen.choose(lastDays(days));
+    chosen.choose(chosen.lastDays(days));
   }
 
   // Derived: tokens per conversation
@@ -236,7 +224,7 @@
             >
               <!-- Date Range Picker Toolbar -->
               <div slot="toolbar" class="flex items-center gap-4">
-                <DateRangePicker bind:value={chosen.range} />
+                <DateRangePicker bind:value={chosen.range} timeZone={chosen.timeZone} />
                 <!-- Quick preset chips -->
                 <div class="flex gap-1.5">
                   {#each presets as preset (preset.days)}
@@ -363,7 +351,8 @@
                   {:else}
                     <InteractiveGraph
                       data={usage.value.data}
-                      timeframe={midnights(usage.value.period)}
+                      period={usage.value.period}
+                      timeZone={chosen.timeZone}
                       {partialDataInfo}
                     ></InteractiveGraph>
 

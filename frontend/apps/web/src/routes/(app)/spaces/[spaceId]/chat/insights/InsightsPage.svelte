@@ -38,7 +38,7 @@
   <div
     class="bg-primary border-default sticky top-0 z-[11] mx-auto mb-4 w-full max-w-[74rem] rounded-xl rounded-t-none border border-t-0 py-2 pr-2.5 pl-4 shadow-lg"
   >
-    <DateRangePicker bind:value={insights.chosen.range}
+    <DateRangePicker bind:value={insights.chosen.range} timeZone={insights.chosen.timeZone}
       >{m.choose_timeframe_for_insights()}</DateRangePicker
     >
   </div>

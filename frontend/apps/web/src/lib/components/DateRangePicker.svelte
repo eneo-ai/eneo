@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { DateRangeField } from "bits-ui";
-  import { CalendarDate, getLocalTimeZone, today, type DateValue } from "@internationalized/date";
+  import { CalendarDate, today, type DateValue } from "@internationalized/date";
   import { IconCalendar } from "@eneo/icons/calendar";
   import { buttonVariants } from "$lib/components/ui/button/index.js";
   import * as Popover from "$lib/components/ui/popover/index.js";
@@ -13,6 +13,8 @@
   type Range = { start: DateValue | undefined; end: DateValue | undefined };
 
   type Props = {
+    /** Where today is the last day to choose */
+    timeZone: string;
     value?: Range;
     /** Called when a complete range (both start and end) is selected */
     onValueCommit?: (range: { start: DateValue; end: DateValue }) => void;
@@ -21,15 +23,17 @@
     children?: Snippet;
   };
 
-  const now = today(getLocalTimeZone());
   const minValue = new CalendarDate(2023, 1, 1);
 
   let {
-    value = $bindable({ start: now.subtract({ weeks: 1 }), end: now }),
+    timeZone,
+    value = $bindable({ start: today(timeZone).subtract({ weeks: 1 }), end: today(timeZone) }),
     onValueCommit,
     class: className,
     children
   }: Props = $props();
+
+  const maxValue = $derived(today(timeZone));
 
   const locale = $derived(getLocale() === "sv" ? "sv-SE" : "en-GB");
 
@@ -62,7 +66,7 @@
   <DateRangeField.Root
     bind:value={() => value, commit}
     {minValue}
-    maxValue={now}
+    {maxValue}
     {locale}
     class="group flex items-center gap-4"
   >
@@ -100,7 +104,7 @@
             bind:value={() => value, selectFromCalendar}
             onStartValueChange={(start) => (pendingStart = start)}
             {minValue}
-            maxValue={now}
+            {maxValue}
             {locale}
           />
         </Popover.Content>

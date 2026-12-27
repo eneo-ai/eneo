@@ -32,14 +32,15 @@ vi.mock("$lib/core/Eneo", () => ({
     usage: { tokens: { getSummary: api.getSummary } }
   })
 }));
+const settings = vi.hoisted(() => ({ default_timezone: "" }));
+vi.mock("$lib/core/AppContext", () => ({ getAppContext: () => ({ settings }) }));
 vi.mock("./InteractiveGraph.svelte", () => ({ default: () => {} }));
 
 import InsightsPage from "./+page.svelte";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** The figures for a period are its number of days, so that one is told from another. */
-const days = (start: string, end: string) =>
-  Math.round((Date.parse(end) - Date.parse(start)) / DAY);
+const days = (start: string, end: string) => (Date.parse(end) - Date.parse(start)) / DAY;
 
 const usage = (count: number) => ({
   assistants: [],
@@ -96,6 +97,7 @@ function hold(request: Mock, answer: unknown) {
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T12:00:00Z") });
+  settings.default_timezone = "Europe/Stockholm";
   await page.viewport(1400, 900);
   api.getAggregated.mockReset();
   api.getAggregated.mockImplementation(async ({ start, end }) => usage(days(start, end)));
@@ -118,15 +120,19 @@ describe("figures on the insights page", () => {
     await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
   });
 
-  it("cover the days that the page names, from midnight to midnight as the chart has them", async () => {
+  it.each([
+    { timeZone: "Europe/Stockholm", first: "17/12", last: "23/12", start: 17, end: 24 },
+    // The 24th there already, but not in the browser.
+    { timeZone: "Pacific/Kiritimati", first: "18/12", last: "24/12", start: 18, end: 25 }
+  ])("cover the days that the page names, in $timeZone", async (period) => {
+    settings.default_timezone = period.timeZone;
     openInsights();
     await preset("7d").click();
     await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
 
-    expect(header()).toContain(m.insights_period_many({ count: 7, start: "17/12", end: "23/12" }));
-    // Midnight in Sweden, and the last microsecond before one: the API includes both ends.
-    const start = "2026-12-16T23:00:00.000Z";
-    const end = "2026-12-23T22:59:59.999999Z";
+    const { first, last } = period;
+    expect(header()).toContain(m.insights_period_many({ count: 7, start: first, end: last }));
+    const [start, end] = [period.start, period.end].map((day) => `2026-12-${day}`);
     expect(api.getAggregated).toHaveBeenLastCalledWith({ start, end });
     expect(api.getAssistantActivity).toHaveBeenLastCalledWith({ start, end });
     expect(api.getSummary).toHaveBeenLastCalledWith({ startDate: start, endDate: end });
@@ -240,12 +246,9 @@ describe("a comparison with the period before", () => {
 
     await vi.waitFor(() => expect(trend()).toBe("50%"));
     const [[chosen], [before]] = api.getAggregated.mock.calls;
-    expect(chosen.start).toBe("2026-11-23T23:00:00.000Z");
-    // Nothing is counted in both. The clocks changed between them.
-    expect(before).toEqual({
-      start: "2026-10-24T22:00:00.000Z",
-      end: "2026-11-23T22:59:59.999999Z"
-    });
+    expect(chosen).toEqual({ start: "2026-11-24", end: "2026-12-24" });
+    // The end is left out, so nothing is counted in both.
+    expect(before).toEqual({ start: "2026-10-25", end: "2026-11-24" });
   });
 
   it("is not made between figures for two different choices", async () => {

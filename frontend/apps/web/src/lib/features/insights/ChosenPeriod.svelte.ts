@@ -1,3 +1,4 @@
+import { getAppContext } from "$lib/core/AppContext";
 import { lastDays, type Period } from "$lib/core/helpers/period";
 
 // A date that is typed changes with every digit, so wait until it stands still.
@@ -9,10 +10,12 @@ const SETTLE_DELAY = 300; // ms
  * __NOTE__: Can only be created during component initialisation.
  */
 export class ChosenPeriod {
+  /** Where the days are counted: the installation's time zone, as in the figures. */
+  readonly timeZone = getAppContext().settings.default_timezone;
   /** What the date picker holds: also a date that is being typed, or only one of the two. */
-  range = $state.raw<{ [Day in keyof Period]: Period[Day] | undefined }>(lastDays(30));
+  range = $state.raw<{ [Day in keyof Period]: Period[Day] | undefined }>(this.lastDays(30));
   /** What to show figures for. Another object only when the days are others. */
-  value = $state.raw<Period>(lastDays(30));
+  value = $state.raw<Period>(this.lastDays(30));
 
   constructor(onchange?: () => void) {
     $effect(() => {
@@ -25,6 +28,10 @@ export class ChosenPeriod {
       }, SETTLE_DELAY);
       return () => clearTimeout(timer);
     });
+  }
+
+  lastDays(count: number): Period {
+    return lastDays(count, this.timeZone);
   }
 
   /** For a choice that is made at once, such as one of the ready-made periods. */

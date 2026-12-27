@@ -12,18 +12,23 @@ describe("the last days", () => {
     [30, "2026-11-24"]
   ])("are %i with today", (count, first) => {
     vi.setSystemTime("2026-12-23T12:00:00Z");
-    const period = lastDays(count);
+    const period = lastDays(count, "Europe/Stockholm");
     expect([period.start, period.end].map(String)).toEqual([first, "2026-12-23"]);
     expect(countDays(period)).toBe(count);
   });
 
-  it("end today also right after midnight on the first day of a month", () => {
-    vi.setSystemTime(new Date(2027, 0, 1, 0, 30));
-    expect(lastDays(1).end.toString()).toBe("2027-01-01");
+  it.each([
+    ["Europe/Stockholm", "2026-12-31T22:59:00Z", "2026-12-31"],
+    ["Europe/Stockholm", "2026-12-31T23:00:00Z", "2027-01-01"],
+    ["Europe/Stockholm", "2026-06-30T22:00:00Z", "2026-07-01"],
+    ["America/New_York", "2026-12-31T23:00:00Z", "2026-12-31"]
+  ])("end on the day it is in %s at %s", (timeZone, now, today) => {
+    vi.setSystemTime(now);
+    expect(lastDays(1, timeZone).end.toString()).toBe(today);
   });
 });
 
-it("asks for a period until the midnight after its last day", () => {
+it("asks for a period until the day after its last day", () => {
   const period = { start: new CalendarDate(2026, 12, 25), end: new CalendarDate(2026, 12, 31) };
   expect(periodQuery(period)).toEqual({ startDate: "2026-12-25", endDate: "2027-01-01" });
 });

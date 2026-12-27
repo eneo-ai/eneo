@@ -218,7 +218,7 @@
     </Page.Title>
 
     <Page.Flex>
-      <DateRangePicker bind:value={chosen.range} />
+      <DateRangePicker bind:value={chosen.range} timeZone={chosen.timeZone} />
     </Page.Flex>
   </Page.Header>
 
