@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext, testQueryClient } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
+import { clockIn } from "@/features/insights/statistics-day";
 
 const api = vi.hoisted(() => ({ GET: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
@@ -64,11 +65,11 @@ const CRAWLER = {
   }
 };
 
-/** Five questions today and two the day before, in the viewer's own days. */
+/** Questions around noon where the installation is (`testAppContext`), `daysAgo` days back there. */
 function questionsAt(daysAgo: number, count: number) {
-  const at = new Date();
-  at.setDate(at.getDate() - daysAgo);
-  at.setHours(12, 0, 0, 0);
+  const today = clockIn("Europe/Stockholm")(new Date()).date;
+  const at = new Date(`${today}T11:00:00Z`);
+  at.setUTCDate(at.getUTCDate() - daysAgo);
   return { created_at: at.toISOString(), count };
 }
 const QUESTIONS = {

@@ -161,13 +161,14 @@ describe("InsightsPanel", () => {
   });
 
   it("covers the last 30 days and refetches for a preset period", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 2, 12) });
+    // The 3rd for the viewer, whose clock is Indian (test/time-zone.test.ts).
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-02T21:59:00Z") });
     try {
       renderPanel();
       await screen.findByText("Bra svar");
       expect(spies.statsQueries[0]).toMatchObject({
-        start_time: new Date("2026-09-03T00:00:00").toISOString(),
-        end_time: new Date("2026-10-03T00:00:00").toISOString(),
+        start_time: "2026-09-03",
+        end_time: "2026-10-03",
         assistant_id: "assistant-1"
       });
 
@@ -175,8 +176,8 @@ describe("InsightsPanel", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Senaste 7 dagarna" }));
       await waitFor(() =>
         expect(spies.statsQueries.at(-1)).toMatchObject({
-          start_time: new Date("2026-09-26T00:00:00").toISOString(),
-          end_time: new Date("2026-10-03T00:00:00").toISOString()
+          start_time: "2026-09-26",
+          end_time: "2026-10-03"
         })
       );
     } finally {

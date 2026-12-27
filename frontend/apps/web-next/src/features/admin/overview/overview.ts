@@ -1,16 +1,15 @@
 import type { EneoClient } from "@/lib/api/browser";
-import { isoDate, type IsoDate } from "@/lib/calendar-date";
+import type { IsoDate } from "@/lib/calendar-date";
 import { crawlerOverviewQueryOptions } from "@/features/admin/crawler/crawler";
 import {
   groupedInsightSeries,
   insightActivityQueryOptions,
   insightAggregatedQueryOptions,
-  insightPeriod,
   shiftInsightDate,
   type MetadataStatisticsAggregated
 } from "@/features/admin/insights/insights";
 import { insightRangeOfDays, type InsightRange } from "@/features/insights/insights-range";
-import { tokenUsageQueryOptions } from "@/features/admin/usage/usage";
+import { defaultUsageRange, tokenUsageQueryOptions } from "@/features/admin/usage/usage";
 import { adminUsersQueryOptions } from "@/features/admin/users/users";
 
 /**
@@ -25,8 +24,8 @@ export function overviewUsersQueryOptions(api: EneoClient) {
 }
 
 /** Token usage over the last 30 days (the Användning page's overview query). */
-export function overviewUsageQueryOptions(api: EneoClient) {
-  return tokenUsageQueryOptions(api);
+export function overviewUsageQueryOptions(api: EneoClient, today: IsoDate) {
+  return tokenUsageQueryOptions(api, defaultUsageRange(today));
 }
 
 /** The crawler's tenant-wide totals and scheduler health; one row, the landing needs the summary only. */
@@ -44,8 +43,7 @@ export const OVERVIEW_QUESTION_DAYS = 7;
  * periods instead of calendar weeks: a calendar week still running would
  * always look like a drop.
  */
-export function overviewWeeks(now = new Date()): InsightRange[] {
-  const today = isoDate(now);
+export function overviewWeeks(today: IsoDate): InsightRange[] {
   return Array.from({ length: OVERVIEW_WEEKS }, (_, index) => {
     const end = shiftInsightDate(today, -7 * (OVERVIEW_WEEKS - 1 - index));
     return { start: shiftInsightDate(end, -6), end };
@@ -54,26 +52,27 @@ export function overviewWeeks(now = new Date()): InsightRange[] {
 
 /** Users with a conversation in a period: the Insikter page's activity query, so its cache is shared. */
 export function overviewActiveUsersQueryOptions(api: EneoClient, week: InsightRange) {
-  return insightActivityQueryOptions(api, insightPeriod(week));
+  return insightActivityQueryOptions(api, week);
 }
 
 /** The last seven days, today included. */
-export function overviewQuestionsRange(now = new Date()): InsightRange {
-  return insightRangeOfDays(OVERVIEW_QUESTION_DAYS, now);
+export function overviewQuestionsRange(today: IsoDate): InsightRange {
+  return insightRangeOfDays(OVERVIEW_QUESTION_DAYS, today);
 }
 
 /** Questions to assistants and group chats over a period, in hourly counts (the Insikter page's query). */
 export function overviewQuestionsQueryOptions(api: EneoClient, range: InsightRange) {
-  return insightAggregatedQueryOptions(api, insightPeriod(range));
+  return insightAggregatedQueryOptions(api, range);
 }
 
 /** The questions of each day in `range`, days without any included, oldest first. */
 export function questionsPerDay(
   data: MetadataStatisticsAggregated,
-  range: InsightRange
+  range: InsightRange,
+  timeZone: string
 ): { date: IsoDate; count: number }[] {
   const counts = new Map(
-    groupedInsightSeries(data, "date").map((row) => [row.date, row.questions])
+    groupedInsightSeries(data, "date", timeZone).map((row) => [row.date, row.questions])
   );
   const days: { date: IsoDate; count: number }[] = [];
   for (let date = range.start; date <= range.end; date = shiftInsightDate(date, 1)) {

@@ -9,7 +9,7 @@ import {
   setPreferredAssistantCopyFormat
 } from "./copy-assistant-answer";
 
-type Settings = Schema<"SettingsPublic">;
+type Settings = Pick<Schema<"SettingsPublic">, "chatbot_widget">;
 
 // Warm, so each test's HTML is not slowed by loading KaTeX; math-load.test.tsx
 // covers a copy made while KaTeX is still loading or cannot be loaded.

@@ -27,7 +27,7 @@ vi.mock("@/lib/api/browser", () => ({
           }
           if (state.aggregated === "pending") return new Promise(() => {});
           if (!state.firstStart) state.firstStart = init!.params!.query!.start_date!;
-          const previous = init!.params!.query!.end_date! < state.firstStart;
+          const previous = init!.params!.query!.end_date! <= state.firstStart;
           return ok({
             assistants: [{ created_at: "2026-10-20T12:00:00Z", count: previous ? 6 : 3 }],
             sessions: [{ created_at: "2026-10-20T12:00:00Z", count: previous ? 6 : 12 }],
@@ -87,7 +87,32 @@ describe("InsightsPage", () => {
     expect(await screen.findByText("40,123")).toBeTruthy();
   });
 
-  it("compares period totals and uses the same precise bounds for tokens", async () => {
+  it("asks for the last 30 days where the installation is", async () => {
+    // The 23rd for the viewer, whose clock is Indian (test/time-zone.test.ts).
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T22:59:00Z") });
+    try {
+      state.aggregated = "ok";
+      renderInApp(<InsightsPage />, {
+        appContext: testAppContext({ permissions: ["insights", "admin"] })
+      });
+      await screen.findByText("chart");
+      const last30Days = { start_date: "2026-11-23", end_date: "2026-12-23" };
+      const periods = state.calls.filter((call) => call.query?.start_date);
+      expect(new Set(periods.map((call) => call.path))).toEqual(
+        new Set([
+          "/api/v1/analysis/metadata-statistics/aggregated/",
+          "/api/v1/analysis/metadata-statistics/",
+          "/api/v1/analysis/assistant-activity/",
+          "/api/v1/token-usage/"
+        ])
+      );
+      for (const call of periods) expect(call).toEqual({ path: call.path, query: last30Days });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("compares period totals and asks for the same period of tokens", async () => {
     state.aggregated = "ok";
     renderInApp(<InsightsPage />, {
       appContext: testAppContext({ permissions: ["insights", "admin"] })
@@ -98,9 +123,7 @@ describe("InsightsPage", () => {
     expect(screen.getByText(/−50.*jämfört med föregående period/)).toBeTruthy();
     const aggregate = state.calls.find((call) => call.path.endsWith("aggregated/"))!.query;
     const tokens = state.calls.find((call) => call.path === "/api/v1/token-usage/")!.query;
-    expect(aggregate).toMatchObject(tokens!);
-    expect(aggregate!.time_zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    expect(tokens!.end_date).toMatch(/\.999999Z$/);
+    expect(aggregate).toEqual(tokens);
     const usageLink = screen.getByRole("link", { name: "Visa tokenanvändning" });
     expect(usageLink.getAttribute("href")).toMatch(/tab=tokens&from=/);
     // A stand-alone link: a touch-sized row of its own (the contract measures it on the screen).

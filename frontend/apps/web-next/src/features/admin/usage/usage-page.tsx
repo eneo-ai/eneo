@@ -27,9 +27,11 @@ import { storageQueryOptions, type StorageModel } from "@/features/storage/stora
 import { browserApi } from "@/lib/api/browser";
 import { formatBytes } from "@/lib/format";
 import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 import { MemberStack } from "@/features/spaces/members/member-stack";
 import {
   type CostRate,
+  defaultUsageRange,
   estimateCost,
   formatCost,
   isDefaultUsageRange,
@@ -294,15 +296,16 @@ function TokensTab({
   const t = useTranslations();
   const costRates = useCostRates();
   const headingId = useId();
+  const today = useStatisticsToday();
   // As in apps/web, the overview stays on the last 30 days and the model table
   // follows the range. With the default range both read one query, whose
   // failure the overview reports alone.
-  const overview = useQuery(tokenUsageQueryOptions(browserApi));
+  const overview = useQuery(tokenUsageQueryOptions(browserApi, defaultUsageRange(today)));
   const details = useQuery({
     ...tokenUsageQueryOptions(browserApi, range),
     placeholderData: keepPreviousData
   });
-  const reportedAbove = isDefaultUsageRange(range) && blockingError(overview);
+  const reportedAbove = isDefaultUsageRange(range, today) && blockingError(overview);
 
   return (
     <div className="flex flex-col gap-6">
@@ -389,7 +392,7 @@ function UserTable({
   const t = useTranslations();
   const format = useFormatter();
   // The user's page leads back to this view.
-  const back = usageViewSearch(view);
+  const back = usageViewSearch(view, useStatisticsToday());
   const sortPlugin = useTableSortable<UserUsageRow, UserSortBy>({
     // A server-sorted list always has one sort: a click on the active column
     // flips it, as apps/web does, instead of clearing it.
@@ -768,12 +771,13 @@ export function UsagePage() {
   const t = useTranslations();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const today = useStatisticsToday();
   // The URL owns the view: a reload, a link or a user's page leads back to it.
-  const view = readUsageView(searchParams);
+  const view = readUsageView(searchParams, today);
   // As in apps/web, any change but a page change starts on the first page.
   const change: ChangeView = (next) =>
     replaceUrl(
-      `${pathname}${usageViewSearch({ ...view, page: 1, ...next }, searchParams.toString())}`
+      `${pathname}${usageViewSearch({ ...view, page: 1, ...next }, today, searchParams.toString())}`
     );
   const baseId = useId();
   const panelId = `${baseId}-panel`;

@@ -1,7 +1,7 @@
 import { isoDate, type IsoDate } from "@/lib/calendar-date";
 import type { ChatPartner } from "@/lib/chat/types";
 
-/** The period insights cover: whole local days, both ends included. */
+/** The period insights cover: whole days where the installation is, both ends included. */
 export type InsightRange = { start: IsoDate; end: IsoDate };
 
 export const DEFAULT_INSIGHT_DAYS = 30;
@@ -13,9 +13,9 @@ function shiftDays(date: Date, days: number): Date {
   return shifted;
 }
 
-/** The last `days` days up to and including today. */
-export function insightRangeOfDays(days: number, now = new Date()): InsightRange {
-  return { start: isoDate(shiftDays(now, 1 - days)), end: isoDate(now) };
+/** The last `days` days up to and including `today` (`useStatisticsToday`). */
+export function insightRangeOfDays(days: number, today: IsoDate): InsightRange {
+  return { start: isoDate(shiftDays(new Date(`${today}T00:00:00`), 1 - days)), end: today };
 }
 
 /** The date after `date`, as YYYY-MM-DD. */
@@ -24,25 +24,13 @@ export function nextDay(date: IsoDate): IsoDate {
 }
 
 /**
- * The query parameters of the insight endpoints for a range. The end day is
- * included as a whole: the exclusive bound is the next day at 00:00, as the
- * Svelte app sends it (the backend reads a bare date as midnight).
+ * The period a range asks the insight endpoints for, as dates: the backend
+ * reads a date as the midnight it begins with where the installation is. It
+ * leaves the end out, so the day after the last one is sent and the last day
+ * counts as a whole.
  */
-export function insightRangeParams(range: InsightRange): {
-  /** Statistics: instants. */
-  startTime: string;
-  endTime: string;
-  /** Sessions and analysis questions: calendar dates. */
-  fromDate: IsoDate;
-  toDate: IsoDate;
-} {
-  const toDate = nextDay(range.end);
-  return {
-    startTime: new Date(`${range.start}T00:00:00`).toISOString(),
-    endTime: new Date(`${toDate}T00:00:00`).toISOString(),
-    fromDate: range.start,
-    toDate
-  };
+export function insightRangeParams(range: InsightRange): { fromDate: IsoDate; toDate: IsoDate } {
+  return { fromDate: range.start, toDate: nextDay(range.end) };
 }
 
 /** Which partner the insight endpoints are asked about. */

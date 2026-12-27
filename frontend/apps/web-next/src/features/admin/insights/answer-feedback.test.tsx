@@ -22,10 +22,10 @@ afterEach(() => {
 });
 
 const filters = {
-  start: "2026-08-27T00:00:00.000Z",
-  end: "2026-09-26T21:59:59.000Z",
+  start: "2026-08-27",
+  end: "2026-09-26",
   includeFollowups: true
-};
+} as const;
 
 describe("AnswerFeedbackCell", () => {
   it("names a good rating and reads out the owner's comment", () => {
@@ -90,8 +90,8 @@ describe("AnswerFeedbackSummary", () => {
       params: {
         path: { assistant_id: "assistant-1" },
         query: {
-          from_date: filters.start,
-          to_date: filters.end,
+          from_date: "2026-08-27",
+          to_date: "2026-09-27",
           include_followups: true
         }
       },

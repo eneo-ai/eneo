@@ -14,65 +14,44 @@ import {
 } from "./usage";
 import { tokenUsageQueryOptions } from "./usage";
 
-it("keeps calendar token queries unchanged and sends explicit instant periods without losing microseconds", async () => {
+it("asks for the tokens of whole days, as dates", async () => {
   const GET = vi.fn().mockResolvedValue({ data: {}, response: new Response("{}") });
-  const api = { GET } as unknown as EneoClient;
-  const calendar = { from: "2026-10-24", to: "2026-10-26" };
-  const instants = {
-    startTime: "2026-10-23T22:00:00.000Z",
-    endTime: "2026-10-26T22:59:59.999999Z"
-  };
-  const old = tokenUsageQueryOptions(api, calendar);
-  const exact = tokenUsageQueryOptions(api, instants);
-  expect(old.queryKey).toEqual(["admin-token-usage", calendar]);
-  expect(exact.queryKey).toEqual(["admin-token-usage", instants]);
-  await old.queryFn!({} as never);
+  const range = { from: "2026-10-24", to: "2026-10-26" };
+  const query = tokenUsageQueryOptions({ GET } as unknown as EneoClient, range);
+  expect(query.queryKey).toEqual(["admin-token-usage", range]);
+  await query.queryFn!({} as never);
   expect(GET).toHaveBeenLastCalledWith("/api/v1/token-usage/", {
     params: { query: { start_date: "2026-10-24", end_date: "2026-10-27" } }
   });
-  await exact.queryFn!({} as never);
-  expect(GET).toHaveBeenLastCalledWith("/api/v1/token-usage/", {
-    params: { query: { start_date: instants.startTime, end_date: instants.endTime } }
-  });
 });
+
+const today = "2026-06-30";
+const last30Days = { from: "2026-06-01", to: today };
 
 describe("usage ranges", () => {
   it.each(["2026-99-99", "2026-02-30", "2025-02-29", "2026-07-01"])(
     "falls back for impossible or reversed ranges: %s",
     (from) => {
-      const fallback = { from: "2026-06-01", to: "2026-06-30" };
-      expect(usageRangeFromSearchParams({ from, to: "2026-06-30" }, fallback)).toEqual(fallback);
+      expect(usageRangeFromSearchParams({ from, to: "2026-06-30" }, today)).toEqual(last30Days);
     }
   );
-  it("keeps the default period independent of the time zone across a DST change", () => {
-    const previous = process.env.TZ;
-    process.env.TZ = "Europe/Stockholm";
-    try {
-      expect(defaultUsageRange(new Date("2026-10-28T00:30:00Z"))).toEqual({
-        from: "2026-09-29",
-        to: "2026-10-28"
-      });
-    } finally {
-      process.env.TZ = previous;
-    }
-  });
 
-  it("creates a date-input range for the last 30 days", () => {
-    expect(defaultUsageRange(new Date("2026-07-06T12:00:00Z"))).toEqual({
-      from: "2026-06-07",
-      to: "2026-07-06"
-    });
+  it.each([
+    ["2026-07-06", "2026-06-07"],
+    // The clocks change within the period.
+    ["2026-04-10", "2026-03-12"],
+    ["2026-10-28", "2026-09-29"]
+  ] as const)("is by default the 30 days up to and including %s", (to, from) => {
+    expect(defaultUsageRange(to)).toEqual({ from, to });
   });
 
   it("parses supported search params and falls back on malformed values", () => {
-    const fallback = { from: "2026-06-01", to: "2026-06-30" };
-
-    expect(usageRangeFromSearchParams({ from: "2026-05-01", to: "2026-05-31" }, fallback)).toEqual({
+    expect(usageRangeFromSearchParams({ from: "2026-05-01", to: "2026-05-31" }, today)).toEqual({
       from: "2026-05-01",
       to: "2026-05-31"
     });
-    expect(usageRangeFromSearchParams({ from: "bad", to: "2026-05-31" }, fallback)).toEqual(
-      fallback
+    expect(usageRangeFromSearchParams({ from: "bad", to: "2026-05-31" }, today)).toEqual(
+      last30Days
     );
   });
 
@@ -87,7 +66,7 @@ describe("usage ranges", () => {
   });
 
   it("counts the days of a range with both its ends, as apps/web does", () => {
-    expect(usageRangeDayCount(defaultUsageRange())).toBe(30);
+    expect(usageRangeDayCount(last30Days)).toBe(30);
     expect(usageRangeDayCount({ from: "2026-06-01", to: "2026-06-30" })).toBe(30);
     expect(usageRangeDayCount({ from: "2026-06-01", to: "2026-06-01" })).toBe(1);
   });
@@ -143,8 +122,7 @@ describe("usage cost and intensity", () => {
 });
 
 describe("usage view in the URL", () => {
-  const fallback = { from: "2026-06-01", to: "2026-07-01" };
-  const read = (query: string) => readUsageView(new URLSearchParams(query), fallback);
+  const read = (query: string) => readUsageView(new URLSearchParams(query), today);
 
   it("reads the tab, range, page, sort and search", () => {
     expect(
@@ -166,7 +144,7 @@ describe("usage view in the URL", () => {
       read("tab=admin&from=2026-02-30&to=x&page=-1&sortBy=invalid&sortOrder=bad&userSearch=")
     ).toEqual({
       tab: "tokens",
-      range: fallback,
+      range: last30Days,
       page: 1,
       sortBy: "total_tokens",
       sortOrder: "desc",
@@ -177,13 +155,12 @@ describe("usage view in the URL", () => {
   });
 
   it("writes only what differs from the defaults and keeps other parameters", () => {
-    expect(usageViewSearch(read(""), "", fallback)).toBe("");
-    expect(usageViewSearch(read(""), "?keep=1&page=4", fallback)).toBe("?keep=1");
+    expect(usageViewSearch(read(""), today)).toBe("");
+    expect(usageViewSearch(read(""), today, "?keep=1&page=4")).toBe("?keep=1");
     const view = read("tab=users&page=3&sortBy=username&sortOrder=asc&userSearch=anna lind");
     const search = usageViewSearch(
       { ...view, range: { from: "2026-05-01", to: "2026-05-31" } },
-      "",
-      fallback
+      today
     );
     expect(search).toBe(
       "?tab=users&from=2026-05-01&to=2026-05-31&page=3&sortBy=username&sortOrder=asc&userSearch=anna+lind"
@@ -193,7 +170,7 @@ describe("usage view in the URL", () => {
 
   it("leads back to the list a user's page was opened from", () => {
     const fromList = new URLSearchParams("tab=users&page=2&userSearch=anna&evil=https://x.test");
-    expect(usageListHref(fromList)).toMatch(/^\/admin\/usage\?tab=users&page=2&userSearch=anna$/);
-    expect(usageListHref(new URLSearchParams())).toBe("/admin/usage");
+    expect(usageListHref(fromList, today)).toBe("/admin/usage?tab=users&page=2&userSearch=anna");
+    expect(usageListHref(new URLSearchParams(), today)).toBe("/admin/usage");
   });
 });

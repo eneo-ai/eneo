@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useFormatter, useTranslations } from "use-intl";
 import { QueryStateBoundary } from "@/components/composites/query-state";
+import { insightRangeParams } from "@/features/insights/insights-range";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import type { AssistantInsightFilters } from "./insights";
@@ -21,6 +22,7 @@ export function AnswerFeedbackSummary({
 }) {
   const t = useTranslations();
   const format = useFormatter();
+  const { fromDate, toDate } = insightRangeParams(filters);
   const counts = useQuery({
     queryKey: ["admin-insights-answer-feedback", assistantId, filters],
     queryFn: ({ signal }) =>
@@ -29,8 +31,8 @@ export function AnswerFeedbackSummary({
           params: {
             path: { assistant_id: assistantId },
             query: {
-              from_date: filters.start,
-              to_date: filters.end,
+              from_date: fromDate,
+              to_date: toDate,
               include_followups: filters.includeFollowups
             }
           },

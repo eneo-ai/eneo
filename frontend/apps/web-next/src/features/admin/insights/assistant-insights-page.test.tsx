@@ -298,31 +298,25 @@ describe("AssistantInsightsPage", () => {
     expect(within(table).queryByText("Vilka regler gäller för direktupphandling?")).toBeNull();
   });
 
-  it("loads URL filters as full local days and keeps changes in the URL", async () => {
-    vi.stubEnv("TZ", "Europe/Stockholm");
-    try {
-      renderPage(
-        "/admin/insights/assistant/assistant-1?from=2026-09-10&to=2026-09-30&followups=false&tab=questions"
-      );
-      expect(screen.getByRole("tab", { name: "Frågehistorik" }).getAttribute("aria-selected")).toBe(
-        "true"
-      );
-      await waitFor(() =>
-        expect(
-          spies.questionQueries.some(
-            (query) =>
-              query.from_date === "2026-09-09T22:00:00.000Z" &&
-              query.to_date === "2026-09-30T21:59:59.999999Z" &&
-              query.include_followups === false
-          )
-        ).toBe(true)
-      );
-      fireEvent.click(screen.getByRole("switch", { name: "Inkludera uppföljningsfrågor" }));
-      expect(new URLSearchParams(window.location.search).get("followups")).toBe("true");
-      expect(new URLSearchParams(window.location.search).get("from")).toBe("2026-09-10");
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it("loads URL filters as whole days and keeps changes in the URL", async () => {
+    renderPage(
+      "/admin/insights/assistant/assistant-1?from=2026-09-10&to=2026-09-30&followups=false&tab=questions"
+    );
+    expect(screen.getByRole("tab", { name: "Frågehistorik" }).getAttribute("aria-selected")).toBe(
+      "true"
+    );
+    await waitFor(() =>
+      expect(spies.questionQueries).toContainEqual(
+        expect.objectContaining({
+          from_date: "2026-09-10",
+          to_date: "2026-10-01",
+          include_followups: false
+        })
+      )
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Inkludera uppföljningsfrågor" }));
+    expect(new URLSearchParams(window.location.search).get("followups")).toBe("true");
+    expect(new URLSearchParams(window.location.search).get("from")).toBe("2026-09-10");
   });
 
   it("shows partial answers immediately and stop keeps the partial result without announcing completion", async () => {

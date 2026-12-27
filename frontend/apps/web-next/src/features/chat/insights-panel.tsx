@@ -21,6 +21,7 @@ import {
   type InsightRange
 } from "@/features/insights/insights-range";
 import { InsightsRangePicker } from "@/features/insights/insights-range-picker";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 
 type InsightPartner = Extract<ChatPartner["type"], "assistant" | "group-chat">;
 
@@ -96,7 +97,10 @@ function Stat({ label, value }: { label: React.ReactNode; value: number }) {
 export function InsightsPanel({ partner }: { partner: ChatPartner & { type: InsightPartner } }) {
   const t = useTranslations();
   const announce = useAnnounce();
-  const [range, setRange] = useState<InsightRange>(() => insightRangeOfDays(DEFAULT_INSIGHT_DAYS));
+  const today = useStatisticsToday();
+  const [range, setRange] = useState<InsightRange>(() =>
+    insightRangeOfDays(DEFAULT_INSIGHT_DAYS, today)
+  );
   const [exploring, setExploring] = useState(false);
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState(false);
@@ -123,7 +127,7 @@ export function InsightsPanel({ partner }: { partner: ChatPartner & { type: Insi
       unwrap(
         browserApi.GET("/api/v1/analysis/conversation-insights/", {
           params: {
-            query: { start_time: params.startTime, end_time: params.endTime, ...query }
+            query: { start_time: params.fromDate, end_time: params.toDate, ...query }
           },
           signal
         })

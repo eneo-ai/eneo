@@ -20,7 +20,7 @@ import {
   SendHorizontal,
   Square
 } from "lucide-react";
-import { useFormatter, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { ClientTime, useClientTimeText } from "@/components/composites/client-time";
@@ -29,6 +29,7 @@ import { PageHeader } from "@/components/composites/page-header";
 import { ListError, LoadMore, QueryStateBoundary } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { cursorPagination, flattenPages } from "@/lib/api/pagination";
+import { formatCalendarDate, type IsoDate } from "@/lib/calendar-date";
 import { useCopy } from "@/lib/hooks/use-copy";
 import {
   askAssistantInsightQuestion,
@@ -47,9 +48,9 @@ import {
   type AssistantInsightView
 } from "./assistant-insights-view";
 import { useSearchParams, replaceUrl } from "@/lib/navigation";
-import { insightPeriod } from "./insights";
 import { insightRangeOfDays } from "@/features/insights/insights-range";
 import { InsightsRangePicker } from "@/features/insights/insights-range-picker";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 import { KEYBOARD } from "@/components/astryx/keyboard-hints";
 
 type InsightsTab = AssistantInsightView["tab"];
@@ -71,6 +72,7 @@ function FilterBar({
   onChange: (view: AssistantInsightView) => void;
 }) {
   const t = useTranslations();
+  const today = useStatisticsToday();
   return (
     <Card className="flex flex-wrap items-end gap-3">
       <div className="min-w-0 flex-1">
@@ -87,7 +89,9 @@ function FilterBar({
       <Button
         label={t("reset")}
         icon={<RotateCcw className="size-4" aria-hidden="true" />}
-        onClick={() => onChange({ ...view, range: insightRangeOfDays(30), includeFollowups: true })}
+        onClick={() =>
+          onChange({ ...view, range: insightRangeOfDays(30, today), includeFollowups: true })
+        }
       />
     </Card>
   );
@@ -107,6 +111,7 @@ function AnalysisTab({
   filters: AssistantInsightFilters;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const announce = useAnnounce();
   const coarse = useMediaQuery("(pointer: coarse)");
   const [question, setQuestion] = useState("");
@@ -123,6 +128,8 @@ function AnalysisTab({
   const current = result?.context === context ? result : null;
   const answer = current?.answer ?? "";
   const running = current?.status === "streaming";
+  const day = (date: IsoDate) =>
+    formatCalendarDate(date, locale, { day: "numeric", month: "short", year: "numeric" });
   const request = useRef<AbortController | null>(null);
   const { copy, isCopied } = useCopy();
   useEffect(() => () => request.current?.abort(), [context]);
@@ -262,13 +269,9 @@ function AnalysisTab({
         <p className="font-medium">{t("included_timeframe")}</p>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
           <dt className="text-ax-text-secondary">{t("from")}</dt>
-          <dd>
-            <ClientTime value={filters.start} format="date" />
-          </dd>
+          <dd>{day(filters.start)}</dd>
           <dt className="text-ax-text-secondary">{t("to")}</dt>
-          <dd>
-            <ClientTime value={filters.end} format="date" />
-          </dd>
+          <dd>{day(filters.end)}</dd>
           <dt className="text-ax-text-secondary">{t("assistant")}</dt>
           <dd className="truncate">{assistantName}</dd>
         </dl>
@@ -441,9 +444,9 @@ export function AssistantInsightsPage({ assistantId }: { assistantId: string }) 
   const t = useTranslations();
   const format = useFormatter();
   const searchParams = useSearchParams();
-  const view = readAssistantInsightView(searchParams);
+  const view = readAssistantInsightView(searchParams, useStatisticsToday());
   const { tab } = view;
-  const filters = { ...insightPeriod(view.range), includeFollowups: view.includeFollowups };
+  const filters = { ...view.range, includeFollowups: view.includeFollowups };
   const changeView = (next: AssistantInsightView) =>
     replaceUrl(assistantInsightViewSearch(next, searchParams.toString()));
   // Panels stay mounted once opened (hidden when inactive), so a question and

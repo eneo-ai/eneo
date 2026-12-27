@@ -5,6 +5,7 @@ import {
   userModelBreakdownQueryOptions,
   userTokenUsageSummaryQueryOptions
 } from "@/features/admin/usage/usage";
+import { readStatisticsToday } from "@/features/insights/statistics-day";
 import { browserApi } from "@/lib/api/browser";
 import { readFresh } from "@/lib/api/query";
 import { routeTitle } from "@/lib/route-head";
@@ -15,7 +16,8 @@ export const Route = createFileRoute("/_app/admin/usage/users/$userId")({
   loader: {
     staleReloadMode: "blocking",
     handler: async ({ context: { queryClient }, params, location }) => {
-      const range = usageRangeFromSearchParams(parseSearch(location.searchStr));
+      const today = await readStatisticsToday(queryClient);
+      const range = usageRangeFromSearchParams(parseSearch(location.searchStr), today);
       await notFoundOn404(
         Promise.all([
           readFresh(

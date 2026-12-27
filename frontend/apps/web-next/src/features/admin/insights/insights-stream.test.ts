@@ -3,11 +3,7 @@ import type { EneoClient } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { askAssistantInsightQuestion } from "./insights";
 
-const filters = {
-  start: "2026-10-23T22:00:00.000Z",
-  end: "2026-10-26T22:59:59.999999Z",
-  includeFollowups: true
-};
+const filters = { start: "2026-10-24", end: "2026-10-26", includeFollowups: true } as const;
 function client(data: ReadableStream<Uint8Array>) {
   const POST = vi.fn().mockResolvedValue({
     data,
@@ -57,7 +53,7 @@ describe("assistant analysis stream", () => {
         body: { question: "What happened?", stream: true },
         params: {
           path: { assistant_id: "assistant-1" },
-          query: { from_date: filters.start, to_date: filters.end, include_followups: true }
+          query: { from_date: "2026-10-24", to_date: "2026-10-27", include_followups: true }
         }
       })
     );

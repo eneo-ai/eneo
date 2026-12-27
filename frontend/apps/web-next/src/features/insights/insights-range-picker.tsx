@@ -1,8 +1,8 @@
 import { DateRangeInput, type DateRangePreset } from "@astryxdesign/core/DateRangeInput";
 import { useTranslations } from "use-intl";
 import { useMemo } from "react";
-import { isoDate } from "@/lib/calendar-date";
 import { INSIGHT_PRESET_DAYS, insightRangeOfDays, type InsightRange } from "./insights-range";
+import { useStatisticsToday } from "./statistics-day";
 
 const PRESET_KEY: Record<(typeof INSIGHT_PRESET_DAYS)[number], string> = {
   7: "audit_last_7_days",
@@ -23,13 +23,14 @@ export function InsightsRangePicker({
   onChange: (range: InsightRange) => void;
 }) {
   const t = useTranslations();
+  const today = useStatisticsToday();
   const presets = useMemo<DateRangePreset[]>(
     () =>
       INSIGHT_PRESET_DAYS.map((days) => ({
         label: t(PRESET_KEY[days]),
-        getRange: () => insightRangeOfDays(days)
+        getRange: () => insightRangeOfDays(days, today)
       })),
-    [t]
+    [t, today]
   );
 
   return (
@@ -42,7 +43,7 @@ export function InsightsRangePicker({
         if (next) onChange({ start: next.start, end: next.end });
       }}
       presets={presets}
-      max={isoDate(new Date())}
+      max={today}
       hasClear={false}
       numberOfMonths={1}
       weekStartsOn="mon"
