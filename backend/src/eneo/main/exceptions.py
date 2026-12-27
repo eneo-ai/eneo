@@ -125,8 +125,10 @@ class ErrorCodes(int, Enum):
     # Browser-session protocol for the Vite app. Keep distinct from Skill errors
     # so a refused configuration save never triggers session recovery.
     SESSION_GENERATION_MISMATCH = 9090
+    # 9091 to 9099 are reserved for the migration to the Vite app
+    # (tests/unit/test_error_code_reservations.py), so other codes go on at 9100.
     # An app that takes audio has no transcription model it may use in its space.
-    TRANSCRIPTION_MODEL_UNAVAILABLE = 9091
+    TRANSCRIPTION_MODEL_UNAVAILABLE = 9100
 
 
 class NotFoundException(Exception):

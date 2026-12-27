@@ -38,7 +38,7 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
   const missingModel = !app.completion_model
     ? t("no_completion_model_description")
     : takesAudio(app.input_fields) && !app.transcription_model
-      ? t("eneo_error_9091")
+      ? t("eneo_error_9100")
       : null;
   const dropField = app.input_fields.find((field) =>
     ["text-upload", "audio-upload", "image-upload"].includes(field.type)

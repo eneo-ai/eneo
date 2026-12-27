@@ -60,7 +60,7 @@ export function AiSection({ app }: { app: App }) {
               </SelectContent>
             </Select>
           ) : (
-            <FieldStatus type="warning" variant="detached" message={t("eneo_error_9091")} />
+            <FieldStatus type="warning" variant="detached" message={t("eneo_error_9100")} />
           )}
         </SettingsRow>
       )}
