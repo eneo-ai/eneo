@@ -147,6 +147,21 @@ describe("deriveActivity", () => {
     ).toBe("Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001.");
   });
 
+  it("does not take the documents an answer cites for all that the search found", () => {
+    // With specialists the search runs while the answer streams: only what is cited is sent.
+    const parts: Part[] = [
+      session,
+      { type: "reasoning", text: "Söker.", state: "done" },
+      { type: "text", text: 'Smak<inref id="aaaaaaaa"/>.', state: "streaming" },
+      doc("aaaaaaaa-1111", "kaffe_tips", { group_id: "group-1" })
+    ];
+    const activity = deriveActivity(assistant(parts), { streaming: true, knowledge });
+
+    expect(activity.steps[0]).toMatchObject({ kind: "knowledge", hits: null });
+    expect(activity.steps[0]).toHaveProperty("origins.0.name", "Upphandlingspolicy");
+    expect(activity.sources.map((source) => source.title)).toEqual(["kaffe_tips"]);
+  });
+
   it("keeps distinct MCP excerpts from one document in citation order", () => {
     const blobId = "11111111-1111-1111-1111-111111111111";
     const references = [0, 1, 2].map((chunk) => ({
