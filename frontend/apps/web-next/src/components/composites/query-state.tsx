@@ -2,8 +2,9 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { RefreshCw } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { EneoApiError, errorReferenceLines, getErrorMessage } from "@/lib/api/errors";
+import { useFocusHandover } from "@/lib/focus-rescue";
 import { LoadingState, type LoadingStateProps } from "./loading-state";
 
 /** The part of a React Query result the boundary reads; any `useQuery` result fits. */
@@ -92,6 +93,9 @@ export function ListError({
   className
 }: ListErrorProps) {
   const t = useTranslations();
+  // The button goes once the content has come, and would take the keyboard's place with it.
+  const banner = useRef<HTMLDivElement>(null);
+  useFocusHandover(banner);
   const apiError = error instanceof EneoApiError ? error : null;
   const details = apiError
     ? [
@@ -105,6 +109,7 @@ export function ListError({
 
   return (
     <Banner
+      ref={banner}
       role="alert"
       status="error"
       title={heading}
