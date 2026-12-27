@@ -17,6 +17,7 @@ from eneo.ai_models.completion_models.completion_model import (
 )
 from eneo.apps.app_runs.api import app_run_worker
 from eneo.audit.application.audit_service import AuditService
+from eneo.audit.domain.action_types import ActionType
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.database.tables.ai_models_table import CompletionModels, TranscriptionModels
 from eneo.database.tables.app_table import AppRuns
@@ -25,6 +26,7 @@ from eneo.database.tables.tenant_table import Tenants
 from eneo.files.transcriber import Transcriber
 from eneo.jobs.job_manager import job_manager
 from eneo.main.exceptions import ErrorCodes
+from tests.integration.fixtures.locks import wait_until_blocked
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -77,6 +79,12 @@ async def recording(client, headers) -> str:
 
 async def _patch(client, headers, url: str, body: dict) -> dict:
     response = await client.patch(url, json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _get(client, headers, url: str) -> dict:
+    response = await client.get(url, headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -153,6 +161,16 @@ async def _classify(db_container, tenant_id, *, completion: int, transcription: 
     return ids
 
 
+async def _set_model_classification(db_container, model_id, classification_id) -> None:
+    """Change a model's own classification; the model stays in its spaces."""
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(TranscriptionModels)
+            .where(TranscriptionModels.id == model_id)
+            .values(security_classification_id=classification_id)
+        )
+
+
 async def test_text_app_runs_in_a_space_without_a_transcription_model(
     client, headers, space
 ):
@@ -208,6 +226,42 @@ async def test_audio_app_is_refused_with_its_own_reason_when_the_space_has_no_mo
     assert "space settings" in run.json()["message"]
 
 
+@pytest.mark.parametrize("change", ["leaves-the-space", "is-switched-off"])
+async def test_every_answer_about_the_app_says_whether_its_model_may_be_used(
+    client, headers, space, db_container, change
+):
+    created = await _create_app(client, headers, space)
+    url = f"/api/v1/apps/{created['id']}/"
+
+    async def answers() -> list[bool]:
+        published = await client.post(
+            f"{url}publish/", params={"published": True}, headers=headers
+        )
+        assert published.status_code == 200, published.text
+        apps = [
+            await _get(client, headers, url),
+            await _patch(client, headers, url, {"name": "Transcribe"}),
+            await _set_input(client, headers, created, "audio-upload"),
+            published.json(),
+        ]
+        return [app["transcription_model"]["usable_in_space"] for app in apps]
+
+    assert created["transcription_model"]["usable_in_space"] is True
+    assert await answers() == [True] * 4
+
+    if change == "leaves-the-space":
+        await _set_transcription_models(client, headers, space, [])
+    else:
+        async with db_container() as container:
+            await container.session().execute(
+                sa.update(TranscriptionModels)
+                .where(TranscriptionModels.id == space.transcription_model_id)
+                .values(is_enabled=False)
+            )
+
+    assert await answers() == [False] * 4
+
+
 async def test_app_created_without_a_model_gets_the_space_model_when_it_takes_audio(
     client, headers, space, recording, monkeypatch
 ):
@@ -235,6 +289,45 @@ async def test_app_created_without_a_model_gets_the_space_model_when_it_takes_au
     assert (await _run(client, headers, app, file_id=recording)).status_code == 203
 
 
+async def test_a_model_change_is_logged_on_the_person_who_made_it(
+    client, headers, space, db_container, transcription_model_factory, monkeypatch
+):
+    app = await _create_app(client, headers, space, "audio-upload")
+    async with db_container() as container:
+        newer = await transcription_model_factory(container.session(), "whisper-2")
+        newer_id = newer.id
+    await _set_transcription_models(
+        client, headers, space, [space.transcription_model_id, newer_id]
+    )
+    url = f"/api/v1/apps/{app['id']}/"
+    logged: list[dict] = []
+    prompt_edits: list[asyncio.Task] = []
+
+    async def log(self, *, action, metadata, **_):
+        if action != ActionType.APP_UPDATED:
+            return
+        logged.append(metadata["changes"])
+        if len(logged) == 1:
+            # The model edit has written the app but not committed, so the prompt
+            # edit reads the old model and then waits for the new one.
+            prompt_edits.append(
+                asyncio.create_task(
+                    _patch(client, headers, url, {"prompt": {"text": "Be brief"}})
+                )
+            )
+            async with db_container() as observer:
+                await wait_until_blocked(observer.session(), prompt_edits[0])
+
+    monkeypatch.setattr(AuditService, "log_async", log)
+    await _patch(client, headers, url, {"transcription_model": {"id": str(newer_id)}})
+    after = await prompt_edits[0]
+
+    assert after["transcription_model"]["id"] == str(newer_id)
+    model_edit, prompt_edit = logged
+    assert list(model_edit) == ["transcription_model"]
+    assert list(prompt_edit) == ["prompt"]
+
+
 async def test_audio_app_keeps_its_model_when_the_space_gets_a_newer_one(
     client, headers, space, db_container, transcription_model_factory
 ):
@@ -249,6 +342,44 @@ async def test_audio_app_keeps_its_model_when_the_space_gets_a_newer_one(
     app = await _set_input(client, headers, app, "audio-recorder")
 
     assert app["transcription_model"]["id"] == str(space.transcription_model_id)
+
+
+async def test_app_is_given_a_model_that_meets_the_space_classification(
+    client,
+    headers,
+    space,
+    recording,
+    db_container,
+    admin_user,
+    transcription_model_factory,
+):
+    await _set_transcription_models(client, headers, space, [])
+    waiting = await _create_app(client, headers, space)
+    assert waiting["transcription_model"] is None
+    async with db_container() as container:
+        newer = await transcription_model_factory(container.session(), "whisper-2")
+        newer_id = newer.id
+    ids = await _classify(
+        db_container, admin_user.tenant_id, completion=2, transcription=2
+    )
+    await _patch(
+        client,
+        headers,
+        f"{SPACES}{space.id}/",
+        {"security_classification": {"id": str(ids[2])}},
+    )
+    await _set_transcription_models(
+        client, headers, space, [space.transcription_model_id, newer_id]
+    )
+    await _set_model_classification(db_container, newer_id, None)
+
+    created = await _create_app(client, headers, space, "audio-upload")
+    switched = await _set_input(client, headers, waiting, "audio-upload")
+
+    for app in (created, switched):
+        assert app["transcription_model"]["id"] == str(space.transcription_model_id)
+        run = await _run(client, headers, app, file_id=recording)
+        assert run.status_code == 203, run.text
 
 
 @pytest.mark.parametrize(
@@ -277,17 +408,20 @@ async def test_recording_only_goes_to_a_model_that_meets_the_space_classificatio
         f"{SPACES}{space.id}/",
         {"security_classification": {"id": str(ids[2])}},
     )
-    # The model stays in the space when its own classification changes later.
-    async with db_container() as container:
-        await container.session().execute(
-            sa.update(TranscriptionModels)
-            .where(TranscriptionModels.id == space.transcription_model_id)
-            .values(security_classification_id=ids[model_level])
-        )
+    await _set_model_classification(
+        db_container, space.transcription_model_id, ids[model_level]
+    )
 
+    saved = await _get(client, headers, f"/api/v1/apps/{audio_app['id']}/")
+    [offered] = (await _get(client, headers, f"{SPACES}{space.id}/"))[
+        "transcription_models"
+    ]
     audio = await _run(client, headers, audio_app, file_id=recording)
     text = await _run(client, headers, text_app)
 
+    # Both say beforehand what the run answers, so nobody records in vain.
+    assert saved["transcription_model"]["usable_in_space"] is (status == 203)
+    assert offered["usable_in_space"] is (status == 203)
     assert audio.status_code == status, audio.text
     if status == 400:
         assert (

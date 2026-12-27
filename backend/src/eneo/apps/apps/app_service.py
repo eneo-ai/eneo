@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from copy import copy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Optional, Union
 from uuid import UUID
@@ -14,7 +15,7 @@ from eneo.apps.apps.app_repo import AppRepository
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
 from eneo.files.attachment_budget import assert_prompt_and_files_fit_context
-from eneo.files.file_models import File, FileInfo
+from eneo.files.file_models import File
 from eneo.files.file_service import FileService, require_requested_files
 from eneo.files.transcriber import Transcriber
 from eneo.icons.icon_repo import IconRepository
@@ -49,7 +50,7 @@ from eneo.spaces.space import Space
 from eneo.users.user import UserInDB
 
 if TYPE_CHECKING:
-    from eneo.actors import ActorManager
+    from eneo.actors import ActorManager, SpaceActor
     from eneo.ai_models.completion_models.completion_model import (
         CompletionModelResponse,
     )
@@ -81,6 +82,15 @@ class AppExecutionResult:
 class AppExecutionPlan:
     app: App
     skill_provenance: tuple[SkillExecutionReference, ...]
+
+
+@dataclass(frozen=True)
+class AppUpdate:
+    app: App
+    # The app as this update found it, so that a change someone else made in the
+    # meantime is not taken for a part of it.
+    previous: App
+    permissions: list[ResourcePermission]
 
 
 class AppService:
@@ -286,10 +296,20 @@ class AppService:
                 transcription_model=transcription_model,
             )
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
+        return self._for_presentation(app_in_db, space, actor)
 
-        return app_in_db, permissions  # type: ignore[return-value]
+    @staticmethod
+    def _for_presentation(
+        app: App, space: Space, actor: "SpaceActor"
+    ) -> tuple[App, list[ResourcePermission]]:
+        """Add what depends on the space and on the caller."""
+        app.transcription_model_usable = (
+            app.transcription_model is not None
+            and space.can_use_transcription_model(app.transcription_model)
+        )
+
+        # TODO: Review how we get the permissions to the presentation layer
+        return app, actor.get_app_permissions()
 
     async def _create_from_template(
         self,
@@ -373,10 +393,7 @@ class AppService:
                 },
             )
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
-
-        return app, permissions
+        return self._for_presentation(app, space, actor)
 
     async def update_app(
         self,
@@ -393,7 +410,7 @@ class AppService:
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
         skill_references: list[SkillBindingReference] | None = None,
-    ) -> tuple[App, list[ResourcePermission]]:
+    ) -> AppUpdate:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
         app = space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
@@ -428,9 +445,9 @@ class AppService:
         )
         if requires_context_validation or is_provided(icon_id):
             app = await self._lock_app(app_id)
-        previous_icon_id = app.icon_id
+        previous = copy(app)
         await self.icon_repo.ensure_attachable(
-            previous_icon_id,
+            previous.icon_id,
             icon_id,
             tenant_id=self.user.tenant_id,
             user_id=self.user.id,
@@ -522,12 +539,10 @@ class AppService:
             )
 
         app_in_db = await self.repo.update(app)
-        await self.icon_repo.release_replaced(previous_icon_id, icon_id)
+        await self.icon_repo.release_replaced(previous.icon_id, icon_id)
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
-
-        return app_in_db, permissions  # type: ignore[return-value]
+        updated, permissions = self._for_presentation(app_in_db, space, actor)
+        return AppUpdate(app=updated, previous=previous, permissions=permissions)
 
     async def delete_app(self, app_id: UUID):
         space = await self.space_repo.get_space_by_app(app_id=app_id)
@@ -563,9 +578,7 @@ class AppService:
         if icon_id:
             await self.icon_repo.delete_if_unreferenced(icon_id)
 
-    async def _get_runnable_app(
-        self, app_id: UUID, *, queued_files: Sequence[FileInfo] | None = None
-    ) -> App:
+    async def _get_runnable_app(self, app_id: UUID) -> tuple[Space, App]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
         app = space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
@@ -581,20 +594,13 @@ class AppService:
                 },
             )
 
-        # A queued run keeps its files when the app is given another input
-        # meanwhile, so they decide whether there is audio to transcribe.
-        space.can_run_app(
-            app,
-            with_audio=(
-                app.takes_audio
-                if queued_files is None
-                else any(is_audio(file) for file in queued_files)
-            ),
-        )
-        return app
+        space.can_run_app(app)
+        return space, app
 
     async def prepare_app_run(self, app_id: UUID) -> AppExecutionPlan:
-        app = await self._get_runnable_app(app_id)
+        space, app = await self._get_runnable_app(app_id)
+        if app.takes_audio:
+            space.require_transcription_model(app)
         composition = await self._compose_app_prompt(app)
         await self._validate_configured_context(
             app=app,
@@ -612,9 +618,7 @@ class AppService:
         text: str | None,
         skill_provenance: tuple[SkillExecutionReference, ...] | None = None,
     ) -> AppExecutionResult:
-        app = await self._get_runnable_app(
-            app_id, queued_files=await self.file_service.get_file_infos(file_ids)
-        )
+        space, app = await self._get_runnable_app(app_id)
         composition = await self._compose_app_prompt(
             app,
             skill_provenance=skill_provenance,
@@ -624,6 +628,10 @@ class AppService:
             file_ids=file_ids, include_transcription=True
         )
         require_requested_files(file_ids, files)
+        # The app may have been given another input since the run was queued, so
+        # the run's own files decide whether there is audio to transcribe.
+        if any(is_audio(file) for file in files):
+            space.require_transcription_model(app)
 
         # Document-derived images (e.g. rendered PDF pages) enrich the
         # completion payload only — the run's recorded input files stay the
@@ -698,7 +706,4 @@ class AppService:
 
         app_in_db = await self.repo.update(app)
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
-
-        return app_in_db, permissions
+        return self._for_presentation(app_in_db, space, actor)

@@ -153,6 +153,8 @@ function useUpdateSpace() {
       await queryClient.cancelQueries({ queryKey: ["spaces", routeId], exact: true });
       queryClient.setQueryData(["spaces", routeId], saved);
       void invalidateSpacesList(queryClient);
+      // An app says whether the space lets it use its transcription model.
+      void queryClient.invalidateQueries({ queryKey: ["apps"] });
     }
   });
 }

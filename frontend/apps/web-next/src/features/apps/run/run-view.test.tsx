@@ -21,7 +21,7 @@ const pdf = { mimetype: "application/pdf", size_limit: 10_000_000, extensions: [
 
 function app(
   fields: Pick<App["input_fields"][number], "type">[],
-  transcriptionModel: object | null = { id: "model-2", name: "whisper" }
+  transcriptionModel: object | null = { id: "model-2", name: "whisper", usable_in_space: true }
 ): App {
   return {
     id: "app-1",
@@ -188,25 +188,30 @@ it("does not enable page drop without a completion model", () => {
   ).toBeNull();
 });
 
-it.each(["audio-recorder", "audio-upload"] as const)(
-  "says what the app needs instead of taking %s it cannot transcribe",
-  async (type) => {
-    const { container } = renderInApp(
-      <RunView app={app([{ type }], null)} resultHref={(id) => `/runs/${id}`} />
-    );
-    expect(
-      screen.getByText(
-        "Appen tar emot ljud men har ingen transkriptionsmodell som får användas i denna yta. En administratör behöver aktivera en transkriptionsmodell i ytans inställningar och välja den i appen."
-      )
-    ).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    fireEvent.dragEnter(container.firstElementChild!, drag());
-    expect(
-      within(container).queryByText("Släpp filer här för att ladda upp dem till Sammanfattaren")
-    ).toBeNull();
-    await expectNoAxeViolations(container);
-  }
-);
+it.each([
+  ["audio-recorder", "has no model", null],
+  ["audio-upload", "has no model", null],
+  [
+    "audio-recorder",
+    "has a model it may not use in the space",
+    { id: "model-2", name: "whisper", usable_in_space: false }
+  ]
+] as const)("takes no %s when the app %s, but says what it needs", async (type, _, model) => {
+  const { container } = renderInApp(
+    <RunView app={app([{ type }], model)} resultHref={(id) => `/runs/${id}`} />
+  );
+  expect(
+    screen.getByText(
+      "Appen tar emot ljud men har ingen transkriptionsmodell som får användas i denna yta. Den som kan redigera appen behöver välja en. Om det inte finns någon att välja behöver en administratör aktivera en för ytan."
+    )
+  ).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+  fireEvent.dragEnter(container.firstElementChild!, drag());
+  expect(
+    within(container).queryByText("Släpp filer här för att ladda upp dem till Sammanfattaren")
+  ).toBeNull();
+  await expectNoAxeViolations(container);
+});
 
 it("runs an app that takes no audio without a transcription model", () => {
   renderInApp(

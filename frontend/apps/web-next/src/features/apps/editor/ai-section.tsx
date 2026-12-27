@@ -30,11 +30,19 @@ export function AiSection({ app }: { app: App }) {
     value: app.transcription_model?.id ?? "",
     patch: (id) => ({ transcription_model: id ? { id } : null })
   });
-  const canTranscribe = space.transcription_models.length > 0;
-  // The app keeps a model that has left the space, but cannot use it.
-  const transcriptionId = space.transcription_models.some(({ id }) => id === transcription.value)
+  // The space and the app keep a model that may no longer be used, so it is not offered.
+  const transcriptionModels = space.transcription_models.filter((model) => model.usable_in_space);
+  const canTranscribe = transcriptionModels.length > 0;
+  const transcriptionId = transcriptionModels.some(({ id }) => id === transcription.value)
     ? transcription.value
     : "";
+  // An app without a model is given one when it is saved with its first audio input.
+  const givenOnSave = !app.transcription_model && !takesAudio(app.input_fields);
+  const transcriptionProblem = !canTranscribe
+    ? t("app_transcription_model_none")
+    : !transcriptionId && !givenOnSave
+      ? t("app_transcription_model_choose")
+      : null;
   const { modelId, kwargs } = ai.value;
   const model = space.completion_models.find((candidate) => candidate.id === modelId) ?? null;
 
@@ -46,21 +54,33 @@ export function AiSection({ app }: { app: App }) {
           description={t("transcription_model_description")}
           htmlFor={canTranscribe ? "app-transcription-model" : undefined}
         >
-          {canTranscribe ? (
+          {canTranscribe && (
             <Select value={transcriptionId} onValueChange={transcription.setValue}>
-              <SelectTrigger id="app-transcription-model" className="w-full">
+              <SelectTrigger
+                id="app-transcription-model"
+                aria-describedby={
+                  transcriptionProblem ? "app-transcription-model-problem" : undefined
+                }
+                className="w-full"
+              >
                 <SelectValue placeholder={t("select_a_model")} />
               </SelectTrigger>
               <SelectContent>
-                {space.transcription_models.map((candidate) => (
+                {transcriptionModels.map((candidate) => (
                   <SelectItem key={candidate.id} value={candidate.id}>
                     {candidate.nickname ?? candidate.name}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          ) : (
-            <FieldStatus type="warning" variant="detached" message={t("eneo_error_9100")} />
+          )}
+          {transcriptionProblem && (
+            <FieldStatus
+              id="app-transcription-model-problem"
+              type="warning"
+              variant="detached"
+              message={transcriptionProblem}
+            />
           )}
         </SettingsRow>
       )}

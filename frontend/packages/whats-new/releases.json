@@ -313,8 +313,8 @@
             "sv": "Kör textappar utan transkriptionsmodell"
           },
           "body": {
-            "en": "You can now create and run an app that takes text, documents or images in a space without a transcription model. An app that takes audio still needs one. If it is missing, the app says so and what an administrator needs to do, instead of saying that you lack permission.",
-            "sv": "Nu kan du skapa och köra en app som tar emot text, dokument eller bilder i en yta utan transkriptionsmodell. En app som tar emot ljud behöver fortfarande en. Saknas den säger appen det och vad en administratör behöver göra, i stället för att du saknar behörighet."
+            "en": "You can now create and run an app that takes text, documents or images in a space without a transcription model. An app that takes audio still needs one. If it has none it may use, the app says so and who can fix it, instead of saying that you lack permission.",
+            "sv": "Nu kan du skapa och köra en app som tar emot text, dokument eller bilder i en yta utan transkriptionsmodell. En app som tar emot ljud behöver fortfarande en. Har den ingen som får användas säger appen det och vem som kan åtgärda det, i stället för att du saknar behörighet."
           }
         },
         {

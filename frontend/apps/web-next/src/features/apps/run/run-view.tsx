@@ -37,7 +37,7 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
   // Said in place of the inputs, so nobody records audio that cannot be run.
   const missingModel = !app.completion_model
     ? t("no_completion_model_description")
-    : takesAudio(app.input_fields) && !app.transcription_model
+    : takesAudio(app.input_fields) && !app.transcription_model?.usable_in_space
       ? t("eneo_error_9100")
       : null;
   const dropField = app.input_fields.find((field) =>

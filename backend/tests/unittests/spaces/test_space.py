@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -344,11 +345,19 @@ def _classification(level: int | None) -> SecurityClassification | None:
     )
 
 
-def _model(*, level: int | None = None, can_access: bool = True) -> SimpleNamespace:
+def _model(
+    *,
+    level: int | None = None,
+    can_access: bool = True,
+    created_at: datetime | None = None,
+    is_org_default: bool = False,
+) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid4(),
         can_access=can_access,
         security_classification=_classification(level),
+        created_at=created_at,
+        is_org_default=is_org_default,
     )
 
 
@@ -363,15 +372,15 @@ def _space_with(
     return space
 
 
-@pytest.mark.parametrize("with_audio", [False, True])
-def test_app_runs_with_models_it_may_use_in_the_space(space: Space, with_audio: bool):
+def test_app_runs_with_models_it_may_use_in_the_space(space: Space):
     completion, transcription = _model(level=2), _model(level=2)
     _space_with(space, completion=[completion], transcription=[transcription], level=2)
     app = SimpleNamespace(
         completion_model=completion, transcription_model=transcription
     )
 
-    space.can_run_app(app, with_audio=with_audio)
+    space.can_run_app(app)
+    space.require_transcription_model(app)
 
 
 @pytest.mark.parametrize(
@@ -385,7 +394,7 @@ def test_app_runs_with_models_it_may_use_in_the_space(space: Space, with_audio: 
     ],
     ids=["none", "not-in-space", "switched-off", "below-the-space", "unclassified"],
 )
-def test_only_a_run_with_audio_needs_a_usable_transcription_model(
+def test_only_audio_needs_a_usable_transcription_model(
     space: Space, model: SimpleNamespace | None, in_space: bool
 ):
     completion = _model(level=2)
@@ -397,26 +406,43 @@ def test_only_a_run_with_audio_needs_a_usable_transcription_model(
     )
     app = SimpleNamespace(completion_model=completion, transcription_model=model)
 
-    space.can_run_app(app, with_audio=False)
+    space.can_run_app(app)
     with pytest.raises(TranscriptionModelUnavailableException):
-        space.can_run_app(app, with_audio=True)
+        space.require_transcription_model(app)
 
 
 def test_audio_is_transcribed_by_a_model_above_the_space_or_in_an_unclassified_one(
     space: Space,
 ):
-    completion, above, unclassified = _model(level=2), _model(level=3), _model()
-    _space_with(space, completion=[completion], transcription=[above], level=2)
-    space.can_run_app(
-        SimpleNamespace(completion_model=completion, transcription_model=above),
-        with_audio=True,
-    )
+    above, unclassified = _model(level=3), _model()
 
-    _space_with(space, completion=[completion], transcription=[unclassified])
-    space.can_run_app(
-        SimpleNamespace(completion_model=completion, transcription_model=unclassified),
-        with_audio=True,
+    _space_with(space, transcription=[above], level=2)
+    space.require_transcription_model(SimpleNamespace(transcription_model=above))
+
+    _space_with(space, transcription=[unclassified])
+    space.require_transcription_model(SimpleNamespace(transcription_model=unclassified))
+
+
+@pytest.mark.parametrize(
+    "pick",
+    [Space.get_latest_transcription_model, Space.get_default_transcription_model],
+    ids=["latest", "default"],
+)
+def test_only_a_transcription_model_the_space_may_use_is_picked_for_it(
+    space: Space, pick: Callable[[Space], object]
+):
+    usable = _model(level=2, created_at=datetime(2024, 1, 1))
+    lowered = _model(level=1, created_at=datetime(2024, 1, 2))
+    unclassified = _model(created_at=datetime(2024, 1, 3), is_org_default=True)
+    switched_off = _model(level=2, can_access=False, created_at=datetime(2024, 1, 4))
+
+    _space_with(
+        space, transcription=[usable, lowered, unclassified, switched_off], level=2
     )
+    assert pick(space) is usable
+
+    _space_with(space, transcription=[lowered, unclassified, switched_off], level=2)
+    assert pick(space) is None
 
 
 @pytest.mark.parametrize(
@@ -440,4 +466,4 @@ def test_app_is_refused_with_the_reason_its_completion_model_gives(
     app = SimpleNamespace(completion_model=model, transcription_model=None)
 
     with pytest.raises(reason):
-        space.can_run_app(app, with_audio=False)
+        space.can_run_app(app)

@@ -270,7 +270,9 @@
           >
             <SelectAIModelV2
               bind:selectedModel={$update.transcription_model}
-              availableModels={$currentSpace.transcription_models}
+              availableModels={$currentSpace.transcription_models.filter(
+                (model) => model.usable_in_space
+              )}
               {aria}
             ></SelectAIModelV2>
           </Settings.Row>

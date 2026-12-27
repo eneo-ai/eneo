@@ -109,7 +109,6 @@ async def update_app(
     space_service = container.space_service()
 
     # Get old state
-    old_app, _ = await service.get_app(id)
     before_skill_entries: list[dict[str, object]] | None = None
     if update_service_req.skill_bindings is not None:
         before_skill_entries = skill_binding_audit_entries(
@@ -149,7 +148,7 @@ async def update_app(
             update_service_req.skill_bindings
         )
 
-    app, permissions = await service.update_app(
+    update = await service.update_app(
         app_id=id,
         name=update_service_req.name,
         description=update_service_req.description,
@@ -164,6 +163,7 @@ async def update_app(
         icon_id=icon_id,
         skill_references=skill_references,
     )
+    app, old_app = update.app, update.previous
 
     # Get space for context (after app is updated)
     space = None
@@ -391,7 +391,7 @@ async def update_app(
         ),
     )
 
-    return assembler.from_app_to_model(app, permissions=permissions)
+    return assembler.from_app_to_model(app, permissions=update.permissions)
 
 
 @router.delete(

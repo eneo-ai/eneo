@@ -116,6 +116,8 @@ class App:
         self.published = published
         self.source_template = source_template
         self.transcription_model = transcription_model
+        # Only the space knows, so AppService sets this on the apps it returns.
+        self.transcription_model_usable = False
         self.data_retention_days = data_retention_days
         self.icon_id = icon_id
 

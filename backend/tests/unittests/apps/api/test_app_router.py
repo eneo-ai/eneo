@@ -12,6 +12,7 @@ from eneo.apps.apps.api.app_models import (
     InputField,
     InputFieldType,
 )
+from eneo.apps.apps.app_service import AppUpdate
 from eneo.audit.domain.action_types import ActionType
 from eneo.skills.domain.skill import (
     ResolvedSkillBinding,
@@ -72,8 +73,11 @@ async def test_update_app_accepts_model_kwargs_when_input_field_changes(monkeypa
     permissions = MagicMock()
 
     service = SimpleNamespace(
-        get_app=AsyncMock(return_value=(old_app, permissions)),
-        update_app=AsyncMock(return_value=(updated_app, permissions)),
+        update_app=AsyncMock(
+            return_value=AppUpdate(
+                app=updated_app, previous=old_app, permissions=permissions
+            )
+        ),
     )
     assembler = SimpleNamespace(
         from_app_to_model=MagicMock(return_value=SimpleNamespace(id=app_id))
@@ -184,8 +188,11 @@ async def test_update_app_folds_ordered_body_free_skills_into_single_parent_audi
         for binding in after
     ]
     service = SimpleNamespace(
-        get_app=AsyncMock(return_value=(old_app, permissions)),
-        update_app=AsyncMock(return_value=(updated_app, permissions)),
+        update_app=AsyncMock(
+            return_value=AppUpdate(
+                app=updated_app, previous=old_app, permissions=permissions
+            )
+        ),
     )
     skill_repo = SimpleNamespace(
         list_app_bindings=AsyncMock(side_effect=[before, after])

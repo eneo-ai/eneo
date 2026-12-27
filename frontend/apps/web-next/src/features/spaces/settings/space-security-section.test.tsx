@@ -129,6 +129,16 @@ it.each(["—", "Hemlig"])(
   }
 );
 
+it("asks again whether the apps may use their models once the classification is saved", async () => {
+  const { queryClient } = renderInApp(<SpaceSettings />);
+  queryClient.setQueryData(["apps", "app-1"], { id: "app-1" });
+  const dialog = await choose("Hemlig");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Bekräfta" }));
+  await waitFor(() =>
+    expect(queryClient.getQueryState(["apps", "app-1"])?.isInvalidated).toBe(true)
+  );
+});
+
 it("keeps named impact after a failed save and refreshes visible models on successful retry", async () => {
   impact.assistants = [
     { id: "assistant", name: "Berörd assistent", user_id: "user", type: "assistant" }

@@ -50,7 +50,10 @@ from eneo.spaces.space_applications_projection import (
     SpaceApplicationsProjection,
 )
 from eneo.spaces.space_service import SpaceSecurityClassificationImpactAnalysis
-from eneo.transcription_models.presentation import TranscriptionModelPublic
+from eneo.transcription_models.presentation import (
+    SpaceTranscriptionModelPublic,
+    TranscriptionModelPublic,
+)
 from eneo.users.user import UserInDB
 from eneo.websites.presentation.website_models import WebsitePublic
 
@@ -781,7 +784,9 @@ class SpaceAssembler:
         ]
 
         transcription_models = [
-            TranscriptionModelPublic.from_domain(model)
+            SpaceTranscriptionModelPublic.for_space(
+                model, usable=space.can_use_transcription_model(model)
+            )
             for model in space.transcription_models
             if model.is_org_enabled
         ]

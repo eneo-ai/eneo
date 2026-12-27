@@ -123,9 +123,9 @@ async def test_retention_admin_can_set_or_clear_app_override(
     service.repo.update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
-    updated, _ = await service.update_app(app_id=app.id, data_retention_days=days)
+    update = await service.update_app(app_id=app.id, data_retention_days=days)
 
-    assert updated.data_retention_days == days
+    assert update.app.data_retention_days == days
     assert space.data_retention_days == 30
 
 
@@ -148,10 +148,10 @@ async def test_editor_can_edit_app_when_retention_is_omitted(
     service.repo.update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
-    updated, _ = await service.update_app(app_id=app.id, name="Changed")
+    update = await service.update_app(app_id=app.id, name="Changed")
 
-    assert updated.name == "Changed"
-    assert updated.data_retention_days == 30
+    assert update.app.name == "Changed"
+    assert update.app.data_retention_days == 30
 
 
 def _configure_editable_app(service: AppService):
@@ -406,7 +406,7 @@ async def test_run_app_uses_queued_skill_snapshot_instead_of_current_bindings(
 ):
     app = _runnable_app()
     reference = _execution_reference()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service._validate_configured_context = AsyncMock()  # type: ignore[method-assign]
     service.skill_service.compose_for_execution_snapshot.return_value = (
         SkillComposition(
@@ -465,7 +465,7 @@ async def test_queued_app_block_stops_before_files_context_and_provider(
         reason="Confirmed unsafe instructions",
         blocked_at=datetime.now(timezone.utc),
     )
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service.skill_service.compose_for_execution_snapshot.side_effect = (
         SkillExecutionBlockedException(
             block=block,
@@ -492,7 +492,7 @@ async def test_run_app_with_no_skills_keeps_provider_prompt_override_none(
     monkeypatch,
 ):
     app = _runnable_app()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service.file_service.get_files_by_ids.return_value = []
     context_assertion = MagicMock()
     monkeypatch.setattr(
@@ -512,7 +512,7 @@ async def test_prepare_app_run_without_skills_keeps_legacy_context_fit_behavior(
     monkeypatch,
 ):
     app = _runnable_app()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     context_assertion = MagicMock()
     monkeypatch.setattr(
         "eneo.apps.apps.app_service.assert_prompt_and_files_fit_context",
@@ -530,7 +530,7 @@ async def test_prepare_app_run_returns_validated_revision_snapshot(
 ):
     app = _runnable_app()
     reference = _execution_reference()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service.skill_service.compose_for_app.side_effect = None
     service.skill_service.compose_for_app.return_value = SkillComposition(
         prompt="Stored base\n\nSkill instructions",
