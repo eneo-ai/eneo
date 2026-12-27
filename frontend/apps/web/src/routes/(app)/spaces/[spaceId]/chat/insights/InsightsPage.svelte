@@ -88,7 +88,7 @@
           class="placeholder:text-muted focus-within:border-strongest hover:border-strongest border-default flex min-h-14 items-center gap-4 border-b px-2"
           onsubmit={(e) => {
             e.preventDefault();
-            if (!question.trim() || insights.askQuestion.isLoading) {
+            if (!question.trim() || insights.asking) {
               return;
             }
             insights.askQuestion(question);
@@ -111,12 +111,12 @@
             variant="ghost"
             size="icon"
             aria-label={m.send_the_question()}
-            disabled={insights.askQuestion.isLoading || !question.trim()}
+            disabled={insights.asking || !question.trim()}
             ><IconSendArrow aria-hidden="true"></IconSendArrow></Button
           >
         </form>
         <p id="insights-question-status-live" class="sr-only" aria-live="polite">
-          {#if insights.askQuestion.isLoading}
+          {#if insights.asking}
             {m.loading()}
           {:else if insights.analysisJobStatus === "queued" || insights.analysisJobStatus === "processing"}
             {m.loading_ellipsis()}
@@ -126,7 +126,7 @@
         </p>
       </Settings.Row>
 
-      {#if insights.answer || insights.askQuestion.isLoading || insights.analysisJobStatus}
+      {#if insights.answer || insights.asking || insights.analysisJobStatus}
         <div
           class="bg-primary border-default flex min-h-[14rem] w-full flex-col items-center justify-start rounded-lg border p-8 shadow-md md:p-12"
         >
@@ -148,7 +148,7 @@
             {#if !insights.answer && (insights.analysisJobStatus === "queued" || insights.analysisJobStatus === "processing")}
               <p class="text-secondary text-base">{m.loading_ellipsis()}</p>
             {/if}
-            {#if insights.askQuestion.isLoading}
+            {#if insights.asking}
               <div
                 class="text-secondary flex items-center gap-2 pt-4"
                 role="status"

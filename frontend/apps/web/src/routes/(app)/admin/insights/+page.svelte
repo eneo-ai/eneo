@@ -26,7 +26,11 @@
   import { m } from "$lib/paraglide/messages";
   import LoadError from "$lib/components/LoadError.svelte";
   import { ChosenPeriod } from "$lib/features/insights/ChosenPeriod.svelte";
-  import { PeriodFigures, retryFailed } from "$lib/features/insights/PeriodFigures.svelte";
+  import {
+    PeriodFigures,
+    remembered,
+    retryFailed
+  } from "$lib/features/insights/PeriodFigures.svelte";
 
   const eneo = getEneo();
   let selectedTab = writable<string>();
@@ -47,23 +51,23 @@
   };
   const usage = new PeriodFigures(
     () => period,
-    async (period) => ({
+    remembered(async (period) => ({
       period,
       data: await eneo.analytics.getAggregated(query(period)),
       updated: new Date()
-    })
+    }))
   );
   const previousUsage = new PeriodFigures(
     () => (showComparison ? daysBefore(period) : undefined),
-    (period) => eneo.analytics.getAggregated(query(period))
+    remembered((period) => eneo.analytics.getAggregated(query(period)))
   );
   const activity = new PeriodFigures(
     () => period,
-    (period) => eneo.analytics.getAssistantActivity(query(period))
+    remembered((period) => eneo.analytics.getAssistantActivity(query(period)))
   );
   const tokens = new PeriodFigures(
     () => period,
-    (period) => eneo.usage.tokens.getSummary(periodQuery(period))
+    remembered((period) => eneo.usage.tokens.getSummary(periodQuery(period)))
   );
 
   let analyticsData = $derived(usage.value?.data);

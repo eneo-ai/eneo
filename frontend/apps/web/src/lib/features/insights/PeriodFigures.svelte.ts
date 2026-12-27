@@ -20,8 +20,6 @@ export class PeriodFigures<Figures, Choice extends Period = Period> {
   failed = $state(false);
   #load: (choice: Choice) => Promise<Figures>;
   #choice?: Choice;
-  /** For when an earlier choice is made again. The latest comes first. */
-  #answers: { key?: string; answer: Promise<Figures> }[] = [];
 
   /** Nothing is loaded while there is no period. */
   constructor(getChoice: () => Choice | undefined, load: (choice: Choice) => Promise<Figures>) {
@@ -45,32 +43,33 @@ export class PeriodFigures<Figures, Choice extends Period = Period> {
     if (!choice) return;
     this.loading = true;
     try {
-      const value = await this.#answer(choice);
+      const value = await this.#load(choice);
       if (this.#choice !== choice) return;
       this.value = value;
       this.failed = false;
     } catch (error) {
       console.error(error);
-      this.#forget(choice);
       if (this.#choice !== choice) return;
       this.failed = true;
     }
     this.loading = false;
   }
+}
 
-  #answer(choice: Choice) {
-    const key = keyOf(choice);
-    const answer =
-      this.#answers.find((remembered) => remembered.key === key)?.answer ?? this.#load(choice);
-    this.#forget(choice);
-    this.#answers = [{ key, answer }, ...this.#answers].slice(0, REMEMBERED_ANSWERS);
+/**
+ * Remembers the latest answers, so that a period that is chosen again has its figures at once.
+ * They are as old as the first answer for it, so this is for a page that says when they are from.
+ */
+export function remembered<Figures>(load: (period: Period) => Promise<Figures>) {
+  let answers: { key?: string; answer: Promise<Figures> }[] = [];
+  return (period: Period) => {
+    const key = keyOf(period);
+    const answer = answers.find((earlier) => earlier.key === key)?.answer ?? load(period);
+    const others = answers.filter((earlier) => earlier.key !== key);
+    answers = [{ key, answer }, ...others].slice(0, REMEMBERED_ANSWERS);
+    answer.catch(() => (answers = answers.filter((earlier) => earlier.answer !== answer)));
     return answer;
-  }
-
-  #forget(choice: Choice) {
-    const key = keyOf(choice);
-    this.#answers = this.#answers.filter((remembered) => remembered.key !== key);
-  }
+  };
 }
 
 /** Asks again for those of the figures that could not be loaded. */

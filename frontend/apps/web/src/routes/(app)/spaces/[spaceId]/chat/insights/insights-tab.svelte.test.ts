@@ -1,19 +1,33 @@
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import "../../../../../../app.css";
 import { m } from "$lib/paraglide/messages";
 import { expectNoAxeViolations } from "$lib/test/axe";
 
-const api = vi.hoisted(() => ({ statistics: vi.fn(), list: vi.fn() }));
+const api = vi.hoisted(() => ({
+  statistics: vi.fn(),
+  list: vi.fn(),
+  ask: vi.fn(),
+  getJobStatus: vi.fn()
+}));
 vi.mock("$lib/core/Eneo", () => ({
   getEneo: () => ({
-    analytics: { insights: { statistics: api.statistics, conversations: { list: api.list } } }
+    analytics: {
+      insights: {
+        statistics: api.statistics,
+        conversations: { list: api.list },
+        ask: api.ask,
+        getJobStatus: api.getJobStatus
+      }
+    }
   })
 }));
 const settings = { default_timezone: "Europe/Stockholm" };
 vi.mock("$lib/core/AppContext", () => ({ getAppContext: () => ({ settings }) }));
-const chat = $state({ partner: { type: "assistant", id: "a1", name: "Klarspråk" } });
+const klarsprak = { type: "assistant", id: "a1", name: "Klarspråk" };
+const avtal = { type: "assistant", id: "a2", name: "Avtal" };
+const chat = $state({ partner: klarsprak });
 vi.mock("$lib/features/chat/ChatService.svelte", () => ({ getChatService: () => chat }));
 
 import InsightsPage from "./InsightsPage.svelte";
@@ -34,6 +48,10 @@ const figures = () =>
   [...document.querySelectorAll(".text-2xl")].map((figure) => figure.textContent?.trim());
 const settled = () => new Promise((resolve) => setTimeout(resolve, 200));
 
+const question = page.getByRole("textbox", { name: m.ask_a_question() });
+/** Sends the question at once, whatever is waited for. */
+const send = () => question.element().closest("form")!.requestSubmit();
+
 /** The period begins on 24 November. Each press begins it a day later. */
 async function beginLater(presses = 1) {
   document.querySelector<HTMLElement>('[role="spinbutton"][data-segment="day"]')!.focus();
@@ -45,6 +63,9 @@ beforeEach(async () => {
   await page.viewport(1400, 900);
   api.statistics.mockReset().mockImplementation(async (range: Range) => statistics(days(range)));
   api.list.mockReset().mockResolvedValue({ items: [], next_cursor: null, total_count: 0 });
+  api.ask.mockReset().mockResolvedValue({ answer: "Mest om bygglov.", status: "completed" });
+  api.getJobStatus.mockReset();
+  chat.partner = klarsprak;
 });
 
 afterEach(() => void vi.useRealTimers());
@@ -64,6 +85,54 @@ it("does not show the figures for the period before while the new ones are loade
 
   answer();
   await vi.waitFor(() => expect(figures()).toEqual(["29", "58"]));
+});
+
+it("counts again when an earlier period is chosen again, as the list of conversations does", async () => {
+  render(InsightsPage);
+  await vi.waitFor(() => expect(figures()).toEqual(["30", "60"]));
+  await beginLater();
+  await vi.waitFor(() => expect(figures()).toEqual(["29", "58"]));
+
+  // Someone has started a conversation meanwhile.
+  api.statistics.mockResolvedValueOnce(statistics(31));
+  await userEvent.keyboard("{ArrowDown}");
+
+  await vi.waitFor(() => expect(figures()).toEqual(["31", "62"]));
+  expect(api.statistics).toHaveBeenCalledTimes(3);
+  expect(api.list).toHaveBeenCalledTimes(3);
+});
+
+it("asks about the dates in the date picker, also right after one was changed", async () => {
+  render(InsightsPage);
+  await vi.waitFor(() => expect(figures()).toEqual(["30", "60"]));
+  await question.fill("Vad handlar frågorna om?");
+
+  await beginLater();
+  send();
+
+  await expect.element(page.getByText("Mest om bygglov.")).toBeVisible();
+  const period = { startDate: "2026-11-25", endDate: "2026-12-24" };
+  expect(api.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(period));
+  await vi.waitFor(() => expect(figures()).toEqual(["29", "58"]));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(api.statistics).toHaveBeenCalledTimes(2);
+  expect(api.statistics).toHaveBeenLastCalledWith(expect.objectContaining(period));
+});
+
+it("asks about the period of the figures while a date is not complete", async () => {
+  render(InsightsPage);
+  await vi.waitFor(() => expect(figures()).toEqual(["30", "60"]));
+  await question.fill("Vad handlar frågorna om?");
+  document.querySelector<HTMLElement>('[role="spinbutton"][data-segment="day"]')!.focus();
+  await userEvent.keyboard("{Backspace}{Backspace}");
+
+  send();
+
+  await expect.element(page.getByText("Mest om bygglov.")).toBeVisible();
+  expect(api.ask).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ startDate: "2026-11-24", endDate: "2026-12-24" })
+  );
+  expect(figures()).toEqual(["30", "60"]);
 });
 
 it("asks once for figures that cannot be loaded, and again when the person wants to", async () => {
@@ -159,4 +228,68 @@ it("loads the rest of the conversations when that is refused at first", async ()
   await expect.element(page.getByText("one", { exact: true })).toBeVisible();
   expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ nextCursor: "next" }));
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+describe("an analysis that ends when another assistant is open", () => {
+  type End = { resolve: (answer: unknown) => void; reject: (error: Error) => void };
+
+  /** Held back until the test lets it end. */
+  function holdBack(request: Mock) {
+    let end!: End;
+    request.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        end = { resolve, reject };
+      })
+    );
+    return end;
+  }
+
+  it.each([
+    ["at once", "ask", "Mest om bygglov."],
+    ["at once", "ask", undefined],
+    ["as a job", "getJobStatus", "Mest om bygglov."],
+    ["as a job", "getJobStatus", undefined]
+  ] as const)("is left out: %s, %s, %s", async (_, request, answer) => {
+    if (request === "getJobStatus") {
+      api.ask.mockResolvedValueOnce({ isAsync: true, jobId: "job-1", status: "queued" });
+    }
+    const late = holdBack(api[request]);
+    render(InsightsPage);
+    await question.fill("Vad handlar frågorna om?");
+    send();
+    await vi.waitFor(() => expect(api[request]).toHaveBeenCalledOnce());
+
+    chat.partner = avtal;
+    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    if (answer) late.resolve({ status: "completed", answer });
+    else late.reject(new Error("offline"));
+    await settled();
+
+    await expect.element(page.getByText("Mest om bygglov.")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("does not hold up a question about the next one", async () => {
+    const late = holdBack(api.ask);
+    render(InsightsPage);
+    await question.fill("Vad handlar frågorna om?");
+    send();
+    await vi.waitFor(() => expect(api.ask).toHaveBeenCalledOnce());
+
+    chat.partner = avtal;
+    await expect.element(page.getByRole("region")).not.toBeInTheDocument();
+    api.ask.mockResolvedValueOnce({ answer: "Mest om hyra.", status: "completed" });
+    await question.fill("Vilka avtal gäller det?");
+    send();
+    await expect.element(page.getByText("Mest om hyra.")).toBeVisible();
+    expect(api.ask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chatPartner: expect.objectContaining({ id: "a2" }) })
+    );
+
+    late.resolve({ answer: "Mest om bygglov.", status: "completed" });
+    await settled();
+    await expect.element(page.getByText("Mest om hyra.")).toBeVisible();
+    await expect.element(page.getByText("Mest om bygglov.")).not.toBeInTheDocument();
+  });
 });

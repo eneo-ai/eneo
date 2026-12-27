@@ -191,6 +191,25 @@ describe("the usage of each model and user", () => {
     await expect.element(page.getByRole("tabpanel")).toHaveFocus();
   });
 
+  it.each([
+    ["model", 0, api.getSummary],
+    ["user", 1, api.getUsersSummary]
+  ] as const)("is counted again when an earlier period is chosen again: %s", async (...figures) => {
+    const [name, picker, request] = figures;
+    openUsage();
+    await vi.waitFor(() => expect(shown(name)).toEqual([`${name}-30`]));
+    for (const count of [29, 28]) {
+      await beginLater(picker);
+      await vi.waitFor(() => expect(shown(name)).toEqual([`${name}-${count}`]));
+    }
+    const asked = request.mock.calls.length;
+
+    await userEvent.keyboard("{ArrowDown}");
+
+    await vi.waitFor(() => expect(shown(name)).toEqual([`${name}-29`]));
+    expect(request).toHaveBeenCalledTimes(asked + 1);
+  });
+
   it("is asked for once for a date, also when the person leaves the field", async () => {
     openUsage();
     await vi.waitFor(() => expect(shown("user")).toEqual(["user-30"]));
