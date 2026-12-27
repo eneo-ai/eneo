@@ -3383,12 +3383,19 @@ class AssistantService:
                             context_completion_tokens=context_completion_tokens,
                         ),
                     )
-                except Exception:
-                    # The save failed as well; the client is still told why
-                    # the answer broke off.
-                    if failure is not None and not completed:
-                        yield failure
-                    raise
+                except Exception as exc:
+                    if failure is None or completed:
+                        raise
+                    # The save failed as well, and is tried again below. The
+                    # client is told one thing: why the answer broke off.
+                    log_error(
+                        logger,
+                        logging.ERROR,
+                        "Failed to save an answer that broke off",
+                        error=exc,
+                        extra={"question_id": str(question_id)},
+                    )
+                    yield failure
                 finally:
                     # Close nested generators in the owning task before recording
                     # cancellation, including any MCP connection context scopes.

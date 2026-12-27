@@ -51,6 +51,7 @@ from eneo.questions.question import ToolCallInfo
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions import session_service
 from eneo.sessions.session_service import (
+    SessionService,
     persist_final_skill_runtime_state,
     persist_partial_question_answer,
 )
@@ -1100,6 +1101,27 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
         )
         assert link.status_code == 200, link.text
         assert (await client.get(link.json()["url"])).content == _IMAGE
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_failed_turn_is_told_once_when_it_cannot_be_saved(
+    client, default_user_token, assistant_with_specialist, answer, monkeypatch
+):
+    async def fail(self: SessionService, **kwargs: Any) -> None:
+        raise RuntimeError("The database is gone.")
+
+    monkeypatch.setattr(SessionService, "complete_question_with_answer", fail)
+    answer[:] = [_TEXT, _FAILURE]
+
+    response = await client.post(
+        f"/api/v1/assistants/{assistant_with_specialist}/sessions/",
+        json={"question": "Draw the chart.", "stream": True},
+        headers={"Authorization": f"Bearer {default_user_token}"},
+    )
+
+    assert response.text.count("event: error") == 1
+    assert "provider_unreachable" in response.text
 
 
 @pytest.mark.integration

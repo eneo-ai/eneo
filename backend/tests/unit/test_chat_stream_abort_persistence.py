@@ -15,7 +15,6 @@ exercised in tests/integration/services/test_conversation_stream_abort.py.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
@@ -34,12 +33,14 @@ from eneo.ai_models.completion_models.completion_model import (
     TokenUsage,
     ToolCallMetadata,
 )
+from eneo.assistants import assistant_service
 from eneo.assistants.assistant_service import NonStreamingAnswer
 from eneo.sessions import session_service as session_service_module
 from eneo.sessions.session_service import (
     SessionService,
     persist_partial_question_answer,
 )
+from tests.log_capture import emitted, logged_errors
 
 # ----- Helpers --------------------------------------------------------------
 
@@ -702,9 +703,7 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
     )
     errors: list[Completion] = []
     with (
-        contextlib.nullcontext()
-        if can_save
-        else pytest.raises(RuntimeError, match="the database is gone"),
+        emitted(assistant_service.logger) as records,
         patch.object(
             session_service_module, "persist_partial_question_answer"
         ) as save_later,
@@ -720,6 +719,7 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
     await session_service_module.drain_background_saves(timeout=1)
 
     assert [e.error_reason for e in errors] == ["provider_connection_lost"]
+    assert len(logged_errors(records, "RuntimeError")) == (0 if can_save else 1)
     assert save_later.await_count == (0 if can_save else 1)
 
 
