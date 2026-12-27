@@ -690,7 +690,6 @@ class CompletionService:
             build_context,
             max_tokens=max_tokens,
             model=model_adapter.get_model_route(),
-            has_sources=bool(info_blob_chunks),
         )
 
         async def send_turn(
