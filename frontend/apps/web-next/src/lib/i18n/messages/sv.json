@@ -7922,7 +7922,7 @@
   "skills_go_to_content": "Gå till Innehåll",
   "skills_go_to_publication": "Gå till Publicering",
   "organization_skills_rollout_count_error_title": "Det gick inte att räkna inaktuella kopplingar",
-  "organization_skills_rollout_none_left": "Alla kopplingar använder redan den godkända versionen.",
+  "organization_skills_rollout_none_left": "Det finns inga kopplingar att uppdatera.",
   "skills_publish_update_also": "Uppdatera alla inaktuella kopplingar av valda typer. Antalen gäller just nu.",
   "skills_publish_with_updates": "Publicera och uppdatera {resources}",
   "skills_publish_usage_unavailable": "Kopplingarna kunde inte hämtas. Du kan publicera versionen och uppdatera kopplingarna senare.",

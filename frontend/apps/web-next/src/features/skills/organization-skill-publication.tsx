@@ -40,6 +40,14 @@ type PublicationAction =
   | { kind: "publish"; revisionId: string; version: number; reviewed?: Adoption | null }
   | { kind: "unpublish" };
 
+/**
+ * Stop and Restart replace each other under the focus. Enter that is held down on the
+ * one must not go on to press the other.
+ */
+function ignoreHeldEnter(event: React.KeyboardEvent) {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+}
+
 export function OrganizationSkillPublication({
   skill,
   unsaved,
@@ -405,6 +413,7 @@ export function OrganizationSkillPublication({
               // Not `disabled`, which would drop the focus: it stays for the button that follows.
               aria-disabled={rollout.stopRequested || undefined}
               className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              onKeyDown={ignoreHeldEnter}
               onClick={() => {
                 stop.current = true;
                 setRollout((current) => current && { ...current, stopRequested: true });
@@ -416,6 +425,7 @@ export function OrganizationSkillPublication({
             <Button
               variant="outline"
               aria-busy={running === "restart" || undefined}
+              onKeyDown={ignoreHeldEnter}
               onClick={() => void retryRollout("restart")}
             >
               {t("organization_skills_rollout_restart")}

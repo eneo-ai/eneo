@@ -1981,7 +1981,7 @@
   "organization_skills_execution_heading": "Execution block",
   "organization_skills_execution_available_status": "Execution allowed",
   "organization_skills_rollout_count_error_title": "Outdated bindings could not be counted",
-  "organization_skills_rollout_none_left": "All bindings already use the approved version.",
+  "organization_skills_rollout_none_left": "There are no bindings to update.",
   "skills_publish_update_also": "Update all outdated bindings of the selected types. Counts reflect current usage.",
   "skills_publish_with_updates": "Publish and update {resources}",
   "skills_publish_usage_unavailable": "Couldn’t load the bindings. You can publish this version and update the bindings later.",
