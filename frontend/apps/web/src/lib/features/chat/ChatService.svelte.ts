@@ -721,7 +721,7 @@ export class ChatService {
    * Reads the list from the start, or the page after what is shown. False when
    * another list has taken its place meanwhile.
    */
-  async #readHistory(from: "start" | "next") {
+  async #readHistory(from: "start" | "next", limit: number = PAGINATION.PAGE_SIZE) {
     const version = this.#historyVersion;
     let response;
     let changes;
@@ -732,7 +732,7 @@ export class ChatService {
       response = await this.#eneo.conversations.list({
         chatPartner: this.#chatPartner,
         pagination: {
-          limit: PAGINATION.PAGE_SIZE,
+          limit,
           cursor: from === "next" ? (this.#nextCursor ?? undefined) : undefined
         }
       });
@@ -764,7 +764,11 @@ export class ChatService {
       // The next page follows from the list that a reload under way puts in place.
       await this.#historyReload;
       if (version !== this.#historyVersion) return false;
-      if (this.#historyOutdated && !(await this.#readHistory("start"))) return false;
+      if (this.#historyOutdated) {
+        // With as many as are shown, so that none of them goes away.
+        const shown = this.loadedConversations.length;
+        return await this.#readHistory("start", shown + PAGINATION.PAGE_SIZE);
+      }
       return !this.#nextCursor || (await this.#readHistory("next"));
     } catch (error) {
       console.error("Error loading more of the history", error);
