@@ -49,7 +49,7 @@ describe("usage ranges", () => {
     process.env.TZ = "Europe/Stockholm";
     try {
       expect(defaultUsageRange(new Date("2026-10-28T00:30:00Z"))).toEqual({
-        from: "2026-09-28",
+        from: "2026-09-29",
         to: "2026-10-28"
       });
     } finally {
@@ -59,7 +59,7 @@ describe("usage ranges", () => {
 
   it("creates a date-input range for the last 30 days", () => {
     expect(defaultUsageRange(new Date("2026-07-06T12:00:00Z"))).toEqual({
-      from: "2026-06-06",
+      from: "2026-06-07",
       to: "2026-07-06"
     });
   });
@@ -86,8 +86,9 @@ describe("usage ranges", () => {
     expect(usageRangeQuery({ from: "2026-03-01", to: "2026-03-29" }).end_date).toBe("2026-03-30");
   });
 
-  it("counts the days between the range ends, as apps/web does", () => {
-    expect(usageRangeDayCount({ from: "2026-06-01", to: "2026-07-01" })).toBe(30);
+  it("counts the days of a range with both its ends, as apps/web does", () => {
+    expect(usageRangeDayCount(defaultUsageRange())).toBe(30);
+    expect(usageRangeDayCount({ from: "2026-06-01", to: "2026-06-30" })).toBe(30);
     expect(usageRangeDayCount({ from: "2026-06-01", to: "2026-06-01" })).toBe(1);
   });
 });
@@ -128,9 +129,9 @@ describe("usage cost and intensity", () => {
   });
 
   it("scales usage intensity thresholds with the selected range", () => {
-    const range = { from: "2026-06-01", to: "2026-07-01" };
+    const range = { from: "2026-06-01", to: "2026-06-30" };
     expect(usageThresholds(range)).toEqual({ high: 500_000, medium: 50_000 });
-    expect(usageThresholds({ from: "2026-06-01", to: "2026-06-16" })).toEqual({
+    expect(usageThresholds({ from: "2026-06-01", to: "2026-06-15" })).toEqual({
       high: 250_000,
       medium: 25_000
     });

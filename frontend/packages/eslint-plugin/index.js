@@ -7,6 +7,7 @@ import noLiteralAccessibleName from "./rules/no-literal-accessible-name.js";
 import noRawColor from "./rules/no-raw-color.js";
 import noWeakFocusIndicator from "./rules/no-weak-focus-indicator.js";
 import noBusyDisabledButton from "./rules/no-busy-disabled-button.js";
+import noUnawaitedLoadRequest from "./rules/no-unawaited-load-request.js";
 
 const pkg = JSON.parse(
   fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"),
@@ -27,6 +28,7 @@ const plugin = {
     "no-raw-color": noRawColor,
     "no-weak-focus-indicator": noWeakFocusIndicator,
     "no-busy-disabled-button": noBusyDisabledButton,
+    "no-unawaited-load-request": noUnawaitedLoadRequest,
   },
 };
 

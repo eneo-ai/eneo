@@ -6,7 +6,7 @@ import { assertDeploymentEnv } from "$lib/core/deploymentEnv.server";
 import { detectMobile } from "$lib/core/detectMobile";
 import { getFeatureFlags } from "$lib/core/flags.server";
 import { authenticateUser } from "$lib/features/auth/auth.server";
-import { ENEO_RESPONSE_HEADERS } from "@eneo/eneo-js";
+import { ENEO_RESPONSE_HEADERS, EneoError } from "@eneo/eneo-js";
 import { toAppError } from "$lib/core/errors";
 import {
   redirect,
@@ -29,7 +29,31 @@ export const init: ServerInit = () => {
   // Builds and prerendering run without the deployment environment.
   if (building) return;
   assertDeploymentEnv({ ...privateEnv, ...publicEnv });
+  // Not in development, where the missing handling should be noticed.
+  if (!dev) process.on("unhandledRejection", surviveFailedRequest);
 };
+
+/**
+ * Node ends the process for a rejection that nothing handles, and with it the web
+ * app for everyone. A request to the backend that failed concerns only the page
+ * that did not wait for it, so the server goes on. Anything else ends the process
+ * as before: nothing is known about the state it leaves behind.
+ */
+function surviveFailedRequest(reason: unknown) {
+  if (!(reason instanceof EneoError)) throw reason;
+  // Not what was searched for, and not the message, which opens the stack: that is what
+  // the backend answered. When it did not answer, the cause says why.
+  const opening = String(reason);
+  console.error("unhandled request failure", {
+    endpoint: reason.request.endpoint.split("?")[0],
+    stage: reason.stage,
+    status: reason.status,
+    code: reason.code,
+    traceId: reason.getTraceId(),
+    stack: reason.stack?.startsWith(opening) ? reason.stack.slice(opening.length) : undefined,
+    cause: reason.cause
+  });
+}
 
 function routeRequiresLogin(route: { id: string | null }): boolean {
   const routeIsPublic = route.id?.includes("(public)") ?? false;

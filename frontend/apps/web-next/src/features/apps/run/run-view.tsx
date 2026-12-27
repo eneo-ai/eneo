@@ -60,11 +60,10 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
           }
         })
       ),
-    onSuccess: (created, submittedInputs) => {
+    onSuccess: (_created, submittedInputs) => {
       trackJob();
       releasePreviews(submittedInputs.files);
       inputs.setText((current) => (current === submittedInputs.text ? "" : current));
-      router.push(resultHref(created.id));
     },
     onError: (error, submittedInputs) => {
       inputs.restoreFiles(submittedInputs.files);
@@ -92,7 +91,11 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
       return;
     }
     setWaitNoticed(false);
-    run.mutate({ files: inputs.detachFiles(), text: inputs.text });
+    run.mutate(
+      { files: inputs.detachFiles(), text: inputs.text },
+      // Here, so that it is not done for someone who has left the app meanwhile.
+      { onSuccess: (created) => router.push(resultHref(created.id)) }
+    );
   }
 
   return (

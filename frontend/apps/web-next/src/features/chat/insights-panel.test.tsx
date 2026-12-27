@@ -166,7 +166,7 @@ describe("InsightsPanel", () => {
       renderPanel();
       await screen.findByText("Bra svar");
       expect(spies.statsQueries[0]).toMatchObject({
-        start_time: new Date("2026-09-02T00:00:00").toISOString(),
+        start_time: new Date("2026-09-03T00:00:00").toISOString(),
         end_time: new Date("2026-10-03T00:00:00").toISOString(),
         assistant_id: "assistant-1"
       });
@@ -175,7 +175,7 @@ describe("InsightsPanel", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Senaste 7 dagarna" }));
       await waitFor(() =>
         expect(spies.statsQueries.at(-1)).toMatchObject({
-          start_time: new Date("2026-09-25T00:00:00").toISOString(),
+          start_time: new Date("2026-09-26T00:00:00").toISOString(),
           end_time: new Date("2026-10-03T00:00:00").toISOString()
         })
       );

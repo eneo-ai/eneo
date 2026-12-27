@@ -273,6 +273,22 @@
           }
         },
         {
+          "id": "app-results-can-be-loaded-again",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Try again when an app's results do not load",
+            "sv": "Försök igen när en apps resultat inte kunde hämtas"
+          },
+          "body": {
+            "en": "When an app's results could not be loaded, the page now says so and lets you try again. When you go straight to another app, you only see that app's results, and its form starts empty.",
+            "sv": "När en apps resultat inte kunde hämtas säger sidan nu det och låter dig försöka igen. Går du direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt."
+          }
+        },
+        {
           "id": "no-access-page-explained",
           "type": "fixed",
           "area": "platform",
@@ -283,6 +299,19 @@
           "body": {
             "en": "The error page you get when you lack access now says so and links to the start page. It used to ask you to wait or to delete your cookies, which did not help.",
             "sv": "Felsidan du får när du saknar åtkomst säger nu just det och länkar till startsidan. Tidigare blev du ombedd att vänta eller radera cookies, vilket inte hjälpte."
+          }
+        },
+        {
+          "id": "clear-error-when-the-server-is-away",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "Read a clear error when the server does not answer",
+            "sv": "Läs ett tydligt fel när servern inte svarar"
+          },
+          "body": {
+            "en": "When the server could not be reached, such as during an update, an error message could show technical code. It now says that the connection to the server failed, that something went wrong, or that an upload was too large.",
+            "sv": "När servern inte gick att nå, till exempel under en uppdatering, kunde ett felmeddelande visa teknisk kod. Nu står det att anslutningen till servern misslyckades, att något gick fel eller att en uppladdning var för stor."
           }
         },
         {
@@ -423,6 +452,20 @@
           "body": {
             "en": "The upgrade clears the contents of existing question logs. Removing a question also clears any later logs that included it. In Insights, question details tell you when there is no log to display.",
             "sv": "Uppgraderingen tömmer innehållet i befintliga frågeloggar. När en fråga sedan tas bort tömmer Eneo även loggar för senare frågor där den ingick. Under Insikter visar frågedetaljerna när det saknas en logg att visa."
+          }
+        },
+        {
+          "id": "insights-figures-follow-the-period",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "See the right number of days in Insights and Usage",
+            "sv": "Se rätt antal dagar under Insikter och Användning"
+          },
+          "body": {
+            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. The figures always belong to the period you have chosen, also in the Insights of an assistant, and if they cannot be loaded the page says so and lets you try again.",
+            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffrorna hör alltid till den period du har valt, även under en assistents Insikter, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
           }
         },
         {

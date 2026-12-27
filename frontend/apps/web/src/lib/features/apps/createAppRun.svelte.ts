@@ -1,4 +1,5 @@
 import type { App, AppRun } from "@eneo/eneo-js";
+import { onDestroy } from "svelte";
 import { fromStore, toStore } from "svelte/store";
 import { page } from "$app/state";
 import { toast } from "$lib/components/toast";
@@ -10,8 +11,10 @@ import { m } from "$lib/paraglide/messages";
 
 /**
  * Inputs and submission for a run of the app in the current page data. Sets up the
- * `AttachmentManager` the input components read, with rules that follow the app, so it is not
- * recreated when the page switches app.
+ * `AttachmentManager` the input components read, with rules that follow the app.
+ *
+ * The page stays when another app is opened. It needs `{#key}` on the app's id around the
+ * component that calls this, so that what is entered for one app never goes to another.
  *
  * __NOTE__: Can only be called during component initialisation.
  */
@@ -37,6 +40,8 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
 
   let isDragging = $state(false);
   let isSubmitting = $state(false);
+  let isOpen = true;
+  onDestroy(() => (isOpen = false));
 
   async function submit() {
     if (!hasData) {
@@ -53,7 +58,8 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
       text = null;
       clearUploads();
       isSubmitting = false;
-      onCreated(run, app);
+      // Whoever has left the app meanwhile stays where they are. The run is among its results.
+      if (isOpen) onCreated(run, app);
     } catch (err) {
       console.error(err);
       toastError(err);

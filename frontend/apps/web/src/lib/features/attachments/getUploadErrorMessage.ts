@@ -27,7 +27,10 @@ export function getUploadErrorMessage(error: unknown): string {
   }
 
   if (error instanceof EneoError) {
-    return error.getReadableMessage();
+    const message = error.getReadableMessage();
+    if (message) return message;
+    // The answer of a proxy, whose limit on the size of a request can be lower than Eneo's.
+    return error.status === 413 ? m.failure_reason_too_large() : m.request_failed();
   }
 
   if (error instanceof Error && error.message) {

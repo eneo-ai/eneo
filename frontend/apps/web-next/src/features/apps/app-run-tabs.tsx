@@ -29,7 +29,8 @@ export function AppRunTabs({ app, base }: { app: App; base: string }) {
       </TabsList>
       {/* Kept mounted: a peek at Resultat must not throw away the typed text and delete the uploaded files. */}
       <TabsContent value="run" forceMount className="pt-4 data-[state=inactive]:hidden">
-        <RunView app={app} resultHref={resultHref} />
+        {/* A form for each app: what is entered for one must not be sent to the next. */}
+        <RunView key={app.id} app={app} resultHref={resultHref} />
       </TabsContent>
       <TabsContent value="results" className="pt-4">
         <ResultsTable appId={app.id} resultHref={resultHref} />

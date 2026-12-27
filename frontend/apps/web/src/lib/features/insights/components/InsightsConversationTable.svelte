@@ -8,9 +8,11 @@
   import { getInsightsService } from "../InsightsService.svelte";
   import { toStore } from "svelte/store";
   import InsightsConversationPrimaryCell from "./InsightsConversationPrimaryCell.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import { m } from "$lib/paraglide/messages";
 
   const insights = getInsightsService();
+  const loading = $derived(!insights.conversationsLoaded && !insights.conversationsFailed);
   const table = Table.createWithStore(
     toStore(() => insights.conversations),
     999999,
@@ -84,24 +86,41 @@
   });
 </script>
 
+{#snippet failure()}
+  <LoadError
+    message={m.insights_conversations_load_failed()}
+    loading={insights.retryConversations.isLoading || insights.searchConversations.isLoading}
+    onretry={insights.retryConversations}
+  />
+{/snippet}
+
 <div
   class="border-stronger bg-primary relative z-10 row-span-1 overflow-y-auto rounded-md border shadow-md"
   style="content-visibility: auto;"
-  aria-busy={insights.loadMoreConversations.isLoading || insights.searchConversations.isLoading}
+  aria-busy={loading ||
+    insights.loadMoreConversations.isLoading ||
+    insights.searchConversations.isLoading}
 >
+  {#if insights.conversationsFailed && !insights.conversationsLoaded}
+    <div class="p-4">{@render failure()}</div>
+  {/if}
   <Table.Root
     {viewModel}
     resourceName={m.resource_questions()}
     displayAs="list"
     fitted
     actionPadding="tight"
-    emptyMessage={m.no_questions_found_timeframe()}
+    emptyMessage={insights.conversationsLoaded
+      ? m.no_questions_found_timeframe()
+      : loading
+        ? m.loading()
+        : ""}
   ></Table.Root>
 
   <div class="text-secondary flex-col pt-8 pb-12">
     <div class="flex flex-col items-center justify-center gap-2">
-      {#if insights.conversationListError}
-        <p class="text-red-700" role="alert">{m.error_connecting_to_server()}</p>
+      {#if insights.conversationsFailed && insights.conversationsLoaded}
+        {@render failure()}
       {:else if insights.searchConversations.isLoading}
         <p role="status" aria-live="polite">{m.loading_ellipsis()}</p>
       {:else if insights.hasMoreConversations}

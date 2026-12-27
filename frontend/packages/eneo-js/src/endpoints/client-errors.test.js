@@ -33,7 +33,7 @@ describe("client error privacy", () => {
           assert.equal(error.stage, failure === "connection" ? "CONNECTION" : "RESPONSE");
           assert.equal(
             error.getReadableMessage(),
-            failure === "connection" ? "Failed to fetch" : "Password rejected"
+            failure === "connection" ? "" : "Password rejected"
           );
           assert.equal(error.getTraceId(), failure === "connection" ? undefined : "test-trace-id");
           return true;
