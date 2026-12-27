@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../../../../app.css";
 import { m } from "$lib/paraglide/messages";
 import { expectNoAxeViolations } from "$lib/test/axe";
-import { addressParams, restoreFrameUrl } from "$lib/test/shallowRouting";
+import { addressParams, replaceShallowState, restoreFrameUrl } from "$lib/test/shallowRouting";
 
 const showError = vi.hoisted(() => vi.fn());
 vi.mock("$lib/core/errors", async (importOriginal) => ({
@@ -55,18 +55,19 @@ import ChatPage from "./+page.svelte";
 const conversation = (id: number) => ({
   id: `c${id}`,
   name: `Conversation ${id}`,
-  created_at: "2026-12-22T09:00:00Z",
+  created_at: `2026-12-22T09:0${id}:00Z`,
   messages: []
 });
 const list = vi.fn();
 const remove = vi.fn();
 
 /** Opens the history with the two newest of `total` conversations, and `open` in the chat. */
-function openHistory({ open, total }: { open?: number; total: number }) {
-  const opened = open ? `&session_id=c${open}` : "";
+function openHistory({ open, total, test }: { open?: number; total: number; test?: boolean }) {
+  const opened = (open ? `&session_id=c${open}` : "") + (test ? "&test_specialists=1" : "");
   route.url = new URL(
     `https://eneo.test/spaces/s1/chat/?type=assistant&id=a1&tab=history${opened}`
   );
+  replaceShallowState(route, route.url, {});
   const { container } = render(ChatPage, {
     data: {
       eneo: { conversations: { list, delete: remove } },
@@ -136,6 +137,17 @@ it("loads one page for two quick presses, and keeps the keyboard's place", async
   await expect.element(count(m.loaded_all_conversations({ total: 5 }))).toBeInTheDocument();
 });
 
+it("goes on at the conversation that came, also when the oldest are shown first", async () => {
+  openHistory({ total: 3 });
+  await page.getByRole("button", { name: m.created() }).click();
+  await expect.element(page.getByRole("row").nth(1)).toHaveTextContent("Conversation 2");
+  list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 3, next_cursor: null });
+  await page.getByRole("button", { name: m.load_more_conversations() }).click();
+
+  await expect.element(page.getByRole("row").nth(1)).toHaveTextContent("Conversation 1");
+  await expect.element(row(1)).toHaveFocus();
+});
+
 it.each([
   ["the next one", 3, 1, 2],
   ["the one before the last", 2, 2, 2]
@@ -198,6 +210,18 @@ it("names no conversation in the address once the open one is deleted", async ()
     .element(page.getByRole("button", { name: m.load_more_conversations() }))
     .not.toBeInTheDocument();
   expect(addressParams().get("session_id")).toBeNull();
+});
+
+it("does not leave a test of drafts to the chat that follows it", async () => {
+  openHistory({ total: 2, test: true });
+  opened.chat.currentConversation = { ...conversation(2), test_draft_specialists: true };
+  await expect.poll(() => addressParams().get("session_id")).toBe("c2");
+
+  await deleteFirst();
+
+  // Loaded again, the page opens a test when the address says so and names no conversation.
+  await expect.poll(() => addressParams().get("session_id")).toBeNull();
+  expect(addressParams().get("test_specialists")).toBeNull();
 });
 
 it("keeps naming the open conversation when another one is deleted", async () => {
