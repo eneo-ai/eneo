@@ -124,4 +124,22 @@ describe("message parts", () => {
       "Passage 3"
     ]);
   });
+
+  it("removes the values of a SharePoint document's columns with that header", () => {
+    const passage = "Bygglov krävs för plank.\n\ndocument_id: står också i handboken\n\nSe kap. 9.";
+    const sources = mergeSources(
+      [],
+      [],
+      [
+        {
+          id: "reference-1",
+          uri: "eneo://info-blob/document-1#chunk-0",
+          content: `Title: Riktlinje.pdf\nDokumenttyp: Riktlinje\nFastställd: 2026-03-12\ndocument_id: document-1\n\n${passage}`,
+          meta: { title: "Riktlinje.pdf", info_blob_id: "document-1" }
+        }
+      ]
+    );
+
+    expect(sources[0]?.mcpSnippet?.content).toBe(passage);
+  });
 });

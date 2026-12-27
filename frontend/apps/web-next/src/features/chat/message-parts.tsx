@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "use-intl";
 import { useId, useRef, useState } from "react";
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
+import { SourceMetadataList, type SourceMetadataEntry } from "@/features/knowledge/source-metadata";
 import type { Schema } from "@/lib/api/models";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, SessionData, ToolApprovalData } from "@/lib/chat/types";
@@ -30,6 +31,8 @@ export type McpSnippetSource = {
   pageRange?: string | null;
   section?: string | null;
   excerptNumber?: number;
+  /** A SharePoint document's columns. */
+  properties?: SourceMetadataEntry[];
 };
 
 export type SourceChip = {
@@ -47,6 +50,7 @@ type McpMeta = {
   title?: unknown;
   pageRange?: unknown;
   section?: unknown;
+  source_metadata?: unknown;
 };
 
 function mcpMeta(ref: McpToolReference): McpMeta {
@@ -76,13 +80,30 @@ function knowledgeExcerptNumber(uri: string): number | undefined {
   return Number.isSafeInteger(number) ? number + 1 : undefined;
 }
 
-/** The MCP resource's title and internal document ID are tool context, not excerpt text. */
+/** Another MCP server's text and `_meta` are its own; only Eneo's have the shapes below. */
+function isKnowledgeReference(uri: string): boolean {
+  return uri.startsWith("eneo://info-blob/");
+}
+
+/** A SharePoint document's columns, which the excerpt's header has as text for the model. */
+function knowledgeProperties(ref: McpToolReference): SourceMetadataEntry[] | undefined {
+  const entries = isKnowledgeReference(ref.uri) ? mcpMeta(ref).source_metadata : null;
+  return Array.isArray(entries) ? (entries as SourceMetadataEntry[]) : undefined;
+}
+
+/**
+ * The MCP resource's header is tool context, not excerpt text: the title, a
+ * line per column of a SharePoint library, and the internal document ID.
+ */
 function mcpSnippetContent(
   uri: string,
   content: string | null | undefined
 ): string | null | undefined {
-  if (!content || !uri.startsWith("eneo://info-blob/")) return content;
-  return content.replace(/^Title:[^\r\n]*\r?\ndocument_id:[^\r\n]*\r?\n\r?\n/, "");
+  if (!content || !isKnowledgeReference(uri)) return content;
+  return content.replace(
+    /^Title:[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*?document_id:[^\r\n]*\r?\n\r?\n/,
+    ""
+  );
 }
 
 export function sessionDataFromParts(parts: Part[]): SessionData | null {
@@ -169,6 +190,7 @@ export function mergeSources(
           ? sanitizeWebHref(ref.uri)
           : undefined;
       const excerptNumber = knowledgeExcerptNumber(ref.uri);
+      const properties = knowledgeProperties(ref);
       return {
         key: `mcp-${ref.id}`,
         title: mcpSourceLabel(ref),
@@ -181,7 +203,8 @@ export function mergeSources(
               content: mcpSnippetContent(ref.uri, ref.content),
               pageRange,
               section,
-              ...(excerptNumber === undefined ? {} : { excerptNumber })
+              ...(excerptNumber === undefined ? {} : { excerptNumber }),
+              ...(properties && { properties })
             }
       };
     });
@@ -246,6 +269,11 @@ export function McpSnippetButton({
                     ? t("mcp_resource_page_range", { pageRange: snippet.pageRange })
                     : null}
                 </p>
+              )}
+              {snippet.properties && (
+                <div className="mb-3">
+                  <SourceMetadataList entries={snippet.properties} />
+                </div>
               )}
               {snippet.content ? (
                 <MessageResponse className={ANSWER_TEXT_CLASS}>{snippet.content}</MessageResponse>

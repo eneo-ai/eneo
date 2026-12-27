@@ -945,6 +945,7 @@ def test_a_restored_knowledge_reference_names_only_the_document():
     # The inventory stays on the server: collection, website, embedding model,
     # size, availability and the source system's properties.
     assert reference["group_id"] is None and reference["website_id"] is None
+    assert reference["integration_knowledge_id"] is None
     assert reference["metadata"]["embedding_model_id"] == str(UUID(int=0))
     assert reference["metadata"]["size"] == 0
     assert reference["original_available"] is False
@@ -990,6 +991,7 @@ def test_a_streamed_knowledge_reference_names_only_the_document():
     assert reference["metadata"]["url"] == blob.url
     # As on restore: the inventory and the retrieval score stay on the server.
     assert reference["group_id"] is None and reference["website_id"] is None
+    assert reference["integration_knowledge_id"] is None
     assert reference["metadata"]["embedding_model_id"] == str(UUID(int=0))
     assert reference["metadata"]["size"] == 0
     assert reference["original_available"] is False

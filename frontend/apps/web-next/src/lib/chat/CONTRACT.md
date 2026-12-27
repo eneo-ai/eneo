@@ -170,6 +170,11 @@ Emitted for references retrieved **before** generation (right after
 stream. The SDK keeps it as a `source-document` part in stream order
 (`filename` is absent).
 
+`providerMetadata.eneo` says which knowledge the document was found in, by one
+of `group_id` (a collection), `website_id` and `integration_knowledge_id` (one
+item imported from SharePoint or Confluence); the others are null. The client
+takes the name from the partner's knowledge.
+
 ### `file` (generated files)
 
 ```json

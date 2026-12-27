@@ -191,6 +191,22 @@
           }
         },
         {
+          "id": "beta-chat-names-sharepoint-knowledge",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants"]
+          },
+          "title": {
+            "en": "See which SharePoint knowledge an assistant uses",
+            "sv": "Se vilken SharePoint-kunskap en assistent använder"
+          },
+          "body": {
+            "en": "In the beta web app, the button next to the chat box also names what an assistant can search in SharePoint. If that content is inserted into every message, you also see the name under Activity and next to the document in the list of sources.",
+            "sv": "I webbappens beta visar knappen vid chattrutan även vad assistenten kan söka i från SharePoint. Om innehållet infogas i varje meddelande ser du också namnet under Aktivitet och vid dokumentet i listan med källor."
+          }
+        },
+        {
           "id": "sharepoint-picker-keyboard",
           "type": "improved",
           "area": "knowledge",
