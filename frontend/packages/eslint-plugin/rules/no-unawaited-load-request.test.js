@@ -30,6 +30,18 @@ ruleTester.run("no-unawaited-load-request", rule, {
     load(
       `return { all: Promise.allSettled([eneo.apps.list(), eneo.spaces.list()]) };`,
     ),
+    load(
+      `const all = Promise.all([eneo.apps.list(), eneo.spaces.list()]); return { all: await all };`,
+    ),
+    load(
+      `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()]).catch(() => []) };`,
+    ),
+    load(
+      `const all = Promise.all([eneo.apps.list(), eneo.spaces.list()]); all.catch(() => {}); return { all };`,
+    ),
+    load(
+      `return { all: Promise.all([eneo.apps.list().catch(() => []), user]) };`,
+    ),
     // SvelteKit waits for what `load` returns, only not for what is inside it.
     load(`return eneo.apps.get({ id });`),
     load(`return isAdmin ? eneo.apps.get({ id }) : { app: null };`),
@@ -70,6 +82,18 @@ ruleTester.run("no-unawaited-load-request", rule, {
     {
       code: load(
         `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()]) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `const all = Promise.all([eneo.apps.list(), eneo.spaces.list()]); return { all };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()]).then(sort) };`,
       ),
       errors,
     },
