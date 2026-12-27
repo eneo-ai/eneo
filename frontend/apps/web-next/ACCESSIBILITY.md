@@ -87,7 +87,9 @@ says "Radix" it means the legacy shadcn primitives in `src/components/ui`.
   log) gets `role="region"`, a translated `aria-label` and `tabIndex={0}` so it
   can be scrolled from the keyboard.
 - When the focused element disappears (row deleted, dialog closed), move focus
-  somewhere logical: the next row, the list heading or the trigger.
+  somewhere logical: the next row, the list heading or the trigger. The "Try
+  again" of `ListError` does it itself: give the part around it `tabIndex={-1}`,
+  or focus goes to `main`.
 - A button that its own press turns off ("Next" on the last page, "Stop") stays
   focusable: `aria-disabled`, never `disabled`, which drops focus to the top of
   the page. Astryx's buttons do this; turn a list's pages with its `Pagination`.

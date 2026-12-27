@@ -581,6 +581,8 @@ describe("AdminUsersPage paging", () => {
     mend();
     retry.focus();
     fireEvent.click(retry);
+    // A second press, while the first one is on its way.
+    fireEvent.keyDown(retry, { key: "Enter" });
     expect(document.activeElement).toBe(retry);
     expect(await screen.findByText("anna.lind@kommun.se")).toBeTruthy();
     // The button is gone: the keyboard is at the users it brought.

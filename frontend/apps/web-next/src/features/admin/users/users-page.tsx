@@ -364,17 +364,7 @@ export function AdminUsersPage() {
 
         <UserActionScope focusTarget={panelRef} onIssued={showIssued}>
           <div aria-busy={isPlaceholderData || undefined}>
-            <QueryStateBoundary
-              query={{
-                ...usersQuery,
-                refetch: () => {
-                  // "Try again" goes when the users come.
-                  rescue(panelRef.current);
-                  return usersQuery.refetch();
-                }
-              }}
-              rows={5}
-            >
+            <QueryStateBoundary query={usersQuery} rows={5}>
               {(list) =>
                 list.metadata.page > Math.max(1, list.metadata.total_pages) ? (
                   // Past the end, on its way to the last page.

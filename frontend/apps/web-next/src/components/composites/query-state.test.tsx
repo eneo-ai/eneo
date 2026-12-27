@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { keepPreviousData, onlineManager, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useRef, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { EneoApiError } from "@/lib/api/errors";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { cursorPagination, flattenPages } from "@/lib/api/pagination";
@@ -112,6 +115,98 @@ describe("QueryStateBoundary", () => {
     expect(retry.hasAttribute("disabled")).toBe(false);
     fireEvent.click(retry);
     expect(refetch).not.toHaveBeenCalled();
+  });
+
+  describe('the keyboard\'s place when the content comes and "Försök igen" goes', () => {
+    /** Content that cannot be read at first; `deliver` answers the retry. */
+    function Failing({ answer }: { answer: { current: Promise<string> } }) {
+      const content = useQuery({ queryKey: ["content"], queryFn: () => answer.current });
+      return <QueryStateBoundary query={content}>{(text) => <p>{text}</p>}</QueryStateBoundary>;
+    }
+    async function pressRetry(ui: (failing: ReactNode) => ReactNode) {
+      const answer = { current: Promise.reject<string>(new Error("away")) };
+      renderInApp(ui(<Failing answer={answer} />));
+      const retry = await screen.findByRole("button", { name: "Försök igen" });
+      let deliver!: (text: string) => void;
+      answer.current = new Promise((resolve) => (deliver = resolve));
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      return {
+        retry,
+        async deliver() {
+          deliver("Innehållet");
+          expect(await screen.findByText("Innehållet")).toBeTruthy();
+          expect(retry.isConnected).toBe(false);
+        }
+      };
+    }
+
+    it("goes to the part of the page around it, also when a key was pressed meanwhile", async () => {
+      const { retry, deliver } = await pressRetry((failing) => (
+        <main tabIndex={-1}>
+          <section tabIndex={-1} aria-label="Listan">
+            <div>{failing}</div>
+          </section>
+        </main>
+      ));
+      // Pressed again while it loads: the press is ignored.
+      fireEvent.keyDown(retry, { key: "Enter" });
+      fireEvent.click(retry);
+      expect(document.activeElement).toBe(retry);
+      await deliver();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("region", { name: "Listan" }))
+      );
+    });
+
+    it("goes to the title of the dialog it was in", async () => {
+      const { deliver } = await pressRetry((failing) => (
+        <main tabIndex={-1}>
+          <Dialog isOpen onOpenChange={() => {}}>
+            <DialogHeader title="Versioner" />
+            {failing}
+          </Dialog>
+        </main>
+      ));
+      await deliver();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Versioner" }))
+      );
+    });
+
+    it("is left where someone has moved it", async () => {
+      const { deliver } = await pressRetry((failing) => (
+        <main tabIndex={-1}>
+          <button type="button">Något annat</button>
+          {failing}
+        </main>
+      ));
+      const other = screen.getByRole("button", { name: "Något annat" });
+      other.focus();
+      await deliver();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("goes where the page itself puts it", async () => {
+      function Page({ failing }: { failing: ReactNode }) {
+        const rescue = useFocusRescue();
+        const heading = useRef<HTMLHeadingElement>(null);
+        return (
+          <main tabIndex={-1} onClick={() => rescue(heading.current)}>
+            <h1 ref={heading} tabIndex={-1}>
+              Rubriken
+            </h1>
+            {failing}
+          </main>
+        );
+      }
+      const { deliver } = await pressRetry((failing) => <Page failing={failing} />);
+      await deliver();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Rubriken" }));
+    });
   });
 
   it("renders the content with the data once loaded", () => {
