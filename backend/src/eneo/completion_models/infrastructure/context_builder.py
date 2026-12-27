@@ -861,6 +861,9 @@ class _Prompt:
 
     def count_knowledge(self, chunks: Sequence[_InfoBlobChunkLike]) -> int:
         """What the chunks would take up if they were added."""
+        if not chunks:
+            return 0
+
         rendered = self._render_reconstructed_chunks(list(chunks))
         return count_tokens(rendered, self.model_name)
 
