@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -123,23 +124,42 @@ async def test_a_failed_start_is_logged_once_with_the_reason_eneo_wrote(
     assert SENTINEL not in OTELJSONFormatter().format(record)
 
 
+@pytest.mark.parametrize(
+    ("environment", "named"),
+    [
+        (
+            {
+                "OBJECT_CONTENT_ENDPOINT_URL": f"https://storage.example/{SENTINEL}",
+                "OBJECT_CONTENT_BUCKET": "files",
+                "OBJECT_CONTENT_ACCESS_KEY_ID": SENTINEL,
+                "OBJECT_CONTENT_SECRET_ACCESS_KEY": SENTINEL,
+                "OBJECT_CONTENT_DEPLOYMENT_ID": "7cbf4d29-5f0b-4f8e-9c63-0a4c3a1f1f0e",
+            },
+            "OBJECT_CONTENT_ENDPOINT_URL: endpoint_url must not contain a path, query, "
+            "or fragment; OBJECT_CONTENT_REGION: Field required",
+        ),
+        (
+            {"FILE_ICON_BACKFILL_BATCH_ROWS": "0"},
+            "FILE_ICON_BACKFILL_BATCH_ROWS: Input should be greater than or equal to 1",
+        ),
+    ],
+)
 @pytest.mark.asyncio
 async def test_a_setting_object_storage_refuses_is_named(
-    monkeypatch: pytest.MonkeyPatch, services: SimpleNamespace
+    monkeypatch: pytest.MonkeyPatch,
+    services: SimpleNamespace,
+    environment: dict[str, str],
+    named: str,
 ) -> None:
     """The settings are read when the runtime starts, before it connects."""
     monkeypatch.setattr(
         lifespan_module, "object_content_runtime", ObjectContentRuntime()
     )
-    for name, value in {
-        "ENDPOINT_URL": f"https://storage.example/{SENTINEL}",
-        "BUCKET": "files",
-        "ACCESS_KEY_ID": SENTINEL,
-        "SECRET_ACCESS_KEY": SENTINEL,
-        "DEPLOYMENT_ID": "7cbf4d29-5f0b-4f8e-9c63-0a4c3a1f1f0e",
-    }.items():
-        monkeypatch.setenv(f"OBJECT_CONTENT_{name}", value)
-    monkeypatch.delenv("OBJECT_CONTENT_REGION", raising=False)
+    for name in os.environ:
+        if name.upper().startswith(("OBJECT_CONTENT_", "FILE_ICON_BACKFILL_")):
+            monkeypatch.delenv(name)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
 
     with (
         emitted(lifespan_module.logger) as records,
@@ -149,9 +169,7 @@ async def test_a_setting_object_storage_refuses_is_named(
 
     [record] = logged_errors(records, "ObjectContentConfigurationError")
     assert record.getMessage().startswith(
-        "Startup failed: Object storage settings are not valid: "
-        "OBJECT_CONTENT_ENDPOINT_URL: endpoint_url must not contain a path, query, "
-        "or fragment; OBJECT_CONTENT_REGION: Field required: "
+        f"Startup failed: Object storage settings are not valid: {named}: "
         "ObjectContentConfigurationError <- ValidationError at "
     )
 

@@ -26,6 +26,7 @@ from eneo.object_content.configuration import (
     load_object_content_core_settings,
     load_object_content_settings,
     load_object_store_operator_settings,
+    read_settings,
 )
 from eneo.object_content.content import (
     ContentMoveState,
@@ -194,7 +195,7 @@ class ObjectContentRuntime:
             object_store_provider=provider,
         )
         self._file_icon_backfill = FileIconBackfill(
-            file_icon_backfill_settings or FileIconBackfillSettings(),
+            file_icon_backfill_settings or read_settings(FileIconBackfillSettings),
             self._service,
             self._database,
         )

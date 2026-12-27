@@ -15,6 +15,7 @@ from eneo.object_content.configuration import (
     load_object_content_settings,
     load_object_store_operator_settings,
 )
+from eneo.object_content.content import ObjectContentConfigurationError
 
 
 def _clear_object_content_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,7 +170,9 @@ def test_partial_object_content_environment_fails_closed(
     _clear_object_content_environment(monkeypatch)
     monkeypatch.setenv("OBJECT_CONTENT_ENDPOINT_URL", "https://objects.example.test")
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(
+        ObjectContentConfigurationError, match="OBJECT_CONTENT_REGION: Field required"
+    ):
         load_object_content_settings()
 
 
@@ -191,8 +194,16 @@ def test_object_content_configuration_accepts_private_reference_endpoint() -> No
     assert "test-secret" not in repr(settings)
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "objects.example.test",
+        # A full-width colon: the URL parser itself refuses it, quoting the URL.
+        "objects.example.test\uff1a9000",
+    ],
+)
 def test_rejected_endpoint_credentials_are_not_rendered_by_startup(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
     # Keep both sentinels short enough that Pydantic cannot hide them through
     # its generic middle-of-value truncation.
@@ -202,7 +213,7 @@ def test_rejected_endpoint_credentials_are_not_rendered_by_startup(
     _clear_object_content_environment(monkeypatch)
     monkeypatch.setenv(
         "OBJECT_CONTENT_ENDPOINT_URL",
-        f"https://{sentinel_username}:{sentinel_password}@objects.example.test",
+        f"https://{sentinel_username}:{sentinel_password}@{host}",
     )
     monkeypatch.setenv("OBJECT_CONTENT_REGION", "local")
     monkeypatch.setenv("OBJECT_CONTENT_BUCKET", "eneo-content")
@@ -213,10 +224,12 @@ def test_rejected_endpoint_credentials_are_not_rendered_by_startup(
         "a2d539af-fef0-42aa-a7f8-14376947be2c",
     )
 
-    with pytest.raises(ValidationError) as captured:
+    with pytest.raises(ObjectContentConfigurationError) as captured:
         load_object_content_settings()
 
-    rendered = str(captured.value)
+    # A traceback shows the cause as well.
+    rendered = f"{captured.value} {captured.value.__cause__}"
+    assert "OBJECT_CONTENT_ENDPOINT_URL" in rendered
     assert sentinel_username not in rendered
     assert sentinel_password not in rendered
 

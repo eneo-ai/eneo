@@ -1,19 +1,21 @@
 import os
-from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Self, cast
+from typing import Literal, Self, TypeVar
 from urllib.parse import urlparse
 from uuid import UUID
 
 from pydantic import (
     Field,
     SecretStr,
+    ValidationError,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eneo.main.config import describe_configuration_errors
 from eneo.main.logging import get_logger
+from eneo.object_content.content import ObjectContentConfigurationError
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -193,7 +195,11 @@ class ObjectContentSettings(ObjectContentCoreSettings, ObjectStoreOperatorSettin
     @field_validator("endpoint_url")
     @classmethod
     def validate_endpoint_url(cls, value: str) -> str:
-        parsed = urlparse(value)
+        try:
+            parsed = urlparse(value)
+        except ValueError:
+            # The parser's own message can quote the URL with its credentials.
+            raise ValueError("endpoint_url must be an absolute HTTP(S) URL") from None
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("endpoint_url must be an absolute HTTP(S) URL")
         try:
@@ -258,6 +264,21 @@ class ObjectContentSettings(ObjectContentCoreSettings, ObjectStoreOperatorSettin
         return f"v1/{self.deployment_id.hex}/"
 
 
+SettingsT = TypeVar("SettingsT", bound=BaseSettings)
+
+
+def read_settings(model: type[SettingsT]) -> SettingsT:
+    """``model`` from the environment; refuses naming the variables that are wrong."""
+    try:
+        return model()
+    except ValidationError as error:
+        prefix = model.model_config.get("env_prefix", "")
+        problems = "; ".join(describe_configuration_errors(error, prefix))
+        raise ObjectContentConfigurationError(
+            f"Object storage settings are not valid: {problems}"
+        ) from error
+
+
 def load_object_content_settings() -> ObjectContentSettings | None:
     connection_fields = {
         "endpoint_url",
@@ -273,16 +294,11 @@ def load_object_content_settings() -> ObjectContentSettings | None:
     }
     if not any(name.upper() in remote_environment_names for name in os.environ):
         return None
-    settings_factory = cast(Callable[[], ObjectContentSettings], ObjectContentSettings)
-    return settings_factory()
+    return read_settings(ObjectContentSettings)
 
 
 def load_object_content_core_settings() -> ObjectContentCoreSettings:
-    settings_factory = cast(
-        Callable[[], ObjectContentCoreSettings],
-        ObjectContentCoreSettings,
-    )
-    settings = settings_factory()
+    settings = read_settings(ObjectContentCoreSettings)
     if any(name.upper() == _DEPRECATED_INLINE_LIMIT_VARIABLE for name in os.environ):
         _warn_deprecated_inline_limit(settings.inline_maximum_bytes)
     return settings
@@ -309,8 +325,4 @@ def _warn_deprecated_inline_limit(inline_maximum_bytes: int) -> None:
 
 
 def load_object_store_operator_settings() -> ObjectStoreOperatorSettings:
-    settings_factory = cast(
-        Callable[[], ObjectStoreOperatorSettings],
-        ObjectStoreOperatorSettings,
-    )
-    return settings_factory()
+    return read_settings(ObjectStoreOperatorSettings)
