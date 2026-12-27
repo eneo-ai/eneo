@@ -66,6 +66,26 @@ for (const { session, path } of [
   });
 }
 
+test("an error in the caller's callback neither ends the answer nor hides why it failed", async () => {
+  const ask = {
+    assistant: { id: "a" },
+    question: "Hello",
+    files: [],
+    onAnswer: () => {
+      throw new Error("The text cannot be drawn.");
+    }
+  };
+
+  const response = await answering(partial).assistants.ask(ask);
+  assert.equal(response.answer, "An exit strategy");
+
+  await assert.rejects(answering([...partial, failure]).assistants.ask(ask), (error) => {
+    assert.ok(error instanceof EneoError);
+    assert.equal(error.response.code, "provider_connection_lost");
+    return true;
+  });
+});
+
 test("a failure before any text names the conversation it belongs to", async () => {
   const { assistants } = answering([failure]);
 

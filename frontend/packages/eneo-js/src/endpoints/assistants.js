@@ -216,17 +216,16 @@ export function initAssistants(client) {
           },
           onMessage: (ev, controller) => {
             if (ev.data == "") return;
-            let data;
+            if (ev.event === "error") throw failedAnswer(JSON.parse(ev.data));
             try {
-              data = JSON.parse(ev.data);
+              const data = JSON.parse(ev.data);
+              response = data;
+              if (data.answer) {
+                answer += data.answer;
+                if (onAnswer) onAnswer(data, controller);
+              }
             } catch (e) {
               return;
-            }
-            if (ev.event === "error") throw failedAnswer(data);
-            response = data;
-            if (data.answer) {
-              answer += data.answer;
-              if (onAnswer) onAnswer(data, controller);
             }
           }
         },
