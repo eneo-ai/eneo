@@ -39,6 +39,8 @@ class InsightsService {
   previewedConversation = $state<Conversation | null>(null);
   previewLoadError = $state<string | null>(null);
   // Handling to ask some stuff
+  /** A question about the chat partner is being answered. */
+  asking = $state(false);
   question = $state("");
   answer = $state("");
   analysisJobId = $state<string | null>(null);
@@ -82,6 +84,7 @@ class InsightsService {
       this.#analysisPollRequestId += 1;
       this.previewedConversation = null;
       this.previewLoadError = null;
+      this.asking = false;
       this.answer = "";
       this.question = "";
       this.conversationFilter = "";
@@ -223,60 +226,51 @@ class InsightsService {
     this.previewedConversation = loadedConversation;
   });
 
-  askQuestion = createAsyncState(async (question: string) => {
+  async askQuestion(question: string) {
+    this.chosen.settle();
     const requestId = ++this.#analysisPollRequestId;
+    /** Another chat partner can be open when the answer comes. */
+    const isCurrent = () => requestId === this.#analysisPollRequestId;
+    this.asking = true;
     this.answer = "";
     this.question = question;
     this.analysisJobId = null;
     this.analysisJobStatus = null;
     this.analysisJobError = null;
 
-    let response;
     try {
-      response = await this.#eneo.analytics.insights.ask({
+      const response = await this.#eneo.analytics.insights.ask({
         ...periodQuery(this.chosen.value),
         chatPartner: this.#chatPartner,
         question,
         processingMode: "auto",
         onAnswer: (answer) => {
-          this.answer += answer;
+          if (isCurrent()) this.answer += answer;
         }
       });
-    } catch (error) {
+      if (!isCurrent()) return;
+
+      if (response?.isAsync && response?.jobId) {
+        this.analysisJobId = response.jobId;
+        this.analysisJobStatus = response.status ?? "queued";
+        await this.#pollAnalysisJob(response.jobId, isCurrent);
+      } else {
+        this.analysisJobStatus = response?.status ?? "completed";
+        this.answer = response.answer;
+      }
+    } catch {
+      if (!isCurrent()) return;
       this.analysisJobStatus = "failed";
       this.analysisJobError = "failed";
-      return;
+    } finally {
+      if (isCurrent()) this.asking = false;
     }
+  }
 
-    if (requestId !== this.#analysisPollRequestId) {
-      return;
-    }
-
-    if (response?.isAsync && response?.jobId) {
-      this.analysisJobId = response.jobId;
-      this.analysisJobStatus = response.status ?? "queued";
-      await this.#pollAnalysisJob(response.jobId, requestId);
-      return;
-    }
-
-    this.analysisJobStatus = response?.status ?? "completed";
-    this.answer = response.answer;
-  });
-
-  async #pollAnalysisJob(jobId: string, requestId: number): Promise<void> {
+  async #pollAnalysisJob(jobId: string, isCurrent: () => boolean): Promise<void> {
     for (let attempt = 0; attempt < 120; attempt += 1) {
-      if (requestId !== this.#analysisPollRequestId) {
-        return;
-      }
-
-      let status;
-      try {
-        status = await this.#eneo.analytics.insights.getJobStatus({ jobId });
-      } catch (error) {
-        this.analysisJobStatus = "failed";
-        this.analysisJobError = "failed";
-        return;
-      }
+      const status = await this.#eneo.analytics.insights.getJobStatus({ jobId });
+      if (!isCurrent()) return;
       this.analysisJobStatus = status.status ?? "processing";
 
       if (status.status === "completed") {
@@ -291,6 +285,7 @@ class InsightsService {
       }
 
       await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (!isCurrent()) return;
     }
 
     this.analysisJobStatus = "failed";

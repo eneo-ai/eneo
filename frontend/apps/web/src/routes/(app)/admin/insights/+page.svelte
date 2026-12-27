@@ -19,14 +19,18 @@
   import Users from "@lucide/svelte/icons/users";
   import Activity from "@lucide/svelte/icons/activity";
   import { formatNumber } from "$lib/core/formatting/formatNumber";
-  import { countDays, lastDays, type Period } from "$lib/core/helpers/period";
+  import { countDays, lastDays, periodQuery, type Period } from "$lib/core/helpers/period";
 
   import InteractiveGraph from "./InteractiveGraph.svelte";
   import { writable } from "svelte/store";
   import { m } from "$lib/paraglide/messages";
   import LoadError from "$lib/components/LoadError.svelte";
   import { ChosenPeriod } from "$lib/features/insights/ChosenPeriod.svelte";
-  import { PeriodFigures, retryFailed } from "$lib/features/insights/PeriodFigures.svelte";
+  import {
+    PeriodFigures,
+    remembered,
+    retryFailed
+  } from "$lib/features/insights/PeriodFigures.svelte";
 
   const eneo = getEneo();
   let selectedTab = writable<string>();
@@ -56,26 +60,24 @@
   };
   const usage = new PeriodFigures(
     () => period,
-    async (period) => ({
+    remembered(async (period) => ({
       period,
       data: await eneo.analytics.getAggregated(query(period)),
       updated: new Date()
-    })
+    }))
   );
   const previousUsage = new PeriodFigures(
     () => (showComparison ? daysBefore(period) : undefined),
-    (period) => eneo.analytics.getAggregated(query(period))
+    remembered((period) => eneo.analytics.getAggregated(query(period)))
   );
   const activity = new PeriodFigures(
     () => period,
-    (period) => eneo.analytics.getAssistantActivity(query(period))
+    remembered((period) => eneo.analytics.getAssistantActivity(query(period)))
   );
+  // Counted as in Usage, where the card leads to.
   const tokens = new PeriodFigures(
     () => period,
-    (period) => {
-      const { start: startDate, end: endDate } = query(period);
-      return eneo.usage.tokens.getSummary({ startDate, endDate });
-    }
+    remembered((period) => eneo.usage.tokens.getSummary(periodQuery(period)))
   );
 
   let analyticsData = $derived(usage.value?.data);
