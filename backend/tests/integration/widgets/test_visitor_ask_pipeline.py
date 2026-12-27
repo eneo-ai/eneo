@@ -32,6 +32,7 @@ from eneo.ai_models.completion_models.completion_model import (
 from eneo.assistants.references import ReferencesService
 from eneo.audit.application.audit_service import AuditService
 from eneo.audit.domain.action_types import ActionType
+from eneo.completion_models.domain.execution_budget import ExecutionLimitReached
 from eneo.completion_models.infrastructure.adapters.base_adapter import ProviderInput
 from eneo.completion_models.infrastructure.completion_service import (
     CompletionService,
@@ -1592,6 +1593,27 @@ async def test_truncated_specialist_is_charged_but_hidden_live_and_on_reload(
         )
     ).json()
     assert usage["budget_used_today"] == 3 * (30 + 7)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_visitor_is_told_of_a_limit_while_the_turn_holds_its_transaction(
+    client, active_widget, package_specialist, visitor_pipeline
+):
+    """A visitor's turn is one transaction until its last event. The save of
+    what it had waits for that, so the turn must not wait for the save."""
+
+    async def reach_the_limit() -> None:
+        raise ExecutionLimitReached("tool_calls")
+
+    visitor_pipeline["seen"].before_follow_up = reach_the_limit
+    public = active_widget["public_id"]
+    token = await _mint(client, public)
+
+    events = await asyncio.wait_for(_ask(client, public, token), timeout=10)
+
+    kind, failure = events[-1]
+    assert (kind, failure["code"]) == ("error", "answer_unavailable")
 
 
 @pytest.mark.integration

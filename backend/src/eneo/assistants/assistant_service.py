@@ -3461,7 +3461,7 @@ class AssistantService:
                         reference_chunks, stored_mcp_references = _sources(
                             response_string, mcp_tool_references
                         )
-                        schedule_background_save(
+                        partial_save = schedule_background_save(
                             persist_partial_question_answer(
                                 tenant_id=tenant_id,
                                 question_id=question_id,
@@ -3483,6 +3483,8 @@ class AssistantService:
                                 mcp_tool_references=stored_mcp_references or None,
                             )
                         )
+                        if active_delegation is not None:
+                            active_delegation.partial_save = partial_save
                         logger.info(
                             "Scheduled partial chat answer save on stream abort: "
                             f"assistant={assistant_id} question_id={question_id} "
@@ -4887,7 +4889,7 @@ class AssistantService:
                             if isinstance(exc, ExecutionLimitReached)
                             else "duration"
                         )
-                        yield Completion(
+                        failure = Completion(
                             response_type=ResponseType.ERROR,
                             error="This turn reached its execution limit. Available results are incomplete.",
                             error_code=422,
@@ -4895,7 +4897,7 @@ class AssistantService:
                             stop=True,
                         )
                     except UnauthorizedException:
-                        yield Completion(
+                        failure = Completion(
                             response_type=ResponseType.ERROR,
                             error="Access or assistant configuration changed. Start a new turn.",
                             error_code=403,
@@ -4908,7 +4910,14 @@ class AssistantService:
                         # failure, a bug too, ends the stream with an error
                         # event rather than a dropped connection without
                         # persistence.
-                        yield _failed_turn(exc, question_id=question_id)
+                        failure = _failed_turn(exc, question_id=question_id)
+                    else:
+                        return
+                    if delegation.partial_save is not None:
+                        await self.session_service.wait_for_partial_save(
+                            delegation.partial_save
+                        )
+                    yield failure
 
             # Execution starts when consumed, after the request's preparation
             # transaction has committed. Non-streaming HTTP clients drain this

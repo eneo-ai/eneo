@@ -199,17 +199,12 @@ async def test_a_failed_turn_with_specialists_keeps_its_status_without_streaming
     assert body["eneo_error_code"] == category
 
 
-async def _streamed(*chunks: Completion) -> tuple[list[dict[str, str]], UUID, bool]:
-    """The frames the assistants endpoint streams, the conversation they belong
-    to, and whether the turn was read to its end."""
-    finished = False
+async def _streamed(*chunks: Completion) -> tuple[list[dict[str, str]], UUID]:
+    """The frames the assistants endpoint streams, and the conversation they belong to."""
 
     async def answer() -> AsyncGenerator[Completion, None]:
-        nonlocal finished
         for chunk in chunks:
             yield chunk
-        # Where the service saves the answer, after its last event.
-        finished = True
 
     turn = _specialist_turn()
     turn.answer = answer()
@@ -226,7 +221,7 @@ async def _streamed(*chunks: Completion) -> tuple[list[dict[str, str]], UUID, bo
         dict(line.split(": ", 1) for line in frame.splitlines())
         for frame in body.replace("\r\n", "\n").strip().split("\n\n")
     ]
-    return frames, turn.session.id, finished
+    return frames, turn.session.id
 
 
 async def test_the_assistants_endpoint_tells_a_failed_answer_from_a_finished_one():
@@ -239,9 +234,9 @@ async def test_the_assistants_endpoint_tells_a_failed_answer_from_a_finished_one
         stop=True,
     )
 
-    whole, _, _ = await _streamed(text)
-    cut_off, session_id, finished = await _streamed(text, error)
-    failed_first, _, _ = await _streamed(error)
+    whole, _ = await _streamed(text)
+    cut_off, session_id = await _streamed(text, error)
+    failed_first, _ = await _streamed(error)
 
     # An answer's own frames have no event name, as before.
     assert [set(frame) for frame in whole] == [{"data"}]
@@ -254,7 +249,6 @@ async def test_the_assistants_endpoint_tells_a_failed_answer_from_a_finished_one
         "error_code": 503,
         "code": "provider_connection_lost",
     }
-    assert finished
     assert [frame.get("event") for frame in failed_first] == ["error"]
 
 

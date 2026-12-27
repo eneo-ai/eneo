@@ -417,8 +417,7 @@ async def _drain_answer(
 
     Such a turn always answers as a stream. Its text, files and MCP references
     end up on `response`; the cited knowledge and the consultations are returned.
-    A failure that the turn reports is raised once the stream has ended: the turn is
-    saved after its last event.
+    A failure that the turn reports is raised once the stream has ended.
     """
     if isinstance(response.answer, str):
         return [], []
@@ -477,7 +476,6 @@ async def to_response(
                             tools=response.tools,
                         ).model_dump_json()
                     elif chunk.response_type == ResponseType.ERROR:
-                        # Read on to the end: the turn is saved after it.
                         yield to_sse_response(chunk, session_id=response.session.id)
 
         return ClosingEventSourceResponse(
