@@ -201,10 +201,11 @@ describe("ChatService answers left behind", () => {
       });
       let settle = () => {};
       const first = page("after-2", "session-1", "session-2");
+      const all = page(null, "session-1", "session-2", "session-3");
       const list = vi
         .fn()
-        .mockImplementation(async ({ pagination }) =>
-          pagination.cursor ? page(null, "session-3") : first
+        .mockImplementation(async ({ pagination: { cursor, limit } }) =>
+          cursor ? page(null, "session-3") : limit > 100 ? all : first
         )
         .mockReturnValueOnce(
           new Promise((resolve, reject) => {

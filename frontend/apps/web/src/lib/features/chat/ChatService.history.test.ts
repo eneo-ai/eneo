@@ -6,26 +6,30 @@ vi.mock("$lib/core/errors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/core/errors")>()),
   toastError: showError
 }));
+vi.mock("$lib/core/constants", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/core/constants")>()),
+  PAGINATION: { PAGE_SIZE: 2 }
+}));
 
-type Request = { pagination: { cursor?: number } };
+type Request = { pagination: { cursor?: number; limit?: number } };
 
-/** A server with conversations 1 to `count`, newest first and two to a page. */
+/** A server with conversations 1 to `count`, newest first. */
 function server(count: number) {
   let stored = Array.from({ length: count }, (_, i) => ({
     id: count - i,
     name: `No ${count - i}`
   }));
-  const page = (cursor = Infinity) => {
+  const page = ({ cursor = Infinity, limit = 2 }: Request["pagination"] = {}) => {
     const rest = stored.filter(({ id }) => id <= cursor);
     return {
-      items: rest.slice(0, 2).map(({ id, name }) => ({ id: String(id), name })),
+      items: rest.slice(0, limit).map(({ id, name }) => ({ id: String(id), name })),
       total_count: stored.length,
-      next_cursor: rest[2]?.id ?? null
+      next_cursor: rest[limit]?.id ?? null
     };
   };
   return {
     page,
-    list: vi.fn(async ({ pagination }: Request): Promise<unknown> => page(pagination.cursor)),
+    list: vi.fn(async ({ pagination }: Request): Promise<unknown> => page(pagination)),
     /** Another tab starts the next conversation. */
     startElsewhere: () => {
       stored = [{ id: stored[0].id + 1, name: "Elsewhere" }, ...stored];
@@ -44,7 +48,7 @@ function holdNextAnswer(conversations: ReturnType<typeof server>) {
   let answer!: () => void;
   let fail!: () => void;
   conversations.list.mockImplementationOnce(({ pagination }) => {
-    const asked = conversations.page(pagination.cursor);
+    const asked = conversations.page(pagination);
     return new Promise((resolve, reject) => {
       answer = () => resolve(asked);
       fail = () => reject(new Error("offline"));
@@ -248,17 +252,19 @@ describe("ChatService loading more of the history", () => {
   });
 
   it("reads the list from the start when one has been started elsewhere meanwhile", async () => {
-    const conversations = server(3);
+    const conversations = server(5);
     const chat = new ChatService(open(conversations));
     conversations.startElsewhere();
 
     await chat.loadMoreConversations();
-    expect(ids(chat)).toBe("3 2 1");
-    expect(chat.totalConversations).toBe(4);
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("5 4 3 2 1");
+    expect(chat.totalConversations).toBe(6);
     expect(chat.hasMoreConversations).toBe(true);
 
+    // With everything that was shown, however many pages that was.
     await chat.loadMoreConversations();
-    expect(ids(chat)).toBe("4 3 2 1");
+    expect(ids(chat)).toBe("6 5 4 3 2 1");
     expect(chat.hasMoreConversations).toBe(false);
   });
 
