@@ -120,6 +120,22 @@ def test_a_failure_that_also_caused_its_group_is_described_once() -> None:
     assert facts["error_type"] == "ExceptionGroup <- TimeoutError"
 
 
+def test_the_first_failure_keeps_a_cause_that_its_group_was_raised_from_too() -> None:
+    refused = _failed_with_a_status()
+    members = [refused, _httpx_error(503)]
+    try:
+        raise ExceptionGroup("in a TaskGroup", members) from refused.__cause__
+    except ExceptionGroup as group:
+        facts = error_facts(group)
+
+    assert facts["error_type"] == (
+        "ExceptionGroup <- RuntimeError <- _ProviderError"
+        " | ExceptionGroup <- HTTPStatusError"
+    )
+    assert facts["error_status"] == 400
+    assert str(facts["error_at"]).endswith("in _fail")
+
+
 def test_a_failure_taken_out_of_its_group_is_described_once() -> None:
     """Raising a group's member while handling the group links the two in a ring."""
     group = _raised(ExceptionGroup("in a TaskGroup", [KeyError("private input")]))

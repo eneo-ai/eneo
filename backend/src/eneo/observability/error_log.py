@@ -100,16 +100,18 @@ def _failures(error: BaseException) -> list[list[BaseException]]:
     says nothing about the others.
     """
     failures: list[list[BaseException]] = []
-    seen = {id(error)}
+    described: set[int] = set()
     pending = [[error]]
     while pending:
         failure = pending.pop()
-        inner: list[BaseException] = []
-        for each in _raised_from(failure[-1]):
-            # What a group holds can also be what it was raised from.
-            if id(each) not in seen:
-                seen.add(id(each))
-                inner.append(each)
+        # What a group holds, or what that was raised from, can also be what the
+        # group was raised from.
+        if id(failure[-1]) in described:
+            continue
+        described.add(id(failure[-1]))
+        inner = [
+            each for each in _raised_from(failure[-1]) if id(each) not in described
+        ]
         if not inner:
             failures.append(failure)
         pending.extend([*failure, each] for each in reversed(inner))
