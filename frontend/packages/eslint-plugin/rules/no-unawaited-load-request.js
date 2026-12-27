@@ -36,22 +36,6 @@ const enclosingFunction = (node) => {
   return current;
 };
 
-/** What `eneo.apps.list().then(sort)` starts with, `eneo`, and its calls, last one first. */
-const chainOf = (node) => {
-  const calls = [];
-  let current = withoutType(node);
-  while (
-    current.type === "CallExpression" ||
-    current.type === "MemberExpression"
-  ) {
-    if (current.type === "CallExpression") calls.push(current);
-    current = withoutType(
-      current.type === "CallExpression" ? current.callee : current.object,
-    );
-  }
-  return { start: current.type === "Identifier" && current.name, calls };
-};
-
 const method = (call) => call.callee.property?.name;
 
 const handlesFailure = (call) =>
@@ -78,19 +62,61 @@ const rule = {
       return scope?.set.get(identifier.name);
     };
 
-    /** Also several in one, as in `Promise.all([eneo.apps.list(), eneo.spaces.list()])`. */
-    const isUnhandledRequest = (node) => {
-      const { start, calls } = chainOf(node);
-      if (calls.length === 0 || calls.some(handlesFailure)) return false;
-      const first = calls.at(-1);
+    /** What a variable is declared with, once: `path` ends one that holds itself. */
+    const heldBy = (node, path) => {
+      if (node.type !== "Identifier" || node.name === "eneo") return null;
+      const declared = variableOf(node)?.defs[0]?.node;
+      return declared?.type === "VariableDeclarator" &&
+        declared.id.type === "Identifier" &&
+        !path.includes(declared.init)
+        ? declared.init
+        : null;
+    };
+
+    /**
+     * What `eneo.apps.list().then(sort)` starts with, `eneo`, and its calls, last one first.
+     * A variable stands for what it holds, but not for a function that is called.
+     */
+    const chainOf = (node, path) => {
+      const calls = [];
+      let current = withoutType(node);
+      for (;;) {
+        if (current.type === "CallExpression") {
+          calls.push(current);
+          current = withoutType(current.callee);
+          if (current.type === "Identifier") break;
+        } else if (current.type === "MemberExpression") {
+          current = withoutType(current.object);
+        } else {
+          const held = heldBy(current, path);
+          if (!held) break;
+          path = [...path, held];
+          current = withoutType(held);
+        }
+      }
+      return {
+        start: current.type === "Identifier" && current.name,
+        calls,
+        path,
+      };
+    };
+
+    /** Also several in one, which fails with any of them: `Promise.all([eneo.apps.list(), spaces])`. */
+    const isUnhandledRequest = (node, path) => {
+      const chain = chainOf(node, path);
+      if (chain.calls.length === 0 || chain.calls.some(handlesFailure))
+        return false;
+      const first = chain.calls.at(-1);
       // The address of an icon, not a request for it.
-      if (start === "eneo") return method(first) !== "url";
+      if (chain.start === "eneo") return method(first) !== "url";
       const [many] = first.arguments;
       return (
-        start === "Promise" &&
+        chain.start === "Promise" &&
         method(first) !== "allSettled" &&
         many?.type === "ArrayExpression" &&
-        many.elements.some((element) => element && isUnhandledRequest(element))
+        many.elements.some(
+          (element) => element && isUnhandledRequest(element, chain.path),
+        )
       );
     };
 
@@ -103,49 +129,47 @@ const rule = {
           handlesFailure(parent.parent),
       );
 
-    function check(node) {
+    /** Reports the requests in a value. One that a variable holds is reported at `place`. */
+    function check(node, place, path = []) {
       const value = withoutType(node);
+      const checkPart = (part) => part && check(part, place, path);
       switch (value.type) {
         case "ObjectExpression":
           for (const property of value.properties)
-            if (property.type === "Property") check(property.value);
+            if (property.type === "Property") checkPart(property.value);
           break;
         case "ArrayExpression":
-          for (const element of value.elements) if (element) check(element);
+          value.elements.forEach(checkPart);
           break;
         case "ConditionalExpression":
-          check(value.consequent);
-          check(value.alternate);
+          checkPart(value.consequent);
+          checkPart(value.alternate);
           break;
         case "LogicalExpression":
-          check(value.left);
-          check(value.right);
+          checkPart(value.left);
+          checkPart(value.right);
           break;
         case "Identifier": {
-          const variable = variableOf(value);
-          const declared = variable?.defs[0]?.node;
-          if (
-            declared?.type === "VariableDeclarator" &&
-            declared.id.type === "Identifier" &&
-            declared.init &&
-            isUnhandledRequest(declared.init) &&
-            !isHandledElsewhere(variable)
-          )
-            context.report({ node: value, messageId: "unawaited" });
+          const held = heldBy(value, path);
+          if (held && !isHandledElsewhere(variableOf(value)))
+            check(held, place ?? value, [...path, held]);
           break;
         }
         case "CallExpression":
-          if (isUnhandledRequest(value))
-            context.report({ node: value, messageId: "unawaited" });
+          if (isUnhandledRequest(value, path))
+            context.report({ node: place ?? value, messageId: "unawaited" });
       }
     }
 
-    function checkReturned(node) {
+    function checkReturned(node, place, path = []) {
       const value = withoutType(node);
-      if (value.type === "ConditionalExpression") {
-        checkReturned(value.consequent);
-        checkReturned(value.alternate);
-      } else if (value.type === "ObjectExpression") check(value);
+      const held = heldBy(value, path);
+      if (held) {
+        checkReturned(held, place ?? value, [...path, held]);
+      } else if (value.type === "ConditionalExpression") {
+        checkReturned(value.consequent, place, path);
+        checkReturned(value.alternate, place, path);
+      } else if (value.type === "ObjectExpression") check(value, place, path);
     }
 
     return {
