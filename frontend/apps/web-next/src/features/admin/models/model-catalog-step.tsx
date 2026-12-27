@@ -350,16 +350,18 @@ export function ModelCatalogStep({
   }
 
   const selectedModels = useMemo(() => [...selected.values()], [selected]);
+  // What only a completion model has, also when the type was not known yet at the pick.
+  const completionModels = mode === "completion" ? selectedModels : [];
   /** The fields of the limits to put right, in the order they stand. */
-  const limitProblems = selectedModels.flatMap((model) => {
+  const limitProblems = completionModels.flatMap((model) => {
     const missing = missingTokenLimits(model, mode);
     return TOKEN_LIMITS.filter(
       (limit) => missing.includes(limit) || rejectedLimits.has(limitField(model, limit))
     ).map((limit) => limitField(model, limit));
   });
   // A model that reasons has levels to set, whatever else is known of it.
-  const ownDetailModels = selectedModels.filter(
-    (model) => model.asksLimits || (mode === "completion" && model.supports_reasoning)
+  const ownDetailModels = completionModels.filter(
+    (model) => model.asksLimits || model.supports_reasoning
   );
   const selectedClassification =
     classificationId === NO_CLASSIFICATION ? null : { id: classificationId };
