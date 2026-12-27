@@ -114,7 +114,7 @@ export class ChatService {
   /** The conversation to open when it arrives, unless the view has gone on to something else. */
   #opening: { id: string } | null = null;
   #nextCursor = $state<string | null>(null);
-  /** The list could not be read again, so its first page may lack what is new. */
+  /** The first page lacks what is new, or may do so: the list could not be read again. */
   #historyOutdated = $state(false);
   hasMoreConversations = $derived(this.#nextCursor !== null || this.#historyOutdated);
   /** The next page of the list has been asked for. */
@@ -452,8 +452,12 @@ export class ChatService {
   }
 
   newConversation() {
-    this.#resetConversationDiagnostics();
     this.#opening = null;
+    this.#showNewConversation();
+  }
+
+  #showNewConversation() {
+    this.#resetConversationDiagnostics();
     this.currentConversation = emptyConversation();
     this.missingConversation = false;
     this.#resetLocked();
@@ -741,7 +745,10 @@ export class ChatService {
     this.loadedConversations = [...shown, ...added];
     this.#nextCursor = response.next_cursor ?? null;
     this.totalConversations = response.total_count;
-    this.#historyOutdated = false;
+    // One that was started elsewhere since the list was opened is counted, but on no
+    // later page.
+    this.#historyOutdated =
+      !this.#nextCursor && this.loadedConversations.length < response.total_count;
     return true;
   }
 
@@ -790,9 +797,8 @@ export class ChatService {
     this.loadedConversations = remaining;
 
     if (this.#opening?.id === conversation.id) this.#opening = null;
-    if (this.currentConversation?.id === conversation.id) {
-      this.newConversation();
-    }
+    // Another one that has been chosen meanwhile still opens in its place.
+    if (this.currentConversation?.id === conversation.id) this.#showNewConversation();
   }
 
   async renameConversation(conversation: { id: string }, name: string) {

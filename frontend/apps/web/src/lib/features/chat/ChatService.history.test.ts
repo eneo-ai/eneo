@@ -26,6 +26,10 @@ function server(count: number) {
   return {
     page,
     list: vi.fn(async ({ pagination }: Request): Promise<unknown> => page(pagination.cursor)),
+    /** Another tab starts the next conversation. */
+    startElsewhere: () => {
+      stored = [{ id: stored[0].id + 1, name: "Elsewhere" }, ...stored];
+    },
     delete: vi.fn(async ({ id }: { id: string }) => {
       stored = stored.filter((conversation) => String(conversation.id) !== id);
     }),
@@ -122,12 +126,20 @@ describe("ChatService opening a conversation", () => {
     expect(chat.currentConversation.messages).toHaveLength(1);
   });
 
-  it("opens although another conversation is deleted meanwhile", async () => {
-    const { chat, answers } = opening();
+  it.each([
+    ["the one that was open", "3"],
+    ["another one", "1"]
+  ])("opens although %s is deleted meanwhile", async (_, deleted) => {
+    const { chat, answers, conversations } = opening();
+    chat.init({
+      ...open(conversations),
+      initialConversation: { id: "3", name: "No 3", messages: [] }
+    });
     const asked = chat.loadConversation({ id: "2" });
-    await chat.deleteConversation({ id: "3" });
+    await chat.deleteConversation({ id: deleted });
     answers["2"].answer();
-    await asked;
+
+    expect(await asked).toMatchObject({ id: "2" });
     expect(chat.currentConversation.id).toBe("2");
   });
 
@@ -233,6 +245,21 @@ describe("ChatService loading more of the history", () => {
     });
     await chat.loadMoreConversations();
     expect(ids(chat)).toBe("3 2 1");
+  });
+
+  it("reads the list from the start when one has been started elsewhere meanwhile", async () => {
+    const conversations = server(3);
+    const chat = new ChatService(open(conversations));
+    conversations.startElsewhere();
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("3 2 1");
+    expect(chat.totalConversations).toBe(4);
+    expect(chat.hasMoreConversations).toBe(true);
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("4 3 2 1");
+    expect(chat.hasMoreConversations).toBe(false);
   });
 
   it("adds one page to a list that is being read again", async () => {

@@ -48,14 +48,15 @@
   let conversationCount = $state<HTMLElement>();
 
   async function loadMoreConversations() {
-    const shown = historyList?.querySelectorAll("tbody tr").length ?? 0;
+    const rows = () => [...(historyList?.querySelectorAll("tbody tr") ?? [])];
+    const shown = rows();
     const loaded = await chat.loadMoreConversations();
     await tick();
     // The button goes away with the last page, and the focus with it. It goes on at the first
-    // row that came, or at the count when the filter hides them all.
+    // row that came, wherever it is sorted, or at the count when the filter hides them all.
     if (loaded && !chat.hasMoreConversations && document.activeElement === document.body) {
-      const added = historyList?.querySelectorAll("tbody tr")[shown]?.querySelector("button");
-      (added ?? conversationCount)?.focus();
+      const added = rows().find((row) => !shown.includes(row));
+      (added?.querySelector("button") ?? conversationCount)?.focus();
     }
   }
 
@@ -108,6 +109,9 @@
       if ((url.searchParams.get("session_id") ?? "") === sessionId) return;
       if (sessionId) url.searchParams.set("session_id", sessionId);
       else url.searchParams.delete("session_id");
+      // A test of drafts has begun or been deleted. It is saved with the conversation, and
+      // the chat that follows it is no test.
+      url.searchParams.delete("test_specialists");
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- shallow update of the current route's session query
       replaceState(url, { ...page.state, conversation: undefined });
     });
