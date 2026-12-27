@@ -263,6 +263,16 @@ class SessionService:
         async with session.begin():
             yield
 
+    async def wait_for_partial_save(self, save: asyncio.Task[None]) -> None:
+        """Wait until what a stopped turn had is saved, for the client that is
+        about to be told of the failure and may read the conversation at once.
+
+        A request that keeps one transaction to its end must not wait: the save
+        may be waiting for a row that this transaction has locked.
+        """
+        if not self.session_repo.session.in_transaction():
+            await asyncio.wait({save})
+
     def _never_persist(self) -> bool:
         if not is_widget_visitor(self.user):
             return False

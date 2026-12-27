@@ -15,8 +15,10 @@ file focuses on the DB-level behavior that those unit tests can't validate with 
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, replace
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -47,8 +49,8 @@ from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
 from eneo.questions.question import ToolCallInfo
 from eneo.questions.questions_repo import QuestionRepository
+from eneo.sessions import session_service
 from eneo.sessions.session_service import (
-    drain_background_saves,
     persist_final_skill_runtime_state,
     persist_partial_question_answer,
 )
@@ -905,7 +907,7 @@ _FAILURE = Completion(
     error_reason="provider_unreachable",
     stop=True,
 )
-# Stops the turn where it stands; what it had is saved in the background.
+# Eneo stops the turn where it stands, and saves what it had in a transaction of its own.
 _LIMIT = ExecutionLimitReached("tool_calls")
 _SOURCE = "https://example.test/opening-hours"
 # A server can send a character that the database does not take.
@@ -961,6 +963,17 @@ async def answer(monkeypatch) -> list[Completion | Exception]:
 
     monkeypatch.setattr(CompletionService, "get_response", get_response)
     return chunks
+
+
+@pytest.fixture
+def slow_partial_save(monkeypatch) -> None:
+    """Saving what a stopped turn had answered takes a moment."""
+
+    async def save(**answer: Any) -> None:
+        await asyncio.sleep(0.2)
+        await persist_partial_question_answer(**answer)
+
+    monkeypatch.setattr(session_service, "persist_partial_question_answer", save)
 
 
 @pytest.fixture
@@ -1022,6 +1035,7 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     default_user_token,
     assistant_with_specialist,
     answer,
+    slow_partial_save,
     endpoint,
     stream,
     text,
@@ -1055,8 +1069,8 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     else:
         assert response.status_code == status, response.text
         assert response.json().get("code") == code
-    await drain_background_saves(timeout=10)
 
+    # Read at once, as a client does that is told of a failure.
     [conversation] = (
         await client.get(
             "/api/v1/conversations/",
