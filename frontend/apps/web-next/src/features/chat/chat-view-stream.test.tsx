@@ -1064,6 +1064,23 @@ describe("ChatView when generation fails", () => {
     expect(vi.mocked(browserApi.DELETE).mock.calls.length).toBe(deleteCount);
   });
 
+  it("says that the text is kept until it is cleared, not of what is written instead", async () => {
+    spies.mode = "late-context";
+    renderInApp(<Harness />);
+    ask("Sammanfatta hela protokollet");
+    await refuseAsTooLong();
+    const field = screen.getByRole("textbox", { name: /^Fråga / });
+
+    fireEvent.change(field, { target: { value: "Sammanfatta" } });
+    expect(screen.getByText(TEXT_KEPT)).toBeTruthy();
+    fireEvent.change(field, { target: { value: "" } });
+    expect(screen.queryByText(TEXT_KEPT)).toBeNull();
+    fireEvent.change(field, { target: { value: "Vad kostar ett bygglov?" } });
+    expect(screen.queryByText(TEXT_KEPT)).toBeNull();
+    // A draft is kept for the next time the chat is opened, here by the next test.
+    fireEvent.change(field, { target: { value: "" } });
+  });
+
   it("claims no kept text when the question was only a file", async () => {
     spies.mode = "late-context";
     const attachments = await renderPdfChat()();

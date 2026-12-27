@@ -1079,7 +1079,11 @@ function ConversationView({
   const composerLabel = t("chat_composer_label", { name: partnerName });
   const composerProps = {
     value: input,
-    onChange: setInput,
+    onChange: (text: string) => {
+      setInput(text);
+      // What is written after the text was cleared is something else.
+      if (!text.trim()) setQuestionIsBack(false);
+    },
     onSubmit: () => sendQuestion(input.trim(), undefined, true),
     sendBlocked,
     unavailable: partnerCannotAnswer(partner) ? t("no_completion_model_description") : null,
