@@ -542,17 +542,7 @@ class CompletionModelUsageService:
         using ARQ worker system to avoid blocking API responses.
         """
         try:
-            model_ids: Sequence[UUID] = (
-                [model_id]
-                if model_id
-                else (
-                    await self.session.scalars(
-                        select(CompletionModels.id)
-                        .where(CompletionModels.tenant_id == tenant_id)
-                        .order_by(CompletionModels.id)
-                    )
-                ).all()
-            )
+            model_ids = [model_id] if model_id else await self._model_ids(tenant_id)
             for counted_id in model_ids:
                 await self._recalculate_model_stats(counted_id, tenant_id)
 
@@ -595,11 +585,6 @@ class CompletionModelUsageService:
         """Recount enabled models, and ``including`` even when it is disabled,
         in the caller's transaction.
 
-        Every recount takes the models in the order of their ids and keeps
-        their rows until it commits. Of two at the same time (the nightly run
-        and a migration) one then waits for the other to finish; a model counted
-        out of order would let them deadlock.
-
         A savepoint covers both the upsert and the counts. Otherwise a failed
         count could leave zeroes behind or abort every subsequent model.
         """
@@ -607,13 +592,7 @@ class CompletionModelUsageService:
         counted = CompletionModels.is_enabled.is_(True)
         if including is not None:
             counted = or_(counted, CompletionModels.id == including)
-        model_ids = (
-            await self.session.scalars(
-                select(CompletionModels.id)
-                .where(CompletionModels.tenant_id == tenant_id, counted)
-                .order_by(CompletionModels.id)
-            )
-        ).all()
+        model_ids = await self._model_ids(tenant_id, counted)
         failed = 0
         for model_id in model_ids:
             try:
@@ -636,6 +615,23 @@ class CompletionModelUsageService:
                     extra={"tenant_id": str(tenant_id), "model_id": str(model_id)},
                 )
         return UsageRecalculation(updated=len(model_ids) - failed, failed=failed)
+
+    async def _model_ids(
+        self, tenant_id: UUID, *conditions: ColumnElement[bool]
+    ) -> Sequence[UUID]:
+        """The tenant's models in the order that every recount takes them.
+
+        A recount keeps the rows of its models until it commits. Of two at the
+        same time (the nightly run and a migration) one then waits for the other
+        to finish; a model counted out of order would let them deadlock.
+        """
+        return (
+            await self.session.scalars(
+                select(CompletionModels.id)
+                .where(CompletionModels.tenant_id == tenant_id, *conditions)
+                .order_by(CompletionModels.id)
+            )
+        ).all()
 
     async def _recalculate_model_stats(self, model_id: UUID, tenant_id: UUID) -> None:
         """Recalculate statistics for a single model from scratch.
