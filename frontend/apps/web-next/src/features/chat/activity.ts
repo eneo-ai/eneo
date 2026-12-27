@@ -35,8 +35,9 @@ export type ActivityStep =
       key: string;
       status: StepStatus;
       /**
-       * Number of retrieved documents. Null for an answer that was opened
-       * again: only the documents it cites are saved.
+       * Number of retrieved documents. Null when only the cited ones are known:
+       * for an answer that was opened again, and for one whose assistant
+       * searches while it answers, as with specialists.
        */
       hits: number | null;
       /** The collections/websites the hits came from (only those we can name). */
@@ -225,7 +226,10 @@ function knowledgeStep(
       }
     }
   }
-  const hits = isStreamed(parts) ? documents.length : null;
+  // What a search before the answer found is sent before the answer's first text.
+  const answer = parts.findIndex((part) => part.type === "text");
+  const found = documents.filter((part) => answer === -1 || parts.indexOf(part) < answer);
+  const hits = isStreamed(parts) && found.length > 0 ? found.length : null;
   return { kind: "knowledge", key: "knowledge", status: "done", hits, origins };
 }
 
