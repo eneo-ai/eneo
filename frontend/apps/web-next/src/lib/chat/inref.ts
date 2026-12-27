@@ -1,13 +1,17 @@
 /**
  * Backend RAG answers cite sources inline with `<inref id="xxxxxxxx"/>` tags,
  * where the id is an 8-hex prefix of the referenced source's id (backend
- * REFERENCE_PATTERN in assistant_service.py). These helpers rewrite the tags
+ * assistants/reference_tags.py). These helpers rewrite the tags
  * to private markers the citation rehype plugin renders as numbered chips,
  * hide a tag that is still streaming in, and strip tags for clipboard copy.
  */
 
-const INREF_TAG = /<inref\s+id="([0-9a-fA-F]{8})"\s*(?:\/>|>\s*<\/inref>)/g;
-const INREF_STRIP_TAG = /<inref\s+id="[0-9a-fA-F]{8}"\s*(?:\/>|>\s*<\/inref>|>)/g;
+/**
+ * A citation in every form a model writes it. The backend saves the sources of
+ * the same forms, so one that is not read here would show its source only when
+ * the conversation is opened again.
+ */
+export const INREF_TAG = /<inref\s+id="([0-9a-fA-F]{8})"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
 
 /** Render-only marker; plain `[N]` in the model's prose is never a citation. */
 export const RESOLVED_INREF = /\uE000(\d{1,3})\uE001/g;
@@ -44,7 +48,7 @@ export function resolveInrefs(text: string, sourceIds: (string | undefined)[]): 
 
 /** Removes inref tags without replacement (clipboard copy). */
 export function stripInrefs(text: string): string {
-  return text.replace(INREF_STRIP_TAG, "");
+  return text.replace(INREF_TAG, "");
 }
 
 /**
@@ -57,8 +61,8 @@ export function trimPartialInref(text: string): string {
   const fragment = text.slice(start);
   if (
     /^<inref\b[^>]*$/.test(fragment) ||
-    /^<inref\b[^>]*[^/]>$/.test(fragment) ||
-    "<inref".startsWith(fragment)
+    "<inref".startsWith(fragment) ||
+    "</inref>".startsWith(fragment)
   ) {
     return text.slice(0, start);
   }

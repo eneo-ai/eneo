@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { splitPendingInref } from "./inrefBuffer";
 
 const A = '<inref id="aaaaaaaa"/>';
-const B = '<inref id="bbbbbbbb"/>';
+const B = '<inref id="bbbbbbbb"></inref>';
 
 describe("splitPendingInref", () => {
   it("releases text without a possible tag", () => {
@@ -50,9 +50,10 @@ describe("splitPendingInref", () => {
           const [ready, rest] = splitPendingInref(pending + chunk);
           pending = rest;
           shown += ready;
-          // Every prefix shown so far must not end inside a citation tag.
-          expect(shown, `after chunks ${JSON.stringify(chunks)}`).not.toMatch(/<inref[^>]*$/);
-          expect(shown).not.toMatch(/<(i(n(r(e)?)?)?)?$/);
+          // What is shown so far must not end inside a tag.
+          expect(shown.lastIndexOf("<"), `after chunks ${JSON.stringify(chunks)}`).toBeLessThan(
+            shown.lastIndexOf(">") + 1
+          );
         }
         expect(shown + pending).toBe(answer);
       }

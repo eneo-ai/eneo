@@ -1,4 +1,6 @@
+import json
 import random
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -10,13 +12,11 @@ from eneo.assistants.reference_tags import (
     validate_inline_references,
 )
 
-# The model is asked for the first. The apps show the others as citations too.
-_WAYS_TO_WRITE = (
-    '<inref id="{}"/>',
-    '<inref id="{}" />',
-    '<inref   id="{}"\n/>',
-    '<inref id="{}">',
-    '<inref id="{}"></inref>',
+# The model is asked for the first and may write any of the others. Both apps'
+# tests read the same list: a form that one side missed would show its source
+# there and not in the other places.
+_WAYS_TO_WRITE: list[str] = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "citation_forms.json").read_text()
 )
 
 

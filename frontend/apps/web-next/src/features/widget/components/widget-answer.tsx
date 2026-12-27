@@ -4,9 +4,7 @@ import { useTranslations } from "use-intl";
 import { useMemo, type ComponentProps } from "react";
 import { citationNumber, useCitationRehypePlugins } from "@/components/ai-elements/citation";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { trimPartialInref } from "@/lib/chat/inref";
-
-const INREF_TAG = /<inref\s+id="([0-9a-fA-F]{8})"\s*(?:\/>|>\s*<\/inref>)/g;
+import { INREF_TAG, trimPartialInref } from "@/lib/chat/inref";
 
 /**
  * An answer's Markdown with its inline citations: each `<inref>` the
