@@ -2274,6 +2274,57 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
     assert error.stop is True
 
 
+@pytest.mark.parametrize(
+    ("failure", "status", "reason", "told"),
+    [
+        (
+            litellm.ContextWindowExceededError,
+            400,
+            "provider_context_window_exceeded",
+            "longer than the AI model can take in",
+        ),
+        (
+            litellm.ServiceUnavailableError,
+            503,
+            "provider_unavailable",
+            "temporarily unavailable",
+        ),
+    ],
+    ids=["too long", "unavailable"],
+)
+async def test_a_turn_with_specialists_says_why_the_provider_did_not_answer(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[Exception],
+    status: int,
+    reason: str,
+    told: str,
+):
+    """As a turn without specialists does: the person can shorten the question,
+    and a client can tell an outage from a request that it must change."""
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    specialist.name = "IT"
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    turn.provider.side_effect = failure(
+        message="Internal provider text", model="test-model", llm_provider="openai"
+    )
+
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="Review",
+            assistant_id=turn.assistant.id,
+            delegation_plan=plan,
+            stream=True,
+            version=2,
+        )
+    (error,) = [event async for event in reply.answer]
+    assert error.response_type == ResponseType.ERROR
+    assert (error.error_code, error.error_reason) == (status, reason)
+    assert told in (error.error or "")
+    assert "Internal provider text" not in (error.error or "")
+
+
 async def test_context_bindings_survive_finalization_in_another_context():
     """sse-starlette leaves the body iterator to the asyncgen GC hook on disconnect."""
     import contextvars
