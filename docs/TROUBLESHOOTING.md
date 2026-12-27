@@ -638,7 +638,9 @@ be reached rather than that the password was wrong.
    ENEO_BACKEND_URL=http://localhost:8123
 
    # Production, Svelte only: env_frontend.env
-   ENEO_BACKEND_SERVER_URL=http://backend:8000
+   ENEO_BACKEND_URL=https://your-domain.com         # Public address, used by the browser
+   PUBLIC_ENEO_BACKEND_URL=https://your-domain.com  # The same public address
+   ENEO_BACKEND_SERVER_URL=http://backend:8000      # Service name, used by the server
    ```
 
 2. **Verify backend is running**:
