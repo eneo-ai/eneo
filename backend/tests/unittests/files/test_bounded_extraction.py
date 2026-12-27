@@ -322,7 +322,9 @@ async def test_linux_extractor_stops_when_its_worker_is_killed(tmp_path):
             while True:
                 try:
                     state = Path(f"/proc/{child_pid}/stat").read_text().split()[2]
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
+                    # A process that is gone has no file to open, or, when it
+                    # goes in between, nothing left to read (ESRCH).
                     break
                 # Reaping after a worker SIGKILL belongs to the container init.
                 if state == "Z":
