@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveInrefs } from "@/lib/chat/inref";
 import type { EneoUIMessage } from "@/lib/chat/types";
+import CITATION_FORMS from "../../../../../../backend/tests/fixtures/citation_forms.json";
 import { currentStep, deriveActivity } from "./activity";
 import { ActivityTimings } from "./activity-timings";
 
@@ -214,7 +215,7 @@ describe("deriveActivity", () => {
       assistant([
         first,
         second,
-        { type: "text", text: 'Smak<inref id="bbbbbbbb">', state: "streaming" }
+        { type: "text", text: 'Smak<inref id="bbbbbbbb"', state: "streaming" }
       ]),
       { streaming: true }
     );
@@ -257,6 +258,27 @@ describe("deriveActivity", () => {
     // What the search found is still told as a step.
     expect(live.steps[0]).toMatchObject({ kind: "knowledge", hits: 2 });
   });
+
+  it.each(CITATION_FORMS)(
+    "lists the source that a finished answer cites as %j, as when it is opened again",
+    (form) => {
+      const cited = doc("bbbbbbbb-2222", "Te", {});
+      const answer: Part = {
+        type: "text",
+        text: `Tre minuter${form.replace("{}", "bbbbbbbb")}.`,
+        state: "done"
+      };
+
+      const live = deriveActivity(
+        assistant([session, doc("aaaaaaaa-1111", "Kaffe", {}), cited, answer])
+      );
+      // The server saves the sources that an answer cites.
+      const openedAgain = deriveActivity(assistant([cited, answer]));
+
+      expect(live.sources.map((source) => source.title)).toEqual(["Te"]);
+      expect(openedAgain.sources).toEqual(live.sources);
+    }
+  );
 
   it("lists what is saved with an answer that has no citation marks", () => {
     // Answers from before inline citations were saved with everything they were given.

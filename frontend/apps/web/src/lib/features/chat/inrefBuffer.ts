@@ -3,10 +3,11 @@
 */
 
 const TAG = "<inref";
+const CLOSING_TAG = "</inref>";
 
 /**
  * Splits streamed answer text into what can be shown now and a trailing
- * fragment that may still become an `<inref …/>` citation tag.
+ * fragment that may still become an `<inref …/>` or `</inref>` tag.
  *
  * Only the text from the last "<" onwards can be an unfinished tag, so
  * everything before it is safe to render, including earlier complete
@@ -29,6 +30,7 @@ export function splitPendingInref(buffer: string): [ready: string, pending: stri
  * being withheld until the next `>`.
  */
 function couldBecomeTag(tail: string): boolean {
+  if (CLOSING_TAG.startsWith(tail)) return true;
   if (tail.length <= TAG.length) return TAG.startsWith(tail);
   if (!tail.startsWith(TAG)) return false;
   return /^\s/.test(tail.charAt(TAG.length));

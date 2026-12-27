@@ -61,10 +61,10 @@ export function eneoMarkdownLexer({
   /** Names of the conversation's files; each mention of one becomes a file token. */
   fileNames?: string[];
 } = {}) {
-  const eneoInrefRule = /^<inref\s+id="([^"]+)"(?:\s*\/?>|\s*><\/inref>)/;
+  const eneoInrefRule = /^<inref\s+id="([^"]+)"\s*(?:\/>|>(?:\s*<\/inref>)?)/;
   // Sometimes the llm returns references on their own line with whitespaces before
   //  -> In that case we render as a block like element
-  const eneoInrefBlockRule = /^[\n\r\s]+<inref\s+id="([^"]+)"(?:\s*\/?>|\s*><\/inref>)/;
+  const eneoInrefBlockRule = /^[\n\r\s]+<inref\s+id="([^"]+)"\s*(?:\/>|>(?:\s*<\/inref>)?)/;
   // Mention rule for [[@something]] pattern
   const eneoMentionRule = /^\[\[@(.*?)\]\]/;
 
@@ -76,7 +76,7 @@ export function eneoMarkdownLexer({
       const match = src.match(eneoInrefRule);
 
       if (match) {
-        const id = match[1];
+        const id = match[1].toLowerCase();
 
         return {
           type: "eneoInref",
@@ -96,7 +96,7 @@ export function eneoMarkdownLexer({
       const match = src.match(eneoInrefBlockRule);
 
       if (match) {
-        const id = match[1];
+        const id = match[1].toLowerCase();
 
         return {
           type: "eneoInref",

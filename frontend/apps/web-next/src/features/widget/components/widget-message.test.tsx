@@ -2,6 +2,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderInApp } from "@/test/render";
+import CITATION_FORMS from "../../../../../../../backend/tests/fixtures/citation_forms.json";
 import type { WidgetMessage as Message } from "./use-widget-conversation";
 import { WidgetMessage } from "./widget-message";
 
@@ -45,6 +46,21 @@ describe("WidgetMessage source links", () => {
     fireEvent.click(citation);
     const sources = screen.getByRole("region", { name: "Källor" });
     expect(within(sources).getByText("Taxan")).toBeTruthy();
+  });
+
+  it.each(CITATION_FORMS)("numbers a source that the answer cites as %j", (form) => {
+    const turn = {
+      ...message([reference("aaaaaaaa-0000-4000-8000-000000000001", "Taxan", null)]),
+      answer: `Se taxan${form.replace("{}", "aaaaaaaa")}.`
+    };
+    renderInApp(
+      <ol>
+        <WidgetMessage message={turn} index={0} isLast isLoading={false} />
+      </ol>
+    );
+    expect(screen.getByRole("link", { name: "Källa 1" }).closest("p")?.textContent).toBe(
+      "Se taxan1."
+    );
   });
 
   it("a knowledge source links out only to an absolute web address", () => {
