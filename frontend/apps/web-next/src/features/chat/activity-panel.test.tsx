@@ -249,7 +249,8 @@ describe("ActivityPanel", () => {
     expect(items[1]!.textContent).toContain("riksdagen.se");
   });
 
-  it("leaves focus among the sources when what was read is not one of them any more", async () => {
+  /** The sources of an answer that was given one and cites none. */
+  function uncited(state: "streaming" | "done") {
     const excerpt: Part = {
       type: "data-mcp-tool-references",
       data: {
@@ -275,7 +276,7 @@ describe("ActivityPanel", () => {
         mcp_tool_references: []
       }
     };
-    const panel = (state: "streaming" | "done") => (
+    return (
       <ActivityPanelBody
         messageId={message.id}
         activity={deriveActivity(
@@ -289,14 +290,17 @@ describe("ActivityPanel", () => {
         focusSource={null}
       />
     );
-    const view = renderInApp(panel("streaming"));
+  }
+
+  it("leaves focus among the sources when what was read is not one of them any more", async () => {
+    const view = renderInApp(uncited("streaming"));
     const trigger = screen.getByRole("button", { name: /^Upphandlingspolicy/ });
     trigger.focus();
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: /^Upphandlingspolicy/ });
 
     // The answer is finished, and cites nothing.
-    view.rerender(panel("done"));
+    view.rerender(uncited("done"));
     expect(trigger.isConnected).toBe(false);
     expect(screen.getByRole("dialog", { name: /^Upphandlingspolicy/ })).toBe(dialog);
     expect(within(dialog).getByText("Gränsen är 700 000 kr.")).toBeTruthy();
@@ -305,6 +309,26 @@ describe("ActivityPanel", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const sources = screen.getByRole("tabpanel", { name: "Källor" });
     await waitFor(() => expect(document.activeElement).toBe(sources));
+  });
+
+  it("keeps focus among the sources when the one that has it goes", async () => {
+    const view = renderInApp(uncited("streaming"));
+    screen.getByRole("button", { name: /^Upphandlingspolicy/ }).focus();
+
+    view.rerender(uncited("done"));
+
+    const sources = screen.getByRole("tabpanel", { name: "Källor" });
+    await waitFor(() => expect(document.activeElement).toBe(sources));
+  });
+
+  it("takes no focus when a source goes that did not have it", async () => {
+    const view = renderInApp(uncited("streaming"));
+    (document.activeElement as HTMLElement).blur();
+
+    view.rerender(uncited("done"));
+
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("focuses the source a citation opened", async () => {
