@@ -214,6 +214,25 @@ describe("AuditPage", () => {
     expect(window.location.search).toBe("?page=2");
   });
 
+  it("does not offer a page again that has just been found to be gone", async () => {
+    state.total = 101;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    // The oldest entry is removed while the first page is in view.
+    state.total = 100;
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages).toEqual([1, 2]));
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(await screen.findByText(/skapades \(sida 1\)/)).toBeTruthy();
+    // The first page is shown as it was read before that, but it is the only one now.
+    expect(screen.queryByRole("navigation", { name: "Sidnumrering" })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement?.contains(screen.getByRole("table"))).toBe(true)
+    );
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it("keeps the raw search draft when its trimmed value commits", async () => {
     renderInApp(<AuditPage />, { route: "/admin/audit" });
     await screen.findByRole("table", { name: "Granskningsloggar" });
