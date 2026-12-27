@@ -23,6 +23,13 @@ export const UPLOAD_INPUT_TYPES: InputFieldType[] = [
   "audio-recorder"
 ];
 
+const AUDIO_INPUT_TYPES: InputFieldType[] = ["audio-recorder", "audio-upload"];
+
+/** An app that takes audio needs a transcription model; any other app runs without one. */
+export function takesAudio(fields: Pick<InputField, "type">[]): boolean {
+  return fields.some((field) => AUDIO_INPUT_TYPES.includes(field.type));
+}
+
 /**
  * Apps configured in a space, name-sorted (matching the Svelte SpacesManager)
  * with the locale's collator (Astryx `useCollator().compare`).

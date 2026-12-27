@@ -8,13 +8,13 @@ from eneo.ai_models.completion_models.completion_model import (
     ModelKwargs,
 )
 from eneo.apps.apps.api.app_models import InputField, InputFieldType
-from eneo.apps.apps.app import App, AppContextValidationInput
+from eneo.apps.apps.app import App, AppContextValidationInput, is_audio
 from eneo.apps.apps.app_factory import AppFactory
 from eneo.apps.apps.app_repo import AppRepository
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
 from eneo.authentication.auth_models import ApiKeyScopeType, ApiKeyStateReasonCode
 from eneo.files.attachment_budget import assert_prompt_and_files_fit_context
-from eneo.files.file_models import File
+from eneo.files.file_models import File, FileInfo
 from eneo.files.file_service import FileService, require_requested_files
 from eneo.files.transcriber import Transcriber
 from eneo.icons.icon_repo import IconRepository
@@ -265,7 +265,8 @@ class AppService:
             )
 
         completion_model = await self.get_completion_model(space=space)
-        transcription_model = await self.get_transcription_model(space=space)
+        # Used for audio only, so a space without one can still have apps.
+        transcription_model = space.get_latest_transcription_model()
 
         if not template_data:
             app = self.factory.create_app(
@@ -355,22 +356,6 @@ class AppService:
             )
 
         return completion_model
-
-    async def get_transcription_model(self, space: Space) -> "TranscriptionModel":
-        """Get a transcription model for the space."""
-        transcription_model: "TranscriptionModel | None" = (
-            space.get_latest_transcription_model()
-        )
-        if not transcription_model:
-            # Get default from tenant (for both personal and non-personal spaces)
-            transcription_model = await self.transcription_model_crud_service.get_default_transcription_model()
-
-        if transcription_model is None:
-            raise BadRequestException(
-                "No transcription model available. Please enable a transcription model in the space before creating an app."
-            )
-
-        return transcription_model
 
     async def get_app(self, app_id: UUID) -> tuple[App, list[ResourcePermission]]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
@@ -512,6 +497,9 @@ class AppService:
             data_retention_days=data_retention_days,
             icon_id=icon_id,
         )
+        if app.takes_audio and app.transcription_model is None:
+            # Created while the space had no transcription model.
+            app.transcription_model = space.get_latest_transcription_model()
 
         if skill_references is not None:
             await self.skill_service.replace_app_bindings(
@@ -575,7 +563,9 @@ class AppService:
         if icon_id:
             await self.icon_repo.delete_if_unreferenced(icon_id)
 
-    async def _get_runnable_app(self, app_id: UUID) -> App:
+    async def _get_runnable_app(
+        self, app_id: UUID, *, queued_files: Sequence[FileInfo] | None = None
+    ) -> App:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
         app = space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
@@ -591,16 +581,16 @@ class AppService:
                 },
             )
 
-        if not space.can_run_app(app=app):
-            raise UnauthorizedException(
-                "This app cannot be run in the current space configuration.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "app",
-                    "action": "run",
-                    "auth_layer": "domain_policy",
-                },
-            )
+        # A queued run keeps its files when the app is given another input
+        # meanwhile, so they decide whether there is audio to transcribe.
+        space.can_run_app(
+            app,
+            with_audio=(
+                app.takes_audio
+                if queued_files is None
+                else any(is_audio(file) for file in queued_files)
+            ),
+        )
         return app
 
     async def prepare_app_run(self, app_id: UUID) -> AppExecutionPlan:
@@ -622,7 +612,9 @@ class AppService:
         text: str | None,
         skill_provenance: tuple[SkillExecutionReference, ...] | None = None,
     ) -> AppExecutionResult:
-        app = await self._get_runnable_app(app_id)
+        app = await self._get_runnable_app(
+            app_id, queued_files=await self.file_service.get_file_infos(file_ids)
+        )
         composition = await self._compose_app_prompt(
             app,
             skill_provenance=skill_provenance,

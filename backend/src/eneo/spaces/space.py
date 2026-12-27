@@ -11,6 +11,7 @@ from eneo.main.exceptions import (
     NoModelSelectedException,
     NotFoundException,
     SecurityClassificationMismatchException,
+    TranscriptionModelUnavailableException,
     UnauthorizedException,
 )
 from eneo.main.models import NOT_PROVIDED, NotProvided, is_provided
@@ -561,33 +562,59 @@ class Space:
                     "security classification requirements."
                 )
 
-    def can_run_app(self, app: "App") -> bool:
+    def can_run_app(self, app: "App", *, with_audio: bool) -> None:
+        """Raise the reason when the app may not use its models in this space.
+
+        Only a run with audio to transcribe uses the transcription model, so
+        ``with_audio`` decides whether that model matters.
+        """
         completion_model = app.completion_model
         if completion_model is None:
-            return False
+            raise NoModelSelectedException(
+                "No AI model is configured for this app. "
+                "Please select a model in the app settings."
+            )
         if not self.is_completion_model_available(completion_model.id):
-            return False
-        transcription_model = app.transcription_model
-        if transcription_model is None:
-            return False
-        if not self.is_transcription_model_available(transcription_model.id):
-            return False
+            raise ModelNotAvailableException(
+                "The selected AI model is not available in this space. "
+                "Please choose a different model or contact your administrator."
+            )
         if self.security_classification is not None:
             # App.completion_model is typed as CompletionModel | CompletionModelSparse | None;
             # domain CompletionModel always has security_classification at this call site.
             if self.security_classification.is_greater_than(
                 completion_model.security_classification  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownArgumentType] -- CompletionModelSparse lacks security_classification but domain model always has it at this call site
             ):
-                return False
-            if (
-                transcription_model.security_classification is not None
-                and self.security_classification.is_greater_than(
-                    transcription_model.security_classification
+                raise SecurityClassificationMismatchException(
+                    "The app's AI model does not meet this space's "
+                    "security classification requirements."
                 )
-            ):
-                return False
+        if with_audio:
+            self._require_transcription_model(app)
 
-        return True
+    def _require_transcription_model(self, app: "App") -> None:
+        transcription_model = app.transcription_model
+        if transcription_model is None:
+            raise TranscriptionModelUnavailableException(
+                "This app takes audio but has no transcription model. Enable a "
+                "transcription model in the space settings and select it in the "
+                "app settings."
+            )
+        if not self.is_transcription_model_available(transcription_model.id):
+            raise TranscriptionModelUnavailableException(
+                "The app's transcription model is not available in this space. "
+                "Enable it in the space settings, or select another transcription "
+                "model in the app settings."
+            )
+        if self.security_classification is not None:
+            if self.security_classification.is_greater_than(
+                transcription_model.security_classification
+            ):
+                raise TranscriptionModelUnavailableException(
+                    "The app's transcription model does not meet this space's "
+                    "security classification requirements. Select another "
+                    "transcription model in the app settings."
+                )
 
     def can_use_service(self, service: "Service") -> bool:
         if service.completion_model is None:

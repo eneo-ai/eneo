@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from eneo.apps.apps.api.app_models import InputFieldType
+from eneo.apps.apps.api.app_models import InputField, InputFieldType
 from eneo.apps.apps.app import App
 from eneo.files.audio import AudioMimeTypes
 from eneo.files.image import ImageMimeTypes
@@ -83,6 +83,22 @@ def test_input_type_validation(
     for mimetype in mimetypes:
         file = MagicMock(mimetype=mimetype, size=0)
         assert app.is_valid_input([file]) is is_valid_input
+
+
+@pytest.mark.parametrize(
+    ("type", "takes_audio"),
+    [
+        (InputFieldType.TEXT_FIELD, False),
+        (InputFieldType.TEXT_UPLOAD, False),
+        (InputFieldType.IMAGE_UPLOAD, False),
+        (InputFieldType.AUDIO_UPLOAD, True),
+        (InputFieldType.AUDIO_RECORDER, True),
+    ],
+)
+def test_takes_audio(app: App, type: InputFieldType, takes_audio: bool):
+    app.input_fields = [InputField(type=type)]
+
+    assert app.takes_audio is takes_audio
 
 
 def test_input_type_with_codec(app: App):

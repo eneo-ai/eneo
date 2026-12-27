@@ -341,21 +341,18 @@ async def update_app(
             }
             change_summary.append("retention")
 
-    # Transcription model changes
-    if transcription_model_id and (
-        (
-            old_app.transcription_model
-            and transcription_model_id != old_app.transcription_model.id
-        )
-        or (not old_app.transcription_model)
+    # Transcription model changes, also when the update itself assigned one
+    old_transcription_model = old_app.transcription_model
+    new_transcription_model = app.transcription_model
+    if new_transcription_model is not None and (
+        old_transcription_model is None
+        or new_transcription_model.id != old_transcription_model.id
     ):
         changes["transcription_model"] = {
-            "old": old_app.transcription_model.nickname
-            if old_app.transcription_model
+            "old": old_transcription_model.nickname
+            if old_transcription_model is not None
             else None,
-            "new": app.transcription_model.nickname
-            if app.transcription_model
-            else None,
+            "new": new_transcription_model.nickname,
         }
         change_summary.append("transcription model")
 

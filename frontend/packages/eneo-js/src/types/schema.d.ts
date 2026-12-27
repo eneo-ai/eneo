@@ -15631,7 +15631,8 @@ export interface components {
       | 9082
       | 9085
       | 9086
-      | 9090;
+      | 9090
+      | 9091;
     /**
      * ExpiringKeySummaryItem
      * @description Lightweight summary of a single expiring API key.

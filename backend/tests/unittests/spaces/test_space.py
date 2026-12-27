@@ -1,10 +1,21 @@
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 
-from eneo.main.exceptions import BadRequestException, UnauthorizedException
+from eneo.main.exceptions import (
+    BadRequestException,
+    ModelNotAvailableException,
+    NoModelSelectedException,
+    SecurityClassificationMismatchException,
+    TranscriptionModelUnavailableException,
+    UnauthorizedException,
+)
+from eneo.security_classifications.domain.entities.security_classification import (
+    SecurityClassification,
+)
 from eneo.spaces.space import UNAUTHORIZED_EXCEPTION_MESSAGE, Space, SpaceRoleValue
 
 
@@ -323,3 +334,110 @@ def test_get_group_member(space: Space):
     result = space.get_group_member(group_id)
 
     assert result == group
+
+
+def _classification(level: int | None) -> SecurityClassification | None:
+    if level is None:
+        return None
+    return SecurityClassification(
+        tenant_id=uuid4(), name=f"K{level}", security_level=level, security_enabled=True
+    )
+
+
+def _model(*, level: int | None = None, can_access: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid4(),
+        can_access=can_access,
+        security_classification=_classification(level),
+    )
+
+
+def _space_with(
+    space: Space, *, completion=(), transcription=(), level: int | None = None
+) -> Space:
+    """The space as it is loaded: a model whose own classification was lowered
+    after it was added is still in it."""
+    space._completion_models = list(completion)
+    space._transcription_models = list(transcription)
+    space.security_classification = _classification(level)
+    return space
+
+
+@pytest.mark.parametrize("with_audio", [False, True])
+def test_app_runs_with_models_it_may_use_in_the_space(space: Space, with_audio: bool):
+    completion, transcription = _model(level=2), _model(level=2)
+    _space_with(space, completion=[completion], transcription=[transcription], level=2)
+    app = SimpleNamespace(
+        completion_model=completion, transcription_model=transcription
+    )
+
+    space.can_run_app(app, with_audio=with_audio)
+
+
+@pytest.mark.parametrize(
+    ("model", "in_space"),
+    [
+        (None, False),
+        (_model(level=2), False),
+        (_model(level=2, can_access=False), True),
+        (_model(level=1), True),
+        (_model(level=None), True),
+    ],
+    ids=["none", "not-in-space", "switched-off", "below-the-space", "unclassified"],
+)
+def test_only_a_run_with_audio_needs_a_usable_transcription_model(
+    space: Space, model: SimpleNamespace | None, in_space: bool
+):
+    completion = _model(level=2)
+    _space_with(
+        space,
+        completion=[completion],
+        transcription=[model] if in_space else [],
+        level=2,
+    )
+    app = SimpleNamespace(completion_model=completion, transcription_model=model)
+
+    space.can_run_app(app, with_audio=False)
+    with pytest.raises(TranscriptionModelUnavailableException):
+        space.can_run_app(app, with_audio=True)
+
+
+def test_audio_is_transcribed_by_a_model_above_the_space_or_in_an_unclassified_one(
+    space: Space,
+):
+    completion, above, unclassified = _model(level=2), _model(level=3), _model()
+    _space_with(space, completion=[completion], transcription=[above], level=2)
+    space.can_run_app(
+        SimpleNamespace(completion_model=completion, transcription_model=above),
+        with_audio=True,
+    )
+
+    _space_with(space, completion=[completion], transcription=[unclassified])
+    space.can_run_app(
+        SimpleNamespace(completion_model=completion, transcription_model=unclassified),
+        with_audio=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "in_space", "reason"),
+    [
+        (None, False, NoModelSelectedException),
+        (_model(level=2), False, ModelNotAvailableException),
+        (_model(level=2, can_access=False), True, ModelNotAvailableException),
+        (_model(level=1), True, SecurityClassificationMismatchException),
+        (_model(level=None), True, SecurityClassificationMismatchException),
+    ],
+    ids=["none", "not-in-space", "switched-off", "below-the-space", "unclassified"],
+)
+def test_app_is_refused_with_the_reason_its_completion_model_gives(
+    space: Space,
+    model: SimpleNamespace | None,
+    in_space: bool,
+    reason: type[Exception],
+):
+    _space_with(space, completion=[model] if in_space else [], level=2)
+    app = SimpleNamespace(completion_model=model, transcription_model=None)
+
+    with pytest.raises(reason):
+        space.can_run_app(app, with_audio=False)

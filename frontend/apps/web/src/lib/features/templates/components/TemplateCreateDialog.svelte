@@ -57,18 +57,12 @@
   let openEditorAfterCreation = $state(untrack(() => kinds[kind].openEditorByDefault));
   let userTouchedToggle = $state(false);
 
-  // Apps cannot run without both model types, so creating one is blocked until the space has them.
-  const missingModelWarnings = $derived.by(() => {
-    if (kind !== "app") return [];
-    const warnings: string[] = [];
-    if ($currentSpace.completion_models.length < 1) {
-      warnings.push(m.completion_models_warning_app());
-    }
-    if ($currentSpace.transcription_models.length < 1) {
-      warnings.push(m.transcription_models_warning_app());
-    }
-    return warnings;
-  });
+  // No app runs without a completion model. Only audio needs a transcription model.
+  const missingModelWarning = $derived(
+    kind === "app" && $currentSpace.completion_models.length < 1
+      ? m.completion_models_warning_app()
+      : null
+  );
 
   function disableEditorOnTemplate(creationMode: "blank" | "template") {
     if (userTouchedToggle) return;
@@ -115,15 +109,15 @@
       <Dialog.Title class="sr-only">{config.title()}</Dialog.Title>
 
       <div class={dialogLayout.body}>
-        {#each missingModelWarnings as warning (warning)}
+        {#if missingModelWarning}
           <p
             class="label-warning border-label-default bg-label-dimmer text-label-stronger m-4 rounded-md border px-2 py-1 text-sm"
           >
             <span class="font-bold">{m.warning()}:</span>
-            {warning}
+            {missingModelWarning}
           </p>
           <div class="border-dimmer border-b"></div>
-        {/each}
+        {/if}
 
         <div class={[dialogLayout.section, "relative mt-2 -mb-0.5 overflow-hidden"]}>
           {#if $currentStep === "wizard"}
@@ -161,7 +155,7 @@
         {:else}
           <Dialog.Close class={buttonVariants({ variant: "outline" })}>{m.cancel()}</Dialog.Close>
         {/if}
-        <Button onclick={create} class="w-48" disabled={missingModelWarnings.length > 0}
+        <Button onclick={create} class="w-48" disabled={missingModelWarning !== null}
           >{$createButtonLabel}</Button
         >
       </Dialog.Footer>

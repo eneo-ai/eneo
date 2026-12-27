@@ -1588,7 +1588,7 @@ def _build_key_configs(resource_ids: dict) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-async def test_collect_access_matrix(api_client, bearer_token, apps_enabled):
+async def test_collect_access_matrix(api_client, bearer_token):
     """Create resources + keys, probe endpoints, print matrix, assert all pass."""
 
     # ---- Setup resources ----
@@ -2265,7 +2265,6 @@ async def test_app_key_rejected_when_owner_removed_from_space(
     db_container,
     patch_auth_service_jwt,
     second_user_role_ids,
-    apps_enabled,
 ):
     """App-scoped key should be rejected when owner is removed from
     the space containing that app.

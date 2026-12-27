@@ -302,6 +302,22 @@
           }
         },
         {
+          "id": "text-apps-without-transcription-model",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Run text apps without a transcription model",
+            "sv": "Kör textappar utan transkriptionsmodell"
+          },
+          "body": {
+            "en": "You can now create and run an app that takes text, documents or images in a space without a transcription model. An app that takes audio still needs one. If it is missing, the app says so and what an administrator needs to do, instead of saying that you lack permission.",
+            "sv": "Nu kan du skapa och köra en app som tar emot text, dokument eller bilder i en yta utan transkriptionsmodell. En app som tar emot ljud behöver fortfarande en. Saknas den säger appen det och vad en administratör behöver göra, i stället för att du saknar behörighet."
+          }
+        },
+        {
           "id": "react-skill-editor-actions",
           "type": "improved",
           "area": "skills",

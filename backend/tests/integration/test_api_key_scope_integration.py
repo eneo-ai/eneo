@@ -1003,7 +1003,7 @@ async def test_space_scoped_key_get_file_by_id_allowed(api_client, bearer_token)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_non_space_scoped_keys_get_files_allowed(
-    api_client, bearer_token, apps_enabled, scope_type
+    api_client, bearer_token, scope_type
 ):
     """Assistant/app scoped keys can GET /files/."""
     key = await _create_file_scoped_key(
@@ -1024,7 +1024,7 @@ async def test_non_space_scoped_keys_get_files_allowed(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_non_space_scoped_keys_post_files_allowed(
-    api_client, bearer_token, apps_enabled, scope_type
+    api_client, bearer_token, scope_type
 ):
     """Assistant/app scoped keys can POST /files/ (upload)."""
     key = await _create_file_scoped_key(
@@ -1046,7 +1046,7 @@ async def test_non_space_scoped_keys_post_files_allowed(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_non_space_scoped_keys_get_file_by_id_allowed(
-    api_client, bearer_token, apps_enabled, scope_type
+    api_client, bearer_token, scope_type
 ):
     """Assistant/app scoped keys can GET /files/{id}/ for owned files."""
     key = await _create_file_scoped_key(
@@ -1078,7 +1078,7 @@ async def test_non_space_scoped_keys_get_file_by_id_allowed(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope_type", ["assistant", "app"])
 async def test_assistant_app_scoped_user_keys_delete_owned_file_allowed(
-    api_client, bearer_token, apps_enabled, scope_type
+    api_client, bearer_token, scope_type
 ):
     """Assistant/app scoped user keys can delete owned files with admin permission."""
     key = await _create_file_scoped_key(

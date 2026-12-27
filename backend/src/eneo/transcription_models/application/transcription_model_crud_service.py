@@ -1,6 +1,5 @@
 from typing import TYPE_CHECKING, Optional, Union
 
-from eneo.main.datetime_utils import datetime_or_utc_min
 from eneo.main.exceptions import UnauthorizedException
 from eneo.main.models import NOT_PROVIDED, ModelId, NotProvided, is_provided
 from eneo.roles.permissions import Permission, validate_permissions
@@ -12,9 +11,6 @@ if TYPE_CHECKING:
         SecurityClassificationRepoImpl,
     )
     from eneo.transcription_models.domain import TranscriptionModelRepository
-    from eneo.transcription_models.domain.transcription_model import (
-        TranscriptionModel,
-    )
     from eneo.users.user import UserInDB
 
 
@@ -40,32 +36,6 @@ class TranscriptionModelCRUDService:
             raise UnauthorizedException()
 
         return transcription_model
-
-    async def get_available_transcription_models(self):
-        transcription_models = await self.transcription_model_repo.all()
-
-        return [model for model in transcription_models if model.can_access]
-
-    async def get_default_transcription_model(self) -> Optional["TranscriptionModel"]:
-        transcription_models = await self.get_available_transcription_models()
-
-        # First try to get the org default model
-        for model in transcription_models:
-            if model.is_org_default:
-                return model
-
-        # Otherwise get the latest model
-        sorted_models = sorted(
-            transcription_models,
-            key=lambda model: datetime_or_utc_min(model.created_at),
-            reverse=True,
-        )
-
-        # If no models are available
-        if not sorted_models:
-            return None
-
-        return sorted_models[0]
 
     @validate_permissions(Permission.ADMIN)
     async def update_transcription_model(

@@ -261,7 +261,6 @@ async def test_publish_assistant_auto_follow_is_idempotent_for_same_target(
 async def test_publish_app_auto_follows_when_user_and_policy_allow(
     client,
     default_user_token,
-    apps_enabled,
 ):
     space_id = await _create_space_id(client, default_user_token)
     await _set_notification_policy(

@@ -125,6 +125,8 @@ class ErrorCodes(int, Enum):
     # Browser-session protocol for the Vite app. Keep distinct from Skill errors
     # so a refused configuration save never triggers session recovery.
     SESSION_GENERATION_MISMATCH = 9090
+    # An app that takes audio has no transcription model it may use in its space.
+    TRANSCRIPTION_MODEL_UNAVAILABLE = 9091
 
 
 class NotFoundException(Exception):
@@ -516,6 +518,12 @@ class KnowledgeModelUnavailableException(Exception):
     pass
 
 
+class TranscriptionModelUnavailableException(Exception):
+    """Raised when an app has audio to transcribe but no model it may use for it."""
+
+    pass
+
+
 class SecurityClassificationMismatchException(Exception):
     """Raised when a resource does not meet the space's security classification."""
 
@@ -619,6 +627,11 @@ EXCEPTION_MAP = {
         400,
         None,
         ErrorCodes.KNOWLEDGE_MODEL_UNAVAILABLE,
+    ),
+    TranscriptionModelUnavailableException: (
+        400,
+        None,
+        ErrorCodes.TRANSCRIPTION_MODEL_UNAVAILABLE,
     ),
     SecurityClassificationMismatchException: (
         400,
