@@ -393,15 +393,13 @@ export class EneoError extends Error {
    */
   getReadableMessage() {
     if (this.stage === "CONNECTION" || this.stage === "UNKNOWN") return "";
-    if (Object.values(LOG_MESSAGES).includes(this.message)) return "";
-    if (this.status === 422) {
-      // A 422 does not guarantee FastAPI's `detail` array: an unparseable body
-      // or a gateway-generated response leaves it missing, and reading through
-      // it would throw inside whatever is already reporting this error.
-      const first = Array.isArray(this.response?.detail) ? this.response.detail[0] : undefined;
-      return first?.ctx?.reason ?? first?.msg ?? "A validation error occured.";
-    }
-    return this.message;
+    // FastAPI says in this array what is wrong with a request. Eneo's own 422 has a message
+    // instead, and one from a gateway has neither.
+    const detail = this.status === 422 ? this.response?.detail : undefined;
+    const invalid = Array.isArray(detail) ? detail[0] : undefined;
+    const reason = invalid?.ctx?.reason ?? invalid?.msg;
+    if (reason) return reason;
+    return Object.values(LOG_MESSAGES).includes(this.message) ? "" : this.message;
   }
 
   /**

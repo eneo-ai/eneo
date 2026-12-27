@@ -61,7 +61,7 @@ describe("an answer that is not JSON", () => {
   // What a proxy sends while the backend is away, or a login page in its place.
   const markup = "<html><head><title>502 Bad Gateway</title></head></html>";
 
-  for (const status of [200, 502]) {
+  for (const status of [200, 422, 502]) {
     it(`fails without its text in the message, with status ${status}`, async () => {
       const client = createClient({
         baseUrl: "https://eneo.example.se",
@@ -74,6 +74,39 @@ describe("an answer that is not JSON", () => {
         assert.equal(error.message, "The answer could not be read as JSON.");
         assert.equal(error.getReadableMessage(), "", "the caller says it in its own language");
         assert.ok(!inspect(error).includes("Bad Gateway"), "nor anywhere else that is logged");
+        return true;
+      });
+    });
+  }
+});
+
+describe("a request that is not valid", () => {
+  const refusals = {
+    "names what is wrong with a field": [
+      { detail: [{ loc: ["body", "name"], type: "missing", msg: "Field required" }] },
+      "Field required"
+    ],
+    "gives the backend's own reason": [
+      { message: "The end date is before the start date", eneo_error_code: 0 },
+      "The end date is before the start date"
+    ],
+    "gives a reason that is only a text": [
+      { detail: "Invalid action type: 'x'" },
+      "Invalid action type: 'x'"
+    ],
+    "has no words of its own when none came": [{ detail: [] }, ""]
+  };
+
+  for (const [name, [body, message]] of Object.entries(refusals)) {
+    it(name, async () => {
+      const client = createClient({
+        baseUrl: "https://eneo.example.se",
+        fetch: async () => Response.json(body, { status: 422 })
+      });
+
+      await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), (error) => {
+        assert.ok(error instanceof EneoError);
+        assert.equal(error.getReadableMessage(), message);
         return true;
       });
     });
