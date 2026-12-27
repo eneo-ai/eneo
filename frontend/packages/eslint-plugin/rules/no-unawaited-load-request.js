@@ -36,8 +36,8 @@ const enclosingFunction = (node) => {
   return current;
 };
 
-/** The calls of `eneo.apps.list().then(sort)`, last one first, or none for another value. */
-const requestCalls = (node) => {
+/** What `eneo.apps.list().then(sort)` starts with, `eneo`, and its calls, last one first. */
+const chainOf = (node) => {
   const calls = [];
   let current = withoutType(node);
   while (
@@ -49,7 +49,7 @@ const requestCalls = (node) => {
       current.type === "CallExpression" ? current.callee : current.object,
     );
   }
-  return current.type === "Identifier" && current.name === "eneo" ? calls : [];
+  return { start: current.type === "Identifier" && current.name, calls };
 };
 
 const method = (call) => call.callee.property?.name;
@@ -78,13 +78,19 @@ const rule = {
       return scope?.set.get(identifier.name);
     };
 
+    /** Also several in one, as in `Promise.all([eneo.apps.list(), eneo.spaces.list()])`. */
     const isUnhandledRequest = (node) => {
-      const calls = requestCalls(node);
+      const { start, calls } = chainOf(node);
+      if (calls.length === 0 || calls.some(handlesFailure)) return false;
+      const first = calls.at(-1);
+      // The address of an icon, not a request for it.
+      if (start === "eneo") return method(first) !== "url";
+      const [many] = first.arguments;
       return (
-        calls.length > 0 &&
-        !calls.some(handlesFailure) &&
-        // The address of an icon, not a request for it.
-        method(calls.at(-1)) !== "url"
+        start === "Promise" &&
+        method(first) !== "allSettled" &&
+        many?.type === "ArrayExpression" &&
+        many.elements.some((element) => element && isUnhandledRequest(element))
       );
     };
 
@@ -128,21 +134,9 @@ const rule = {
             context.report({ node: value, messageId: "unawaited" });
           break;
         }
-        case "CallExpression": {
-          const isPromiseOfMany =
-            value.callee.type === "MemberExpression" &&
-            value.callee.object.name === "Promise" &&
-            method(value) !== "allSettled" &&
-            value.arguments[0]?.type === "ArrayExpression";
-          if (
-            isUnhandledRequest(value) ||
-            (isPromiseOfMany &&
-              value.arguments[0].elements.some(
-                (element) => element && isUnhandledRequest(element),
-              ))
-          )
+        case "CallExpression":
+          if (isUnhandledRequest(value))
             context.report({ node: value, messageId: "unawaited" });
-        }
       }
     }
 
