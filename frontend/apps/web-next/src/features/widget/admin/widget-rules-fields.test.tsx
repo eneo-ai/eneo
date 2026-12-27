@@ -83,9 +83,14 @@ describe("WidgetRulesFields", () => {
     renderInApp(<Rules autosave={autosave} />);
     const turns = () => screen.getByRole("spinbutton", { name: /Maximalt antal frågor/ });
     const { retention, feedback } = governedFields();
+    enter(turns(), "101");
+    expect(autosave.hasDrafts).toBe(true);
     enter(retention, "0");
     expect(turns().getAttribute("aria-disabled")).toBe("true");
     expect(feedback.getAttribute("aria-disabled")).toBe("true");
+    // Nobody could correct a number that a disabled field rejects.
+    expect(turns().getAttribute("aria-invalid")).not.toBe("true");
+    expect(autosave.hasDrafts).toBe(false);
     enter(retention, "14");
     expect(turns().getAttribute("aria-disabled")).toBeNull();
     expect((turns() as HTMLInputElement).value).toBe("20");

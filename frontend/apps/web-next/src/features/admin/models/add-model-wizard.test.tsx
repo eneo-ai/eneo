@@ -262,6 +262,33 @@ describe("the add-provider wizard's credentials", () => {
     expect(within(dialog).getByText("Modeller")).toBeTruthy();
   });
 
+  it("knows the new provider's type and models before the list of providers has it", async () => {
+    const { dialog } = renderWizard({
+      caps: {
+        ...capabilities,
+        providers: { openai: { ...capabilities.providers.openai, modes: ["embedding"] } }
+      }
+    });
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, options: unknown) =>
+      path === "/api/v1/admin/model-providers/" ? new Promise(() => {}) : answer(path, options)
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till OpenAI" }));
+    await waitFor(() => expect(field(/^API-nyckel/)).toBeTruthy());
+    fireEvent.change(field(/^API-nyckel/), { target: { value: "sk-live-1234" } });
+    fireEvent.change(field(/^Bekräfta API-nyckel/), { target: { value: "sk-live-1234" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Nästa" }));
+
+    expect(
+      await within(dialog).findByRole("checkbox", { name: /multilingual-e5-large/ })
+    ).toBeTruthy();
+    expect(within(dialog).getByRole("combobox", { name: /^Hosting-region/ }).textContent).toContain(
+      "USA"
+    );
+    const listed = api.GET.mock.calls.filter(([path]) => path.endsWith("/models/"));
+    expect(listed.map(([, options]) => options.params.query.mode)).toEqual(["embedding"]);
+  });
+
   it("shows a name another provider has at the name field", async () => {
     const dialog = await toCredentials();
     api.POST.mockImplementation(() =>
@@ -650,13 +677,11 @@ describe("the add-model wizard's catalog", () => {
       await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     });
 
-    // The model stays picked. Its fields went, and the limit from before was used.
-    it.each([
-      ["without the model", []],
-      ["with its limits", [{ max_input_tokens: 8192, max_output_tokens: 1024 }]]
-    ])("stays when the list is loaded again %s", async (_, known) => {
-      const { dialog, input, enter, create } = await withLimits();
-      enter(input, "0");
+    /** The list of models, loaded again with other limits for the picked one, or without it. */
+    async function reloadList(
+      dialog: HTMLElement,
+      known: { max_input_tokens: number; max_output_tokens: number }[]
+    ) {
       const answer = api.GET.getMockImplementation()!;
       const reload = vi.fn(() =>
         ok([liveModels[0], ...known.map((limits) => ({ ...liveModels[1], ...limits }))])
@@ -667,12 +692,39 @@ describe("the add-model wizard's catalog", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Hämta om modellistan" }));
       await waitFor(() => expect(reload).toHaveBeenCalled());
       await act(async () => {});
+    }
+    const known = { max_input_tokens: 8192, max_output_tokens: 1024 };
+
+    // The model stays picked. Its fields went, and the limit from before was used.
+    it.each([
+      ["without the model", []],
+      ["with its limits", [known]]
+    ])("stays when the list is loaded again %s", async (_, limits) => {
+      const { dialog, input, enter, create } = await withLimits();
+      enter(input, "0");
+      await reloadList(dialog, limits);
 
       expect(input.isConnected).toBe(true);
       expect(input.value).toBe("0");
       create();
       expect(document.activeElement).toBe(input);
       expect(api.POST).not.toHaveBeenCalled();
+    });
+
+    it("is gone when the model is picked again with limits the list has by then", async () => {
+      const { dialog, onOpenChange, input, enter, create } = await withLimits();
+      enter(input, "0");
+      await reloadList(dialog, [known]);
+
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /kommun-llama/ }));
+      expect(input.isConnected).toBe(false);
+      create();
+
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/tenant-models/completion/", {
+        body: expect.objectContaining({ name: "kommun-llama", ...known })
+      });
     });
 
     it("cannot come in while the provider checks the models, or over its refusal", async () => {
@@ -692,6 +744,34 @@ describe("the add-model wizard's catalog", () => {
       create(/^Skapa ändå$/);
       expect(document.activeElement).toBe(input);
       expect(api.POST).not.toHaveBeenCalled();
+    });
+  });
+
+  it("asks for no token limits once the provider turns out to have embedding models", async () => {
+    const { dialog, onOpenChange, queryClient } = renderWizard({
+      initialProviderId: "p-vllm",
+      capsLoaded: false
+    });
+    const id = within(dialog).getByRole("textbox", { name: "Saknas modellen? Lägg till med id" });
+    fireEvent.change(id, { target: { value: "kommun-e5" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    const output = await within(dialog).findByLabelText(/^Max utdatatokens/);
+    fireEvent.change(output, { target: { value: "0" } });
+    fireEvent.blur(output);
+
+    const embedding = { ...capabilities.providers.openai, modes: ["embedding"] };
+    act(() => {
+      queryClient.setQueryData(CAPABILITIES_KEY, {
+        ...capabilities,
+        providers: { openai: embedding }
+      });
+    });
+    await waitFor(() => expect(within(dialog).queryByLabelText(/^Max utdatatokens/)).toBeNull());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg till 1 modell" }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/tenant-models/embedding/", {
+      body: expect.objectContaining({ name: "kommun-e5" })
     });
   });
 
