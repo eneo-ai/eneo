@@ -429,6 +429,18 @@ test("the address keeps the filters of the list when the server refuses new ones
   expect(location.search).toBe(shown);
 });
 
+test("a search takes no more characters than the server does", async () => {
+  openPage();
+  await userEvent.fill(searchField(), "a".repeat(101));
+  await press(m.audit_apply_filters());
+  expect(audit.list).toHaveBeenLastCalledWith({
+    page: 1,
+    page_size: 100,
+    ...noFilters,
+    search: "a".repeat(100)
+  });
+});
+
 test("a filter the server refuses can be taken away, and the log is shown", async () => {
   openPage({ ...noFilters, search: "ab" }, [], "refused");
   await expect.element(page.getByText(m.audit_error_loading())).toBeVisible();
@@ -591,23 +603,40 @@ describe("access that ends while the log is open", () => {
     expect(files.calls).toHaveLength(0);
   });
 
-  test("cancels an export that has no id yet once, when it gets one", async () => {
-    const job = later();
-    audit.requestExport.mockReturnValueOnce(job.answer);
-    audit.list.mockRejectedValueOnce(accessHasEnded());
-    openPage();
-    await exportButton().click();
-    await press(m.audit_cancel());
-    await press(m.audit_next());
-    await giveReason();
-    await expect.element(heading()).not.toBeInTheDocument();
+  test.each(["before there is a new reason", "while the log opens again", "after that"])(
+    "cancels an export that has no id yet once, when it gets one %s",
+    async (moment) => {
+      const [job, opened, cancelled] = [later(), later(), later()];
+      audit.requestExport.mockReturnValueOnce(job.answer);
+      audit.list.mockRejectedValueOnce(accessHasEnded());
+      audit.cancelExport.mockReturnValueOnce(cancelled.answer);
+      goto.mockReturnValueOnce(opened.answer);
+      const getsId = async (at: string) => {
+        if (at !== moment) return;
+        job.resolve({ job_id: "job-1" });
+        await settled();
+      };
+      openPage();
+      await exportButton().click();
+      await press(m.audit_cancel());
+      await press(m.audit_next());
+      await expect.element(heading()).toBeVisible();
 
-    job.resolve({ job_id: "job-1" });
-    await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent(m.audit_export_cancel_accepted());
-    expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
-  });
+      await getsId("before there is a new reason");
+      await giveReason();
+      await expect.poll(() => goto.mock.calls.length).toBe(1);
+      await getsId("while the log opens again");
+      opened.resolve({});
+      await expect.element(heading()).not.toBeInTheDocument();
+      await getsId("after that");
+
+      cancelled.resolve({});
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent(m.audit_export_cancel_accepted());
+      expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
+    }
+  );
 
   test("leaves whoever gives a new reason in the log", async () => {
     audit.list.mockRejectedValueOnce(accessHasEnded());

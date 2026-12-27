@@ -179,6 +179,7 @@
   // Unified scoped search state
   let searchScope = $state<"entity" | "user">("entity");
   let searchQuery = $state("");
+  const longestSearch = 100; // The server refuses a longer one.
   let showScopeDropdown = $state(false);
   let userSearchTimer: ReturnType<typeof setTimeout>;
   let latestUserSearch = 0;
@@ -730,6 +731,7 @@
     let wasOver = false;
     try {
       const { job_id } = await exportRequest;
+      if (accessEnded) return; // sent once there is a new reason
       await eneo.audit.cancelExport({ job_id });
     } catch (err) {
       if (step !== exportStep) return;
@@ -1317,6 +1319,7 @@
                   aria-label={searchScope === "entity"
                     ? m.audit_search_placeholder_entity()
                     : m.audit_search_placeholder_user()}
+                  maxlength={longestSearch}
                   autocomplete="off"
                   class="border-default bg-primary text-default placeholder:text-muted focus:ring-accent-default/30 focus:border-accent-default h-11 w-full rounded-lg border pr-10
                   pl-32 text-sm transition-all duration-150 focus:ring-2 focus:outline-none"
