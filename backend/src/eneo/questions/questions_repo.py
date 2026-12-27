@@ -27,6 +27,7 @@ from eneo.files.file_content_loader import FileContentLoader
 from eneo.files.file_models import File
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
+from eneo.libs.json_text import escape_null_characters
 from eneo.logging.logging import LoggingDetails
 from eneo.questions.question import ConsultationInfo, Question, QuestionAdd
 from eneo.questions.question_file_projection import attach_question_files
@@ -248,16 +249,20 @@ class QuestionRepository:
     ):
         stmt = sa.insert(McpToolReferencesTable).values(
             [
-                dict(
-                    id=ref.id,
-                    question_id=question_id,
-                    tool_call_id=ref.tool_call_id,
-                    mcp_tool_name=ref.mcp_tool_name,
-                    uri=ref.uri,
-                    mime_type=ref.mime_type,
-                    content=ref.content,
-                    meta=ref.meta,
-                    order=ref.order,
+                # As in the record of the tool call: one character that the
+                # database refuses would lose the answer with its source.
+                escape_null_characters(
+                    dict(
+                        id=ref.id,
+                        question_id=question_id,
+                        tool_call_id=ref.tool_call_id,
+                        mcp_tool_name=ref.mcp_tool_name,
+                        uri=ref.uri,
+                        mime_type=ref.mime_type,
+                        content=ref.content,
+                        meta=ref.meta,
+                        order=ref.order,
+                    )
                 )
                 for ref in mcp_tool_references
             ]
