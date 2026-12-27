@@ -822,7 +822,7 @@ class SessionRepository:
             query = query.where(Sessions.created_at >= start_date)
 
         if end_date is not None:
-            query = query.where(Sessions.created_at <= end_date)
+            query = query.where(Sessions.created_at < end_date)
 
         total_count = (
             await self.session.execute(
@@ -899,7 +899,7 @@ class SessionRepository:
             query = query.where(Sessions.created_at >= start_date)
 
         if end_date is not None:
-            query = query.where(Sessions.created_at <= end_date)
+            query = query.where(Sessions.created_at < end_date)
 
         total_count = (
             await self.session.execute(

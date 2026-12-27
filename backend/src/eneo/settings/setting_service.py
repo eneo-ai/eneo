@@ -404,6 +404,7 @@ class SettingService:
             sharepoint_fixture_mode_available=(
                 app_settings.sharepoint_fixture_mode_active
             ),
+            default_timezone=app_settings.default_timezone,
             developer_tools_available=app_settings.is_development,
         )
 

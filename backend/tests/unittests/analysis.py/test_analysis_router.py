@@ -74,22 +74,8 @@ def test_from_date_after_to_date_raises():
         )
 
 
-def test_naive_datetimes_get_utc():
-    """Naive datetimes get UTC tzinfo attached."""
-    from_date, to_date = _normalize_datetime_range(
-        from_date=datetime(2026, 1, 1),
-        to_date=datetime(2026, 2, 1),
-        days_since=30,
-    )
-
-    assert from_date.tzinfo == timezone.utc
-    assert to_date.tzinfo == timezone.utc
-    assert from_date == datetime(2026, 1, 1, tzinfo=timezone.utc)
-    assert to_date == datetime(2026, 2, 1, tzinfo=timezone.utc)
-
-
 def test_both_dates_provided_passthrough():
-    """When both dates are provided, they pass through with tz normalization."""
+    """When both dates are provided, they are the period."""
     explicit_from = datetime(2026, 1, 15, tzinfo=timezone.utc)
     explicit_to = datetime(2026, 2, 15, tzinfo=timezone.utc)
     from_date, to_date = _normalize_datetime_range(

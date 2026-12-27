@@ -235,6 +235,22 @@ def test_default_timezone_rejects_what_is_not_an_iana_zone(zone: str) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("widget_zone", "expected"),
+    [({}, "Europe/Helsinki"), ({"widget_budget_timezone": "UTC"}, "UTC")],
+)
+def test_a_widgets_day_is_the_deployments_unless_it_has_its_own(
+    widget_zone: dict[str, str], expected: str
+) -> None:
+    values = get_settings().model_dump(exclude={"widget_budget_timezone"})
+
+    settings = Settings.model_validate(
+        {**values, "default_timezone": "Europe/Helsinki", **widget_zone}
+    )
+
+    assert settings.widget_budget_timezone == expected
+
+
 def test_url_signing_key_accepts_thirty_two_bytes() -> None:
     settings = Settings.model_validate(
         {**get_settings().model_dump(), "url_signing_key": "k" * 32}

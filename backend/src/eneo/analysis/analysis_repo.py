@@ -24,15 +24,9 @@ from eneo.sessions.sessions_repo import reportable_session, session_turn_options
 
 
 def _hour_bucket(
-    created_at: InstrumentedAttribute[datetime], time_zone: str | None
+    created_at: InstrumentedAttribute[datetime], time_zone: str
 ) -> sa.Label[datetime]:
-    # Omitted zones retain the database session's bucketing for existing clients.
-    bucket = (
-        sa.func.date_trunc("hour", created_at)
-        if time_zone is None
-        else sa.func.date_trunc("hour", created_at, time_zone)
-    )
-    return bucket.label("created_at")
+    return sa.func.date_trunc("hour", created_at, time_zone).label("created_at")
 
 
 class AssistantMetadataRow(NamedTuple):
@@ -219,7 +213,7 @@ class AnalysisRepository:
             stmt = stmt.where(Sessions.created_at >= from_date)
 
         if to_date is not None:
-            stmt = stmt.where(Sessions.created_at <= to_date)
+            stmt = stmt.where(Sessions.created_at < to_date)
 
         stmt = stmt.order_by(Sessions.created_at).options(*session_turn_options())
 
@@ -250,7 +244,7 @@ class AnalysisRepository:
             stmt = stmt.where(Sessions.created_at >= from_date)
 
         if to_date is not None:
-            stmt = stmt.where(Sessions.created_at <= to_date)
+            stmt = stmt.where(Sessions.created_at < to_date)
 
         stmt = stmt.order_by(Sessions.created_at).options(
             *session_turn_options(), selectinload(Sessions.group_chat)
@@ -334,7 +328,7 @@ class AnalysisRepository:
             .join(Users, Sessions.user_id == Users.id)
             .where(Users.tenant_id == tenant_id)
             .where(Sessions.created_at >= from_date)
-            .where(Sessions.created_at <= to_date)
+            .where(Sessions.created_at < to_date)
             .where(Questions.question.isnot(None))
         )
         base_stmt = base_stmt.where(reportable_session(Sessions.id))
@@ -409,7 +403,7 @@ class AnalysisRepository:
             .where(Users.tenant_id == tenant_id)
             .where(Sessions.assistant_id == assistant_id)
             .where(Sessions.created_at >= from_date)
-            .where(Sessions.created_at <= to_date)
+            .where(Sessions.created_at < to_date)
             .where(Questions.question.isnot(None))
         )
         base_stmt = base_stmt.where(reportable_session(Sessions.id))
@@ -515,7 +509,7 @@ class AnalysisRepository:
         if from_date is not None:
             stmt = stmt.where(Sessions.created_at >= from_date)
         if to_date is not None:
-            stmt = stmt.where(Sessions.created_at <= to_date)
+            stmt = stmt.where(Sessions.created_at < to_date)
         if not include_followups:
             first = aliased(Questions)
             first_question_id = (
@@ -558,9 +552,7 @@ class AnalysisRepository:
                 Sessions.created_at >= from_date
             )
         if to_date is not None:
-            session_count_stmt = session_count_stmt.where(
-                Sessions.created_at <= to_date
-            )
+            session_count_stmt = session_count_stmt.where(Sessions.created_at < to_date)
 
         session_count = await self.session.scalar(session_count_stmt) or 0
 
@@ -583,7 +575,7 @@ class AnalysisRepository:
             )
         if to_date is not None:
             question_count_stmt = question_count_stmt.where(
-                Sessions.created_at <= to_date
+                Sessions.created_at < to_date
             )
 
         question_count = await self.session.scalar(question_count_stmt) or 0
@@ -605,7 +597,7 @@ class AnalysisRepository:
             .where(Users.tenant_id == tenant_id)
             .where(Sessions.assistant_id == assistant_id)
             .where(Sessions.created_at >= from_date)
-            .where(Sessions.created_at <= to_date)
+            .where(Sessions.created_at < to_date)
         )
         stmt = stmt.where(reportable_session(Sessions.id))
         return await self.session.scalar(stmt) or 0
@@ -631,7 +623,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Assistants.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Assistants.created_at <= end_date)
+            stmt = stmt.where(Assistants.created_at < end_date)
 
         result = await self.session.execute(stmt)
         return [
@@ -666,7 +658,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Sessions.created_at <= end_date)
+            stmt = stmt.where(Sessions.created_at < end_date)
 
         result = await self.session.execute(stmt)
         return [
@@ -707,7 +699,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Questions.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Questions.created_at <= end_date)
+            stmt = stmt.where(Questions.created_at < end_date)
 
         result = await self.session.execute(stmt)
         return [
@@ -725,7 +717,8 @@ class AnalysisRepository:
         tenant_id: UUID,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
-        time_zone: str | None = None,
+        *,
+        time_zone: str,
     ) -> list[CountBucketRow]:
         bucket = _hour_bucket(Assistants.created_at, time_zone)
         stmt = (
@@ -739,7 +732,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Assistants.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Assistants.created_at <= end_date)
+            stmt = stmt.where(Assistants.created_at < end_date)
 
         result = await self.session.execute(stmt)
         return [
@@ -751,7 +744,8 @@ class AnalysisRepository:
         tenant_id: UUID,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
-        time_zone: str | None = None,
+        *,
+        time_zone: str,
     ) -> list[CountBucketRow]:
         bucket = _hour_bucket(Sessions.created_at, time_zone)
         stmt = (
@@ -766,7 +760,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Sessions.created_at <= end_date)
+            stmt = stmt.where(Sessions.created_at < end_date)
 
         result = await self.session.execute(stmt)
         return [
@@ -778,7 +772,8 @@ class AnalysisRepository:
         tenant_id: UUID,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
-        time_zone: str | None = None,
+        *,
+        time_zone: str,
     ) -> list[CountBucketRow]:
         bucket = _hour_bucket(Questions.created_at, time_zone)
         stmt = (
@@ -793,7 +788,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Questions.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Questions.created_at <= end_date)
+            stmt = stmt.where(Questions.created_at < end_date)
 
         result = await self.session.execute(stmt)
         return [
@@ -828,9 +823,7 @@ class AnalysisRepository:
                 Sessions.created_at >= from_date
             )
         if to_date is not None:
-            session_count_stmt = session_count_stmt.where(
-                Sessions.created_at <= to_date
-            )
+            session_count_stmt = session_count_stmt.where(Sessions.created_at < to_date)
 
         session_count = await self.session.scalar(session_count_stmt) or 0
 
@@ -853,7 +846,7 @@ class AnalysisRepository:
             )
         if to_date is not None:
             question_count_stmt = question_count_stmt.where(
-                Sessions.created_at <= to_date
+                Sessions.created_at < to_date
             )
 
         question_count = await self.session.scalar(question_count_stmt) or 0
@@ -875,7 +868,7 @@ class AnalysisRepository:
             .where(Users.tenant_id == tenant_id)
             .where(Sessions.group_chat_id == group_chat_id)
             .where(Sessions.created_at >= from_date)
-            .where(Sessions.created_at <= to_date)
+            .where(Sessions.created_at < to_date)
         )
         stmt = stmt.where(reportable_session(Sessions.id))
         return await self.session.scalar(stmt) or 0
@@ -908,7 +901,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Sessions.created_at <= end_date)
+            stmt = stmt.where(Sessions.created_at < end_date)
 
         result = await self.session.scalar(stmt)
         return result or 0
@@ -961,7 +954,7 @@ class AnalysisRepository:
         if start_date is not None:
             stmt = stmt.where(Sessions.created_at >= start_date)
         if end_date is not None:
-            stmt = stmt.where(Sessions.created_at <= end_date)
+            stmt = stmt.where(Sessions.created_at < end_date)
 
         result = await self.session.scalar(stmt)
         return result or 0

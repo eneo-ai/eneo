@@ -11,7 +11,6 @@ from eneo.settings.settings import (
 )
 from tests.fixtures import TEST_USER, TEST_UUID
 
-TEST_SETTINGS = SettingsPublic()
 TEST_SETTINGS_EXPECTED = SettingsInDB(
     user_id=TEST_USER.id,
     id=TEST_UUID,
@@ -172,12 +171,33 @@ def test_settings_write_model_accepts_an_echoed_public_response() -> None:
     echoed_response = SettingsPublic(
         chatbot_widget={"colour": "blue"},
         object_content_enabled=True,
+        default_timezone="Europe/Stockholm",
     )
 
     writable = SettingsBase.model_validate(echoed_response.model_dump())
 
     assert writable == SettingsBase(chatbot_widget={"colour": "blue"})
     assert "object_content_enabled" not in writable.model_dump()
+
+
+async def test_settings_tell_clients_the_installations_time_zone(monkeypatch):
+    monkeypatch.setattr(
+        "eneo.settings.setting_service.get_app_settings",
+        lambda: get_app_settings().model_copy(
+            update={"default_timezone": "Europe/Helsinki"}
+        ),
+    )
+    service = SettingService(
+        repo=MockRepo(),
+        user=TEST_USER,
+        ai_models_service=MockRepo(),
+        feature_flag_service=MockFeatureFlagService(),
+        tenant_repo=MockTenantRepo(),
+        audit_service=MockAuditService(),
+        skill_repo=MagicMock(),
+    )
+
+    assert (await service.get_settings()).default_timezone == "Europe/Helsinki"
 
 
 async def test_whats_new_toggle_reads_the_tenant_flag_and_writes_it():

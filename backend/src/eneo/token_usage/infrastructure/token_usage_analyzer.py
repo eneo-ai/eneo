@@ -68,7 +68,7 @@ class TokenUsageAnalyzer:
             )
             .where(usage.c.tenant_id == tenant_id)
             .where(usage.c.created_at >= start_date)
-            .where(usage.c.created_at <= end_date)
+            .where(usage.c.created_at < end_date)
             .group_by(
                 usage.c.completion_model_id,
                 CompletionModels.name,
@@ -104,7 +104,7 @@ class TokenUsageAnalyzer:
             )
             .where(AppRuns.tenant_id == tenant_id)
             .where(AppRuns.created_at >= start_date)
-            .where(AppRuns.created_at <= end_date)
+            .where(AppRuns.created_at < end_date)
             .group_by(
                 AppRuns.completion_model_id,
                 CompletionModels.name,

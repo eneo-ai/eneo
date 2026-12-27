@@ -1,5 +1,4 @@
-from datetime import datetime
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -12,6 +11,7 @@ from eneo.main.container.container import Container
 from eneo.roles.permissions import Permission
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
+from eneo.server.protocol.period import PeriodEnd, PeriodStart
 from eneo.token_usage.presentation.token_usage_models import (
     TokenUsageSummary,
     UserSortBy,
@@ -22,20 +22,6 @@ from eneo.token_usage.presentation.token_usage_models import (
 router = APIRouter()
 
 ContainerDep = Annotated[Container, Depends(get_container(with_user=True))]
-StartDateQuery = Annotated[
-    Optional[datetime],
-    Query(
-        description="Start date for token usage data (defaults to 30 days ago)."
-        "Time defaults to 00:00:00.",
-    ),
-]
-EndDateQuery = Annotated[
-    Optional[datetime],
-    Query(
-        description="End date for token usage data (defaults to current time)."
-        "Time defaults to 00:00:00.",
-    ),
-]
 
 
 @router.get(
@@ -54,13 +40,12 @@ EndDateQuery = Annotated[
 )
 async def get_token_usage(
     container: ContainerDep,
-    start_date: StartDateQuery = None,
-    end_date: EndDateQuery = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
 ):
     """
     Get token usage statistics for the specified date range.
     If no dates are provided, returns token usage for the last 30 days.
-    Note: If no time is provided in datetime parameters, time components default to 00:00:00.
     """
     token_usage_service = container.token_usage_service()
 
@@ -87,8 +72,8 @@ async def get_token_usage(
 )
 async def get_user_token_usage(
     container: ContainerDep,
-    start_date: StartDateQuery = None,
-    end_date: EndDateQuery = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
     page: Annotated[int, Query(ge=1, description="Page number for pagination.")] = 1,
     per_page: Annotated[
         int, Query(ge=1, le=100, description="Number of items per page.")
@@ -110,7 +95,6 @@ async def get_user_token_usage(
     """
     Get token usage statistics aggregated by user for the specified date range.
     If no dates are provided, returns token usage for the last 30 days.
-    Note: If no time is provided in datetime parameters, time components default to 00:00:00.
     """
     token_usage_service = container.token_usage_service()
 
@@ -144,13 +128,12 @@ async def get_user_token_usage(
 async def get_user_summary(
     user_id: UUID,
     container: ContainerDep,
-    start_date: StartDateQuery = None,
-    end_date: EndDateQuery = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
 ):
     """
     Get summary for a specific user without fetching all users.
     If no dates are provided, returns summary for the last 30 days.
-    Note: If no time is provided in datetime parameters, time components default to 00:00:00.
     """
     token_usage_service = container.token_usage_service()
 
@@ -178,13 +161,12 @@ async def get_user_summary(
 async def get_user_model_breakdown(
     user_id: UUID,
     container: ContainerDep,
-    start_date: StartDateQuery = None,
-    end_date: EndDateQuery = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
 ):
     """
     Get model breakdown for a specific user within the specified date range.
     If no dates are provided, returns model breakdown for the last 30 days.
-    Note: If no time is provided in datetime parameters, time components default to 00:00:00.
     """
     token_usage_service = container.token_usage_service()
 

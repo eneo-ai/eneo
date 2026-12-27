@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -16,6 +16,13 @@ from eneo.token_usage.infrastructure.user_token_usage_analyzer import (
 from eneo.users.user import UserInDB
 
 logger = logging.getLogger(__name__)
+
+
+def _or_last_30_days(
+    start_date: datetime | None, end_date: datetime | None
+) -> tuple[datetime, datetime]:
+    now = datetime.now(timezone.utc)
+    return start_date or now - timedelta(days=30), end_date or now
 
 
 class TokenUsageService:
@@ -50,11 +57,7 @@ class TokenUsageService:
         logger.info(
             f"Getting token usage for tenant {self.user.tenant_id} from {start_date} to {end_date}"
         )
-        # Default to last 30 days if no dates provided
-        if not start_date:
-            start_date = datetime.now() - timedelta(days=30)
-        if not end_date:
-            end_date = datetime.now()
+        start_date, end_date = _or_last_30_days(start_date, end_date)
 
         return await self.token_usage_analyzer.get_model_token_usage(
             tenant_id=self.user.tenant_id, start_date=start_date, end_date=end_date
@@ -85,11 +88,7 @@ class TokenUsageService:
         logger.info(
             f"Getting user token usage for tenant {self.user.tenant_id} from {start_date} to {end_date}, page {page}, per_page {per_page}"
         )
-        # Default to last 30 days if no dates provided
-        if not start_date:
-            start_date = datetime.now() - timedelta(days=30)
-        if not end_date:
-            end_date = datetime.now()
+        start_date, end_date = _or_last_30_days(start_date, end_date)
 
         return await self.user_token_usage_analyzer.get_user_token_usage(
             tenant_id=self.user.tenant_id,
@@ -124,11 +123,7 @@ class TokenUsageService:
         logger.info(
             f"Getting model breakdown for user {user_id} in tenant {self.user.tenant_id} from {start_date} to {end_date}"
         )
-        # Default to last 30 days if no dates provided
-        if not start_date:
-            start_date = datetime.now() - timedelta(days=30)
-        if not end_date:
-            end_date = datetime.now()
+        start_date, end_date = _or_last_30_days(start_date, end_date)
 
         return await self.user_token_usage_analyzer.get_user_model_breakdown(
             tenant_id=self.user.tenant_id,
@@ -159,11 +154,7 @@ class TokenUsageService:
         logger.info(
             f"Getting single user summary for user {user_id} in tenant {self.user.tenant_id} from {start_date} to {end_date}"
         )
-        # Default to last 30 days if no dates provided
-        if not start_date:
-            start_date = datetime.now() - timedelta(days=30)
-        if not end_date:
-            end_date = datetime.now()
+        start_date, end_date = _or_last_30_days(start_date, end_date)
 
         return await self.user_token_usage_analyzer.get_single_user_summary(
             tenant_id=self.user.tenant_id,

@@ -516,7 +516,7 @@ class AnalysisService:
 
     @validate_permissions(Permission.INSIGHTS)
     async def get_metadata_statistics_aggregated(
-        self, start_date: datetime, end_date: datetime, time_zone: str | None = None
+        self, start_date: datetime, end_date: datetime, time_zone: str
     ):
         """Get aggregated metadata statistics for the tenant.
 

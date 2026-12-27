@@ -18,7 +18,7 @@ def question_usage_rows(
     scope = (
         Questions.tenant_id == tenant_id,
         Questions.created_at >= start_date,
-        Questions.created_at <= end_date,
+        Questions.created_at < end_date,
     )
     parents = sa.select(
         Questions.id,
