@@ -579,8 +579,12 @@ describe("AdminUsersPage paging", () => {
     const retry = await screen.findByRole("button", { name: "Försök igen" });
     expect(screen.queryByText("Inga användare hittades")).toBeNull();
     mend();
+    retry.focus();
     fireEvent.click(retry);
+    expect(document.activeElement).toBe(retry);
     expect(await screen.findByText("anna.lind@kommun.se")).toBeTruthy();
+    // The button is gone: the keyboard is at the users it brought.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tabpanel")));
   });
 
   it("keeps the pager, and the keyboard's place, when a page cannot be read", async () => {
