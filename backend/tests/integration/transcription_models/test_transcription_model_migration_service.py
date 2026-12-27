@@ -29,7 +29,7 @@ from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.transcription_model_migration_history_table import (
     TranscriptionModelMigrationHistory,
 )
-from eneo.main.exceptions import ValidationException
+from eneo.main.exceptions import BadRequestException, ValidationException
 
 
 @pytest.mark.integration
@@ -284,16 +284,14 @@ class TestTranscriptionModelMigration:
                     old_model.id, new_model.id, admin_user.tenant_id
                 )
                 found.append(list(zip(result.warning_codes, result.warnings)))
-                # Those that will not use the model once it is theirs.
+                # Those where an editor may not add the model either.
                 model = await container.transcription_model_repo().one(new_model.id)
-                refusing = [
-                    space
-                    for space in spaces
-                    if space.security_classification is not None
-                    and space.security_classification.is_greater_than(
-                        model.security_classification
-                    )
-                ]
+                refusing = []
+                for space in spaces:
+                    try:
+                        space.validate_model_security_compatibility(model)
+                    except BadRequestException:
+                        refusing.append(space)
                 blocked = [code.split(":")[1] for code in result.warning_codes]
                 assert blocked == ([str(len(refusing))] if refusing else [])
 
