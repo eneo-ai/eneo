@@ -50,11 +50,6 @@ const cancelExport = (job_id: string) =>
     browserApi.POST("/api/v1/audit/logs/export/{job_id}/cancel", { params: { path: { job_id } } })
   );
 
-/** Nobody can get the file of an export that the dialog lets go, so it is not made either. */
-function cancelUnseen(job_id: string) {
-  cancelExport(job_id).catch(() => {}); // Refused, the export ends by itself.
-}
-
 /**
  * Refresh the authorized status before each download, then let the browser
  * stream its signed file. Large exports never need a browser-sized blob.
@@ -78,7 +73,8 @@ export function ExportDialog({
   const [format, setFormat] = useState<AuditExportFormat>("csv");
 
   // Once the access session has ended, the list finds out too, and the page asks
-  // for a new reason.
+  // for a new reason. Also from an export that is let go: the log is still open
+  // behind the dialog.
   function tellList(error: unknown) {
     if (hasAccessEnded(error)) void queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY });
   }
@@ -90,6 +86,11 @@ export function ExportDialog({
     tellUser(error);
   }
 
+  /** Nobody can get the file of an export that the dialog lets go, so it is not made either. */
+  function cancelUnseen(job_id: string) {
+    cancelExport(job_id).catch(tellList); // Refused, the export ends by itself.
+  }
+
   const request = filters && auditExportRequest(filters, format);
   const latestStart = useRef({ isLetGo: false });
   const start = useMutation({
@@ -99,7 +100,6 @@ export function ExportDialog({
     onSuccess: ({ job_id }, _body, { isLetGo }) => {
       if (isLetGo) cancelUnseen(job_id);
     },
-    // Also for a start that is let go: the log is still open behind the dialog.
     onError: tellList
   });
 
