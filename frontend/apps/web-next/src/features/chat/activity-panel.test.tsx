@@ -249,6 +249,64 @@ describe("ActivityPanel", () => {
     expect(items[1]!.textContent).toContain("riksdagen.se");
   });
 
+  it("leaves focus among the sources when what was read is not one of them any more", async () => {
+    const excerpt: Part = {
+      type: "data-mcp-tool-references",
+      data: {
+        mcp_tool_references: [
+          {
+            id: "aaaaaaaa-1111",
+            uri: "eneo://info-blob/policy#chunk-1",
+            mime_type: "text/plain",
+            content: "Gränsen är 700 000 kr.",
+            meta: { title: "Upphandlingspolicy" },
+            tool_call_id: "call-1"
+          }
+        ]
+      }
+    } as Part;
+    const session: Part = {
+      type: "data-session",
+      data: {
+        session_id: "session-1",
+        completion_model: null,
+        files: [],
+        web_search_references: [],
+        mcp_tool_references: []
+      }
+    };
+    const panel = (state: "streaming" | "done") => (
+      <ActivityPanelBody
+        messageId={message.id}
+        activity={deriveActivity(
+          { ...message, parts: [session, excerpt, { type: "text", text: "Jag vet inte.", state }] },
+          { streaming: state === "streaming" }
+        )}
+        durations={null}
+        sessionId={null}
+        tab="sources"
+        onTabChange={vi.fn()}
+        focusSource={null}
+      />
+    );
+    const view = renderInApp(panel("streaming"));
+    const trigger = screen.getByRole("button", { name: /^Upphandlingspolicy/ });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: /^Upphandlingspolicy/ });
+
+    // The answer is finished, and cites nothing.
+    view.rerender(panel("done"));
+    expect(trigger.isConnected).toBe(false);
+    expect(screen.getByRole("dialog", { name: /^Upphandlingspolicy/ })).toBe(dialog);
+    expect(within(dialog).getByText("Gränsen är 700 000 kr.")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Klar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const sources = screen.getByRole("tabpanel", { name: "Källor" });
+    await waitFor(() => expect(document.activeElement).toBe(sources));
+  });
+
   it("focuses the source a citation opened", async () => {
     renderInApp(<Harness initialSource={1} />);
     const target = document.getElementById(sourceAnchorId(message.id, 2));

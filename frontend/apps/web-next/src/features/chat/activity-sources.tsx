@@ -1,47 +1,10 @@
 import { ExternalLink, FileText, Globe2 } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BlobPreviewDialog } from "@/features/knowledge/blobs";
 import { cn } from "@/lib/utils";
 import type { ActivitySource } from "./activity";
-import { McpSnippetButton, type SourceChip } from "./message-parts";
-
-/**
- * A cited knowledge document: its title opens the document's text in the
- * knowledge tab's viewer, with the text to download and the original where
- * the document keeps one (the viewer asks the backend).
- */
-function DocumentSourceButton({
-  title,
-  blob,
-  className
-}: {
-  title: string;
-  blob: NonNullable<SourceChip["infoBlob"]>;
-  className: string;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-        className={className}
-      >
-        {title}
-      </button>
-      {open && (
-        <BlobPreviewDialog
-          blob={{ id: blob.id, metadata: { title } }}
-          properties={blob.properties}
-          open={open}
-          onOpenChange={setOpen}
-        />
-      )}
-    </>
-  );
-}
+import { McpSnippetDialog } from "./message-parts";
 
 /** Id of the source entry that inline citation N (1-based) opens. */
 export function sourceAnchorId(messageId: string, number: number): string {
@@ -74,7 +37,13 @@ function excerptPreview(source: ActivitySource): string | null {
 /**
  * The Aktivitet panel's Källor tab: an answer's numbered sources with where
  * they come from. Each source can take focus (`sourceAnchorId`): the panel
- * moves it to the source a citation opened it on.
+ * moves it to the source a citation opened it on. The title of an excerpt or
+ * a knowledge document opens its text in a dialog; the document's has the text
+ * to download and the original where the document keeps one.
+ *
+ * The dialog belongs to the list and not to the source's row. A row goes when
+ * the answer turns out not to cite the source, and what somebody is reading
+ * must not close for that.
  */
 export function SourceList({
   messageId,
@@ -82,6 +51,52 @@ export function SourceList({
 }: {
   messageId: string;
   sources: ActivitySource[];
+}) {
+  const [opened, setOpened] = useState<ActivitySource | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  return (
+    <>
+      <SourceRows
+        messageId={messageId}
+        sources={sources}
+        onOpen={(source, trigger) => {
+          triggerRef.current = trigger;
+          setOpened(source);
+          setIsOpen(true);
+        }}
+      />
+      {opened?.mcpSnippet ? (
+        <McpSnippetDialog
+          key={opened.key}
+          title={opened.title}
+          snippet={opened.mcpSnippet}
+          open={isOpen}
+          onOpenChange={setIsOpen}
+          triggerRef={triggerRef}
+        />
+      ) : opened?.infoBlob ? (
+        <BlobPreviewDialog
+          key={opened.key}
+          blob={{ id: opened.infoBlob.id, metadata: { title: opened.title } }}
+          properties={opened.infoBlob.properties}
+          open={isOpen}
+          onOpenChange={setIsOpen}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function SourceRows({
+  messageId,
+  sources,
+  onOpen
+}: {
+  messageId: string;
+  sources: ActivitySource[];
+  onOpen: (source: ActivitySource, trigger: HTMLButtonElement) => void;
 }) {
   const t = useTranslations();
 
@@ -128,18 +143,21 @@ export function SourceList({
                     <ExternalLink aria-hidden="true" className="ms-1 inline size-3 align-[-1px]" />
                     <span className="sr-only"> {t("chat_opens_in_new_tab")}</span>
                   </a>
-                ) : source.mcpSnippet ? (
-                  <McpSnippetButton
-                    source={source}
-                    snippet={source.mcpSnippet}
+                ) : source.mcpSnippet || source.infoBlob ? (
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={(event) => onOpen(source, event.currentTarget)}
                     className={cn(titleClass, "hover:underline")}
-                  />
-                ) : source.infoBlob ? (
-                  <DocumentSourceButton
-                    title={source.title}
-                    blob={source.infoBlob}
-                    className={cn(titleClass, "hover:underline")}
-                  />
+                  >
+                    {source.title}
+                    {source.mcpSnippet?.excerptNumber ? (
+                      <span className="sr-only">
+                        {" "}
+                        {t("chat_source_excerpt", { number: source.mcpSnippet.excerptNumber })}
+                      </span>
+                    ) : null}
+                  </button>
                 ) : (
                   <span className="text-[13px] leading-snug font-medium break-words">
                     {source.title}
