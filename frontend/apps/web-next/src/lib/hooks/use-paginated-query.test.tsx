@@ -160,6 +160,26 @@ describe("usePaginatedQuery", () => {
     expect((await list.shows("a:second")).page).toBe(2);
   });
 
+  it("does not offer an empty page again until the page before it has been read again", async () => {
+    const list = show();
+    await list.shows("a:first");
+    // The rows of the next page leave the list. The first page, just read, is still fresh.
+    list.end("second", "first");
+    const release = list.hold("first");
+    list.turn(1);
+    await waitFor(() => expect(list.pager().page).toBe(1));
+    await waitFor(() => expect(list.read).toEqual(["first", "second", "first"]));
+    expect(list.items()).toEqual(["a:first"]);
+    expect(list.pager()).toEqual({ page: 1, isPaged: true, hasNextPage: false });
+
+    // By the time it answers, exactly as before, there are rows on the next page again.
+    list.fill("second", "first");
+    await release();
+    await waitFor(() => expect(list.pager().hasNextPage).toBe(true));
+    list.turn(1);
+    expect((await list.shows("a:second")).page).toBe(2);
+  });
+
   it("keeps its pager when a page cannot be read", async () => {
     const list = show();
     await list.shows("a:first");

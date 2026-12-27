@@ -11,8 +11,8 @@ type Pages = {
   page: number;
   /** Whether the list has had more than one page since it was opened. */
   isPaged: boolean;
-  /** The last page someone was led back from, as it was read: without rows. */
-  emptied?: Page;
+  /** The last page someone was led back from, since it had no rows. */
+  emptied?: { answer: Page; start: string; readAt: number };
 };
 
 const firstPage = (list: string): Pages => ({
@@ -48,27 +48,51 @@ export function useCursorPages(list: unknown) {
   if (pages !== kept) setKept(pages);
   const { starts, page, emptied } = pages;
 
-  // Kept in the cache, an emptied page would lead back at once whoever turns to it
-  // later, also when there are rows on it again.
   const queryClient = useQueryClient();
   useEffect(() => {
-    if (emptied) queryClient.removeQueries({ predicate: ({ state }) => state.data === emptied });
+    if (!emptied) return;
+    // Kept in the cache, an emptied page would lead back at once whoever turns to it
+    // later, also when there are rows on it again.
+    queryClient.removeQueries({ predicate: ({ state }) => state.data === emptied.answer });
+    // The page before it still says that it leads there, and may be fresh in the cache.
+    void queryClient.invalidateQueries({
+      predicate: ({ state }) => (state.data as Page | null)?.next_cursor === emptied.start
+    });
   }, [queryClient, emptied]);
 
   return {
     cursor: starts[page - 1],
-    pager(read: { data?: Page; isPlaceholderData: boolean }) {
+    pager({
+      data,
+      isPlaceholderData,
+      dataUpdatedAt
+    }: {
+      data?: Page;
+      isPlaceholderData: boolean;
+      dataUpdatedAt: number;
+    }) {
       // The page someone is on knows where the next one starts. While it loads, the
       // page before it is in view, and what was known stays.
-      if (read.data && !read.isPlaceholderData) {
-        const { items, next_cursor } = read.data;
+      if (data && !isPlaceholderData) {
+        // Unless it was read before that page turned out to be empty.
+        const isOutdated =
+          emptied !== undefined &&
+          data.next_cursor === emptied.start &&
+          dataUpdatedAt < emptied.readAt;
+        const next = isOutdated ? undefined : data.next_cursor;
         const known = starts.slice(0, page);
-        if (!next_cursor && items.length === 0 && page > 1) {
+        const start = starts[page - 1];
+        if (!next && data.items.length === 0 && start !== undefined) {
           // Its rows have left the list since it was opened: the page before is the last.
-          setKept({ ...pages, starts: known.slice(0, -1), page: page - 1, emptied: read.data });
-        } else if (next_cursor && next_cursor !== starts[page]) {
-          setKept({ ...pages, starts: [...known, next_cursor], isPaged: true });
-        } else if (!next_cursor && starts.length > page) {
+          setKept({
+            ...pages,
+            starts: known.slice(0, -1),
+            page: page - 1,
+            emptied: { answer: data, start, readAt: dataUpdatedAt }
+          });
+        } else if (next && next !== starts[page]) {
+          setKept({ ...pages, starts: [...known, next], isPaged: true });
+        } else if (!next && starts.length > page) {
           setKept({ ...pages, starts: known });
         }
       }
