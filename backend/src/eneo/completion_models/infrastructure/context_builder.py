@@ -859,6 +859,11 @@ class _Prompt:
     def get_tokens_of_knowledge(self) -> int:
         return self._knowledge_tokens
 
+    def count_knowledge(self, chunks: Sequence[_InfoBlobChunkLike]) -> int:
+        """What the chunks would take up if they were added."""
+        rendered = self._render_reconstructed_chunks(list(chunks))
+        return count_tokens(rendered, self.model_name)
+
 
 class ContextBuilder:
     def _build_input(
@@ -1244,18 +1249,21 @@ class ContextBuilder:
         # content itself stays behind the knowledge-MCP search tool.
         _prompt.add_knowledge_catalog(knowledge_catalog)
         tokens_used += _prompt.num_tokens
-        required_tokens = tokens_used
+        best_source_tokens = _prompt.count_knowledge(info_blob_chunks[:1])
+        required_tokens = tokens_used + best_source_tokens
 
         # Create the messages. When knowledge chunks are present, half of the
         # budget is reserved for them. When there are no chunks the full
         # remaining budget goes to history.
-        history_share = 1 - MIN_PERCENTAGE_KNOWLEDGE if info_blob_chunks else 1
+        history_share = 1 - MIN_PERCENTAGE_KNOWLEDGE
         if Refusal.TOO_LONG in refused:
             # Of a smaller budget the required parts can take more than half.
-            # What is left after them is shared instead.
-            max_tokens_messages = int((max_tokens - tokens_used) * history_share)
+            # What is left after them is shared with the other sources instead.
+            shared = history_share if len(info_blob_chunks) > 1 else 1
+            max_tokens_messages = int((max_tokens - required_tokens) * shared)
         else:
-            max_tokens_messages = int(max_tokens * history_share) - tokens_used
+            shared = history_share if info_blob_chunks else 1
+            max_tokens_messages = int(max_tokens * shared) - tokens_used
         messages, tokens_used_messages = self._build_messages(
             session=session,
             max_tokens=max_tokens_messages,
@@ -1285,10 +1293,13 @@ class ContextBuilder:
 
         # Add the knowledge in all the space that is left.
         tokens_left = max(max_tokens - tokens_used, 0)
+        if Refusal.TOO_LONG in refused:
+            # A source is never cut, and without any the model would answer from
+            # what it happens to know. The best one is sent whatever its size.
+            tokens_left = max(tokens_left, best_source_tokens)
         _prompt.add_knowledge(chunks=info_blob_chunks, max_tokens=tokens_left)
         prompt_text = str(_prompt)
-        knowledge_tokens = _prompt.get_tokens_of_knowledge()
-        tokens_used += knowledge_tokens
+        tokens_used += _prompt.get_tokens_of_knowledge()
 
         return Context(
             input=_input_string,
@@ -1297,6 +1308,5 @@ class ContextBuilder:
             images=current_images,
             token_count=tokens_used,
             required_token_count=required_tokens,
-            knowledge_token_count=knowledge_tokens,
             function_definitions=functions,
         )

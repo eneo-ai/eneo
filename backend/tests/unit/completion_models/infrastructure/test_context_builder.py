@@ -1064,16 +1064,29 @@ def test_what_is_left_after_the_question_is_shared_with_what_was_found_for_it():
         refused=Refusal.TOO_LONG,
     )
 
-    history = (
-        context.token_count
-        - context.required_token_count
-        - context.knowledge_token_count
-    )
     assert context.token_count <= 7_500
-    assert history > 800
-    assert context.knowledge_token_count > 800
+    assert len(context.messages) >= 3
+    assert context.prompt.count("stycke ") >= 5
     assert "stycke 0 " in context.prompt
     assert context.messages[-1].question == turns[-1].question
+
+
+def test_the_best_source_is_sent_again_even_if_there_is_no_room_for_it():
+    # Without any, the model would answer from what it happens to know.
+    request = {
+        "prompt": _text(5_000),
+        "info_blob_chunks": _found(3),
+        "version": 2,
+        "max_tokens": 5_000,
+    }
+
+    first = _ask_after(**request)
+    again = _ask_after(**request, refused=Refusal.TOO_LONG)
+
+    assert "stycke " not in first.prompt
+    assert "stycke 0 " in again.prompt
+    assert "stycke 1 " not in again.prompt
+    assert again.token_count == again.required_token_count
 
 
 @pytest.mark.parametrize("refused", list(Refusal))

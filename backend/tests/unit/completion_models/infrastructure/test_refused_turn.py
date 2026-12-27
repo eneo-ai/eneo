@@ -557,25 +557,57 @@ async def test_knowledge_gives_way_when_the_provider_takes_in_less_than_eneo_thi
     assert "stycke-39 " not in provider.last_prompt
 
 
-async def test_a_refused_question_gives_way_before_a_source_that_is_larger(ask) -> None:
-    # A source is never cut. Half of the two together is less than the source, so
-    # it would have to go for a question that has room next to it.
-    provider = _Provider(words=1_600)
+@pytest.mark.parametrize(
+    ("refused", "sources"),
+    [(["protokoll " * 600], 1), (["ord " * 200], 1), ([], 2)],
+    ids=["a long question", "a short question", "another source"],
+)
+async def test_everything_else_gives_way_before_the_best_source(
+    ask, refused: list[str], sources: int
+) -> None:
+    # A source is never cut. This one is larger than half of all that is sent.
     earlier = _said("Vad är ett bygglov?", "Ett tillstånd.")
-    found = {"info_blob_chunks": _knowledge(1, words=1_200), "version": 2}
+    best, *others = _knowledge(sources, words=1_200)
+    alone = _Provider()
+    never_asked, _ = await ask(alone, earlier, info_blob_chunks=[best], version=2)
+    provider = _Provider(words=len(alone.last_prompt.split()) + 50)
 
     response, answer = await ask(
-        provider, earlier, _said("protokoll " * 600, ""), **found
+        provider,
+        earlier,
+        *(_said(question, "") for question in refused),
+        info_blob_chunks=[best, *others],
+        version=2,
     )
 
     assert answer == _ANSWER
     assert "stycke-0 " in provider.last_prompt
-    assert "protokoll" not in provider.last_prompt
     assert "Ett tillstånd." in provider.last_prompt
-    # What is counted is what was answered: the source, and a note for the question.
-    never_asked, _ = await ask(_Provider(), earlier, **found)
-    note = response.total_token_count - never_asked.total_token_count
-    assert 0 < note < 100
+    for left_out in ("protokoll", "ord ord", "stycke-1 "):
+        assert left_out not in provider.last_prompt
+    # What is counted is what was answered, with a note for a refused question.
+    notes = response.total_token_count - never_asked.total_token_count
+    assert 0 <= notes < 100
+
+
+async def test_a_source_goes_along_once_the_refused_question_has_left_room_for_it(
+    ask,
+) -> None:
+    provider = _Provider(words=5_000)
+
+    _, answer = await ask(
+        provider,
+        _said("protokoll " * 1_600, ""),
+        question="ord " * 3_500,
+        info_blob_chunks=_knowledge(1, words=1_000),
+        version=2,
+        max_input_tokens=5_000,
+    )
+
+    assert answer == _ANSWER
+    first, last = (json.dumps(prompt) for prompt in provider.prompts)
+    assert "stycke-0 " not in first
+    assert "stycke-0 " in last
 
 
 async def test_no_answer_is_asked_for_without_the_sources_it_should_build_on(
@@ -595,25 +627,6 @@ async def test_no_answer_is_asked_for_without_the_sources_it_should_build_on(
 
     assert refusal.value.code == TOO_LONG
     assert "stycke-0 " in provider.last_prompt
-
-
-async def test_no_answer_is_asked_for_without_sources_that_never_had_room(ask) -> None:
-    # The refused question took their room from the start. There is still not
-    # enough for them without it.
-    provider = _Provider(words=4_500)
-
-    with pytest.raises(ProviderRejectedRequestException) as refusal:
-        await ask(
-            provider,
-            _said("protokoll " * 1_000, ""),
-            question="ord " * 3_500,
-            info_blob_chunks=_knowledge(1, words=1_000),
-            version=2,
-            max_input_tokens=5_000,
-        )
-
-    assert refusal.value.code == TOO_LONG
-    assert len(provider.prompts) == 1
 
 
 async def test_nothing_is_left_out_until_the_provider_has_refused(ask) -> None:

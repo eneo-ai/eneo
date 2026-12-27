@@ -38,11 +38,9 @@ class RefusedTurn:
         *,
         max_tokens: int,
         model: str,
-        has_sources: bool,
     ) -> None:
         super().__init__()
         self._build_context = build_context
-        self._has_sources = has_sources
         self._limit = max_tokens
         self._max_tokens = max_tokens
         self._model = model
@@ -92,16 +90,6 @@ class RefusedTurn:
             self._max_tokens = required + max(can_give_way, 0) // 2
 
         leaner = self._build_context(max_tokens=self._max_tokens, refused=self._refused)
-        if self._has_sources and not leaner.knowledge_token_count:
-            # No source has room, and without one the model would answer from
-            # what it happens to know. A source is never cut, so those that were
-            # sent stay and the conversation gives way alone.
-            if not context.knowledge_token_count:
-                return None
-            leaner = context.model_copy(
-                update={
-                    "messages": leaner.messages,
-                    "token_count": leaner.token_count + context.knowledge_token_count,
-                }
-            )
+        if reason is Refusal.TOO_LONG and leaner.token_count >= context.token_count:
+            return None
         return None if leaner == context else leaner
