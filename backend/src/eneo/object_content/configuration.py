@@ -94,14 +94,16 @@ class ObjectContentCoreSettings(BaseSettings):
     def validate_core_bounds(self) -> Self:
         if self.inline_io_chunk_bytes > self.inline_maximum_bytes:
             raise ValueError(
-                "inline_io_chunk_bytes must not exceed inline_maximum_bytes"
+                "OBJECT_CONTENT_INLINE_IO_CHUNK_BYTES must not exceed "
+                "OBJECT_CONTENT_INLINE_MAXIMUM_BYTES"
             )
         if (
             self.reconciliation_retry_max_seconds
             < self.reconciliation_retry_base_seconds
         ):
             raise ValueError(
-                "reconciliation_retry_max_seconds must be at least the base delay"
+                "OBJECT_CONTENT_RECONCILIATION_RETRY_MAX_SECONDS must be at least "
+                "OBJECT_CONTENT_RECONCILIATION_RETRY_BASE_SECONDS"
             )
         return self
 
@@ -143,20 +145,28 @@ class ObjectStoreOperatorSettings(BaseSettings):
     @model_validator(mode="after")
     def validate_operator_bounds(self) -> Self:
         if self.ca_bundle is not None and not self.ca_bundle.is_file():
-            raise ValueError("ca_bundle must name a readable regular file")
+            raise ValueError(
+                "OBJECT_CONTENT_CA_BUNDLE must name a readable regular file"
+            )
         if self.multipart_threshold_bytes < self.multipart_part_bytes:
             raise ValueError(
-                "multipart_threshold_bytes must be at least multipart_part_bytes"
+                "OBJECT_CONTENT_MULTIPART_THRESHOLD_BYTES must be at least "
+                "OBJECT_CONTENT_MULTIPART_PART_BYTES"
             )
         if self.io_chunk_bytes > self.spool_memory_bytes:
-            raise ValueError("io_chunk_bytes must not exceed spool_memory_bytes")
+            raise ValueError(
+                "OBJECT_CONTENT_IO_CHUNK_BYTES must not exceed "
+                "OBJECT_CONTENT_SPOOL_MEMORY_BYTES"
+            )
         if self.delete_poll_interval_seconds > self.delete_visibility_timeout_seconds:
             raise ValueError(
-                "delete_poll_interval_seconds must not exceed the visibility timeout"
+                "OBJECT_CONTENT_DELETE_POLL_INTERVAL_SECONDS must not exceed "
+                "OBJECT_CONTENT_DELETE_VISIBILITY_TIMEOUT_SECONDS"
             )
         if self.binding_claim_seconds < self.readiness_request_budget_seconds:
             raise ValueError(
-                "binding_claim_seconds must cover the configured readiness request window"
+                "OBJECT_CONTENT_BINDING_CLAIM_SECONDS must cover the configured "
+                "readiness request window"
             )
         return self
 
@@ -246,11 +256,13 @@ class ObjectContentSettings(ObjectContentCoreSettings, ObjectStoreOperatorSettin
             and not self.allow_insecure_http
         ):
             raise ValueError(
-                "plain HTTP requires allow_insecure_http=true on a private trusted network"
+                "plain HTTP requires OBJECT_CONTENT_ALLOW_INSECURE_HTTP=true on a "
+                "private trusted network"
             )
         if self.reconciliation_lease_seconds < self.sdk_request_budget_seconds:
             raise ValueError(
-                "reconciliation_lease_seconds must cover the configured SDK retry window"
+                "OBJECT_CONTENT_RECONCILIATION_LEASE_SECONDS must cover the configured "
+                "SDK retry window"
             )
         return self
 

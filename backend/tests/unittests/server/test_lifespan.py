@@ -139,6 +139,18 @@ async def test_a_failed_start_is_logged_once_with_the_reason_eneo_wrote(
             "or fragment; OBJECT_CONTENT_REGION: Field required",
         ),
         (
+            {
+                "OBJECT_CONTENT_ENDPOINT_URL": "http://storage.example",
+                "OBJECT_CONTENT_REGION": "local",
+                "OBJECT_CONTENT_BUCKET": "files",
+                "OBJECT_CONTENT_ACCESS_KEY_ID": SENTINEL,
+                "OBJECT_CONTENT_SECRET_ACCESS_KEY": SENTINEL,
+                "OBJECT_CONTENT_DEPLOYMENT_ID": "7cbf4d29-5f0b-4f8e-9c63-0a4c3a1f1f0e",
+            },
+            "plain HTTP requires OBJECT_CONTENT_ALLOW_INSECURE_HTTP=true on a private "
+            "trusted network",
+        ),
+        (
             {"FILE_ICON_BACKFILL_BATCH_ROWS": "0"},
             "FILE_ICON_BACKFILL_BATCH_ROWS: Input should be greater than or equal to 1",
         ),
