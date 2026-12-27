@@ -92,10 +92,16 @@ class RefusedTurn:
             self._max_tokens = required + max(can_give_way, 0) // 2
 
         leaner = self._build_context(max_tokens=self._max_tokens, refused=self._refused)
-        if leaner == context:
-            return None
         if self._has_sources and not leaner.knowledge_token_count:
             # No source has room, and without one the model would answer from
-            # what it happens to know.
-            return None
-        return leaner
+            # what it happens to know. A source is never cut, so those that were
+            # sent stay and the conversation gives way alone.
+            if not context.knowledge_token_count:
+                return None
+            leaner = context.model_copy(
+                update={
+                    "messages": leaner.messages,
+                    "token_count": leaner.token_count + context.knowledge_token_count,
+                }
+            )
+        return None if leaner == context else leaner

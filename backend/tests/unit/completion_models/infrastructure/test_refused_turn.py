@@ -557,6 +557,27 @@ async def test_knowledge_gives_way_when_the_provider_takes_in_less_than_eneo_thi
     assert "stycke-39 " not in provider.last_prompt
 
 
+async def test_a_refused_question_gives_way_before_a_source_that_is_larger(ask) -> None:
+    # A source is never cut. Half of the two together is less than the source, so
+    # it would have to go for a question that has room next to it.
+    provider = _Provider(words=1_600)
+    earlier = _said("Vad är ett bygglov?", "Ett tillstånd.")
+    found = {"info_blob_chunks": _knowledge(1, words=1_200), "version": 2}
+
+    response, answer = await ask(
+        provider, earlier, _said("protokoll " * 600, ""), **found
+    )
+
+    assert answer == _ANSWER
+    assert "stycke-0 " in provider.last_prompt
+    assert "protokoll" not in provider.last_prompt
+    assert "Ett tillstånd." in provider.last_prompt
+    # What is counted is what was answered: the source, and a note for the question.
+    never_asked, _ = await ask(_Provider(), earlier, **found)
+    note = response.total_token_count - never_asked.total_token_count
+    assert 0 < note < 100
+
+
 async def test_no_answer_is_asked_for_without_the_sources_it_should_build_on(
     ask,
 ) -> None:
