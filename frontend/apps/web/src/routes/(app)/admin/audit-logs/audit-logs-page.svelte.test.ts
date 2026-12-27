@@ -441,6 +441,14 @@ test("a search takes no more characters than the server does", async () => {
   });
 });
 
+test("a search that the server finds too short is not sent", async () => {
+  openPage();
+  await userEvent.fill(searchField(), "🔎a"); // two characters, though JavaScript counts three
+  await press(m.audit_apply_filters());
+  await expect.poll(() => audit.list.mock.calls.length).toBe(1);
+  expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters });
+});
+
 test("nor does an e-mail address that becomes a search", async () => {
   const email = `${"a".repeat(90)}@example.com`;
   users.list.mockResolvedValue({ items: [{ id: "user-1", email }] });
@@ -798,6 +806,27 @@ describe("an export that is over", () => {
       await expect.element(exportButton()).toBeEnabled();
     }
   );
+
+  test("can be cancelled again at once when the first attempt failed", async () => {
+    const files = downloads();
+    const status = later();
+    audit.exportStatus.mockReturnValueOnce(later().answer).mockReturnValueOnce(status.answer);
+    audit.cancelExport.mockRejectedValueOnce(refused(503));
+    openPage();
+    await exportButton().click();
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+    await press(m.audit_cancel());
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(2);
+    await press(m.audit_cancel());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+
+    status.resolve(completed);
+    await settled();
+    expect(audit.cancelExport).toHaveBeenCalledTimes(2);
+    expect(files.calls).toHaveLength(0);
+  });
 
   test("says so when it never began, also after it was cancelled", async () => {
     const job = later();

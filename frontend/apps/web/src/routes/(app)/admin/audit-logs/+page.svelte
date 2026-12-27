@@ -427,13 +427,15 @@
   /** The choices in the toolbar, as the server takes them. */
   function chosenFilters(): typeof listFilters {
     const { start, end } = dateRange ?? {};
+    // Counted as the server does: an emoji is one character, not two.
+    const isSearch = searchScope === "entity" && Array.from(searchQuery).length >= 3;
     return {
       from_date: start && end ? start.toString() : undefined,
       // Add 1 day to end date to make it inclusive (include full selected day)
       to_date: start && end ? end.add({ days: 1 }).toString() : undefined,
       actions: selectedActions.length > 0 ? selectedActions : undefined,
       actor_id: selectedUser?.id,
-      search: searchScope === "entity" && searchQuery.length >= 3 ? searchQuery : undefined
+      search: isSearch ? searchQuery : undefined
     };
   }
 
@@ -742,7 +744,8 @@
       // An export that is over cannot be cancelled. The file is not wanted all the same.
       if (![400, 404].includes((err as { status?: number })?.status ?? 0)) {
         toastError(err);
-        void pollExport(); // it still runs
+        exportStatus = "processing"; // it still runs, and can be cancelled again
+        void pollExport();
         return;
       }
       wasOver = true;
