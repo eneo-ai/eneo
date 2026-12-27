@@ -42,15 +42,28 @@ ruleTester.run("no-unawaited-load-request", rule, {
     load(
       `return { all: Promise.all([eneo.apps.list().catch(() => []), user]) };`,
     ),
+    load(
+      `const apps = eneo.apps.list(); const spaces = eneo.spaces.list(); return { all: await Promise.all([apps, spaces]) };`,
+    ),
+    load(
+      `const apps = eneo.apps.list().catch(() => []); return { apps: apps.then(sort) };`,
+    ),
+    load(
+      `const app = await eneo.apps.get({ id }); return { runs: app.runs.slice(1) };`,
+    ),
     // SvelteKit waits for what `load` returns, only not for what is inside it.
     load(`return eneo.apps.get({ id });`),
+    load(`const request = eneo.apps.get({ id }); return request;`),
     load(`return isAdmin ? eneo.apps.get({ id }) : { app: null };`),
     `export const load = ({ eneo }) => eneo.apps.get({ id });`,
     // Not requests.
     load(`return { eneo, icon: eneo.icons.url({ id }) };`),
+    load(`const icons = eneo.icons; return { icon: icons.url({ id }) };`),
     load(`return { store: createStore(eneo), user };`),
+    load(`const all = Promise.all([all]); return { all };`),
     // Sent when the page calls it.
     load(`return { more: () => eneo.apps.runs.list({ app: { id } }) };`),
+    load(`const more = () => eneo.apps.list(); return { more };`),
     // A function that `load` calls and waits for.
     load(
       `const read = async () => { return { app: eneo.apps.get({ id }) }; }; return { read: (await read()).app };`,
@@ -95,6 +108,35 @@ ruleTester.run("no-unawaited-load-request", rule, {
       code: load(
         `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()]).then(sort) };`,
       ),
+      errors,
+    },
+    {
+      code: load(
+        `const apps = eneo.apps.list(); const spaces = eneo.spaces.list(); return { all: Promise.all([apps, spaces]) };`,
+      ),
+      errors,
+    },
+    // `all` fails with `apps`, and nothing handles that.
+    {
+      code: load(
+        `const apps = eneo.apps.list(); apps.catch(() => {}); return { all: Promise.all([apps, user]) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `const apps = eneo.apps.list(); return { sorted: apps.then(sort) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `const apps = isAdmin ? eneo.apps.list() : null; return { apps };`,
+      ),
+      errors,
+    },
+    {
+      code: load(`const data = { apps: eneo.apps.list() }; return data;`),
       errors,
     },
     {
