@@ -1,7 +1,8 @@
 import { ExternalLink, FileText, Globe2 } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { BlobPreviewDialog } from "@/features/knowledge/blobs";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { cn } from "@/lib/utils";
 import type { ActivitySource } from "./activity";
 import { McpSnippetDialog } from "./message-parts";
@@ -99,6 +100,16 @@ function SourceRows({
   onOpen: (source: ActivitySource, trigger: HTMLButtonElement) => void;
 }) {
   const t = useTranslations();
+  const rescueFocus = useFocusRescue();
+  // Runs its cleanup just before the row leaves the page.
+  const rowRef = useCallback(
+    (row: HTMLLIElement | null) => () => {
+      if (row?.contains(document.activeElement)) {
+        rescueFocus(row.closest<HTMLElement>('[role="tabpanel"]'));
+      }
+    },
+    [rescueFocus]
+  );
 
   if (sources.length === 0) {
     return (
@@ -118,6 +129,7 @@ function SourceRows({
         return (
           <li
             key={source.key}
+            ref={rowRef}
             id={sourceAnchorId(messageId, number)}
             tabIndex={-1}
             className="bg-ax-card border-ax-border focus-visible:outline-ring rounded-ax-container focus:bg-ax-selected flex gap-3 border p-3 focus-visible:outline-2 focus-visible:outline-offset-2"
