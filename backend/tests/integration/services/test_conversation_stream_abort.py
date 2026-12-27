@@ -908,6 +908,9 @@ _FAILURE = Completion(
 # Stops the turn where it stands; what it had is saved in the background.
 _LIMIT = ExecutionLimitReached("tool_calls")
 _SOURCE = "https://example.test/opening-hours"
+# A server can send a character that the database does not take.
+_SOURCE_TEXT = "Open\x008-16"
+_SOURCE_META = {"title": "Opening\x00hours"}
 
 
 def _tool_call_with_a_source() -> Completion:
@@ -920,8 +923,8 @@ def _tool_call_with_a_source() -> Completion:
                 mcp_tool_name="search",
                 uri=_SOURCE,
                 mime_type="text/plain",
-                content="Open 8-16",
-                meta={},
+                content=_SOURCE_TEXT,
+                meta=_SOURCE_META,
                 order=0,
             )
         ],
@@ -1068,8 +1071,11 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     message = history.json()["messages"][-1]
     assert message["question"] == "Draw the chart."
     assert message["answer"] == (_TEXT.text if text else "")
-    assert [source["uri"] for source in message["mcp_tool_references"]] == (
-        [_SOURCE] if text else []
+    assert [
+        (source["uri"], source["content"], source["meta"])
+        for source in message["mcp_tool_references"]
+    ] == (
+        [(_SOURCE, r"Open\u00008-16", {"title": r"Opening\u0000hours"})] if text else []
     )
     assert len(message["generated_files"]) == file
     for stored in message["generated_files"]:
