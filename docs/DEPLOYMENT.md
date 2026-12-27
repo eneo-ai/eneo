@@ -497,7 +497,8 @@ To accept very long PDFs, for example 10,000 pages:
    2.5 KB of text, so 10,000 pages need roughly 25 MB.
 3. Raise the upload size limits in **Admin > File storage** and at the ingress.
    A text PDF of that length is typically well over 100 MB.
-4. Restart the backend and the workers.
+4. Recreate the backend and the workers with `docker compose up -d`. A plain
+   `restart` keeps the old values.
 
 The default CPU, memory and time limits do not need to change for this. Keep
 in mind that a document of that size is far larger than any model context:
