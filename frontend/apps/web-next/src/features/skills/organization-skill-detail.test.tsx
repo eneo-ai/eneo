@@ -238,7 +238,8 @@ describe("organisation skill detail", () => {
     ).toBe(false);
   });
 
-  it("disables Stop as soon as requested and keeps a separate pending app receipt", async () => {
+  /** Publishes with updates, and presses Stop while the first batch is on its way. */
+  async function stopFirstBatch() {
     get.mockImplementation(() => ok(adoptionPage));
     let finish!: (value: unknown) => void;
     post.mockImplementation((path: string) =>
@@ -260,25 +261,52 @@ describe("organisation skill detail", () => {
     stop.focus();
     fireEvent.click(stop);
     updateSkill(publishedSkill);
+    const endBatch = () =>
+      finish({
+        data: {
+          counts: { advanced: 1, concurrent_change: 0, incompatible: 0 },
+          outcomes: [],
+          next_cursor: "next"
+        },
+        response: new Response("{}")
+      });
+    return { stop, endBatch };
+  }
+  const restartButton = () =>
+    screen.findByRole("button", { name: "organization_skills_rollout_restart" });
+
+  it("disables Stop as soon as requested and keeps a separate pending app receipt", async () => {
+    const { stop, endBatch } = await stopFirstBatch();
     expect(stop.getAttribute("aria-disabled")).toBe("true");
     expect(stop.hasAttribute("disabled")).toBe(false);
     expect(
       screen.getByRole("table", { name: "organization_skills_rollout_apps_title" })
     ).toBeTruthy();
     expect(screen.getByText("organization_skills_rollout_apps_status_pending")).toBeTruthy();
-    finish({
-      data: {
-        counts: { advanced: 1, concurrent_change: 0, incompatible: 0 },
-        outcomes: [],
-        next_cursor: "next"
-      },
-      response: new Response("{}")
-    });
-    const restart = await screen.findByRole("button", {
-      name: "organization_skills_rollout_restart"
-    });
-    expect(document.activeElement).toBe(restart);
+    endBatch();
+    expect(document.activeElement).toBe(await restartButton());
     expect(post.mock.calls.some(([path]) => path.endsWith("apps/advance/"))).toBe(false);
+  });
+
+  it("does not take Enter held down on Stop as a press on the button that replaces it", async () => {
+    const { endBatch } = await stopFirstBatch();
+    /** A browser presses the button with every keydown of Enter that nobody stops. */
+    const enter = async (button: HTMLElement, repeat: boolean) => {
+      if (fireEvent.keyDown(button, { key: "Enter", repeat })) fireEvent.click(button);
+      await act(async () => {});
+    };
+    endBatch();
+    const button = await restartButton();
+    const batches = post.mock.calls.length;
+    await enter(button, true);
+    expect(post).toHaveBeenCalledTimes(batches);
+
+    await enter(button, false);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(batches + 1));
+    // The same button stops the update that it started, but not by the same press.
+    const stop = await screen.findByRole("button", { name: "organization_skills_rollout_stop" });
+    await enter(stop, true);
+    expect(stop.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("saves a changed content version through the revision endpoint", async () => {
@@ -684,7 +712,9 @@ describe("organisation skill detail", () => {
       // Version 3 is approved, and nothing uses it yet.
       { behind: 2, usedBy: currentRevision.id, says: "skills_rollout_publication_changed" },
       // Version 3 is approved, and everything uses it already.
-      { behind: 0, usedBy: "rev-3", says: "organization_skills_rollout_none_left" }
+      { behind: 0, usedBy: "rev-3", says: "organization_skills_rollout_none_left" },
+      // No version is approved any more: nothing is behind, whatever it uses.
+      { behind: 0, usedBy: olderRevision.id, says: "organization_skills_rollout_none_left" }
     ])(
       "starts nothing when another version was approved meanwhile, and $behind use an older one",
       async ({ behind, usedBy, says }) => {
