@@ -15,6 +15,7 @@ exercised in tests/integration/services/test_conversation_stream_abort.py.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
@@ -652,7 +653,10 @@ async def test_streaming_handle_response_no_partial_save_on_normal_completion():
 
 
 @pytest.mark.asyncio
-async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client():
+@pytest.mark.parametrize("can_save", [True, False])
+async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client(
+    can_save: bool,
+):
     """The adapter ends a failed answer with an ERROR chunk instead of raising;
     dropping it here let a cut-off answer reach the client as a finished one."""
 
@@ -673,6 +677,9 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
+    save = session_service_mock.complete_question_with_answer
+    if not can_save:
+        save.side_effect = RuntimeError("the database is gone")
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService
@@ -693,13 +700,27 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
             final_skill_context_tokens=2,
         ),
     )
-    collected: list[Completion] = [c async for c in gen]
+    errors: list[Completion] = []
+    with (
+        contextlib.nullcontext()
+        if can_save
+        else pytest.raises(RuntimeError, match="the database is gone"),
+        patch.object(
+            session_service_module, "persist_partial_question_answer"
+        ) as save_later,
+    ):
+        async for chunk in gen:
+            if chunk.response_type == ResponseType.ERROR:
+                errors.append(chunk)
+                # A client stops reading here, and may open the conversation at
+                # once: what did arrive has to be in it by now.
+                save.assert_awaited_once()
+                assert save.call_args.kwargs["answer"] == "Half an "
 
-    errors = [c for c in collected if c.response_type == ResponseType.ERROR]
+    await session_service_module.drain_background_saves(timeout=1)
+
     assert [e.error_reason for e in errors] == ["provider_connection_lost"]
-    # What did arrive is still saved, so the conversation keeps the partial text.
-    update_kwargs = session_service_mock.complete_question_with_answer.call_args.kwargs
-    assert update_kwargs["answer"] == "Half an "
+    assert save_later.await_count == (0 if can_save else 1)
 
 
 @pytest.mark.asyncio

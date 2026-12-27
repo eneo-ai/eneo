@@ -3140,6 +3140,7 @@ class AssistantService:
                 # when the stream is finalized by the async-generator GC hook.
                 owning_delegation = current_assistant_delegation()
                 persisted_steps: tuple[object, ...] = ()
+                failure: Completion | None = None
                 completed = False
                 # Version 1 lists every retrieved blob; later versions cite
                 # blobs inline, and each text chunk carries those cited so far.
@@ -3260,8 +3261,10 @@ class AssistantService:
                         if chunk.response_type == ResponseType.ERROR:
                             # The adapter ends a failed answer with this event
                             # instead of raising; the client needs it to tell
-                            # a cut-off answer from a finished one.
-                            yield chunk
+                            # a cut-off answer from a finished one. It stops
+                            # reading there and may open the conversation at
+                            # once, so the answer is saved first.
+                            failure = chunk
 
                     reference_chunks, stored_mcp_references = _sources(
                         response_string, mcp_tool_references
@@ -3357,6 +3360,8 @@ class AssistantService:
                         skill_activation=skill_activation,
                     )
                     completed = True
+                    if failure is not None:
+                        yield failure
 
                     # Send token usage event to frontend
                     yield Completion(
@@ -3378,6 +3383,12 @@ class AssistantService:
                             context_completion_tokens=context_completion_tokens,
                         ),
                     )
+                except Exception:
+                    # The save failed as well; the client is still told why
+                    # the answer broke off.
+                    if failure is not None and not completed:
+                        yield failure
+                    raise
                 finally:
                     # Close nested generators in the owning task before recording
                     # cancellation, including any MCP connection context scopes.
