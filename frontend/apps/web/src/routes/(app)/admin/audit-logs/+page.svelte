@@ -469,7 +469,9 @@
     if (isFiltering) putInAddress();
     latestRequest += 1;
     isFiltering = false;
-    if (exportJobId) stopPolling(); // until there is a new reason
+    // The export goes on without questions until there is a new reason. A
+    // cancellation that has been sent still gets its answer.
+    if (exportJobId && exportStatus !== "cancelling") stopPolling();
     return true;
   }
 
@@ -609,6 +611,7 @@
 
     searchScope = newScope;
     selectedUser = null; // the text now searches entries, or names nobody yet
+    searchQuery = searchQuery.slice(0, longestSearch); // an address that was chosen can be longer
     suggestUsers(searchQuery);
   }
 

@@ -441,6 +441,20 @@ test("a search takes no more characters than the server does", async () => {
   });
 });
 
+test("nor does an e-mail address that becomes a search", async () => {
+  const email = `${"a".repeat(90)}@example.com`;
+  users.list.mockResolvedValue({ items: [{ id: "user-1", email }] });
+  openPage();
+  await searchUsers("aaa");
+  await page.getByRole("option", { name: email }).click();
+  await press(m.audit_search_scope_aria({ scope: m.audit_search_scope_user() }));
+  await page.getByRole("option", { name: m.audit_search_scope_entity() }).click();
+  await press(m.audit_apply_filters());
+  const search = email.slice(0, 100);
+  await expect.element(searchField()).toHaveValue(search);
+  expect(audit.list).toHaveBeenLastCalledWith({ page: 1, page_size: 100, ...noFilters, search });
+});
+
 test("a filter the server refuses can be taken away, and the log is shown", async () => {
   openPage({ ...noFilters, search: "ab" }, [], "refused");
   await expect.element(page.getByText(m.audit_error_loading())).toBeVisible();
@@ -637,6 +651,29 @@ describe("access that ends while the log is open", () => {
       expect(audit.cancelExport).toHaveBeenCalledExactlyOnceWith({ job_id: "job-1" });
     }
   );
+
+  test("leaves the answer to a cancellation that was sent before it", async () => {
+    const cancelled = later();
+    audit.cancelExport.mockReturnValueOnce(cancelled.answer);
+    audit.list.mockRejectedValueOnce(accessHasEnded());
+    openPage();
+    await exportButton().click();
+    await expect.poll(() => audit.exportStatus.mock.calls.length).toBe(1);
+    await press(m.audit_cancel());
+    await expect.poll(() => audit.cancelExport.mock.calls.length).toBe(1);
+    await press(m.audit_next());
+    await expect.element(heading()).toBeVisible();
+
+    cancelled.resolve({});
+    await settled();
+    // It has stopped by now, so another one would be told that it was over.
+    audit.cancelExport.mockRejectedValue(refused(400));
+    await giveReason();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(m.audit_export_cancel_accepted());
+    expect(audit.cancelExport).toHaveBeenCalledOnce();
+  });
 
   test("leaves whoever gives a new reason in the log", async () => {
     audit.list.mockRejectedValueOnce(accessHasEnded());
