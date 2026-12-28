@@ -346,6 +346,23 @@ describe.each([
     await vi.waitFor(() => expect(isOn(microphone)).toBe(false));
   });
 
+  it("asks for no other microphone once the results are shown", async () => {
+    vi.spyOn(navigator.mediaDevices, "enumerateDevices").mockResolvedValue([]);
+    let fail: (() => void) | undefined;
+    openRecorder(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new DOMException("Requested device not found", "NotFoundError"));
+        })
+    );
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    await tab(m.results()).click();
+    await expect.element(button(m.start_recording())).not.toBeInTheDocument();
+    fail!();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+  });
+
   it("can start when a microphone that was refused has been allowed", async () => {
     let isAllowed = false;
     openRecorder(async () => {
