@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
+import { useAnnounceChange } from "@/lib/hooks/use-announce-change";
+import { cn } from "@/lib/utils";
 import { useJobs } from "@/features/jobs/use-jobs";
 import { takesAudio, type App } from "../apps";
 import { AppInputs } from "./app-inputs";
@@ -34,7 +36,7 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
   const inputs = useAppRunInputs();
 
   const icon = iconUrl(app.icon_id);
-  // Said in place of the inputs, so nobody records audio that cannot be run.
+  // Said instead of asking for input, so nobody records audio that cannot be run.
   const missingModel = !app.completion_model
     ? t("no_completion_model_description")
     : takesAudio(app.input_fields) && !app.transcription_model?.usable_in_space
@@ -53,6 +55,7 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
   useEffect(() => {
     if (dragging) announce(t("drop_files_here_upload", { appName: app.name }));
   }, [dragging, announce, t, app.name]);
+  useAnnounceChange(missingModel);
 
   const run = useMutation({
     mutationFn: ({ files, text }: { files: RunFile[]; text: string }) =>
@@ -79,7 +82,8 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
 
   const [submitted, setSubmitted] = useState(false);
   const [waitNoticed, setWaitNoticed] = useState(false);
-  const inputProblem = submitted && !inputs.hasInput ? t("input_data_required_tooltip") : null;
+  const inputProblem =
+    submitted && !missingModel && !inputs.hasInput ? t("input_data_required_tooltip") : null;
 
   // Submit is never disabled: without input the problem shows at the inputs,
   // and focus moves to the first; while files upload, it asks to wait.
@@ -134,41 +138,42 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
           )}
         </div>
 
-        {!missingModel ? (
-          <>
-            <div
-              id="app-run-inputs"
-              role="group"
-              aria-label={t("input")}
-              className="bg-muted/40 phone:min-h-0 phone:border-0 phone:bg-transparent phone:p-0 flex min-h-[12rem] w-full flex-col items-center justify-center gap-4 rounded-lg border p-6"
-              {...fieldProblemProps("app-run-inputs", inputProblem)}
-            >
-              <AppInputs app={app} inputs={inputs} />
-            </div>
-            <FieldProblem id="app-run-inputs" problem={inputProblem} />
-            <div>
-              {/* Never disabled: busy, it keeps focus and a second press is ignored. On a
-                  phone it is docked at the bottom, under the thumb. */}
-              <DockedActions label={t("app_run_actions")}>
-                <Button
-                  size="lg"
-                  className="w-full"
-                  aria-busy={run.isPending || undefined}
-                  onClick={submit}
-                >
-                  <Play className="size-4" />
-                  {run.isPending ? t("app_run_starting") : t("app_run_start")}
-                </Button>
-              </DockedActions>
-              {/* Always rendered, so the notice is announced when it appears. */}
-              <p role="status" className="text-muted-foreground mt-2 text-sm empty:mt-0">
-                {waitNoticed && inputs.uploading ? t("form_wait_for_uploads") : ""}
-              </p>
-            </div>
-          </>
-        ) : (
-          <div className="bg-muted/40 flex min-h-[12rem] w-full items-center justify-center rounded-lg border p-6">
+        <div
+          id="app-run-inputs"
+          role="group"
+          aria-label={t("input")}
+          className={cn(
+            "bg-muted/40 flex min-h-[12rem] w-full flex-col items-center justify-center gap-4 rounded-lg border p-6",
+            !missingModel && "phone:min-h-0 phone:border-0 phone:bg-transparent phone:p-0"
+          )}
+          {...fieldProblemProps("app-run-inputs", inputProblem)}
+        >
+          {missingModel && (
             <p className="text-muted-foreground max-w-[50ch] text-center text-sm">{missingModel}</p>
+          )}
+          {/* Kept mounted: an app read again without its model must not throw away a recording. */}
+          <AppInputs app={app} inputs={inputs} blocked={missingModel !== null} />
+        </div>
+        <FieldProblem id="app-run-inputs" problem={inputProblem} />
+        {!missingModel && (
+          <div>
+            {/* Never disabled: busy, it keeps focus and a second press is ignored. On a
+                phone it is docked at the bottom, under the thumb. */}
+            <DockedActions label={t("app_run_actions")}>
+              <Button
+                size="lg"
+                className="w-full"
+                aria-busy={run.isPending || undefined}
+                onClick={submit}
+              >
+                <Play className="size-4" />
+                {run.isPending ? t("app_run_starting") : t("app_run_start")}
+              </Button>
+            </DockedActions>
+            {/* Always rendered, so the notice is announced when it appears. */}
+            <p role="status" className="text-muted-foreground mt-2 text-sm empty:mt-0">
+              {waitNoticed && inputs.uploading ? t("form_wait_for_uploads") : ""}
+            </p>
           </div>
         )}
       </div>

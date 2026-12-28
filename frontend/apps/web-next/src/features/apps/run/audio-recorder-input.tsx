@@ -9,6 +9,7 @@ import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog"
 import { inputFieldRules } from "@/features/files/upload-plan";
 import { saveBlob } from "@/features/files/signed-file-url";
 import { formatBytes, formatDateTime } from "@/lib/format";
+import { useAnnounceChange } from "@/lib/hooks/use-announce-change";
 import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
 import { toast } from "@/lib/toast";
 import type { InputField } from "../apps";
@@ -81,17 +82,21 @@ function formatElapsed(seconds: number): string {
 /**
  * Microphone recorder for an `audio-recorder` app input. Condensed port of the
  * Svelte AudioRecorder: timesliced capture, size-limit auto-stop, a volume
- * meter, then a preview the user explicitly queues for the run.
+ * meter, then a preview the user explicitly queues for the run. While the app
+ * cannot be run (`blocked`) it starts no recording, but one that exists can be
+ * finished and saved as a file.
  */
 export function AudioRecorderInput({
   field,
   description,
+  blocked = false,
   files,
   onAddFiles,
   onRemoveFile
 }: {
   field: InputField;
   description?: string | null;
+  blocked?: boolean;
   files: RunFile[];
   onAddFiles: (files: File[], rules: ReturnType<typeof inputFieldRules>) => void;
   onRemoveFile: (key: string) => void;
@@ -113,6 +118,8 @@ export function AudioRecorderInput({
   const [diagnostics, setDiagnostics] = useState<string | null>(null);
   const [recorded, setRecorded] = useState<{ file: File; url: string } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const holdsRecording = phase !== "idle" || recorded !== null;
+  const kept = blocked && holdsRecording ? t("app_recording_kept") : null;
 
   const captureRef = useRef<Capture | null>(null);
   const previewUrlRef = useRef<string | null>(null);
@@ -121,6 +128,7 @@ export function AudioRecorderInput({
     const message = error || warning;
     if (message) announce(message);
   }, [error, warning, announce]);
+  useAnnounceChange(kept);
 
   // A reload loses a recording until it is queued for the run and uploaded,
   // also while Stop is finalizing it.
@@ -339,9 +347,12 @@ export function AudioRecorderInput({
     setDiagnostics(null);
   }
 
+  if (blocked && !holdsRecording && !error) return null;
   return (
     <div className="flex w-full max-w-[60ch] flex-col items-center gap-3">
-      {description && <span className="text-muted-foreground text-sm">{description}</span>}
+      {(kept || description) && (
+        <span className="text-muted-foreground text-center text-sm">{kept || description}</span>
+      )}
 
       {files.length > 0 && (
         <div className="flex w-full min-w-0 flex-col gap-2">
@@ -354,7 +365,7 @@ export function AudioRecorderInput({
         <>
           <audio controls src={recorded.url} className="w-full" />
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {files.length === 0 && (
+            {files.length === 0 && !blocked && (
               <Button
                 variant="primary"
                 label={t("use_this_recording")}
@@ -380,7 +391,7 @@ export function AudioRecorderInput({
             />
           </div>
         </>
-      ) : files.length === 0 ? (
+      ) : files.length === 0 && (holdsRecording || !blocked) ? (
         <div className="border-border bg-background flex items-center gap-3 rounded-full border p-2 shadow-sm">
           <IconButton
             type="button"
