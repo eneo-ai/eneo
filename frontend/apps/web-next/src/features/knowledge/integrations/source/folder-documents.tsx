@@ -25,7 +25,7 @@ import { MEDIA } from "@/lib/breakpoints";
 import { formatBytes } from "@/lib/format";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
-import { useLastAnswer } from "@/lib/hooks/use-last-answer";
+import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { useSpace } from "@/features/spaces/use-space";
 import type { IntegrationKnowledge } from "../../knowledge";
 import { BlobPreviewDialog } from "../../blobs";
@@ -280,16 +280,12 @@ export function FolderDocuments({
   const data = documents.data;
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
-  const counted = useLastAnswer([item.id, q], documents);
-  const lastPage = Math.max(1, Math.ceil((counted?.total_count ?? 0) / DOCUMENTS_PAGE_SIZE));
-  // A sync that shrank the folder under the current page: show its last page.
-  if (data && !documents.isPlaceholderData && page > lastPage) setPage(lastPage);
-  // An empty page of a folder that has documents: one past the end, on its way to the last page.
-  const pastTheEnd =
-    data !== undefined &&
-    data.items.length === 0 &&
-    data.total_count > 0 &&
-    (documents.isPlaceholderData || page > lastPage);
+  const { lastPage, isPastTheEnd } = useNumberedPages(documents, {
+    list: [item.id, q],
+    page,
+    countPages: (answer) => Math.ceil(answer.total_count / DOCUMENTS_PAGE_SIZE),
+    turnTo: setPage
+  });
 
   function changePage(next: number) {
     setPage(next);
@@ -319,7 +315,7 @@ export function FolderDocuments({
   // Pagination announces a page turn itself; the first load and a reload after
   // a sync are not results.
   const resultText = rangeText ?? (q !== "" ? emptyText : null);
-  const settled = data !== undefined && !documents.isFetching && !pastTheEnd;
+  const settled = data !== undefined && !documents.isFetching && !isPastTheEnd;
   const asked = `${q}|${active?.sortKey ?? ""}|${active?.direction ?? ""}`;
   const announcedView = useRef(asked);
   useEffect(() => {
@@ -457,34 +453,32 @@ export function FolderDocuments({
             />
           </div>
 
-          {pastTheEnd ? (
-            <LoadingState label={t("integration_documents_loading")} rows={5} />
-          ) : (
-            <QueryStateBoundary
-              query={documents}
-              rows={5}
-              loadingLabel={t("integration_documents_loading")}
-              errorTitle={t("integration_documents_load_failed")}
-            >
-              {(data) =>
-                data.items.length > 0 ? (
-                  <div aria-busy={documents.isFetching || undefined}>
-                    <Table
-                      data={data.items}
-                      columns={columns}
-                      idKey="id"
-                      aria-label={t("integration_documents_table_label", { name: item.name })}
-                      pinnedColumn="name"
-                      className="[--table-sticky-background:var(--color-ax-surface)]"
-                      plugins={{ sort: sortPlugin }}
-                    />
-                  </div>
-                ) : (
-                  <p className="text-ax-text-secondary py-8 text-sm">{emptyText}</p>
-                )
-              }
-            </QueryStateBoundary>
-          )}
+          <QueryStateBoundary
+            query={documents}
+            rows={5}
+            loadingLabel={t("integration_documents_loading")}
+            errorTitle={t("integration_documents_load_failed")}
+          >
+            {(data) =>
+              isPastTheEnd ? (
+                <LoadingState label={t("integration_documents_loading")} rows={5} />
+              ) : data.items.length > 0 ? (
+                <div aria-busy={documents.isFetching || undefined}>
+                  <Table
+                    data={data.items}
+                    columns={columns}
+                    idKey="id"
+                    aria-label={t("integration_documents_table_label", { name: item.name })}
+                    pinnedColumn="name"
+                    className="[--table-sticky-background:var(--color-ax-surface)]"
+                    plugins={{ sort: sortPlugin }}
+                  />
+                </div>
+              ) : (
+                <p className="text-ax-text-secondary py-8 text-sm">{emptyText}</p>
+              )
+            }
+          </QueryStateBoundary>
 
           {rangeText !== null || lastPage > 1 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">

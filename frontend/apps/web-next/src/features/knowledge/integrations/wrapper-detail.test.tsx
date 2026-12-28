@@ -584,6 +584,25 @@ function documentPages(total: () => number) {
   };
 }
 
+/** The first folder has been synced again, and now holds `count` documents. */
+function finishSync(queryClient: QueryClient, count: number) {
+  state.space = makeSpace({
+    integrations: [
+      makeIntegration({
+        ...folder,
+        ...mall,
+        metadata: {
+          ...mall.metadata,
+          last_synced_at: "2026-10-15T09:00:00Z",
+          document_count: count
+        }
+      }),
+      makeIntegration({ ...folder, ...protokoll })
+    ]
+  });
+  return act(() => queryClient.invalidateQueries({ queryKey: ["spaces", "space-1"] }));
+}
+
 /** Every text the polite live region is given from now on, in order. */
 function recordAnnouncements() {
   const said: string[] = [];
@@ -1110,17 +1129,7 @@ describe("WrapperDetail documents", () => {
 
     // A sync leaves 40: under its revision page 2 comes back empty, and page 1 is on its way.
     total = 40;
-    state.space = makeSpace({
-      integrations: [
-        makeIntegration({
-          ...folder,
-          ...mall,
-          metadata: { ...mall.metadata, last_synced_at: "2026-10-15T09:00:00Z", document_count: 40 }
-        }),
-        makeIntegration({ ...folder, ...protokoll })
-      ]
-    });
-    await act(() => queryClient.invalidateQueries({ queryKey: ["spaces", "space-1"] }));
+    await finishSync(queryClient, 40);
 
     expect(await screen.findByText("Läser in dokument...")).toBeTruthy();
     expect(screen.queryByText("Inga dokument kunde indexeras")).toBeNull();
@@ -1128,6 +1137,36 @@ describe("WrapperDetail documents", () => {
 
     await act(async () => release());
     expect(await screen.findByRole("button", { name: /Dokument 40\.docx/ })).toBeTruthy();
+  });
+
+  it("keeps the keyboard's place on try again when the last page cannot be read", async () => {
+    let total = 60;
+    let firstPage: () => unknown = () => Promise.reject(new Error("away"));
+    const pages = documentPages(() => total);
+    state.documents.i1 = (query: Query) =>
+      total === 60 || (query.offset ?? 0) > 0 ? pages(query) : firstPage();
+    const { queryClient } = show(
+      [mall, protokoll],
+      "/spaces/space-1/knowledge/integrations/wrapper/w1?folder=i1"
+    );
+    await screen.findByRole("button", { name: /Dokument 1\.docx/ });
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await screen.findByRole("button", { name: /Dokument 51\.docx/ });
+    total = 40;
+    await finishSync(queryClient, 40);
+
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    let release: () => void = () => {};
+    firstPage = () => new Promise((resolve) => (release = () => resolve(pages({}))));
+    retry.focus();
+    fireEvent.click(retry);
+    // The request is under way.
+    await nextFrame();
+    expect(document.activeElement).toBe(retry);
+
+    await act(async () => release());
+    expect(await screen.findByRole("button", { name: /Dokument 40\.docx/ })).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
   });
 });
 

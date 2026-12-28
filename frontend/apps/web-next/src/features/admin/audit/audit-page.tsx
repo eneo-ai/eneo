@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { browserApi } from "@/lib/api/browser";
 import { EneoApiError } from "@/lib/api/errors";
 import { useFocusRescue } from "@/lib/focus-rescue";
-import { useLastAnswer } from "@/lib/hooks/use-last-answer";
+import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { useSearchDraft } from "@/lib/hooks/use-search-draft";
 import { showListTop } from "@/lib/show-list-top";
 import { cn } from "@/lib/utils";
@@ -73,15 +73,17 @@ function LogsTab() {
     replaceUrl(query ? `${pathname}?${query}` : pathname);
   }
 
-  const counted = useLastAnswer({ ...filters, page: undefined }, logsQuery);
-  const lastPage = Math.max(1, counted?.total_pages ?? 1);
+  const {
+    answer: counted,
+    lastPage,
+    isPastTheEnd
+  } = useNumberedPages(logsQuery, {
+    list: { ...filters, page: undefined },
+    page: filters.page,
+    countPages: (answer) => answer.total_pages,
+    turnTo: (page) => patchFilters({ page })
+  });
   const shownPage = data && !failed ? data.page : filters.page;
-  // A page past the end (its entries were removed, or an old link): show the last page.
-  useEffect(() => {
-    if (!data || isPlaceholderData || filters.page <= lastPage) return;
-    const query = auditFiltersSearchParams({ ...filters, page: lastPage }).toString();
-    replaceUrl(query ? `${pathname}?${query}` : pathname);
-  }, [data, isPlaceholderData, filters, lastPage, pathname]);
 
   return (
     <>
@@ -112,7 +114,7 @@ function LogsTab() {
           >
             <QueryStateBoundary query={logsQuery} rows={5}>
               {(page) =>
-                page.page > Math.max(1, page.total_pages) ? (
+                isPastTheEnd ? (
                   <LoadingState rows={5} />
                 ) : page.logs.length === 0 ? (
                   <EmptyState title={t("audit_no_logs_found")} />
