@@ -72,11 +72,14 @@
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
+    // The first value is not typed: the field is empty when the list opens, also after a search.
+    let delay = 0;
     const unsubscribe = filterValue.subscribe((value: string) => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         insights.searchConversations(value);
-      }, 250);
+      }, delay);
+      delay = 250;
     });
 
     return () => {
