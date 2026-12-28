@@ -205,12 +205,11 @@ describe.each([
     expect(mocks.create).not.toHaveBeenCalled();
 
     uploads[1].arrive();
-    await vi.waitFor(async () => {
-      await button(m.submit()).click();
-      expect(mocks.create).toHaveBeenCalled();
-    });
+    await button(m.submit()).click();
     const files = [{ id: "1.txt" }, { id: "2.txt" }];
-    expect(mocks.create.mock.calls[0][0].inputs).toEqual({ files, text: null });
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ inputs: { files, text: null } })
+    );
   });
 
   it("are stopped when the app is left", async () => {
