@@ -21,7 +21,7 @@ import {
   type SSE
 } from "@eneo/eneo-js";
 import { SvelteMap } from "svelte/reactivity";
-import { untrack } from "svelte";
+import { onDestroy, untrack } from "svelte";
 import type { Readable } from "svelte/store";
 import type { Attachment } from "$lib/features/attachments/AttachmentManager";
 import type { CapabilityPurpose } from "$lib/features/mcp/capabilities";
@@ -861,6 +861,11 @@ export class ChatService {
     }
   }
 
+  /** What is on its way opens no conversation any more, and does not say that it failed. */
+  stopOpening() {
+    this.#opening = null;
+  }
+
   changeChatPartner(newPartner: ChatPartner) {
     // Compare by id, not object identity: switching the personal assistant's
     // model replaces the partner object but keeps the same id, and that must
@@ -1535,7 +1540,15 @@ export class ChatService {
   }
 }
 
-export const [getChatService, initChatService] = createClassContext("Chat service", ChatService);
+const [getChatService, createChatService] = createClassContext("Chat service", ChatService);
+export { getChatService };
+
+/** The chat of the page that calls this, for as long as the page is there. */
+export function initChatService(...args: ConstructorParameters<typeof ChatService>) {
+  const chat = createChatService(...args);
+  onDestroy(() => chat.stopOpening());
+  return chat;
+}
 
 function partnerRuntimeSignature(partner: ChatPartner | undefined) {
   if (!partner) return "";
