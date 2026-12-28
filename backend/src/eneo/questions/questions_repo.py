@@ -26,6 +26,7 @@ from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.users_table import Users
 from eneo.files.file_content_loader import FileContentLoader
 from eneo.files.file_models import File
+from eneo.files.unused_file_cleanup import delete_unused_root_files
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
 from eneo.libs.json_text import escape_null_characters
@@ -253,6 +254,15 @@ class QuestionRepository:
                 question_id=question_id, files=files, file_type="assistant"
             )
 
+    async def _drop_made_files(self, files: Sequence[File] | None) -> None:
+        """Delete the files a turn made for a question that has been removed.
+
+        Its conversation takes along only the files that it links to, and these
+        were not linked yet.
+        """
+        if files:
+            await delete_unused_root_files(self.session, [file.id for file in files])
+
     async def _add_files(
         self, question_id: UUID, files: list[File], file_type: str = "user"
     ):
@@ -426,7 +436,8 @@ class QuestionRepository:
         caller ever supplies a stale question_id.
 
         Returns whether the question was still there; nothing is stored when it
-        was removed. A log is stored only with its question. `history_revision`
+        was removed, and the files that the turn made are deleted, unless they
+        are used elsewhere. A log is stored only with its question. `history_revision`
         is the conversation's revision when the answer's history was read: if
         it changed, a turn the answer was generated from was removed, and the
         log is stored with its request body cleared.
@@ -447,6 +458,7 @@ class QuestionRepository:
                 .with_for_update(read=True, of=Sessions)
             )
             if revision is None:
+                await self._drop_made_files(generated_files)
                 return False
             if revision != history_revision:
                 logging_details = LoggingDetails(model_kwargs={})
@@ -488,6 +500,7 @@ class QuestionRepository:
             .returning(Questions.id)
         )
         if (await self.session.execute(update_stmt)).one_or_none() is None:
+            await self._drop_made_files(generated_files)
             return False
 
         if logging_details is not None:
