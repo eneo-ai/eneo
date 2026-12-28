@@ -56,6 +56,12 @@ async def export_audit_logs_task(
     job_uuid = job_id
     task_params = params
 
+    # One that was cancelled in the queue has given its place to another export, so
+    # it must not take the worker's time or read the log.
+    if await job_manager.is_cancelled(task_params.tenant_id, job_uuid):
+        await job_manager.mark_cancelled(task_params.tenant_id, job_uuid)
+        return {"job_id": str(job_id), "status": "cancelled", "processed_records": 0}
+
     # Create export directory for tenant
     export_dir = settings.export_dir / str(task_params.tenant_id)
     export_dir.mkdir(parents=True, exist_ok=True)

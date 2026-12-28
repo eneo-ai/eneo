@@ -110,8 +110,8 @@ class ExportJobManager:
     async def get_job(self, tenant_id: UUID, job_id: UUID) -> Optional[ExportJob]:
         """Get a job as it stands, for whoever asks about it.
 
-        A job is cancelled as soon as somebody has cancelled it, and failed when
-        its worker is lost, although the worker has written neither.
+        A job is cancelled as soon as a cancellation has been accepted, and failed
+        when its worker is lost, although the worker has written neither.
 
         Args:
             tenant_id: Tenant ID (for key construction and validation)
@@ -131,8 +131,8 @@ class ExportJobManager:
         return ExportJob.from_redis_dict(cast(ExportJobRedisDict, json.loads(data)))
 
     async def _as_it_stands(self, job: ExportJob) -> ExportJob:
-        if job.is_terminal():
-            return job
+        # Only a job that has not ended can be cancelled. Its worker may still have
+        # come to the end in the same moment, but whoever cancelled has been told so.
         if await self._has_been_cancelled(job):
             job.status = ExportJobStatus.CANCELLED
         elif job.status is ExportJobStatus.PROCESSING and await self._is_lost(job):

@@ -535,14 +535,25 @@ class TestCancellationAndTheWorker:
         assert (await manager.get_job(*job)).progress == 50
 
     @pytest.mark.asyncio
-    async def test_a_late_cancellation_does_not_reopen_an_export(self, export):
-        """It would hold one of the organisation's places until it expired."""
+    @pytest.mark.parametrize("worker_ends", ["just before", "just after"])
+    async def test_an_accepted_cancellation_holds_when_the_worker_ends(
+        self, export, worker_ends
+    ):
+        """Whoever cancelled has been told so and asks no more. There must be no
+        file to download after that, and no place held until the job expires."""
         manager, redis, job = export
-        redis.after_read = lambda: manager.complete_job(*job, "/exports/a.csv", 9, 100)
 
-        await manager.set_cancelled(*job)
+        async def end():
+            await manager.complete_job(*job, "/exports/a.csv", 9, 100)
 
-        assert (await manager.get_job(*job)).status is ExportJobStatus.COMPLETED
+        if worker_ends == "just before":
+            redis.after_read = end
+        assert await manager.set_cancelled(*job)
+        if worker_ends == "just after":
+            await end()
+
+        assert (await manager.get_job(*job)).status is ExportJobStatus.CANCELLED
+        assert await manager.count_active_jobs(job[0]) == 0
 
 
 class TestExportsThatAreStillGoingOn:
