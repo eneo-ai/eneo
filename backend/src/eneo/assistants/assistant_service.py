@@ -3157,6 +3157,8 @@ class AssistantService:
                         raise TypeError("Expected streaming completion response")
 
                     async for chunk in completion:
+                        if chunk.stop and owning_delegation is not None:
+                            owning_delegation.budget.lift_deadlines()
                         reasoning_token_count = chunk.reasoning_token_count
                         if chunk.usage:
                             stream_usage = chunk.usage
