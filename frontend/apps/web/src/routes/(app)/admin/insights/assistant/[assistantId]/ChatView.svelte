@@ -15,6 +15,7 @@
   import type { Assistant } from "@eneo/eneo-js";
   import type { CalendarDate } from "@internationalized/date";
   import { m } from "$lib/paraglide/messages";
+  import { tick } from "svelte";
 
   const eneo = getEneo();
 
@@ -26,7 +27,22 @@
   let loadingAnswer = false;
 
   const NOT_ANSWERED = "_NO_QUESTION_ASKED_";
-  let message = { question: "", answer: NOT_ANSWERED };
+  let message = { question: "", answer: NOT_ANSWERED, conversations: "" };
+
+  /** Those that a question is about. */
+  $: conversations = `${timeframe.start}|${timeframe.end}|${includeFollowups}`;
+  $: if (message.answer !== NOT_ANSWERED && message.conversations !== conversations) {
+    // To be asked again, about those that are chosen now.
+    question ||= message.question;
+    void tick().then(fitTextarea);
+    clearAnswer();
+  }
+
+  /** Also one that is on its way. */
+  function clearAnswer() {
+    message = { question: "", answer: NOT_ANSWERED, conversations: "" };
+    loadingAnswer = false;
+  }
 
   async function askQuestion() {
     const trimmedQuestion = question.trim();
@@ -34,10 +50,9 @@
       return;
     }
 
+    const asked = { question: trimmedQuestion, answer: "", conversations };
+    message = asked;
     loadingAnswer = true;
-
-    message.question = trimmedQuestion;
-    message.answer = "";
     question = "";
     textarea.style.height = "auto";
 
@@ -50,17 +65,17 @@
           start: timeframe.start.toString(),
           end: inclusiveEnd
         },
-        question: message.question,
+        question: trimmedQuestion,
         onAnswer: (token) => {
-          message.answer += token;
+          if (message === asked) message.answer += token;
         }
       });
-      message.answer = answer;
+      if (message === asked) message.answer = answer;
     } catch (e) {
       console.error(e);
-      message.answer = m.error_connecting_to_server();
+      if (message === asked) message.answer = m.error_connecting_to_server();
     }
-    loadingAnswer = false;
+    if (message === asked) loadingAnswer = false;
   }
 
   async function openQuestionHistory() {
@@ -75,6 +90,13 @@
   }
 
   let textarea: HTMLTextAreaElement;
+
+  function fitTextarea() {
+    textarea.style.height = "";
+    const scrollHeight = Math.min(textarea.scrollHeight, 200);
+    textarea.style.height = scrollHeight > 45 ? scrollHeight + "px" : "auto";
+    textarea.style.overflowY = scrollHeight === 200 ? "auto" : "hidden";
+  }
 </script>
 
 <div class="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-4">
@@ -98,12 +120,7 @@
         placeholder={m.ask_about_insights()}
         bind:this={textarea}
         bind:value={question}
-        on:input={() => {
-          textarea.style.height = "";
-          const scrollHeight = Math.min(textarea.scrollHeight, 200);
-          textarea.style.height = scrollHeight > 45 ? scrollHeight + "px" : "auto";
-          textarea.style.overflowY = scrollHeight === 200 ? "auto" : "hidden";
-        }}
+        on:input={fitTextarea}
         on:keydown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -173,9 +190,7 @@
           <Button variant="outline" onclick={openQuestionHistory}>
             {m.question_history()}
           </Button>
-          <Button variant="outline" onclick={() => (message.answer = NOT_ANSWERED)}
-            >{m.new_questions()}</Button
-          >
+          <Button variant="outline" onclick={clearAnswer}>{m.new_questions()}</Button>
         </div>
       </div>
 

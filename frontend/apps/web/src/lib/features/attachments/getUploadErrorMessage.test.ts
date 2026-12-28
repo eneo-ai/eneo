@@ -1,5 +1,5 @@
 import { createEneo, EneoError } from "@eneo/eneo-js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { m } from "$lib/paraglide/messages";
 import { getUploadErrorMessage } from "./getUploadErrorMessage";
 
@@ -12,7 +12,30 @@ async function refusedByProxy(status: number): Promise<unknown> {
   return eneo.version.get().catch((error: unknown) => error);
 }
 
+afterEach(() => void vi.unstubAllGlobals());
+
 describe("why an upload failed", () => {
+  it.each(["onerror", "ontimeout"] as const)(
+    "is that the server cannot be reached: %s",
+    async (event) => {
+      class Request {
+        upload = {};
+        onerror?: () => void;
+        ontimeout?: () => void;
+        open() {}
+        setRequestHeader() {}
+        send() {
+          this[event]?.();
+        }
+      }
+      vi.stubGlobal("XMLHttpRequest", Request);
+      const file = new File(["Protokoll"], "protokoll.txt", { type: "text/plain" });
+      const eneo = createEneo({ baseUrl: "https://eneo.example.se" });
+      const error = await eneo.files.upload({ file }).catch((error: unknown) => error);
+      expect(getUploadErrorMessage(error)).toBe(m.error_connecting_to_server());
+    }
+  );
+
   it("is the size when a proxy does not let that much through", async () => {
     expect(getUploadErrorMessage(await refusedByProxy(413))).toBe(m.failure_reason_too_large());
   });

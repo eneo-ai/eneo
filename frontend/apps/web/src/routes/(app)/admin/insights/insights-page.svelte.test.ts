@@ -34,7 +34,16 @@ vi.mock("$lib/core/Eneo", () => ({
 }));
 const settings = vi.hoisted(() => ({ default_timezone: "" }));
 vi.mock("$lib/core/AppContext", () => ({ getAppContext: () => ({ settings }) }));
-vi.mock("./InteractiveGraph.svelte", () => ({ default: () => {} }));
+const chart = vi.hoisted(() => ({}) as { props: { config: { options: ChartOptions } } });
+type ChartOptions = {
+  dataset: [
+    { source: { type: string; created_at: string }[] },
+    { transform: { config: { value: string } } }
+  ];
+};
+vi.mock("$lib/components/chart/index.js", () => ({
+  Root: (_: unknown, props: typeof chart.props) => void (chart.props = props)
+}));
 
 import InsightsPage from "./+page.svelte";
 
@@ -44,8 +53,8 @@ const days = (start: string, end: string) => (Date.parse(end) - Date.parse(start
 
 const usage = (count: number) => ({
   assistants: [],
-  sessions: [{ count, created_at: null }],
-  questions: []
+  sessions: [{ count, created_at: "2026-12-23T09:00:00Z" }],
+  questions: [{ count, created_at: "2026-12-23T09:00:00Z" }]
 });
 const activity = (count: number) => ({
   active_assistant_count: count,
@@ -81,6 +90,13 @@ const figure = (heading: string) =>
     ?.textContent?.trim();
 const figures = () =>
   [m.conversations_started(), m.active_users(), m.active_assistants(), m.tokens()].map(figure);
+
+/** What the chart is told to draw, and the days, weekdays or hours that it has figures for. */
+const drawn = () => {
+  const [{ source }, { transform }] = chart.props.config.options.dataset;
+  const { value } = transform.config;
+  return [value, ...source.filter(({ type }) => type === value).map((row) => row.created_at)];
+};
 
 /** Presses keys in one part of the first day of the period. */
 async function typeStart(part: "year" | "month" | "day", keys: string) {
@@ -203,6 +219,28 @@ describe("figures on the insights page", () => {
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it("are asked for again when the period is chosen again before its answer has come", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    const late = hold(api.getAggregated, usage(90));
+
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(2));
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+
+    // Nor is the late one what is shown the next time.
+    late();
+    await settled();
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+    expect(api.getAggregated).toHaveBeenCalledTimes(3);
+  });
+
   it("are not asked for with every digit of a date that is typed", async () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
@@ -225,6 +263,27 @@ describe("figures on the insights page", () => {
 
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledOnce();
     expect(header()).toContain(m.insights_period_many({ count: 30, start: "24/11", end: "23/12" }));
+  });
+});
+
+describe("the chart on the insights page", () => {
+  it("goes on showing what the person has chosen when the period is changed", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(drawn()).toEqual(["sessions", "2026-12-23"]));
+
+    await page.getByRole("button", { name: m.new_questions(), exact: true }).click();
+    await page.getByRole("button", { name: m.by_hour(), exact: true }).click();
+    // Ten o'clock in Sweden.
+    await vi.waitFor(() => expect(drawn()).toEqual(["questions", "10"]));
+
+    const answer = hold(api.getAggregated, usage(7));
+    await preset("7d").click();
+    await expect
+      .element(page.getByRole("button", { name: m.by_hour(), exact: true }))
+      .not.toBeInTheDocument();
+    answer();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+    expect(drawn()).toEqual(["questions", "10"]);
   });
 });
 
@@ -331,6 +390,26 @@ describe("figures that could not be loaded", () => {
     expect(api.getAggregated).toHaveBeenCalledOnce();
   });
 
+  it("can be asked for again while others are still on their way", async () => {
+    const offline = new Error("offline");
+    api.getAssistantActivity.mockRejectedValueOnce(offline);
+    api.getSummary.mockRejectedValueOnce(offline).mockRejectedValueOnce(offline);
+    openInsights();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.insights_some_failed());
+    const slow = hold(api.getAssistantActivity, activity(30));
+
+    await retry.click();
+    await vi.waitFor(() => expect(api.getSummary).toHaveBeenCalledTimes(2));
+    await retry.click();
+
+    await vi.waitFor(() => expect(figures()).toEqual(["30", undefined, undefined, "30"]));
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    expect(api.getAssistantActivity).toHaveBeenCalledTimes(2);
+    slow();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("are all asked for again at once when none could be loaded", async () => {
     for (const request of Object.values(api)) {
       request.mockRejectedValueOnce(new Error("offline"));
@@ -342,6 +421,31 @@ describe("figures that could not be loaded", () => {
 
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("do not make the others newer than they are when they come later", async () => {
+    const from = (time: string) => {
+      const loaded = new Date(`2026-12-23T${time}:00Z`);
+      vi.setSystemTime(loaded);
+      return m.updated_at({
+        time: loaded.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })
+      });
+    };
+    const first = from("12:00");
+    api.getAggregated.mockRejectedValueOnce(new Error("offline"));
+    openInsights();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await settled();
+
+    from("12:30");
+    await retry.click();
+    await vi.waitFor(() => expect(header()).toContain(first));
+
+    const second = from("12:45");
+    await preset("7d").click();
+    await vi.waitFor(() => expect(header()).toContain(second));
+    await preset("30d").click();
+    await vi.waitFor(() => expect(header()).toContain(first));
   });
 
   it("are not asked for again until the person wants to", async () => {

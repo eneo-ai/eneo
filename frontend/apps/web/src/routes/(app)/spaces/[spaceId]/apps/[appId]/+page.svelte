@@ -7,6 +7,7 @@
   import AppResultsTable from "./results/AppResultsTable.svelte";
   import AppRunView from "./run/AppRunView.svelte";
   import AppSwitcher from "$lib/features/apps/components/AppSwitcher.svelte";
+  import RecordingMark from "$lib/features/apps/components/RecordingMark.svelte";
   import { createAppRunList } from "$lib/features/apps/createAppRunList.svelte";
   import { writable } from "svelte/store";
   import { IconLoadingSpinner } from "@eneo/icons/loading-spinner";
@@ -21,6 +22,7 @@
 
   const tabs = writable("");
   const results = createAppRunList(() => data.app);
+  let isRecording = $state(false);
 </script>
 
 <svelte:head>
@@ -36,7 +38,10 @@
       <AppSwitcher currentApp={data.app}></AppSwitcher>
     </Page.Title>
     <Page.Tabbar>
-      <Page.TabTrigger tab="run">{m.run()}</Page.TabTrigger>
+      <Page.TabTrigger tab="run">
+        {m.run()}
+        {#if isRecording}<RecordingMark />{/if}
+      </Page.TabTrigger>
       <Page.TabTrigger tab="results">{m.results()}</Page.TabTrigger>
     </Page.Tabbar>
 
@@ -55,7 +60,7 @@
   <Page.Main>
     <Page.Tab id="run">
       {#key data.app.id}
-        <AppRunView></AppRunView>
+        <AppRunView onRecordingStateChange={(active) => (isRecording = active)} />
       {/key}
     </Page.Tab>
     <Page.Tab id="results">

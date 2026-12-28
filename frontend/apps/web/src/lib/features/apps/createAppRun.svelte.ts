@@ -1,6 +1,6 @@
 import type { App, AppRun } from "@eneo/eneo-js";
 import { onDestroy } from "svelte";
-import { fromStore, toStore } from "svelte/store";
+import { fromStore, get, toStore } from "svelte/store";
 import { page } from "$app/state";
 import { toast } from "$lib/components/toast";
 import { getEneo } from "$lib/core/Eneo";
@@ -14,7 +14,8 @@ import { m } from "$lib/paraglide/messages";
  * `AttachmentManager` the input components read, with rules that follow the app.
  *
  * The page stays when another app is opened. It needs `{#key}` on the app's id around the
- * component that calls this, so that what is entered for one app never goes to another.
+ * component that calls this, so that what is entered for one app never goes to another. As long
+ * as the app is open it has to keep that component, also while something else is shown.
  *
  * __NOTE__: Can only be called during component initialisation.
  */
@@ -24,7 +25,7 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
 
   const {
     clearUploads,
-    state: { attachments }
+    state: { attachments, isUploading }
   } = initAttachmentManager({
     eneo,
     options: { rules: getAppAttachmentRulesStore(toStore(() => app)) }
@@ -41,11 +42,20 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
   let isDragging = $state(false);
   let isSubmitting = $state(false);
   let isOpen = true;
-  onDestroy(() => (isOpen = false));
+  onDestroy(() => {
+    isOpen = false;
+    // Nobody can send in what has not arrived yet, or stop it, once this is gone.
+    for (const { status, remove } of currentAttachments.current)
+      if (status !== "completed") remove();
+  });
 
   async function submit() {
     if (!hasData) {
       toast.warning(m.input_required_to_run_app());
+      return;
+    }
+    if (get(isUploading)) {
+      toast.warning(m.template_uploads_in_progress());
       return;
     }
 
