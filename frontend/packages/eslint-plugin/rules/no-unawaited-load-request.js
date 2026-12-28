@@ -16,10 +16,11 @@ const FUNCTIONS = new Set([
   "FunctionDeclaration",
 ]);
 
-/** What `… as T`, `… satisfies T` and `…!` hold. */
+/** What `… as T`, `… satisfies T`, `…!` and `eneo?.…` hold. */
 const withoutType = (node) => {
   let value = node;
-  while (value.type.startsWith("TS")) value = value.expression;
+  while (value.type.startsWith("TS") || value.type === "ChainExpression")
+    value = value.expression;
   return value;
 };
 
