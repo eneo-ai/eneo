@@ -39,7 +39,8 @@
         const { user } = await eneo.usage.tokens.getUserSummary(userId, periodQuery(period));
         return { user };
       } catch (error) {
-        if (error instanceof EneoError && error.status === 404) return { user: undefined };
+        // Eneo's NOT_FOUND. The 404 of a proxy has no code, and says nothing about the user.
+        if (error instanceof EneoError && error.code === 9000) return { user: undefined };
         throw error;
       }
     }
