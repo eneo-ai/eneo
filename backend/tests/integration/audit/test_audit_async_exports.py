@@ -289,6 +289,9 @@ class TestAsyncExportJobCreation:
     ):
         from eneo.audit.application import audit_export_service, export_worker_task
         from eneo.audit.application.audit_task_params import AuditExportTaskParams
+        from eneo.audit.infrastructure.audit_log_repo_impl import (
+            AuditLogRepositoryImpl,
+        )
         from eneo.main.config import get_settings
 
         settings = get_settings().model_copy(
@@ -296,6 +299,12 @@ class TestAsyncExportJobCreation:
         )
         for module in (export_worker_task, audit_export_service):
             monkeypatch.setattr(module, "get_settings", lambda: settings)
+        count_logs = AsyncMock(side_effect=AuditLogRepositoryImpl.count_logs)
+        monkeypatch.setattr(
+            AuditLogRepositoryImpl,
+            "count_logs",
+            lambda self, **filters: count_logs(self, **filters),
+        )
         manager = ExportJobManager(redis_client)
         job = (sample_audit_logs[0].tenant_id, uuid4())
         await manager.create_job(job[1], job[0], format="jsonl")
@@ -330,6 +339,8 @@ class TestAsyncExportJobCreation:
                 await redis_client.delete(key)
 
         assert noted == ([] if when == "queued" else [0])
+        # Its place was free at once, so the next one may already be waiting.
+        assert count_logs.await_count == (0 if when == "queued" else 1)
         assert result["status"] == stored["status"] == "cancelled"
         assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
 
