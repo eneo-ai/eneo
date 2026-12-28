@@ -58,6 +58,22 @@ function connected(t) {
   return { client, socket };
 }
 
+/**
+ * What was rejected without anybody listening, once the promises have settled.
+ * @param {import("node:test").TestContext} t
+ */
+function unhandledRejections(t) {
+  /** @type {unknown[]} */
+  const unhandled = [];
+  const record = (/** @type {unknown} */ reason) => unhandled.push(reason);
+  process.on("unhandledRejection", record);
+  t.after(() => process.off("unhandledRejection", record));
+  return async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    return unhandled;
+  };
+}
+
 test("a socket the server closes with 1008 stays closed", (t) => {
   const { socket } = connected(t);
 
@@ -85,11 +101,7 @@ test("a lost pong still reconnects", (t) => {
 });
 
 test("a socket the server closes with 1013 reconnects and subscribes again", async (t) => {
-  /** @type {unknown[]} */
-  const unhandled = [];
-  const record = (/** @type {unknown} */ reason) => unhandled.push(reason);
-  process.on("unhandledRejection", record);
-  t.after(() => process.off("unhandledRejection", record));
+  const unhandled = unhandledRejections(t);
   const { client, socket } = connected(t);
   client.subscribe("app_run_updates");
   socket.closedByServer(1013);
@@ -98,12 +110,28 @@ test("a socket the server closes with 1013 reconnects and subscribes again", asy
   mock.timers.tick(PONG_TIMEOUT);
   const reopened = FakeWebSocket.opened[1];
   reopened.open();
-  await new Promise((resolve) => setImmediate(resolve));
 
   // The session check got no answer: the client opens a new socket, which
   // authenticates again, and asks for the channels it had.
   assert.deepEqual(reopened.sent, [{ type: "subscribe", data: { channel: "app_run_updates" } }]);
-  assert.deepEqual(unhandled, []);
+  assert.deepEqual(await unhandled(), []);
+});
+
+test("a subscription that begins without a connection waits for the next one", async (t) => {
+  const unhandled = unhandledRejections(t);
+  const { client, socket } = connected(t);
+  const unsubscribe = client.subscribe("app_run_updates");
+  socket.closedByServer(1013);
+
+  // As when another page opens: one ends, and one begins.
+  unsubscribe();
+  client.subscribe("app_run_updates");
+  mock.timers.tick(PING_INTERVAL);
+  const reopened = FakeWebSocket.opened[1];
+  reopened.open();
+
+  assert.deepEqual(reopened.sent, [{ type: "subscribe", data: { channel: "app_run_updates" } }]);
+  assert.deepEqual(await unhandled(), []);
 });
 
 test("a disconnect after a 1008 ends the subscriptions it held", (t) => {
