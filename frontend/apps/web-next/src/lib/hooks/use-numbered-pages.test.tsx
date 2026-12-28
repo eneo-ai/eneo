@@ -22,6 +22,7 @@ function known(...views: View[]) {
     useNumberedPages(inView, {
       list: inView.list,
       page: 1,
+      countRows: ({ pages }) => pages,
       countPages: ({ pages }) => pages,
       turnTo: () => {}
     })
@@ -35,7 +36,7 @@ function known(...views: View[]) {
 
 /** A list with two rows to a page, as many as `server.rows` when a page is asked for. */
 function show({ rows, page: opened }: { rows: number; page: number }) {
-  const server = { rows, asked: [] as number[] };
+  const server = { rows, asked: [] as number[], fails: false };
   let gate: Promise<unknown> = Promise.resolve();
   const view = renderHookInApp(() => {
     const [page, setPage] = useState(opened);
@@ -45,18 +46,20 @@ function show({ rows, page: opened }: { rows: number; page: number }) {
         server.asked.push(page);
         const count = server.rows;
         await gate;
+        if (server.fails) throw new Error("offline");
         const items = Array.from({ length: count }, (_, index) => index + 1);
         return { count, items: items.slice((page - 1) * 2, page * 2) };
       },
       placeholderData: keepPreviousData
     });
-    const { lastPage, isPastTheEnd } = useNumberedPages(query, {
+    const { lastPage, isPastTheEnd, isSettled } = useNumberedPages(query, {
       list: "a",
       page,
+      countRows: ({ count }) => count,
       countPages: ({ count }) => Math.ceil(count / 2),
       turnTo: setPage
     });
-    return { page, setPage, items: query.data?.items, lastPage, isPastTheEnd };
+    return { page, setPage, items: query.data?.items, lastPage, isPastTheEnd, isSettled };
   });
   return {
     server,
@@ -64,6 +67,7 @@ function show({ rows, page: opened }: { rows: number; page: number }) {
       const { page, items, lastPage, isPastTheEnd } = view.result.current;
       return { page, items, lastPage, isPastTheEnd };
     },
+    isSettled: () => view.result.current.isSettled,
     shows: (items: number[]) => waitFor(() => expect(view.result.current.items).toEqual(items)),
     turnTo: (page: number) => act(() => view.result.current.setPage(page)),
     /** The page is read again while another one may be in view. */
@@ -81,6 +85,9 @@ function show({ rows, page: opened }: { rows: number; page: number }) {
     }
   };
 }
+
+/** So that what is read from now on has a later time than what was read before. */
+const aMoment = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe("useNumberedPages", () => {
   it("goes by the page that was read last, also when one from before it is in view again", () => {
@@ -154,7 +161,7 @@ describe("useNumberedPages", () => {
     list.turnTo(1);
     await release();
     // A later answer than that counts rows on the second page again.
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await aMoment();
     list.server.rows = 5;
     await list.refresh(1);
     await waitFor(() => expect(list.inView().lastPage).toBe(3));
@@ -163,5 +170,49 @@ describe("useNumberedPages", () => {
     await list.shows([3, 4]);
     expect(list.inView()).toEqual({ page: 2, items: [3, 4], lastPage: 3, isPastTheEnd: false });
     expect(list.server.asked).toEqual([1, 2, 1, 2]);
+  });
+
+  it("reads a page again when a later answer counts other rows, on as many pages", async () => {
+    const list = show({ rows: 3, page: 1 });
+    await list.shows([1, 2]);
+    await aMoment();
+    list.server.rows = 4;
+    list.turnTo(2);
+    await list.shows([3, 4]);
+
+    const release = list.hold();
+    list.turnTo(1);
+    expect(list.inView().items).toEqual([1, 2]);
+    expect(list.isSettled()).toBe(false);
+    await release();
+    await waitFor(() => expect(list.isSettled()).toBe(true));
+    expect(list.server.asked).toEqual([1, 2, 1]);
+
+    // They count the same now.
+    list.turnTo(2);
+    expect(list.inView().items).toEqual([3, 4]);
+    expect(list.isSettled()).toBe(true);
+    await aMoment();
+    expect(list.server.asked).toEqual([1, 2, 1]);
+  });
+
+  it("asks once for such a page when it cannot be read, and again the next time", async () => {
+    const list = show({ rows: 3, page: 1 });
+    await list.shows([1, 2]);
+    await aMoment();
+    list.server.rows = 4;
+    list.turnTo(2);
+    await list.shows([3, 4]);
+    list.server.fails = true;
+    list.turnTo(1);
+    await waitFor(() => expect(list.server.asked).toEqual([1, 2, 1]));
+    await act(aMoment);
+    expect(list.inView().items).toEqual([1, 2]);
+    expect(list.isSettled()).toBe(false);
+    expect(list.server.asked).toEqual([1, 2, 1]);
+
+    list.turnTo(2);
+    list.turnTo(1);
+    await waitFor(() => expect(list.server.asked).toEqual([1, 2, 1, 1]));
   });
 });

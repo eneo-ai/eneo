@@ -34,18 +34,24 @@ function useLastAnswer<T>(
  * The pages of a list whose pages have numbers, for Astryx's `Pagination`, and the
  * way back from a page past the end: its rows are gone, or it comes from an old link.
  * `query` reads the page, with `keepPreviousData` as its `placeholderData`.
+ *
+ * Each page is read by itself and kept for a while. One that is in view again from
+ * the cache is read again when a later answer has counted other rows.
  */
 export function useNumberedPages<T>(
   query: PageQuery<T>,
   {
     list,
     page,
+    countRows,
     countPages,
     turnTo
   }: {
     /** What the number of pages depends on: the filters, not the order or the page. */
     list: unknown;
     page: number;
+    /** How many rows an answer says that the list has. */
+    countRows: (answer: T) => number;
     /** How many pages an answer says that there are. */
     countPages: (answer: T) => number;
     /** Goes to the last page, from one past the end. */
@@ -57,24 +63,23 @@ export function useNumberedPages<T>(
   const answer = useLastAnswer(list, query);
   const lastPage = Math.max(1, answer === undefined ? 1 : countPages(answer));
 
+  const isRead = data !== undefined && !isPlaceholderData;
+  const isOutdated = isRead && answer !== undefined && countRows(data) !== countRows(answer);
   // Past the end by its own count, or by that of a page that was read later.
-  const isGone =
-    data !== undefined &&
-    !isPlaceholderData &&
-    page > Math.min(lastPage, Math.max(1, countPages(data)));
+  const isGone = isRead && page > Math.min(lastPage, Math.max(1, countPages(data)));
   const [gone, setGone] = useState<T>();
   if (isGone && gone !== data) setGone(data);
 
-  const leave = useEffectEvent(() => {
-    if (page > lastPage) turnTo(lastPage);
-    // The list has grown to this page since it was read.
-    else void refetch({ cancelRefetch: false });
+  const catchUp = useEffectEvent(() => {
+    if (isGone && page > lastPage) turnTo(lastPage);
+    else if (isOutdated) void refetch({ cancelRefetch: false });
   });
+  // Once for what is in view: a page that cannot be read again stays as it is.
   useEffect(() => {
-    if (isGone) leave();
-  }, [isGone, page, lastPage]);
+    catchUp();
+  }, [data, isGone, isOutdated, page, lastPage]);
 
-  // Such a page is not kept: there may be rows on it when someone turns to it again.
+  // A page past the end is not kept: there may be rows on it when someone turns to it again.
   useEffect(() => {
     if (!isGone) return;
     return () => queryClient.removeQueries({ predicate: ({ state }) => state.data === data });
@@ -91,6 +96,8 @@ export function useNumberedPages<T>(
      * What is in view is a page past the end, also while the last page loads: that it
      * has no rows says nothing about the list.
      */
-    isPastTheEnd: data !== undefined && data === gone
+    isPastTheEnd: data !== undefined && data === gone,
+    /** What is in view is this page, and it counts what the last answer counts. */
+    isSettled: isRead && !isGone && !isOutdated
   };
 }
