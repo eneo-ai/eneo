@@ -12,7 +12,8 @@
   export let app: App;
   export let onResultDeleted: (result: { id: string }) => void;
 
-  const table = Table.createWithResource(results);
+  // New runs come first, also while a run further down is being deleted.
+  const table = Table.createWithResource(results, undefined, { getRowId: ({ id }) => id });
 
   const viewModel = table.createViewModel([
     table.columnPrimary({

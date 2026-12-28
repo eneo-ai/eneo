@@ -31,15 +31,12 @@
 
   const chosen = new ChosenPeriod();
 
-  /** The same for every period, so it stays while figures are loaded. */
-  let username = $state<string>();
   /** The models are taken from here too, so that they are parts of the same total. */
   const summary = new PeriodFigures(
     () => chosen.value,
     async (period) => {
       try {
         const { user } = await eneo.usage.tokens.getUserSummary(userId, periodQuery(period));
-        username = user.username;
         return { user };
       } catch (error) {
         if (error instanceof EneoError && error.status === 404) return { user: undefined };
@@ -49,6 +46,11 @@
   );
   const user = $derived(summary.value?.user);
   const models = $derived(user?.models_used ?? []);
+  /** The same for every period, so it stays while figures are loaded. */
+  let username = $state<string>();
+  $effect.pre(() => {
+    if (user) username = user.username;
+  });
   const heading = $derived(username ?? (summary.loading ? m.loading() : m.user()));
 
   // Lazily resolved cost rate map. Fetched once per mount; if the request

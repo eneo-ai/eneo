@@ -124,7 +124,10 @@ it("asks about the period of the figures while a date is not complete", async ()
   await vi.waitFor(() => expect(figures()).toEqual(["30", "60"]));
   await question.fill("Vad handlar frågorna om?");
   document.querySelector<HTMLElement>('[role="spinbutton"][data-segment="day"]')!.focus();
+  // The page's clock is the test's, so that a slow machine is not a person who chooses 2 November.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() });
   await userEvent.keyboard("{Backspace}{Backspace}");
+  vi.advanceTimersByTime(1000);
 
   send();
 
@@ -269,11 +272,34 @@ it("does not blame a new search for what the one before could not load", async (
   await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
 });
 
+type Listed = { startDate: string; nextCursor?: string; nameFilter?: string };
+const twoPages = { items: [conversation("one")], next_cursor: "next", total_count: 2 };
+const lastPage = { items: [conversation("two")], next_cursor: null, total_count: 2 };
+
+it("ends a search when the list is closed", async () => {
+  api.list.mockImplementation(async ({ nextCursor }: Listed) => (nextCursor ? lastPage : twoPages));
+  render(InsightsPage);
+  await openConversations();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("bygglov");
+  const search = expect.objectContaining({ nameFilter: "bygglov" });
+  await vi.waitFor(() => expect(api.list).toHaveBeenLastCalledWith(search));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await openConversations();
+  await dialog.getByRole("button", { name: m.load_more_conversations() }).click();
+  await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
+  // The whole list came a moment later, in place of what had been loaded by then.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
+  expect(api.list).toHaveBeenCalledTimes(4);
+});
+
 describe("a request for the period before that is never answered", () => {
   const dialog = page.getByRole("dialog");
   const more = dialog.getByRole("button", { name: m.load_more_conversations() });
   const retry = dialog.getByRole("button", { name: m.retry() });
-  const twoPages = { items: [conversation("one")], next_cursor: "next", total_count: 2 };
 
   /** Closes the list while the request is on its way, and opens it again for another period. */
   async function changePeriod(calls: number) {
@@ -304,11 +330,10 @@ describe("a request for the period before that is never answered", () => {
     ["the next page", () => more.click()],
     ["a search", () => dialog.getByRole("textbox").fill("bygglov")]
   ])("does not stop the person from loading more: %s", async (_, ask) => {
-    api.list
-      .mockResolvedValueOnce(twoPages)
-      .mockReturnValueOnce(new Promise(() => {}))
-      .mockResolvedValueOnce(twoPages)
-      .mockResolvedValue({ items: [conversation("two")], next_cursor: null, total_count: 2 });
+    api.list.mockImplementation(async ({ startDate, nextCursor, nameFilter }: Listed) => {
+      if (startDate === "2026-11-24" && (nextCursor || nameFilter)) await new Promise(() => {});
+      return nextCursor ? lastPage : twoPages;
+    });
     render(InsightsPage);
     await openConversations();
     await expect.element(more).toBeEnabled();

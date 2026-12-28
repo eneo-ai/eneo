@@ -241,16 +241,45 @@ describe("figures on the insights page", () => {
     expect(api.getAggregated).toHaveBeenCalledTimes(3);
   });
 
+  it("are the ones that were asked for last when an earlier answer comes before them", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    const earlier = hold(api.getAggregated, usage(6));
+    const last = hold(api.getAggregated, usage(7));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(2));
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(3));
+
+    earlier();
+    await settled();
+    last();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+
+    // The next time too.
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+    expect(api.getAggregated).toHaveBeenCalledTimes(3);
+  });
+
   it("are not asked for with every digit of a date that is typed", async () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
 
-    await typeStart("day", "{ArrowUp}{ArrowUp}{ArrowUp}");
-    await settled();
+    // The page's clock is the test's, so that a slow machine is not a slow typist.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() });
+    for (let digit = 1; digit <= 3; digit++) {
+      await typeStart("day", "{ArrowUp}");
+      vi.advanceTimersByTime(250);
+    }
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledOnce();
 
     await vi.waitFor(() => expect(figures()).toEqual(["27", "27", "27", "27"]));
-    await settled();
+    vi.advanceTimersByTime(1000);
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledTimes(2);
   });
 

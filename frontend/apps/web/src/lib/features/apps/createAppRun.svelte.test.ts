@@ -52,7 +52,13 @@ import DashboardPage from "../../../routes/(app)/dashboard/app/[appId]/+page.sve
 import SpacePage from "../../../routes/(app)/spaces/[spaceId]/apps/[appId]/+page.svelte";
 
 const app = (id: string, input: object = { type: "text-field" }) =>
-  ({ id, name: id, input_fields: [input], allowed_mimetypes: [] }) as never as App;
+  ({
+    id,
+    name: id,
+    input_fields: [input],
+    allowed_mimetypes: [],
+    transcription_model: { usable_in_space: true }
+  }) as never as App;
 const textFiles = {
   type: "text-upload",
   accepted_file_types: [{ mimetype: "text/plain", size_limit: 1024, extensions: [".txt"] }],
@@ -199,12 +205,11 @@ describe.each([
     expect(mocks.create).not.toHaveBeenCalled();
 
     uploads[1].arrive();
-    await vi.waitFor(async () => {
-      await button(m.submit()).click();
-      expect(mocks.create).toHaveBeenCalled();
-    });
+    await button(m.submit()).click();
     const files = [{ id: "1.txt" }, { id: "2.txt" }];
-    expect(mocks.create.mock.calls[0][0].inputs).toEqual({ files, text: null });
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ inputs: { files, text: null } })
+    );
   });
 
   it("are stopped when the app is left", async () => {
@@ -306,6 +311,29 @@ describe.each([
     expect(start).toHaveBeenCalledOnce();
   });
 
+  it("does not start by itself for a click from before the results were shown", async () => {
+    const asked: { microphone: MediaStream; give: () => void }[] = [];
+    const start = vi.spyOn(MediaRecorder.prototype, "start");
+    openRecorder(() => {
+      const microphone = newMicrophone();
+      return new Promise((resolve) => asked.push({ microphone, give: () => resolve(microphone) }));
+    });
+    await button(m.start_recording()).click();
+    await tab(m.results()).click();
+    await expect.element(button(m.start_recording())).not.toBeInTheDocument();
+    await tab(m.run()).click();
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+
+    asked[1].give();
+    asked[0].give();
+    await vi.waitFor(() => expect(isOn(asked[0].microphone)).toBe(false));
+    expect(start).not.toHaveBeenCalled();
+
+    await button(m.start_recording()).click();
+    await expect.element(button(m.stop_recording())).toBeVisible();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
   it("does not keep a microphone that comes after the app has been left", async () => {
     const microphone = newMicrophone();
     let give: (() => void) | undefined;
@@ -316,6 +344,23 @@ describe.each([
     await switchTo("a2");
     give!();
     await vi.waitFor(() => expect(isOn(microphone)).toBe(false));
+  });
+
+  it("asks for no other microphone once the results are shown", async () => {
+    vi.spyOn(navigator.mediaDevices, "enumerateDevices").mockResolvedValue([]);
+    let fail: (() => void) | undefined;
+    openRecorder(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new DOMException("Requested device not found", "NotFoundError"));
+        })
+    );
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    await tab(m.results()).click();
+    await expect.element(button(m.start_recording())).not.toBeInTheDocument();
+    fail!();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
   });
 
   it("can start when a microphone that was refused has been allowed", async () => {

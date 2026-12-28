@@ -64,23 +64,27 @@
       {/key}
     </Page.Tab>
     <Page.Tab id="results">
-      {#if results.failed}
-        <div class="p-4">
-          <LoadError
-            message={m.app_results_load_failed()}
-            loading={results.reading}
-            onretry={results.retry}
-          />
-        </div>
-      {/if}
-      {#if results.runs && (results.runs.length > 0 || !results.failed)}
-        <AppResultsTable results={results.runs} app={data.app} onResultDeleted={results.remove}
-        ></AppResultsTable>
-      {:else if !results.failed}
-        <div class="absolute inset-0 flex items-center justify-center">
-          <IconLoadingSpinner class="animate-spin"></IconLoadingSpinner>
-        </div>
-      {/if}
+      <div data-focus-region>
+        <!-- Not in the table, which goes with the last result when the others could not be read. -->
+        <h2 tabindex="-1" data-content-heading class="sr-only">{m.results()}</h2>
+        {#if results.failed}
+          <div class="p-4">
+            <LoadError
+              message={m.app_results_load_failed()}
+              loading={results.reading}
+              onretry={results.retry}
+            />
+          </div>
+        {/if}
+        {#if results.runs && (results.runs.length > 0 || !results.failed)}
+          <AppResultsTable results={results.runs} app={data.app} onResultDeleted={results.remove}
+          ></AppResultsTable>
+        {:else if !results.failed}
+          <div class="absolute inset-0 flex items-center justify-center">
+            <IconLoadingSpinner class="animate-spin"></IconLoadingSpinner>
+          </div>
+        {/if}
+      </div>
     </Page.Tab>
   </Page.Main>
 </Page.Root>

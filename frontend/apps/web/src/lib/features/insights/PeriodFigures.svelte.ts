@@ -57,16 +57,23 @@ export class PeriodFigures<Figures, Choice extends Period = Period> {
 
 /**
  * Remembers the latest answers, so that a period that is chosen again has its figures at once.
- * They are as old as the first answer for it, so the page has to say when they are from.
+ * They are as old as the answer that is kept, so the page has to say when they are from.
  */
 export function remembered<Figures>(load: (period: Period) => Promise<Figures>) {
-  let answers: { period: Period; data: Figures; updated: number }[] = [];
+  let asked = 0;
+  let answers: { question: number; period: Period; data: Figures; updated: number }[] = [];
   return async (period: Period) => {
     const known = () => answers.find((answer) => keyOf(answer.period) === keyOf(period));
-    const loaded = known() ?? { period, data: await load(period), updated: Date.now() };
-    // It is asked for again until an answer has come. The first one that does is kept.
-    const answer = known() ?? loaded;
-    answers = [answer, ...answers.filter((other) => other !== answer)].slice(0, REMEMBERED_ANSWERS);
+    let answer = known();
+    if (!answer) {
+      // It is asked for again until an answer has come. One never replaces a newer one.
+      const question = ++asked;
+      const loaded = { question, period, data: await load(period), updated: Date.now() };
+      const kept = known();
+      answer = kept && kept.question > question ? kept : loaded;
+    }
+    const others = answers.filter((other) => keyOf(other.period) !== keyOf(period));
+    answers = [answer, ...others].slice(0, REMEMBERED_ANSWERS);
     return answer;
   };
 }

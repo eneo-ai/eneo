@@ -135,11 +135,19 @@ describe("a failure without words for the user", () => {
     });
   }
 
-  it("keeps what failed, for the log", async () => {
-    const client = createClient({
-      baseUrl: "https://eneo.example.se",
-      fetch: () => Promise.reject(refused)
-    });
-    await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), { cause: refused });
+  it("says in words why no answer came, for the log", async () => {
+    // Both addresses of a server refused: Node then has a code, and no words.
+    const bothRefused = Object.assign(new AggregateError([]), { code: "ECONNREFUSED" });
+    for (const [cause, words] of [
+      [refused.cause, "connect ECONNREFUSED"],
+      [bothRefused, "ECONNREFUSED"],
+      [undefined, undefined]
+    ]) {
+      const client = createClient({
+        baseUrl: "https://eneo.example.se",
+        fetch: () => Promise.reject(new TypeError("fetch failed", { cause }))
+      });
+      await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), { cause: words });
+    }
   });
 });

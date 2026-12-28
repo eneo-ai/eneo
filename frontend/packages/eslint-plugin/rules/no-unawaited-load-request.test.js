@@ -54,6 +54,7 @@ ruleTester.run("no-unawaited-load-request", rule, {
     load(
       `const app = await eneo.apps.get({ id }); return { runs: app.runs.slice(1) };`,
     ),
+    load(`return { app: await eneo?.apps.get({ id }) };`),
     // SvelteKit waits for what `load` returns, only not for what is inside it.
     load(`return eneo.apps.get({ id });`),
     load(`const request = eneo.apps.get({ id }); return request;`),
@@ -76,6 +77,7 @@ ruleTester.run("no-unawaited-load-request", rule, {
   ],
   invalid: [
     { code: load(`return { results: eneo.apps.runs.list({ id }) };`), errors },
+    { code: load(`return { app: eneo?.apps.get({ id }) };`), errors },
     {
       code: load(
         `const results = eneo.apps.runs.list({ id }); return { results };`,

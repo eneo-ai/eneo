@@ -156,7 +156,7 @@
     }
   };
 
-  const requestAudioStream = async () => {
+  const requestAudioStream = async (microphone: number) => {
     if (!navigator.mediaDevices?.getUserMedia) {
       const errorMsg = "MediaDevices API is not available";
       recordingStats.errors.push(errorMsg);
@@ -169,7 +169,8 @@
       });
     } catch (error) {
       await collectMediaDiagnostics("Primary getUserMedia failed", error);
-      if (!isFallbackCandidate(error)) {
+      // No other one is asked for once the results are shown.
+      if (!isFallbackCandidate(error) || microphone !== latestMicrophone) {
         throw error;
       }
 
@@ -362,8 +363,10 @@
     }
     // Refused, or unplugged since it was opened.
     if (microphoneRefused || mediaStream?.active === false) microphoneOpens = openMicrophone();
+    const microphone = latestMicrophone;
     await microphoneOpens;
-    if (mediaStream && !isRecording) startRecording();
+    // One that was opened meanwhile, after the results were shown, waits for a click of its own.
+    if (microphone === latestMicrophone && mediaStream && !isRecording) startRecording();
   }
 
   const onAnimationFrame = () => {
@@ -410,7 +413,7 @@
     closeMicrophone();
     const microphone = latestMicrophone;
     try {
-      const stream = await requestAudioStream();
+      const stream = await requestAudioStream(microphone);
       if (microphone !== latestMicrophone) {
         stream.getTracks().forEach((track) => track.stop());
         return;

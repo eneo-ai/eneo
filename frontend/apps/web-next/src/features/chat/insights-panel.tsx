@@ -135,6 +135,9 @@ export function InsightsPanel({ partner }: { partner: ChatPartner & { type: Insi
   });
 
   const ask = useMutation({
+    // Fails at once when offline. One that waited for the connection could not be
+    // stopped when another period is chosen.
+    networkMode: "always",
     mutationFn: async (text: string) => {
       request.current?.abort();
       const controller = new AbortController();
