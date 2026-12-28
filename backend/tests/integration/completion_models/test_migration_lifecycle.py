@@ -47,6 +47,7 @@ from eneo.completion_models.infrastructure.model_cleanup_worker import (
     cleanup_orphaned_models,
 )
 from eneo.database.tables.ai_models_table import CompletionModels
+from eneo.database.tables.app_table import Apps
 from eneo.database.tables.app_template_table import AppTemplates
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.assistant_template_table import AssistantTemplates
@@ -85,6 +86,7 @@ async def _migrate_as_operator(
     target_id: UUID,
     confirm: bool = False,
     override: bool = False,
+    entity_types: list[str] | None = None,
     failure_status: int = 422,
 ) -> dict[str, Any] | str:
     """The tenant's migration result, or the text it was refused with."""
@@ -100,6 +102,7 @@ async def _migrate_as_operator(
             "to_model_id": str(target_id),
             "confirm_migration": confirm,
             "force_override": override,
+            "entity_types": entity_types,
         },
     )
     body = response.json()
@@ -230,6 +233,57 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
     changes = entry["metadata"]["changes"]
     assert changes["migration_id"] == migration_id
     assert (changes["migrated_count"], changes["force_override"]) == (1, False)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@both_operator_routes
+async def test_a_type_that_is_named_twice_is_moved_and_counted_once(
+    client,
+    super_admin_token,
+    admin_user,
+    db_container,
+    completion_model_factory,
+    app_factory,
+    audit_log,
+    all_tenants,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-3.5-turbo")
+        target = await completion_model_factory(session, "gpt-4")
+        app = await app_factory(session, "App", source.id)
+        app_id, source_id, target_id = app.id, source.id, target.id
+        await container.user_repo().get_or_create_system_user_id_for_tenant(
+            admin_user.tenant_id
+        )
+
+    result = await _migrate_as_operator(
+        client,
+        super_admin_token,
+        all_tenants=all_tenants,
+        tenant_id=admin_user.tenant_id,
+        source_id=source_id,
+        target_id=target_id,
+        confirm=True,
+        entity_types=["apps", "apps"],
+    )
+
+    assert isinstance(result, dict), result
+    assert result["migrated_count"] == 1
+    async with db_container() as container:
+        session = container.session()
+        moved_to = await session.scalar(
+            select(Apps.completion_model_id).where(Apps.id == app_id)
+        )
+        [recorded] = await session.scalars(select(CompletionModelMigrationHistory))
+        assert moved_to == target_id
+        assert recorded.entity_types == ["apps"]
+        assert (recorded.affected_count, recorded.migrated_count) == (1, 1)
+        assert recorded.migration_details == {"apps": 1, "total": 1}
+    [entry] = _audited_migrations(audit_log)
+    assert entry["metadata"]["changes"]["migrated_count"] == 1
+    assert entry["metadata"]["changes"]["details"] == {"apps": 1, "total": 1}
 
 
 @pytest.mark.integration
