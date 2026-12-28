@@ -1158,6 +1158,64 @@ async def _migrate_as_sysadmin(
     )
 
 
+async def _audit_migration_as_sysadmin(
+    container: Container,
+    tenant_id: UUID,
+    model_id: UUID,
+    request: ModelMigrationRequest,
+    result: MigrationResult,
+) -> None:
+    """Show a saved migration to the tenant's administrators in their audit log.
+
+    The models have moved by then, so a failure here is only logged.
+    """
+    session = cast(AsyncSession, container.session())
+    try:
+        async with session.begin():
+            completion_model_repo = container.completion_model_repo2()
+            from_model = await completion_model_repo.one(model_id=model_id)
+            to_model = await completion_model_repo.one(model_id=request.to_model_id)
+            await container.audit_service().log_async(
+                tenant_id=tenant_id,
+                actor_id=None,  # System actor (no user)
+                actor_type=ActorType.SYSTEM,
+                action=ActionType.COMPLETION_MODEL_MIGRATED,
+                entity_type=EntityType.COMPLETION_MODEL,
+                entity_id=model_id,
+                description=(
+                    f"Sysadmin migrated model usage from {from_model.name} to "
+                    f"{to_model.name} ({result.migrated_count} entities)"
+                ),
+                metadata={
+                    "actor": {"type": "sysadmin", "via": "eneo_super_api_key"},
+                    "target": {
+                        "tenant_id": str(tenant_id),
+                        "model_id": str(model_id),
+                        "model_name": from_model.name,
+                    },
+                    "changes": {
+                        "migration_id": str(result.migration_id),
+                        "from_model_id": str(model_id),
+                        "to_model_id": str(request.to_model_id),
+                        "force_override": request.force_override,
+                        "migrated_count": result.migrated_count,
+                        "failed_count": result.failed_count,
+                        "duration": result.duration,
+                        "details": result.details,
+                        "warnings": result.warnings,
+                    },
+                },
+            )
+    except Exception as error:
+        log_error(
+            logger,
+            logging.WARNING,
+            f"Migration {result.migration_id} is missing from the audit log",
+            extra={"tenant_id": str(tenant_id)},
+            error=error,
+        )
+
+
 @router.post(
     "/tenants/{tenant_id}/completion-models/{model_id}/migrate",
     response_model=MigrationResult,
@@ -1258,6 +1316,9 @@ async def migrate_completion_model_for_tenant(
             raise migration_error
 
         assert result is not None
+        await _audit_migration_as_sysadmin(
+            container, tenant_id, model_id, migration_request, result
+        )
 
         logger.info(
             f"Completed completion model migration for tenant {tenant_id}",
@@ -1419,6 +1480,9 @@ async def migrate_completion_model_for_all_tenants(
                     raise migration_error
 
                 assert migration_result is not None
+                await _audit_migration_as_sysadmin(
+                    container, tenant.id, model_id, migration_request, migration_result
+                )
 
                 successful_migrations += 1
                 migration_results.append(
