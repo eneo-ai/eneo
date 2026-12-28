@@ -430,6 +430,17 @@ describe("UsagePage", () => {
     expect(await screen.findByText("1–25 av 30")).toBeTruthy();
   });
 
+  it("moves the keyboard's place to the tab when a single page is left", async () => {
+    await openUsers();
+    const last = screen.getByRole("button", { name: "Gå till sista sidan" });
+    last.focus();
+    apiState.users = 20;
+    fireEvent.click(last);
+    await waitFor(() => expect(last.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tabpanel")));
+    expect(screen.getByText("1–20 av 20")).toBeTruthy();
+  });
+
   it("shows a page past the end as the last page", async () => {
     renderInApp(<UsagePage />, { route: "/admin/usage?tab=users&page=9" });
     let release = () => {};

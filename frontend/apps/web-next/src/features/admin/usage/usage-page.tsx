@@ -15,7 +15,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Search } from "lucide-react";
 import Link from "@/lib/link";
 import { useFormatter, useLocale, useTranslations } from "use-intl";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { Table } from "@/components/astryx/table";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { storageQueryOptions, type StorageModel } from "@/features/storage/storage";
 import { browserApi } from "@/lib/api/browser";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { formatBytes } from "@/lib/format";
 import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
@@ -495,9 +496,18 @@ function UserTable({
   );
 }
 
-function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView }) {
+function UsersTab({
+  view,
+  onChange,
+  panelRef
+}: {
+  view: UsageView;
+  onChange: ChangeView;
+  panelRef: RefObject<HTMLDivElement | null>;
+}) {
   const t = useTranslations();
   const announce = useAnnounce();
+  const rescue = useFocusRescue();
   const { rates, ratecard } = useCostRates();
   const headingId = useId();
   // The search box is a draft until submitted; a search from the URL replaces it.
@@ -623,7 +633,11 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
             variant="input"
             page={Math.min(view.page, totalPages)}
             totalPages={totalPages}
-            onChange={(page) => onChange({ page })}
+            onChange={(page) => {
+              onChange({ page });
+              // The pager leaves when a single page is left.
+              rescue(panelRef.current);
+            }}
             label={t("admin_users_pagination")}
           />
         ) : null}
@@ -791,6 +805,7 @@ export function UsagePage() {
     );
   const baseId = useId();
   const panelId = `${baseId}-panel`;
+  const panelRef = useRef<HTMLDivElement>(null);
   const tabId = (value: UsageTab) => `${baseId}-tab-${value}`;
 
   return (
@@ -813,11 +828,18 @@ export function UsagePage() {
         </TabList>
         {/* One panel whose content follows the selected tab, so every tab's
             aria-controls points at an element that exists. */}
-        <div role="tabpanel" id={panelId} aria-labelledby={tabId(view.tab)} className="pt-4">
+        <div
+          ref={panelRef}
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={tabId(view.tab)}
+          tabIndex={-1}
+          className="focus-visible:outline-ring rounded-ax-element pt-4 focus-visible:outline-2 focus-visible:outline-offset-4"
+        >
           {view.tab === "tokens" ? (
             <TokensTab range={view.range} onRangeChange={(range) => change({ range })} />
           ) : view.tab === "users" ? (
-            <UsersTab view={view} onChange={change} />
+            <UsersTab view={view} onChange={change} panelRef={panelRef} />
           ) : (
             <StorageTab />
           )}
