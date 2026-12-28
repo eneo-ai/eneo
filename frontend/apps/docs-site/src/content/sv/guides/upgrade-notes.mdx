@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@7d34b528d833
+translationSource: guides/upgrade-notes.mdx@065e1a4a90d2
 ---
 
 import { Callout } from "nextra/components";
@@ -141,6 +141,8 @@ flowchart TB
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
 | Att köra en tjänst ger `403` när ytan inte längre godtar tjänstens modell: modellen är inte aktiverad i ytan, eller har en lägre säkerhetsklassificering än ytan. 2.3 körde tjänsten ändå | API-klienter som kör tjänster; de som redigerar tjänster | Kontrollera före uppgraderingen att varje tjänst har en modell som ytan godtar, och välj en annan där det behövs |
+| Att köra en app ger `400` i stället för `403` `forbidden_action` när en modell som appen behöver inte får användas i ytan. `eneo_error_code` anger orsaken: `9020`, `9033`, `9035` eller `9100`. Saknad behörighet ger fortfarande `403` | API-klienter som kör appar | Hantera de fyra koderna, se [Errors](/docs/api#errors) |
+| Att lägga till ljud i en samling ger `400` med `eneo_error_code` `9101` när ytan inte har någon transkriptionsmodell som får användas | API-klienter som lägger till ljud i samlingar | Hantera koden |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 
 ### Gallring, loggar och lagring [#retention-logs-storage]
@@ -169,6 +171,7 @@ flowchart TB
 |---|---|---|
 | `MAX_TOOL_ROUNDS` är som standard 40 (var fast 10), så en verktygstung tur kan kosta upp till fyra gånger så många anrop och token; LiteLLM:s `REQUEST_TIMEOUT` gäller inte längre | Alla | `MAX_TOOL_ROUNDS=10` behåller det gamla taket; flytta en egen `REQUEST_TIMEOUT` till `COMPLETION_REQUEST_TIMEOUT_SECONDS` (standard 600) |
 | Leverantörstyper som inte kan routas nekas med `400`; modellnamn dubblerar inte längre prefixet | Administratörer | Rätta `mistral/mistral/…`-namn på chattmodeller; inbäddnings- och omrankningsmodeller kräver nya modeller; [skapa om nekade leverantörer](/guides/ai-providers#adding-a-provider-admin-ui) |
+| Ljud transkriberas bara av en modell som är aktiverad, både i organisationen och i ytan, och som uppfyller ytans säkerhetsklassificering. En modell utan klassificering uppfyller ingen. Det gäller appar som tar emot ljud och ljud som läggs till i en samling | Installationer som transkriberar ljud i ytor med säkerhetsklassificering | Klassificera transkriptionsmodellerna. Öppna sedan varje app som tar emot ljud: den säger till om den saknar en modell som får användas |
 | Avbilderna saknar `apt`; frontend-avbilden saknar också `npm`, `npx`, `corepack` och `yarn` | Byggen ovanpå avbilderna | Installera i ett separat byggsteg |
 | Backend kräver Python 3.11.5 eller en senare 3.11-version (`>=3.11.5,<3.12`); 2.3 godtog alla 3.11-versioner | Backend som körs utanför avbilderna | Byt till Python 3.11.5 eller en senare 3.11-version; installationer med avbilderna behöver inte göra något |
 | `MCP_APP_CONTENT_BASE_URL` valideras vid start | Installationer som sätter den | Inget; vanliga värden godtas |
