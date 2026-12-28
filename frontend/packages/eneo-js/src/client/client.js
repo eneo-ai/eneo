@@ -358,6 +358,17 @@ export class PartialError extends Error {
   }
 }
 
+/**
+ * Why a request got no answer, for a log: "connect ECONNREFUSED 127.0.0.1:8123". In words, and
+ * not as the error itself: another implementation of `fetch` can keep the request in it.
+ * @param {Error} error
+ * @returns {string | undefined}
+ */
+function whyNoAnswer(error) {
+  const cause = /** @type {(Error & {code?: string}) | undefined} */ (error.cause);
+  return cause?.message || cause?.code;
+}
+
 /** An error thrown by the eneo.js client */
 export class EneoError extends Error {
   /**
@@ -444,7 +455,7 @@ export class EneoError extends Error {
         "No response text",
         requestInfo
       );
-      normalized.cause = error;
+      normalized.cause = whyNoAnswer(error);
     } else {
       normalized = new EneoError("UNKNOWN ERROR", "UNKNOWN", 0, 0, "No response text", requestInfo);
     }

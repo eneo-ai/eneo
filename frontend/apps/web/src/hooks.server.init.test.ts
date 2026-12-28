@@ -131,7 +131,7 @@ describe("init", () => {
   it("logs why the backend could not be reached", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     await init();
-    const cause = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+    const cause = "connect ECONNREFUSED 127.0.0.1:8123";
     const failure = new EneoError("fetch failed", "CONNECTION", 0, 0);
 
     void Promise.reject(Object.assign(failure, { cause }));
