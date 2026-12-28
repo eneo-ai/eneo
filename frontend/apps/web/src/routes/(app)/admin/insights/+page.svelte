@@ -61,11 +61,7 @@
   };
   const usage = new PeriodFigures(
     () => period,
-    remembered(async (period) => ({
-      period,
-      data: await eneo.analytics.getAggregated(query(period)),
-      updated: new Date()
-    }))
+    remembered((period) => eneo.analytics.getAggregated(query(period)))
   );
   const previousUsage = new PeriodFigures(
     () => (showComparison ? daysBefore(period) : undefined),
@@ -80,6 +76,7 @@
     () => period,
     remembered((period) => eneo.usage.tokens.getSummary(periodQuery(period)))
   );
+  const all = [usage, previousUsage, activity, tokens];
 
   /** What the chart shows. Kept here, since the chart goes away while a period is loaded. */
   const graph = $state<Pick<ComponentProps<typeof InteractiveGraph>, "datasetKey" | "filter">>({
@@ -89,7 +86,7 @@
 
   let analyticsData = $derived(usage.value?.data);
   /** Only when both periods have been loaded. */
-  let comparisonData = $derived(usage.value && previousUsage.value);
+  let comparisonData = $derived(usage.value && previousUsage.value?.data);
 
   const sumCounts = (rows: { count: number }[]) => {
     let total = 0;
@@ -165,10 +162,11 @@
       : m.insights_period_many({ count, start, end });
   });
 
-  // Formatted last updated time
-  let formattedLastUpdated = $derived(
-    usage.value?.updated.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })
-  );
+  /** When the oldest of the figures are from: one that failed at first is newer than the others. */
+  let formattedLastUpdated = $derived.by(() => {
+    const oldest = Math.min(...all.flatMap(({ value }) => value?.updated ?? []));
+    return new Date(oldest).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  });
 
   /** When nothing happened on the first days of the period: how many days are left. */
   let partialDataInfo = $derived.by(() => {
@@ -215,11 +213,11 @@
   // Derived: tokens per conversation
   let tokensPerConversation = $derived.by(() => {
     if (!tokens.value || sessionTotal === 0) return null;
-    return Math.round(tokens.value.total_token_usage / sessionTotal);
+    return Math.round(tokens.value.data.total_token_usage / sessionTotal);
   });
 
   /** Asks again for all figures that could not be loaded. */
-  const retry = () => retryFailed([usage, previousUsage, activity, tokens]);
+  const retry = () => retryFailed(all);
 </script>
 
 <svelte:head>
@@ -391,14 +389,12 @@
                             class="text-[12px] leading-none font-semibold tracking-tight text-[var(--text-primary)]"
                             >{formattedDateRange}</span
                           >
-                          {#if formattedLastUpdated}
-                            <span
-                              class="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] opacity-70"
-                            >
-                              <Clock class="h-2.5 w-2.5" />
-                              <span>{m.updated_at({ time: formattedLastUpdated })}</span>
-                            </span>
-                          {/if}
+                          <span
+                            class="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] opacity-70"
+                          >
+                            <Clock class="h-2.5 w-2.5" />
+                            <span>{m.updated_at({ time: formattedLastUpdated })}</span>
+                          </span>
                         </div>
                         {#if showComparison}
                           <div
@@ -582,7 +578,7 @@
                                 class="stat-number text-right text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)]"
                                 style="--delay: 200ms"
                               >
-                                {formatNumber(activity.value.active_user_count, "compact")}
+                                {formatNumber(activity.value.data.active_user_count, "compact")}
                               </span>
                             </div>
                           {:else if activity.loading}
@@ -618,12 +614,15 @@
                                 class="stat-number text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)]"
                                 style="--delay: 250ms"
                               >
-                                {formatNumber(activity.value.active_assistant_count, "compact")}
+                                {formatNumber(
+                                  activity.value.data.active_assistant_count,
+                                  "compact"
+                                )}
                               </span>
-                              {#if activity.value.total_trackable_assistants > 0}
+                              {#if activity.value.data.total_trackable_assistants > 0}
                                 <span class="text-lg font-normal text-[var(--text-muted)]"
                                   >/ {formatNumber(
-                                    activity.value.total_trackable_assistants,
+                                    activity.value.data.total_trackable_assistants,
                                     "compact"
                                   )}</span
                                 >
@@ -674,7 +673,10 @@
                                   <span
                                     class="font-medium text-[var(--text-secondary)] tabular-nums"
                                   >
-                                    {formatNumber(tokens.value.total_input_token_usage, "compact")}
+                                    {formatNumber(
+                                      tokens.value.data.total_input_token_usage,
+                                      "compact"
+                                    )}
                                   </span>
                                 </div>
                                 <div class="flex items-center justify-between gap-4">
@@ -683,7 +685,10 @@
                                   <span
                                     class="font-medium text-[var(--text-secondary)] tabular-nums"
                                   >
-                                    {formatNumber(tokens.value.total_output_token_usage, "compact")}
+                                    {formatNumber(
+                                      tokens.value.data.total_output_token_usage,
+                                      "compact"
+                                    )}
                                   </span>
                                 </div>
                                 {#if tokensPerConversation}
@@ -705,7 +710,7 @@
                                 class="stat-number text-right text-3xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums transition-colors duration-300 group-hover:text-[var(--accent-stronger)]"
                                 style="--delay: 300ms"
                               >
-                                {formatNumber(tokens.value.total_token_usage, "compact")}
+                                {formatNumber(tokens.value.data.total_token_usage, "compact")}
                               </span>
                             </div>
                           {:else if tokens.loading}
