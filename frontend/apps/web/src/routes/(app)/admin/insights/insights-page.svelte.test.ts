@@ -207,6 +207,28 @@ describe("figures on the insights page", () => {
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it("are asked for again when the period is chosen again before its answer has come", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    const late = hold(api.getAggregated, usage(90));
+
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(2));
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+
+    // Nor is the late one what is shown the next time.
+    late();
+    await settled();
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+    expect(api.getAggregated).toHaveBeenCalledTimes(3);
+  });
+
   it("are not asked for with every digit of a date that is typed", async () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
@@ -336,6 +358,26 @@ describe("figures that could not be loaded", () => {
     await expect.element(page.getByRole("tabpanel")).toHaveFocus();
     expect(request).toHaveBeenCalledTimes(2);
     expect(api.getAggregated).toHaveBeenCalledOnce();
+  });
+
+  it("can be asked for again while others are still on their way", async () => {
+    const offline = new Error("offline");
+    api.getAssistantActivity.mockRejectedValueOnce(offline);
+    api.getSummary.mockRejectedValueOnce(offline).mockRejectedValueOnce(offline);
+    openInsights();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.insights_some_failed());
+    const slow = hold(api.getAssistantActivity, activity(30));
+
+    await retry.click();
+    await vi.waitFor(() => expect(api.getSummary).toHaveBeenCalledTimes(2));
+    await retry.click();
+
+    await vi.waitFor(() => expect(figures()).toEqual(["30", undefined, undefined, "30"]));
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    expect(api.getAssistantActivity).toHaveBeenCalledTimes(2);
+    slow();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("are all asked for again at once when none could be loaded", async () => {

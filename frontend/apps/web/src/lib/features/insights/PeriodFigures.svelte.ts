@@ -61,14 +61,15 @@ export class PeriodFigures<Figures, Choice extends Period = Period> {
  * They are as old as the first answer for it, so this is for a page that says when they are from.
  */
 export function remembered<Figures>(load: (period: Period) => Promise<Figures>) {
-  let answers: { key?: string; answer: Promise<Figures> }[] = [];
-  return (period: Period) => {
+  let answers: { key?: string; figures: Figures }[] = [];
+  return async (period: Period) => {
     const key = keyOf(period);
-    const answer = answers.find((earlier) => earlier.key === key)?.answer ?? load(period);
-    const others = answers.filter((earlier) => earlier.key !== key);
-    answers = [{ key, answer }, ...others].slice(0, REMEMBERED_ANSWERS);
-    answer.catch(() => (answers = answers.filter((earlier) => earlier.answer !== answer)));
-    return answer;
+    const known = () => answers.find((answer) => answer.key === key);
+    const loaded = known() ?? { key, figures: await load(period) };
+    // It is asked for again until an answer has come. The first one that does is kept.
+    const answer = known() ?? loaded;
+    answers = [answer, ...answers.filter((other) => other !== answer)].slice(0, REMEMBERED_ANSWERS);
+    return answer.figures;
   };
 }
 
