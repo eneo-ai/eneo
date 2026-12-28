@@ -192,6 +192,8 @@
   let exportFilename = "";
   let exportStatus = $state<string | null>(null);
   let exportError = $state<string | null>(null);
+  /** Cancel was pressed. The file is not wanted, whether the export could be stopped or not. */
+  let isExportUnwanted = false;
   let exportProcessedRecords = $state(0);
   let exportTotalRecords = $state(0);
   let pollTimer: ReturnType<typeof setTimeout>;
@@ -690,7 +692,9 @@
       exportProcessedRecords = status.processed_records;
       exportTotalRecords = status.total_records;
 
-      if (status.status === "completed") {
+      if (status.status === "completed" && isExportUnwanted) {
+        endCancelled(m.audit_export_cancel_too_late());
+      } else if (status.status === "completed") {
         if (!status.signed_download_url) {
           throw new Error("Export finished without a download link");
         }
@@ -738,6 +742,7 @@
 
   function cancelExport() {
     if (exportStatus === "cancelling") return;
+    isExportUnwanted = true;
     exportStatus = "cancelling";
     void sendCancellation();
   }
@@ -752,7 +757,7 @@
     } catch (err) {
       if (step !== exportStep) return;
       if (hasAccessEnded(err)) return; // sent again once there is a new reason
-      // An export that is over cannot be cancelled. The file is not wanted all the same.
+      // An export that is over cannot be cancelled.
       if (![400, 404].includes((err as { status?: number })?.status ?? 0)) {
         toastError(err);
         exportStatus = "processing"; // it still runs, and can be cancelled again
@@ -762,8 +767,12 @@
       wasOver = true;
     }
     if (step !== exportStep) return;
+    endCancelled(wasOver ? m.audit_export_cancel_too_late() : m.audit_export_cancel_accepted());
+  }
+
+  function endCancelled(message: string) {
     exportStatus = "cancelled";
-    exportError = wasOver ? m.audit_export_cancel_too_late() : m.audit_export_cancel_accepted();
+    exportError = message;
     isExporting = false;
   }
 
@@ -772,6 +781,7 @@
     exportJobId = null;
     exportStatus = null;
     exportError = null;
+    isExportUnwanted = false;
     exportProcessedRecords = 0;
     exportTotalRecords = 0;
   }

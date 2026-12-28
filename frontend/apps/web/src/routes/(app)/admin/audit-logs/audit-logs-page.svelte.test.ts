@@ -786,7 +786,7 @@ describe("an export that is over", () => {
   );
 
   test.each(["before", "after"])(
-    "goes on when it cannot be cancelled, asked %s it has an id",
+    "is not downloaded when it ends after a cancellation that failed, asked %s it has an id",
     async (when) => {
       const files = downloads();
       const job = later();
@@ -802,8 +802,16 @@ describe("an export that is over", () => {
       audit.exportStatus.mockResolvedValue(completed);
       await press(m.audit_cancel());
       job.resolve({ job_id: "job-1" });
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent(m.audit_export_cancel_too_late());
+      await settled();
+      expect(files.calls).toHaveLength(0);
+
+      // The next one is wanted.
+      await press(m.dismiss());
+      await exportButton().click();
       await expect.poll(() => files.calls.length).toBe(1);
-      await expect.element(exportButton()).toBeEnabled();
     }
   );
 
