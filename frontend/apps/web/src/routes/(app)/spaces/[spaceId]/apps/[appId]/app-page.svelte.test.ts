@@ -152,31 +152,37 @@ describe("results of the app that is open", () => {
     expect(api.list).toHaveBeenCalledTimes(3);
   });
 
-  it("are read once more, and not at the same time, when runs change while they are read", async () => {
+  it.each([
+    ["answer", (update: ReturnType<typeof holdResults>) => update.answer(runs("one"))],
+    ["failure", (update: ReturnType<typeof holdResults>) => update.fail()]
+  ])("are not held back by an update that hangs, nor replaced by its late %s", async (_, end) => {
     api.list.mockResolvedValueOnce(runs("one"));
     await openResults("a1");
     await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one"]));
     const update = holdResults();
-    api.list.mockResolvedValueOnce(runs("one", "two", "three"));
+    runChanged("a1");
 
+    api.list.mockResolvedValueOnce(runs("one", "two"));
     runChanged("a1");
-    runChanged("a1");
-    runChanged("a1");
-    expect(api.list).toHaveBeenCalledTimes(2);
-    update.answer(runs("one", "two"));
+    await vi.waitFor(() => expect(links()).toEqual(["a1/results/run-one", "a1/results/run-two"]));
+    end(update);
+    await settled();
 
-    await vi.waitFor(() => expect(links()).toHaveLength(3));
-    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(links()).toEqual(["a1/results/run-one", "a1/results/run-two"]);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("are not read once more when the app is left while they are read", async () => {
+  it("say that they could not be read, also when an answer from before that comes after", async () => {
     const first = holdResults();
-    const { switchTo } = await openResults("a1");
+    await openResults("a1");
+    api.list.mockRejectedValueOnce(new Error("offline"));
     runChanged("a1");
-    await switchTo("a2");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
+
     first.answer(runs("one"));
     await settled();
-    expect(api.list.mock.calls).toEqual(["a1", "a2"].map((id) => [{ app: { id } }]));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.app_results_load_failed());
   });
 
   it("stay when they could not be read again, and the page says so", async () => {
