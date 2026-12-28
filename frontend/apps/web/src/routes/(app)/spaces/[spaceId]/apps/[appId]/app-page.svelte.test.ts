@@ -275,7 +275,7 @@ describe("results of the app that is open", () => {
       await confirm.click();
       api.list.mockResolvedValueOnce(runs(...listed));
       runChanged("a1");
-      await vi.waitFor(() => expect(links()).toHaveLength(listed.length));
+      await vi.waitFor(() => expect(links()).toEqual(listed.map((run) => `a1/results/run-${run}`)));
 
       deleted();
       await vi.waitFor(() =>
