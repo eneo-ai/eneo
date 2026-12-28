@@ -588,9 +588,11 @@ describe("WidgetsAdminPage policy", () => {
 
   describe("a retention bound that its field rejects", () => {
     async function showRetention() {
-      api.PATCH.mockImplementation((_path: string, init: { body: Record<string, unknown> }) =>
-        ok({ ...policy, ...init.body })
-      );
+      let saved = policy;
+      api.PATCH.mockImplementation((_path: string, init: { body: Partial<typeof policy> }) => {
+        saved = { ...saved, ...init.body };
+        return ok(saved);
+      });
       showPage({ route: "/admin/widgets?tab=policy" });
       const min = await screen.findByRole<HTMLInputElement>("spinbutton", { name: /Minst dagar/ });
       const max = screen.getByRole<HTMLInputElement>("spinbutton", { name: /Högst dagar/ });
@@ -599,23 +601,27 @@ describe("WidgetsAdminPage policy", () => {
         fireEvent.blur(field);
       };
       const sent = () => api.PATCH.mock.calls.map(([, init]) => init.body);
-      return { min, max, enter, sent };
+      const asksBeforeLeaving = () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      return { min, max, enter, sent, asksBeforeLeaving };
     }
 
     it("is not sent with the other bound, nor is the number it replaced", async () => {
-      const { min, max, enter, sent } = await showRetention();
+      const { min, max, enter, sent, asksBeforeLeaving } = await showRetention();
       enter(min, "400");
       enter(min, "4000");
       enter(max, "500");
       await waitFor(() => expect(sent()).toEqual([{ max_retention_days: 500 }]), { timeout: 2000 });
       expect(min.value).toBe("4000");
       expect(min.getAttribute("aria-invalid")).toBe("true");
+      expect(asksBeforeLeaving()).toBe(true);
 
       enter(min, "400");
       await waitFor(
         () => expect(sent()).toEqual([{ max_retention_days: 500 }, { min_retention_days: 400 }]),
         { timeout: 2000 }
       );
+      await waitFor(() => expect(asksBeforeLeaving()).toBe(false));
     });
 
     it("no longer holds back a bound that is valid without it", async () => {
