@@ -326,11 +326,16 @@ export function CrawlerPage() {
   const [lastAnswer, setLastAnswer] = useState(data);
   if (data !== undefined && data !== lastAnswer) setLastAnswer(data);
   const above = data ?? lastAnswer;
-  const fetchedAt = useClientTimeText(data?.as_of, "date_time");
+  const fetchedAt = useClientTimeText(above?.as_of, "date_time");
   const rows = isSchedule ? schedule : overview;
   const pages = pager(rows);
   // Also while it is retried: the retry button stays under focus.
   const failed = blockingError(rows);
+  // The scheduled websites and what stands above them are read apart, and either can fail.
+  const unread = (isSchedule ? [schedule, overview] : [overview]).filter(
+    (query) => query.isError || blockingError(query)
+  );
+  const [firstUnread] = unread;
   const filtered =
     Boolean(search) || status !== "all" || interval !== "all" || scheduleState !== "all";
   const loading = overview.isFetching || (isSchedule && schedule.isFetching);
@@ -640,12 +645,14 @@ export function CrawlerPage() {
             </form>
 
             {/* The page's own copy for a failed poll (data kept) and a failed first read. */}
-            {rows.isError || failed ? (
+            {firstUnread ? (
               <ListError
-                error={rows.error}
-                title={failed ? t("admin_crawler_error") : t("admin_crawler_refresh_error")}
-                isRetrying={rows.isFetching}
-                onRetry={() => void rows.refetch()}
+                error={firstUnread.error}
+                title={
+                  failed || !above ? t("admin_crawler_error") : t("admin_crawler_refresh_error")
+                }
+                isRetrying={unread.some((query) => query.isFetching)}
+                onRetry={() => unread.forEach((query) => void query.refetch())}
               />
             ) : null}
 
@@ -688,7 +695,7 @@ export function CrawlerPage() {
                       count: schedule.data.total_count.toLocaleString(locale)
                     })} · `
                   : ""}
-                {data ? t("admin_crawler_fetched", { time: fetchedAt ?? "—" }) : ""}
+                {above ? t("admin_crawler_fetched", { time: fetchedAt ?? "—" }) : ""}
               </p>
               {pages.isPaged ? (
                 <Pagination
