@@ -46,6 +46,9 @@ ruleTester.run("no-unawaited-load-request", rule, {
       `const apps = eneo.apps.list(); const spaces = eneo.spaces.list(); return { all: await Promise.all([apps, spaces]) };`,
     ),
     load(
+      `const requests = [eneo.apps.list(), eneo.spaces.list()] as const; return { all: await Promise.all(requests) };`,
+    ),
+    load(
       `const apps = eneo.apps.list().catch(() => []); return { apps: apps.then(sort) };`,
     ),
     load(
@@ -61,6 +64,7 @@ ruleTester.run("no-unawaited-load-request", rule, {
     load(`const icons = eneo.icons; return { icon: icons.url({ id }) };`),
     load(`return { store: createStore(eneo), user };`),
     load(`const all = Promise.all([all]); return { all };`),
+    load(`const all = [Promise.all(all)]; return { all: Promise.all(all) };`),
     // Sent when the page calls it.
     load(`return { more: () => eneo.apps.runs.list({ app: { id } }) };`),
     load(`const more = () => eneo.apps.list(); return { more };`),
@@ -137,6 +141,30 @@ ruleTester.run("no-unawaited-load-request", rule, {
     },
     {
       code: load(`const data = { apps: eneo.apps.list() }; return data;`),
+      errors,
+    },
+    {
+      code: load(
+        `const requests = [eneo.apps.list(), eneo.spaces.list()] as const; return { all: Promise.all(requests) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `return { all: Promise.all([eneo.apps.list(), eneo.spaces.list()] as const) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `return { all: Promise.all(isAdmin ? [user, eneo.apps.list()] : []) };`,
+      ),
+      errors,
+    },
+    {
+      code: load(
+        `const apps = isAdmin ? eneo.apps.list() : null; return { all: Promise.all([apps ?? [], user]) };`,
+      ),
       errors,
     },
     {
