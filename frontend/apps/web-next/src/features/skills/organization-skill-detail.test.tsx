@@ -541,6 +541,73 @@ describe("organisation skill detail", () => {
     );
   });
 
+  describe("a page that is left while it waits", () => {
+    const usage = {
+      ...adoptionPage,
+      summary: { ...adoptionPage.summary!, behind_published_count: 2 }
+    };
+    const updates = () => post.mock.calls.filter(([path]) => path.endsWith("/advance/"));
+    const button = (name: string) => screen.findByRole("button", { name });
+
+    /** Nobody can follow or stop an update there, so none may begin. */
+    async function leaveBeforeThe(answer: () => void) {
+      cleanup();
+      await act(async () => answer());
+      expect(updates()).toHaveLength(0);
+      expect(toast.info).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+    }
+
+    it.each(["recovery_action", "restart"])(
+      "begins no update from %s once the bindings are counted",
+      async (control) => {
+        let count: (() => void) | null = null;
+        let isSlow = false;
+        get.mockImplementation((path: string) => {
+          if (!path.endsWith("/adoption/")) return ok({});
+          if (!isSlow) return ok(usage);
+          return new Promise((resolve) => {
+            count = () => resolve(ok(usage));
+          });
+        });
+        show(<OrganizationSkillPublication skill={publishedSkill} unsaved={false} />);
+        if (control === "restart") {
+          post.mockRejectedValueOnce(new Error("Request interrupted"));
+          fireEvent.click(await button("organization_skills_rollout_recovery_action"));
+          await button("organization_skills_rollout_restart");
+          post.mockClear();
+        }
+        isSlow = true;
+        fireEvent.click(await button(`organization_skills_rollout_${control}`));
+        await waitFor(() => expect(count).not.toBeNull());
+
+        await leaveBeforeThe(count!);
+      }
+    );
+
+    it("begins no update once the version is published", async () => {
+      let publish!: () => void;
+      get.mockImplementation((path: string) => ok(path.endsWith("/adoption/") ? usage : {}));
+      post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            publish = () => resolve(ok(publishedSkill));
+          })
+      );
+      show(<OrganizationSkillPublication skill={skill} unsaved={false} />);
+      fireEvent.click(await button("organization_skills_publish_action"));
+      const dialog = within(screen.getByRole("alertdialog"));
+      fireEvent.click(
+        await dialog.findByRole("checkbox", { name: "organization_skills_usage_assistants" })
+      );
+      fireEvent.click(dialog.getByRole("button", { name: "skills_publish_with_updates" }));
+      await waitFor(() => expect(publish).toBeDefined());
+
+      await leaveBeforeThe(publish);
+      expect(post).toHaveBeenCalledOnce();
+    });
+  });
+
   describe("updating all outdated bindings again", () => {
     /** The skill's bindings: one assistant and one app, each on the old version or the published one. */
     const usage = (old: { assistants: number; apps: number }) => ({

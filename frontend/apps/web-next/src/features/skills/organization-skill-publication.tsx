@@ -61,6 +61,8 @@ export function OrganizationSkillPublication({
   const locale = useLocale();
   const queryClient = useQueryClient();
   const stop = useRef(false);
+  /** The page is gone, and with it the only place where an update can be followed and stopped. */
+  const hasLeft = useRef(false);
   const [action, setAction] = useState<PublicationAction | null>(null);
   const [selected, setSelected] = useState(publishOnly);
   // What is running: the publication change, or a rollout started from the
@@ -86,12 +88,12 @@ export function OrganizationSkillPublication({
   });
   const adoption = useQuery(organizationSkillAdoptionSummaryQuery(skill.id));
 
-  useEffect(
-    () => () => {
-      stop.current = true;
-    },
-    []
-  );
+  useEffect(() => {
+    hasLeft.current = false;
+    return () => {
+      hasLeft.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     onRolloutRunningChange?.(rollout?.status === "running");
@@ -122,6 +124,7 @@ export function OrganizationSkillPublication({
     reviewed: Adoption | null,
     previous?: RolloutProgress | null
   ) {
+    if (hasLeft.current) return;
     stop.current = false;
     const next = initialRollout(scope, reviewed, revisionId, previous);
     setRollout(next);
@@ -132,7 +135,7 @@ export function OrganizationSkillPublication({
       adoption: reviewed,
       scope,
       resume: next,
-      stopped: () => stop.current,
+      stopped: () => stop.current || hasLeft.current,
       onProgress: (update) => {
         // With the same render that says how it ended.
         if (update.status) countAgain();
@@ -263,6 +266,7 @@ export function OrganizationSkillPublication({
     setRunning(control);
     try {
       const usage = await adoption.refetch();
+      if (hasLeft.current) return;
       const reviewed = usage.isSuccess ? usage.data : null;
       if (control === "restart" && rollout) {
         const scope = {
