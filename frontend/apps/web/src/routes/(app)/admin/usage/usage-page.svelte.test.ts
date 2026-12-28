@@ -260,7 +260,8 @@ describe("the usage of one user", () => {
     openUser();
     await vi.waitFor(() => expect(requests()).toBe("30"));
     expect(shown("model")).toEqual(["model-30"]);
-    const late = hold(api.getUserSummary, oneUser(29));
+    const late = hold(api.getUserSummary, { user: user("The name before", 29) });
+    const heading = page.getByRole("heading", { level: 1 });
 
     await beginLater();
     await vi.waitFor(() => expect(api.getUserSummary).toHaveBeenCalledTimes(2));
@@ -268,7 +269,7 @@ describe("the usage of one user", () => {
     await expect.element(page.getByText(m.usage_total_requests())).not.toBeInTheDocument();
     expect(shown("model")).toEqual([]);
     // Who the page is about does not depend on the period.
-    await expect.element(page.getByRole("heading", { level: 1 })).toHaveTextContent("Anna");
+    await expect.element(heading).toHaveTextContent("Anna");
 
     await beginLater();
     await vi.waitFor(() => expect(requests()).toBe("28"));
@@ -276,6 +277,7 @@ describe("the usage of one user", () => {
     await settled();
     expect(requests()).toBe("28");
     expect(shown("model")).toEqual(["model-28"]);
+    await expect.element(heading).toHaveTextContent("Anna");
   });
 
   it("can be asked for again, with models that add up to the total", async () => {
