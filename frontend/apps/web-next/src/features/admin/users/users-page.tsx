@@ -151,7 +151,7 @@ export function AdminUsersPage() {
     turnTo: (page) => changeFilters({ page })
   });
   const metadata = counted?.metadata;
-  const counts = (data?.metadata ?? metadata)?.counts ?? {};
+  const counts = (metadata ?? data?.metadata)?.counts ?? {};
   const total = metadata?.total_count;
 
   // Past the backend's page cap the rest can only be reached by filtering.

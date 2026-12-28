@@ -517,13 +517,17 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
     placeholderData: keepPreviousData
   });
   const settled = usage.data !== undefined && !usage.isPlaceholderData;
-  const total = usage.data?.total_users ?? 0;
-  const { lastPage: totalPages, isPastTheEnd } = useNumberedPages(usage, {
+  const {
+    answer: counted,
+    lastPage: totalPages,
+    isPastTheEnd
+  } = useNumberedPages(usage, {
     list: [view.range, view.search],
     page: view.page,
     countPages: (answer) => Math.ceil(answer.total_users / USER_USAGE_PAGE_SIZE),
     turnTo: (page) => onChange({ page })
   });
+  const total = (counted ?? usage.data)?.total_users ?? 0;
   const shown = t("pagination_showing_range", {
     start: (view.page - 1) * USER_USAGE_PAGE_SIZE + 1,
     end: Math.min(view.page * USER_USAGE_PAGE_SIZE, total),

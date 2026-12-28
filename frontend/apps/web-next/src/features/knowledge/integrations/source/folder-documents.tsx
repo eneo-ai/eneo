@@ -280,7 +280,11 @@ export function FolderDocuments({
   const data = documents.data;
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
-  const { lastPage, isPastTheEnd } = useNumberedPages(documents, {
+  const {
+    answer: counted = data,
+    lastPage,
+    isPastTheEnd
+  } = useNumberedPages(documents, {
     list: [item.id, q],
     page,
     countPages: (answer) => Math.ceil(answer.total_count / DOCUMENTS_PAGE_SIZE),
@@ -304,11 +308,11 @@ export function FolderDocuments({
           ? t("integration_documents_empty_never_synced")
           : t("integration_documents_empty_synced");
   const rangeText =
-    data && data.items.length > 0 && !blockingError(documents)
+    data && counted && data.items.length > 0 && !blockingError(documents)
       ? t("integration_documents_showing_range", {
           from: data.offset + 1,
-          to: data.offset + data.items.length,
-          total: data.total_count
+          to: Math.min(data.offset + data.items.length, counted.total_count),
+          total: counted.total_count
         })
       : null;
   // What a search or sort the reader started led to, once it is in. Astryx's
@@ -483,9 +487,9 @@ export function FolderDocuments({
           {rangeText !== null || lastPage > 1 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <p className="text-ax-text-secondary">
-                {data && rangeText !== null
+                {counted && rangeText !== null
                   ? `${rangeText} · ${t("integration_documents_total_size", {
-                      size: formatBytes(data.total_size, locale)
+                      size: formatBytes(counted.total_size, locale)
                     })}`
                   : null}
               </p>

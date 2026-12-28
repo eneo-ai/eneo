@@ -454,6 +454,28 @@ describe("UsagePage", () => {
     expect(await screen.findByText("26–26 av 26")).toBeTruthy();
   });
 
+  it("counts the users in one way, also beside an order that was read earlier", async () => {
+    apiState.users = 25;
+    const { table } = await openUsers();
+    expect(screen.getByText("1–25 av 25")).toBeTruthy();
+    // Someone uses Eneo for the first time before the next order is read.
+    apiState.users = 26;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    expect(await screen.findByText("1–25 av 26")).toBeTruthy();
+
+    fireEvent.click(within(table).getByRole("button", { name: "Totalt tokens" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("columnheader", { name: /Totalt tokens/ }).getAttribute("aria-sort")
+      ).toBe("descending")
+    );
+    // From the cache, read when there were 25.
+    expect(usersCalls()).toHaveLength(2);
+    expect(within(screen.getByRole("tabpanel")).getByText("1–25 av 26")).toBeTruthy();
+    expect(screen.queryByText("1–25 av 25")).toBeNull();
+    expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+  });
+
   it("shows the storage limit, free space, shares and members per space", async () => {
     apiState.spaces = 11;
     const { container } = renderInApp(<UsagePage />, { route: "/admin/usage?tab=storage" });
