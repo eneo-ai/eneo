@@ -3142,6 +3142,7 @@ class AssistantService:
                 persisted_steps: tuple[object, ...] = ()
                 failure: Completion | None = None
                 completed = False
+                partial_save: asyncio.Task[None] | None = None
                 # Version 1 lists every retrieved blob; later versions cite
                 # blobs inline, and each text chunk carries those cited so far.
                 reference_scanner = (
@@ -3386,8 +3387,7 @@ class AssistantService:
                 except Exception as exc:
                     if failure is None or completed:
                         raise
-                    # The save failed as well, and is tried again below. The
-                    # client is told one thing: why the answer broke off.
+                    # The save failed as well, and is tried again below.
                     log_error(
                         logger,
                         logging.ERROR,
@@ -3395,7 +3395,6 @@ class AssistantService:
                         error=exc,
                         extra={"question_id": str(question_id)},
                     )
-                    yield failure
                 finally:
                     # Close nested generators in the owning task before recording
                     # cancellation, including any MCP connection context scopes.
@@ -3503,6 +3502,13 @@ class AssistantService:
                     # behind it on this task.
                     with finalizing("completion stream"):
                         await aclose_if_possible(response.completion)
+
+                if failure is not None and not completed:
+                    # The first save failed. The client is told one thing, why
+                    # the answer broke off, and only once the second has ended.
+                    if partial_save is not None:
+                        await self.session_service.wait_for_partial_save(partial_save)
+                    yield failure
 
             async def release_unstarted() -> None:
                 with finalizing("completion stream"):
