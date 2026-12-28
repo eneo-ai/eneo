@@ -28,8 +28,8 @@ _HANG_SECONDS = 5
 
 # What providers answer when the prompt is more than the model takes in: the
 # wording OpenAI, Azure and vLLM share, a newer one that only its code gives
-# away, vLLM's own in some versions and for a prompt with pictures, and
-# Mistral's two.
+# away, vLLM's own in some versions and for a prompt with pictures, Mistral's
+# two, and xAI's.
 _TOO_LONG = {
     "too-long": {
         "message": (
@@ -82,6 +82,10 @@ _TOO_LONG = {
         "type": "invalid_request_error",
         "code": 3051,
     },
+    "too-long-xai": (
+        "This model's maximum prompt length is 32768 but the request contains "
+        "41210 tokens."
+    ),
 }
 _TOO_LONG_FOR_GEMINI = {
     "code": 400,
@@ -93,7 +97,32 @@ _TOO_LONG_FOR_GEMINI = {
 }
 
 
-def _refused_in_the_stream(error: dict[str, Any]) -> bytes:
+# What the Responses API says in a stream it has opened.
+_REFUSED_WHEN_READ = {
+    "too-long-by-code": _TOO_LONG["too-long-by-code"],
+    "filtered": {
+        "code": "invalid_prompt",
+        "message": (
+            "Invalid prompt: your prompt was flagged as potentially violating our "
+            "usage policy. Please try again with a different prompt."
+        ),
+    },
+    "wrong-picture": {
+        "code": "invalid_image",
+        "message": "The image data you provided does not represent a valid image.",
+    },
+    "down": {
+        "code": "server_error",
+        "message": "An error occurred while processing your request.",
+    },
+    "too-many": {
+        "code": "rate_limit_exceeded",
+        "message": "Rate limit reached for gpt-5.4.",
+    },
+}
+
+
+def _refused_in_the_stream(error: Any) -> bytes:
     """How the Responses API refuses a request whose stream it has opened."""
     response = {
         "id": "resp_1",
@@ -157,8 +186,8 @@ class _StubProvider(BaseHTTPRequestHandler):
             self.connection.shutdown(socket.SHUT_RDWR)
             return
         if "/responses" in self.path:
-            too_long = _TOO_LONG["too-long-by-code"]
-            self._reply(200, _refused_in_the_stream(too_long), "text/event-stream")
+            refused = _refused_in_the_stream(_REFUSED_WHEN_READ[mode])
+            self._reply(200, refused, "text/event-stream")
             return
         if "streamGenerateContent" in self.path:
             body = json.dumps({"error": _TOO_LONG_FOR_GEMINI})
@@ -258,6 +287,7 @@ async def test_provider_answers_are_classified_by_what_the_provider_did(
         ("openai/m", {}),
         ("hosted_vllm/m", {}),
         ("mistral/m", {}),
+        ("xai/m", {}),
         ("azure/m", {"api_version": "2024-10-21"}),
     ],
 )
@@ -276,25 +306,38 @@ async def test_a_prompt_the_model_cannot_take_in_has_a_reason_of_its_own(
     assert not failure.unavailable
 
 
+# LiteLLM calls GPT-5.4 and later through the Responses API when there are tools.
+_OPENAI = ("openai/gpt-5.4", {"reasoning_effort": "low"})
+_AZURE = ("azure/gpt-5.4", {"api_version": "2025-04-01-preview"})
+_GEMINI = ("gemini/gemini-2.5-flash", {})
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("model", "kwargs"),
+    ("provider", "answer", "code"),
     [
-        # LiteLLM calls GPT-5.4 and later through the Responses API when there
-        # are tools.
-        ("openai/gpt-5.4", {"reasoning_effort": "low"}),
-        ("azure/gpt-5.4", {"api_version": "2025-04-01-preview"}),
-        ("gemini/gemini-2.5-flash", {}),
+        (_OPENAI, "too-long-by-code", "provider_context_window_exceeded"),
+        (_AZURE, "too-long-by-code", "provider_context_window_exceeded"),
+        (_GEMINI, "too-long-by-code", "provider_context_window_exceeded"),
+        # LiteLLM wraps what a content filter refuses as if the stream had been
+        # dropped, for its router to try another model.
+        (_OPENAI, "filtered", "provider_rejected_request"),
+        (_AZURE, "filtered", "provider_rejected_request"),
+        (_OPENAI, "wrong-picture", "provider_rejected_request"),
+        # It wraps these as well, and they are no refusal of the request.
+        (_OPENAI, "down", "provider_connection_lost"),
+        (_OPENAI, "too-many", "provider_rate_limited"),
     ],
 )
 async def test_some_providers_refuse_a_prompt_first_when_the_stream_is_read(
-    provider_url, model, kwargs
+    provider_url, provider, answer, code
 ):
+    model, kwargs = provider
     lookup = {"name": "lookup", "description": "", "parameters": {"type": "object"}}
 
     stream = await litellm_transport.acompletion(
         model=model,
-        api_base=f"{provider_url}/any",
+        api_base=f"{provider_url}/{answer}",
         api_key="test-key",
         messages=[{"role": "user", "content": "hi"}],
         tools=[{"type": "function", "function": lookup}],
@@ -307,7 +350,7 @@ async def test_some_providers_refuse_a_prompt_first_when_the_stream_is_read(
 
     failure = classify_stream_failure(refusal.value)
     assert failure is not None
-    assert failure.code == "provider_context_window_exceeded"
+    assert failure.code == code
 
 
 @pytest.mark.asyncio
