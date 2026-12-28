@@ -6,7 +6,8 @@
  * SvelteKit waits for what `load` returns, but not for what is inside it. This looks inside,
  * for calls that start with `eneo`, written there or held in a variable. It does not see a
  * request that another function sends, that goes by another name than `eneo`, or that a
- * spread or a later assignment adds.
+ * spread or a later assignment adds. It takes for granted that a handler runs, also one
+ * that is added under a condition.
  */
 
 const FUNCTIONS = new Set([
