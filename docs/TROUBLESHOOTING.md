@@ -441,7 +441,7 @@ be reached rather than that the password was wrong.
 
 2. **Replace the secret** only when it is missing or has leaked. Everyone has to
    sign in again. When `API_KEY_HASH_SECRET` is empty, set it to the current
-   `JWT_SECRET` first, or every API key stops working:
+   `JWT_SECRET` first, or API keys stop working too:
    ```bash
    # Generate secure secret
    openssl rand -hex 32
