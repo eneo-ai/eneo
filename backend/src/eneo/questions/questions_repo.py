@@ -60,6 +60,13 @@ class QuestionSessionPartner(NamedTuple):
 
 
 class QuestionRepository:
+    """Stores questions with their answers.
+
+    Models and tools write most of that text. PostgreSQL refuses a NUL
+    character, and the whole answer with it, so each write of a question or its
+    sources goes through `escape_null_characters`.
+    """
+
     def __init__(
         self,
         session: AsyncSession,
@@ -90,7 +97,11 @@ class QuestionRepository:
         await self.session.execute(
             sa.update(Questions)
             .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
-            .values(consultations=[item.storage_record() for item in consultations])
+            .values(
+                consultations=escape_null_characters(
+                    [item.storage_record() for item in consultations]
+                )
+            )
         )
 
     async def set_stated_context(
@@ -280,8 +291,6 @@ class QuestionRepository:
     ):
         stmt = sa.insert(McpToolReferencesTable).values(
             [
-                # As in the record of the tool call: one character that the
-                # database refuses would lose the answer with its source.
                 escape_null_characters(
                     dict(
                         id=ref.id,
@@ -496,7 +505,7 @@ class QuestionRepository:
             sa.update(Questions)
             .where(Questions.id == question_id)
             .where(Questions.tenant_id == tenant_id)
-            .values(**update_values)
+            .values(**escape_null_characters(update_values))
             .returning(Questions.id)
         )
         if (await self.session.execute(update_stmt)).one_or_none() is None:
@@ -610,7 +619,11 @@ class QuestionRepository:
             if question.skill_activation is not None
             else None
         )
-        stmt = sa.insert(Questions).values(**question_values).returning(Questions)
+        stmt = (
+            sa.insert(Questions)
+            .values(**escape_null_characters(question_values))
+            .returning(Questions)
+        )
 
         stmt = self._add_options(stmt)
 

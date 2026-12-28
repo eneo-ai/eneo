@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient, Response
 
 from eneo.ai_models.completion_models.completion_model import (
+    AssistantConsultation,
     Completion,
     CompletionModelResponse,
     GeneratedFile,
@@ -49,7 +50,7 @@ from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import SpacesCompletionModels
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
-from eneo.questions.question import ToolCallInfo
+from eneo.questions.question import QuestionAdd, ToolCallInfo
 from eneo.questions.questions_repo import QuestionRepository
 from eneo.sessions import session_service
 from eneo.sessions.session_service import (
@@ -957,6 +958,33 @@ def _tool_call_with_a_source() -> Completion:
     )
 
 
+def _specialist_step(*, question: str = "", source: str = "") -> Completion:
+    return Completion(
+        response_type=ResponseType.CONSULTATION,
+        consultations=[
+            AssistantConsultation(
+                id=uuid4(),
+                ordinal=1,
+                assistant_id=uuid4(),
+                assistant_name="Opening hours",
+                question=question,
+                references=[
+                    McpToolReference(
+                        id=uuid4(),
+                        tool_call_id="call-1",
+                        mcp_tool_name="search",
+                        uri=_SOURCE,
+                        mime_type="text/plain",
+                        content=source,
+                        meta={},
+                        order=0,
+                    )
+                ],
+            )
+        ],
+    )
+
+
 def _generated_image() -> Completion:
     # A new one for each answer: the turn writes the stored file to it.
     return Completion(
@@ -1169,6 +1197,82 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
         )
         assert link.status_code == 200, link.text
         assert (await client.get(link.json()["url"])).content == _IMAGE
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, _FAILURE], ids=["success", "failure"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param(
+            lambda text: Completion(response_type=ResponseType.TEXT, text=text),
+            id="answer",
+        ),
+        pytest.param(
+            lambda text: Completion(
+                response_type=ResponseType.REASONING, reasoning_content=text
+            ),
+            id="reasoning",
+        ),
+        pytest.param(
+            lambda text: _specialist_step(question=text), id="question-to-specialist"
+        ),
+        pytest.param(
+            lambda text: _specialist_step(source=text), id="source-of-specialist"
+        ),
+    ],
+)
+async def test_a_character_the_database_refuses_does_not_lose_the_answer(
+    client, default_user_token, assistant_with_specialist, answer, written, failure
+):
+    headers = {"Authorization": f"Bearer {default_user_token}"}
+    answer[:] = [written("8\x0016"), _TEXT, *([failure] if failure else [])]
+
+    response = await client.post(
+        "/api/v1/conversations/",
+        json={
+            "question": "When is it open?",
+            "assistant_id": assistant_with_specialist,
+            "stream": True,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert ("event: error" in response.text) is (failure is not None)
+    message = await _read_last_message(client, assistant_with_specialist, headers)
+    assert message["answer"].endswith(_TEXT.text)
+    # Shown as it was written, so that no digits or words are joined.
+    assert json.dumps(r"8\u000016").strip('"') in json.dumps(message)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_whole_answer_with_a_character_the_database_refuses_is_stored(
+    client, db_container, default_user, default_user_token
+):
+    """Services and helper assistants store the question with its answer at once."""
+    space_id = await _create_space(client, default_user_token)
+    assistant_id = await _create_assistant(client, default_user_token, space_id)
+
+    async with db_container() as container:
+        session = await container.session_service().create_session(
+            name="Opening hours", assistant_id=UUID(assistant_id)
+        )
+        stored = await container.question_repo().add(
+            QuestionAdd(
+                tenant_id=default_user.tenant_id,
+                session_id=session.id,
+                question="Open 8\x0016?",
+                answer="Yes, 8\x0016.",
+                num_tokens_question=1,
+                num_tokens_answer=1,
+            )
+        )
+
+    assert stored is not None
+    assert (stored.question, stored.answer) == (r"Open 8\u000016?", r"Yes, 8\u000016.")
 
 
 @pytest.mark.integration
