@@ -207,6 +207,78 @@ it("does not say that there are no conversations when they could not be loaded",
   await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
 });
 
+it("does not say that nothing matches a search that could not be made", async () => {
+  api.list.mockResolvedValue({ items: [conversation("one")], next_cursor: null, total_count: 1 });
+  render(InsightsPage);
+  await openConversations();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("one", { exact: true })).toBeVisible();
+
+  api.list.mockImplementationOnce(refuse);
+  await dialog.getByRole("textbox").fill("bygglov");
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent(m.insights_conversations_load_failed());
+  const nothing = m.ui_no_items_matching({ resourceNamePlural: m.resource_questions() });
+  expect(dialog.getByText(nothing).query()).toBeNull();
+
+  api.list.mockResolvedValueOnce({ items: [], next_cursor: null, total_count: 0 });
+  await dialog.getByRole("button", { name: m.retry() }).click();
+  await expect.element(dialog.getByText(nothing)).toBeVisible();
+  expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ nameFilter: "bygglov" }));
+});
+
+describe("a request for the period before that is never answered", () => {
+  const dialog = page.getByRole("dialog");
+  const more = dialog.getByRole("button", { name: m.load_more_conversations() });
+  const retry = dialog.getByRole("button", { name: m.retry() });
+  const twoPages = { items: [conversation("one")], next_cursor: "next", total_count: 2 };
+
+  /** Closes the list while the request is on its way, and opens it again for another period. */
+  async function changePeriod(calls: number) {
+    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(calls));
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await beginLater();
+    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(calls + 1));
+    await openConversations();
+  }
+
+  it("does not stop the person from trying again", async () => {
+    api.list
+      .mockImplementationOnce(refuse)
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockImplementationOnce(refuse)
+      .mockResolvedValueOnce({ items: [conversation("two")], next_cursor: null, total_count: 1 });
+    render(InsightsPage);
+    await openConversations();
+    await retry.click();
+
+    await changePeriod(2);
+    await retry.click();
+    await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
+  });
+
+  it.each([
+    ["the next page", () => more.click()],
+    ["a search", () => dialog.getByRole("textbox").fill("bygglov")]
+  ])("does not stop the person from loading more: %s", async (_, ask) => {
+    api.list
+      .mockResolvedValueOnce(twoPages)
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce(twoPages)
+      .mockResolvedValue({ items: [conversation("two")], next_cursor: null, total_count: 2 });
+    render(InsightsPage);
+    await openConversations();
+    await expect.element(more).toBeEnabled();
+    await ask();
+
+    await changePeriod(2);
+    await more.click({ timeout: 2000 });
+    await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
+  });
+});
+
 it("loads the rest of the conversations when that is refused at first", async () => {
   api.list.mockResolvedValue({ items: [conversation("one")], next_cursor: "next", total_count: 2 });
   render(InsightsPage);
