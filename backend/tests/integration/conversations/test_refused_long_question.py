@@ -1,15 +1,17 @@
 """A question the AI provider does not take is refused with its reason, and the
 conversation it was asked in goes on."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import litellm
 import pytest
 from litellm.exceptions import ContentPolicyViolationError, ContextWindowExceededError
 
+from eneo.database.tables.ai_models_table import CompletionModels
+from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
 from eneo.database.tables.model_providers_table import ModelProviders
 from eneo.main.exceptions import ErrorCodes
 from eneo.model_providers.infrastructure import litellm_transport
@@ -34,10 +36,14 @@ class _Provider:
         # Whether it opens the stream before it looks at the request, as Gemini
         # does, and OpenAI and Azure for a newer model with tools.
         self.answers_first = False
+        # What happens in Eneo while it looks at a request that it refuses.
+        self.meanwhile: Callable[[], Awaitable[None]] | None = None
 
     async def acompletion(self, **kwargs: Any) -> Any:
         self.prompts.append(kwargs["messages"])
         refusal = self._refusal(kwargs["model"])
+        if refusal is not None and self.meanwhile is not None:
+            await self.meanwhile()
         if refusal is not None and not self.answers_first:
             raise refusal
         if kwargs["stream"]:
@@ -77,15 +83,15 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> _Provider:
 
 
 @pytest.fixture
-async def ask(
+async def assistant(
     client,
     admin_user_api_key,
     completion_model_factory,
     transcription_model_factory,
     db_container,
     encryption_service,
-):
-    """Ask an assistant whose model has room for 100,000 tokens, says Eneo."""
+) -> dict[str, Any]:
+    """An assistant whose model has room for 100,000 tokens, says Eneo."""
     headers = {"X-API-Key": admin_user_api_key.key}
     async with db_container() as container:
         await transcription_model_factory(
@@ -112,17 +118,29 @@ async def ask(
         headers=headers,
     )
     assert assistant.status_code == 200, assistant.text
-    assistant_id = assistant.json()["id"]
     updated = await client.post(
-        f"/api/v1/assistants/{assistant_id}/",
+        f"/api/v1/assistants/{assistant.json()['id']}/",
         json={"completion_model": {"id": str(model_id)}},
         headers=headers,
     )
     assert updated.status_code == 200, updated.text
+    return updated.json()
 
-    async def send(question: str, session_id: str | None = None, stream: bool = False):
+
+@pytest.fixture
+async def ask(client, admin_user_api_key, assistant):
+    key = {"X-API-Key": admin_user_api_key.key}
+
+    async def send(
+        question: str,
+        session_id: str | None = None,
+        stream: bool = False,
+        headers: dict[str, str] = key,
+    ):
         target = (
-            {"session_id": session_id} if session_id else {"assistant_id": assistant_id}
+            {"session_id": session_id}
+            if session_id
+            else {"assistant_id": assistant["id"]}
         )
         return await client.post(
             "/api/v1/conversations/",
@@ -131,6 +149,37 @@ async def ask(
         )
 
     return send
+
+
+@pytest.fixture
+async def person(db_container, patch_auth_service_jwt, admin_user) -> dict[str, str]:
+    """Someone signed in: an API key's assistant cannot ask specialists."""
+    async with db_container() as container:
+        token = container.auth_service().create_access_token_for_user(admin_user)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+async def specialist(client, admin_user_api_key, assistant, db_container) -> None:
+    """The assistant can ask another one in its space."""
+    created = await client.post(
+        "/api/v1/assistants/",
+        json={"name": "Taxor", "space_id": assistant["space_id"]},
+        headers={"X-API-Key": admin_user_api_key.key},
+    )
+    assert created.status_code == 200, created.text
+    async with db_container() as container:
+        db = container.session()
+        model_id = UUID(assistant["completion_model"]["id"])
+        (await db.get_one(CompletionModels, model_id)).supports_tool_calling = True
+        taxor = await db.get_one(Assistants, UUID(created.json()["id"]))
+        taxor.completion_model_id = model_id
+        taxor.published = True
+        db.add(
+            AssistantSpecialists(
+                assistant_id=UUID(assistant["id"]), specialist_id=taxor.id
+            )
+        )
 
 
 @pytest.mark.parametrize("way", ["whole answer", "stream", "stream, refused when read"])
@@ -192,3 +241,37 @@ async def test_a_conversation_goes_on_after_a_question_that_was_refused(
         (question, ""),
         ("Vad kostar det?", _ANSWER),
     ]
+
+
+@pytest.mark.parametrize("way", ["whole answer", "stream", "stream, refused when read"])
+async def test_an_assistant_that_changed_meanwhile_is_not_blamed_on_the_provider(
+    client, person, assistant, specialist, ask, provider, way
+) -> None:
+    """A turn with specialists checks that it may go on before it asks again."""
+    stream = way != "whole answer"
+    provider.answers_first = way == "stream, refused when read"
+    first = await ask("Vad är ett bygglov?", headers=person)
+    assert first.status_code == 200, first.text
+    session_id = first.json()["session_id"]
+    refused = await ask(_LONG, session_id, headers=person)
+    assert refused.status_code == 400, refused.text
+    asked = len(provider.prompts)
+
+    async def rename() -> None:
+        renamed = await client.post(
+            f"/api/v1/assistants/{assistant['id']}/",
+            json={"name": "Bygga och bo"},
+            headers=person,
+        )
+        assert renamed.status_code == 200, renamed.text
+
+    provider.meanwhile = rename
+    stopped = await ask("Vad kostar det?", session_id, stream, headers=person)
+
+    assert len(provider.prompts) == asked + 1
+    if stream:
+        assert stopped.status_code == 200, stopped.text
+        assert "assistant_access_changed" in stopped.text
+    else:
+        assert stopped.status_code == 403, stopped.text
+        assert stopped.json()["code"] == "assistant_access_changed"

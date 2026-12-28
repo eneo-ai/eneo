@@ -33,7 +33,7 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.files.model_file_references import file_handle
 from eneo.main import stream_lifecycle
 from eneo.main.config import get_settings
-from eneo.main.exceptions import OpenAIException
+from eneo.main.exceptions import OpenAIException, UnauthorizedException
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
 from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session
@@ -668,6 +668,38 @@ async def test_unknown_stream_preparation_error_remains_unexpected():
         "The AI provider could not process the request. Please try again later."
     )
     assert exc_info.value.code == "provider_error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method_name", ["get_response", "prepare_streaming"])
+async def test_a_turn_that_may_not_go_on_is_not_blamed_on_the_provider(
+    monkeypatch: pytest.MonkeyPatch, method_name: str
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+
+    # A turn with specialists checks this again before each of its requests.
+    changed = UnauthorizedException("Access or assistant configuration changed.")
+    monkeypatch.setattr(
+        "eneo.assistants.delegation.authorize_current_execution",
+        AsyncMock(side_effect=changed),
+    )
+    provider = AsyncMock()
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+
+    with (
+        emitted(tenant_model_adapter.logger) as records,
+        ExecutionBudget().bind(),
+        pytest.raises(UnauthorizedException) as raised,
+    ):
+        await getattr(_make_completion_adapter(), method_name)(
+            context=SimpleNamespace(), model_kwargs={}
+        )
+
+    assert raised.value is changed
+    provider.assert_not_awaited()
+    assert [r.getMessage() for r in records if r.levelno >= logging.WARNING] == []
 
 
 @pytest.mark.asyncio
