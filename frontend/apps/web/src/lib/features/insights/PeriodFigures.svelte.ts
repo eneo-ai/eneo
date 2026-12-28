@@ -72,7 +72,10 @@ export function remembered<Figures>(load: (period: Period) => Promise<Figures>) 
   };
 }
 
-/** Asks again for those of the figures that could not be loaded. */
-export async function retryFailed(figures: Pick<PeriodFigures<unknown>, "failed" | "show">[]) {
-  await Promise.all(figures.filter(({ failed }) => failed).map((one) => one.show()));
+/** Asks again for those of the figures that could not be loaded, unless they are on their way. */
+export async function retryFailed(
+  figures: Pick<PeriodFigures<unknown>, "failed" | "loading" | "show">[]
+) {
+  const again = figures.filter(({ failed, loading }) => failed && !loading);
+  await Promise.all(again.map((one) => one.show()));
 }
