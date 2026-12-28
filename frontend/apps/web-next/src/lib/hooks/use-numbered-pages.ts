@@ -81,7 +81,10 @@ export function useNumberedPages<T>(
   }, [queryClient, isGone, data]);
 
   return {
-    /** The last answer about the list. */
+    /**
+     * The last answer about the list. What is said about the whole of it comes from here, as
+     * the number of pages does: the page in view may have been read earlier.
+     */
     answer,
     lastPage,
     /**

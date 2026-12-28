@@ -1111,6 +1111,21 @@ describe("WrapperDetail documents", () => {
     expect(screen.queryByRole("button", { name: "Gå till nästa sida" })).toBeNull();
   });
 
+  it("counts the documents in one way, also beside a page that was read earlier", async () => {
+    let total = 60;
+    state.documents.i1 = documentPages(() => total);
+    show([mall, protokoll], "/spaces/space-1/knowledge/integrations/wrapper/w1?folder=i1");
+    expect(await screen.findByText("Visar 1–50 av 60 · Total storlek 60 kB")).toBeTruthy();
+
+    // A sync that is still running adds documents.
+    total = 70;
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("Visar 51–70 av 70 · Total storlek 70 kB")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    await screen.findByRole("button", { name: /Dokument 1\.docx/ });
+    expect(screen.getByText("Visar 1–50 av 70 · Total storlek 70 kB")).toBeTruthy();
+  });
+
   it("shows the documents loading, not an empty folder, while it moves back from past the end", async () => {
     let total = 60;
     let release: () => void = () => {};

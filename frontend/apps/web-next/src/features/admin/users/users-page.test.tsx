@@ -53,7 +53,13 @@ const users = [
   })
 ];
 
-type Page = { items: unknown[]; totalPages?: number; page?: number; totalCount?: number };
+type Page = {
+  items: unknown[];
+  totalPages?: number;
+  page?: number;
+  totalCount?: number;
+  active?: number;
+};
 
 /** Answers the users endpoint with `pages(query)`, the roles endpoint with one role. */
 function serve(pages: (query: Record<string, unknown>) => Page) {
@@ -73,7 +79,8 @@ function serve(pages: (query: Record<string, unknown>) => Page) {
         items,
         totalPages = 1,
         page = Number(query.page),
-        totalCount = items.length
+        totalCount = items.length,
+        active = 1
       } = pages(query);
       return ok({
         items,
@@ -82,7 +89,7 @@ function serve(pages: (query: Record<string, unknown>) => Page) {
           page_size: 100,
           total_pages: totalPages,
           total_count: totalCount,
-          counts: { active: 1, inactive: 3 },
+          counts: { active, inactive: 3 },
           has_next: page < totalPages,
           has_previous: page > 1
         }
@@ -650,6 +657,26 @@ describe("AdminUsersPage paging", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Gå till nästa sida" }));
     expect(await screen.findByText("sida2@kommun.se")).toBeTruthy();
+  });
+
+  it("counts the users in one way, also beside a page that was read earlier", async () => {
+    let total = 101;
+    serve((query) => ({
+      items:
+        Number(query.page) > total / 100 + 1 ? [] : [user({ email: `sida${query.page}@x.se` })],
+      totalPages: Math.ceil(total / 100),
+      totalCount: total,
+      active: total
+    }));
+    renderUsers();
+    expect(await screen.findByText("101 användare")).toBeTruthy();
+
+    // Someone else deactivates the last user, so page two is gone when it is turned to.
+    total = 100;
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("100 användare")).toBeTruthy();
+    expect(await screen.findByText("sida1@x.se")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^Aktiva/ }).textContent).toContain("100");
   });
 
   it("fits a phone: page x of y instead of page numbers below the sm breakpoint", async () => {
