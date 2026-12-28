@@ -311,6 +311,20 @@ describe("the usage of one user", () => {
     await expect.element(retry).not.toBeInTheDocument();
   });
 
+  it("can be asked for again when the answer that it is not there is not Eneo's own", async () => {
+    // A proxy answers without a code while the server restarts.
+    api.getUserSummary.mockRejectedValueOnce(
+      new EneoError("", "RESPONSE", 404, 0, undefined, { endpoint: "GET@/" })
+    );
+    openUser();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.insights_load_failed());
+    await expect.element(page.getByText(m.usage_user_not_found())).not.toBeInTheDocument();
+
+    await retry.click();
+
+    await vi.waitFor(() => expect(requests()).toBe("30"));
+  });
+
   it("has the same level as in the list of users", async () => {
     // Under the limit for 30 days, and over the one for 29.
     api.getUserSummary.mockResolvedValue(oneUser(1, 490_000));
