@@ -926,6 +926,7 @@ async def export_audit_logs(
         metadata=metadata,
     )
 
+    set_session_cookie(response, access.session_id)
     return response
 
 
@@ -1203,6 +1204,7 @@ async def download_export(
         actor_type=actor_type,
         signed_link=False,
     )
+    set_session_cookie(response, access.session_id)
     return response
 
 
