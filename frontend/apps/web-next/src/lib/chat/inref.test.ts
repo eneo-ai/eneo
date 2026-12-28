@@ -80,6 +80,29 @@ describe("stripInrefs", () => {
     expect(stripInrefs('Öppet.\n<inref id="a5477f85"/>\nRing oss.')).toBe("Öppet.\n\nRing oss.");
   });
 
+  // [1] stands for a tag.
+  it.each([
+    ["Läs policyn [1]innan du ansöker.", "Läs policyn innan du ansöker."],
+    ["Läs policyn [1][1]innan du ansöker.", "Läs policyn innan du ansöker."],
+    ["Läs policyn [1]**innan** du ansöker.", "Läs policyn **innan** du ansöker."],
+    ["Läs policyn [1](se bilagan).", "Läs policyn (se bilagan)."],
+    ["- [1]Öppet 9–17", "- Öppet 9–17"],
+    ["1. Ring oss.\n   [1]Öppet 9–17", "1. Ring oss.\n   Öppet 9–17"],
+    ["**Öppet 9–17 [1]** på vardagar", "**Öppet 9–17** på vardagar"],
+    ["Det heter ”öppet [1]” och", "Det heter ”öppet” och"],
+    ["Det heter [1]”öppet” och", "Det heter ”öppet” och"],
+    ["(öppet 9–17 [1] [1]).", "(öppet 9–17)."],
+    ["Öppet 9–17 [1]", "Öppet 9–17"]
+  ])("keeps the space that a word needs: %s", (answer, copied) => {
+    expect(stripInrefs(answer.replaceAll("[1]", '<inref id="a5477f85"/>'))).toBe(copied);
+  });
+
+  it("removes a tag with a space in it in full, also right before a word", () => {
+    expect(stripInrefs('Läs policyn <inref id="a5477f85"> </inref>innan.')).toBe(
+      "Läs policyn innan."
+    );
+  });
+
   it("removes a tag that the answer was stopped in", () => {
     const tag = '<inref id="a5477f85"/>';
     for (let end = "<inref".length; end < tag.length; end++) {

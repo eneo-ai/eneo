@@ -46,19 +46,28 @@ export function resolveInrefs(text: string, sourceIds: (string | undefined)[]): 
   });
 }
 
-const INREF_TAG_AND_SPACES = new RegExp(`[ \\t]*${INREF_TAG.source}`, "g");
+/** Citations in a row, with the spaces before each. */
+const INREFS_AND_SPACES = new RegExp(`(?:[ \\t]*${INREF_TAG.source})+`, "g");
+
+/** What stands right after a word: a space, the end or a mark that closes. */
+const FOLLOWS_A_WORD = /^[*_~`"'“”‘’«»]*(?:[\s.,;:!?…)\]}]|$)/;
 
 /** The start of a citation, at the end of an answer that was stopped there. */
 const CUT_OFF_INREF = /<inref(?:\s[^<>]*)?$/;
 
 /**
  * A finished answer without its citations, for a copy or a screen reader:
- * "9–17 <inref/>." reads "9–17.". A line break before one stays. An answer that
- * was stopped in the middle of a citation ends before it, but no more text
- * comes, so a lone "<" at the end is what the answer says.
+ * "9–17 <inref/>." reads "9–17.". A line break before one stays, and so does the
+ * space in "9–17 <inref/>today". An answer that was stopped in the middle of a
+ * citation ends before it, but no more text comes, so a lone "<" at the end is
+ * what the answer says.
  */
 export function stripInrefs(text: string): string {
-  return text.replace(CUT_OFF_INREF, "").replace(INREF_TAG_AND_SPACES, "");
+  return text
+    .replace(CUT_OFF_INREF, "")
+    .replace(INREFS_AND_SPACES, (inrefs, _id: string, start: number, answer: string) =>
+      FOLLOWS_A_WORD.test(answer.slice(start + inrefs.length)) ? "" : inrefs.replace(INREF_TAG, "")
+    );
 }
 
 /**
