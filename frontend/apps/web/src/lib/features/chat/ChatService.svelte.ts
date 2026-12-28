@@ -123,7 +123,6 @@ export class ChatService {
   loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
   #historyChanges = 0; // conversations deleted and renamed here
-  #deletions: Record<string, Promise<unknown>> = {}; // by conversation, done when it is over
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -739,9 +738,6 @@ export class ChatService {
           cursor: from === "next" ? (this.#nextCursor ?? undefined) : undefined
         }
       });
-      // One that is shown while it is deleted may no longer be counted by this page.
-      if (from === "next")
-        await Promise.all(this.loadedConversations.map(({ id }) => this.#deletions[id]));
       if (version !== this.#historyVersion) return false;
     } while (changes !== this.#historyChanges);
 
@@ -750,14 +746,19 @@ export class ChatService {
     const added = response.items.filter(({ id }) => !shown.some((known) => known.id === id));
     this.loadedConversations = [...shown, ...added];
     this.#nextCursor = response.next_cursor ?? null;
-    this.#countNotLoaded(response.total_count);
+    if (from === "next" && this.#nextCursor) {
+      // Not by the server's count, which may lack one that is shown while it is deleted.
+      this.#notLoaded = Math.max(0, this.#notLoaded - added.length);
+    } else {
+      this.#countNotLoaded(response.total_count);
+    }
     // One that was started elsewhere since the list was opened is counted, but on no
     // later page.
     this.#historyOutdated = !this.#nextCursor && this.#notLoaded > 0;
     return true;
   }
 
-  /** One that was deleted elsewhere can still be shown when the server no longer counts it. */
+  /** One that has been deleted can still be shown when the server no longer counts it. */
   #countNotLoaded(onServer: number) {
     this.#notLoaded = Math.max(0, onServer - this.loadedConversations.length);
   }
@@ -806,13 +807,7 @@ export class ChatService {
   }
 
   /** Throws when the conversation is not deleted. */
-  deleteConversation(conversation: { id: string }): Promise<void> {
-    const deletion = this.#deleteConversation(conversation);
-    this.#deletions[conversation.id] = Promise.allSettled([deletion]);
-    return deletion;
-  }
-
-  async #deleteConversation(conversation: { id: string }) {
+  async deleteConversation(conversation: { id: string }) {
     await this.#eneo.conversations.delete(conversation);
     this.#historyChanges++;
 
