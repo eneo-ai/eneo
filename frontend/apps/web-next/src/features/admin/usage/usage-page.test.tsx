@@ -259,6 +259,18 @@ describe("UsagePage", () => {
     expect(screen.getByText(/Användare med hög användning \(>250/)).toBeTruthy();
   });
 
+  it("offers days up to today where the installation is", () => {
+    // The 23rd for the viewer, whose clock is Indian (test/time-zone.test.ts).
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T22:59:00Z") });
+    try {
+      renderInApp(<UsagePage />, { route: "/admin/usage" });
+      const to = screen.getByLabelText<HTMLInputElement>("Till");
+      expect([to.value, to.max]).toEqual(["2026-12-22", "2026-12-22"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the date range usable when a period fails, and the overview on screen", async () => {
     apiState.failingStarts.add("2026-09-01");
     renderInApp(<UsagePage />, { route: "/admin/usage" });

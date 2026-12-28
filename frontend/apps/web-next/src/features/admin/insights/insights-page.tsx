@@ -233,7 +233,7 @@ function AssistantActivityList({ range }: { range: InsightRange }) {
         rows.length === 0 ? (
           <p className="text-muted-foreground text-sm">{t("no_usage_data")}</p>
         ) : (
-          <AssistantActivityRows rows={rows} assistantNames={assistantNames} />
+          <AssistantActivityRows rows={rows} assistantNames={assistantNames} range={range} />
         )
       }
     </QueryStateBoundary>
@@ -242,10 +242,12 @@ function AssistantActivityList({ range }: { range: InsightRange }) {
 
 function AssistantActivityRows({
   rows,
-  assistantNames
+  assistantNames,
+  range
 }: {
   rows: ReturnType<typeof assistantActivityRows>;
   assistantNames: Map<string, string>;
+  range: InsightRange;
 }) {
   const t = useTranslations();
   return (
@@ -270,7 +272,7 @@ function AssistantActivityRows({
             <Button
               variant="secondary"
               size="sm"
-              href={`/admin/insights/assistant/${row.assistantId}`}
+              href={`/admin/insights/assistant/${row.assistantId}?from=${range.start}&to=${range.end}`}
               label={t("details")}
             />
           </div>

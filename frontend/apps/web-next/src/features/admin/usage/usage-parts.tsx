@@ -97,6 +97,7 @@ export function DateRangeBar({
           className="h-8 w-36"
           value={range.to}
           min={range.from}
+          max={today}
           onChange={(event) => {
             const to = event.target.value;
             if (to && to >= range.from) onChange({ ...range, to });

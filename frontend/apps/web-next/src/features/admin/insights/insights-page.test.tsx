@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   aggregated: "pending" as "pending" | "fail" | "ok",
   /** The requests for active users and assistants that fail, by their number. */
   activityFails: [] as number[],
+  questions: [] as { assistant_id: string; created_at: string }[],
   calls: [] as { path: string; query?: Record<string, string> }[],
   firstStart: ""
 }));
@@ -52,7 +53,7 @@ vi.mock("@/lib/api/browser", () => ({
             active_user_count: 5
           });
         case "/api/v1/analysis/metadata-statistics/":
-          return ok({ assistants: [], sessions: [], questions: [] });
+          return ok({ assistants: [], sessions: [], questions: state.questions });
         default:
           // /api/v1/assistants/
           return ok({ items: [], count: 0 });
@@ -68,6 +69,7 @@ import { InsightsPage } from "./insights-page";
 beforeEach(() => {
   state.aggregated = "pending";
   state.activityFails = [];
+  state.questions = [];
   state.calls.length = 0;
   state.firstStart = "";
 });
@@ -107,6 +109,23 @@ describe("InsightsPage", () => {
         ])
       );
       for (const call of periods) expect(call).toEqual({ path: call.path, query: last30Days });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens an assistant for the period that is chosen", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T12:00:00Z") });
+    try {
+      state.questions = [{ assistant_id: "assistant-1", created_at: "2026-12-20T12:00:00Z" }];
+      renderInApp(<InsightsPage />);
+      fireEvent.click(screen.getByRole("button", { name: /Period/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Senaste 7 dagarna" }));
+
+      const details = await screen.findByRole("link", { name: "Detaljer" });
+      expect(details.getAttribute("href")).toBe(
+        "/admin/insights/assistant/assistant-1?from=2026-12-16&to=2026-12-22"
+      );
     } finally {
       vi.useRealTimers();
     }

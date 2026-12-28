@@ -319,6 +319,28 @@ describe("AssistantInsightsPage", () => {
     expect(new URLSearchParams(window.location.search).get("from")).toBe("2026-09-10");
   });
 
+  it("keeps its period, and the answer about it, when a new day begins while it is open", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T22:59:00Z") });
+    try {
+      const { rerender } = renderPage();
+      const question = screen.getByRole("textbox", { name: /Fråga om insikter/ });
+      fireEvent.change(question, { target: { value: "Vad frågar folk mest om?" } });
+      fireEvent.keyDown(question, { key: "Enter" });
+      await screen.findByText("De flesta frågor gäller LOU.");
+
+      // Past midnight where the installation is.
+      vi.setSystemTime(new Date("2026-12-22T23:01:00Z"));
+      rerender(<AssistantInsightsPage assistantId="assistant-1" />);
+
+      expect(screen.getByText("De flesta frågor gäller LOU.")).toBeTruthy();
+      for (const query of spies.questionQueries) {
+        expect(query).toMatchObject({ from_date: "2026-11-23", to_date: "2026-12-23" });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows partial answers immediately and stop keeps the partial result without announcing completion", async () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const cancel = vi.fn();

@@ -444,7 +444,9 @@ export function AssistantInsightsPage({ assistantId }: { assistantId: string }) 
   const t = useTranslations();
   const format = useFormatter();
   const searchParams = useSearchParams();
-  const view = readAssistantInsightView(searchParams, useStatisticsToday());
+  // A page left open over midnight keeps the period that its figures and answer are about.
+  const [openedOn] = useState(useStatisticsToday());
+  const view = readAssistantInsightView(searchParams, openedOn);
   const { tab } = view;
   const filters = { ...view.range, includeFollowups: view.includeFollowups };
   const changeView = (next: AssistantInsightView) =>
