@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatPartner } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -227,6 +228,27 @@ describe("InsightsPanel", () => {
     expect(screen.getByText("Den här veckan gäller de hyra.")).toBeTruthy();
     expect(screen.queryByText("De flesta frågor gäller LOU.")).toBeNull();
     expect(spies.announce).toHaveBeenCalledOnce();
+  });
+
+  it("does not send a question that was asked offline when another period has been chosen", async () => {
+    const offline = Promise.reject(new TypeError("Failed to fetch"));
+    offline.catch(() => {});
+    spies.response = offline;
+    onlineManager.setOnline(false);
+    try {
+      renderPanel();
+      ask("Vad frågar folk om?");
+      await chooseWeek();
+    } finally {
+      spies.response = { answer: "De flesta frågor gäller LOU." };
+      act(() => onlineManager.setOnline(true));
+    }
+
+    // The statistics waited for the connection; the question did not.
+    await screen.findByText("Bra svar");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText("De flesta frågor gäller LOU.")).toBeNull();
+    expect(spies.announce).not.toHaveBeenCalledWith("Svaret är klart");
   });
 
   it("opens the period's conversations to explore", async () => {
