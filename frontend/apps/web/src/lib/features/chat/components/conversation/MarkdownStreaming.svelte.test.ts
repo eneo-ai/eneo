@@ -64,6 +64,14 @@ describe("Markdown while streaming", () => {
     expect(container.textContent?.trim()).toBe("Se <inref");
   });
 
+  it("keeps the text after a citation that is never finished", async () => {
+    const { container } = render(Markdown, {
+      source: 'Ansök <inref id="aaaaaaaa"/\n\nSista dagen är **31 mars**.',
+      customRenderers: { inref: InrefProbe }
+    });
+    expect(container.textContent).toContain("Sista dagen är 31 mars.");
+  });
+
   it.each(["<", "1 <<", "</"])("shows an answer that ends with %j in full", async (source) => {
     const { container } = render(Markdown, { source, customRenderers: { inref: InrefProbe } });
     expect(container.textContent?.trim()).toBe(source);

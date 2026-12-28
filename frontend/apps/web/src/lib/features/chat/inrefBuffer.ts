@@ -2,9 +2,6 @@
     Copyright (c) 2026 Sundsvalls Kommun
 */
 
-const TAG = "<inref";
-const CLOSING_TAG = "</inref>";
-
 // A citation in every form a model writes it, as the Markdown lexer reads it.
 const INREF = /<inref\s+id="[^"]+"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
 
@@ -14,8 +11,8 @@ const INREFS_AND_SPACES = new RegExp(`(?:[ \\t]*${INREF.source})+`, "g");
 // What stands right after a word: a space, the end or a mark that closes.
 const FOLLOWS_A_WORD = /^[*_~`"'“”‘’«»]*(?:[\s.,;:!?…)\]}]|$)/;
 
-// The start of a citation, at the end of an answer that was stopped there.
-const CUT_OFF_INREF = /<inref(?:\s[^<>]*)?$/;
+// A citation that has not got to its ">", at the end of a text.
+const UNFINISHED_INREF = /<inref(?:\s+(?:id?|id=|id="([^"<>]*)(?:"\s*\/?)?)?)?$/;
 
 /**
  * Splits streamed answer text into what can be shown now and a trailing
@@ -31,16 +28,18 @@ export function splitPendingInref(buffer: string): [ready: string, pending: stri
   const start = buffer.lastIndexOf("<");
   if (start === -1) return [buffer, ""];
   const tail = buffer.slice(start);
-  if (!couldBecomeTag(tail) || tail.includes(">")) return [buffer, ""];
-  return [buffer.slice(0, start), tail];
+  const isPending =
+    "<inref".startsWith(tail) || "</inref".startsWith(tail) || UNFINISHED_INREF.test(tail);
+  return isPending ? [buffer.slice(0, start), tail] : [buffer, ""];
 }
 
 /**
  * An answer that was stopped in the middle of a citation ends before it. No
- * more text comes now, so a lone "<" at the end is what the answer says.
+ * more text comes now, so a lone "<" at the end is what the answer says. So is
+ * what stands after a quote that was never closed: an id is one word.
  */
 export function withoutCutOffInref(answer: string): string {
-  return answer.replace(CUT_OFF_INREF, "");
+  return answer.replace(UNFINISHED_INREF, (tag, id = "") => (/\s/.test(id) ? tag : ""));
 }
 
 /**
@@ -54,17 +53,4 @@ export function stripInrefs(answer: string): string {
     (inrefs, start: number, text: string) =>
       FOLLOWS_A_WORD.test(text.slice(start + inrefs.length)) ? "" : inrefs.replace(INREF, "")
   );
-}
-
-/**
- * True while the fragment is a prefix of a citation tag. The renderer only
- * accepts `<inref` followed by whitespace, so `<inreference prose` or
- * `<inref/x` can never become a citation and is released at once instead of
- * being withheld until the next `>`.
- */
-function couldBecomeTag(tail: string): boolean {
-  if (CLOSING_TAG.startsWith(tail)) return true;
-  if (tail.length <= TAG.length) return TAG.startsWith(tail);
-  if (!tail.startsWith(TAG)) return false;
-  return /^\s/.test(tail.charAt(TAG.length));
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import CITATION_FORMS from "../../../../../../backend/tests/fixtures/citation_forms.json";
+import UNFINISHED_CITATIONS from "../../../../../../backend/tests/fixtures/unfinished_citations.json";
 import { citedSourceIndices, resolveInrefs, stripInrefs, trimPartialInref } from "./inref";
 
 const SOURCES = ["a5477f85-1111-4111-8111-111111111111", "b3291cc0-2222-4222-8222-222222222222"];
@@ -24,6 +25,22 @@ describe.each([
   });
 });
 
+describe.each(UNFINISHED_CITATIONS.map((form) => form.replace("{}", "a5477f85")))(
+  "a citation that goes no further than %j",
+  (unfinished) => {
+    it.each(["\n\nSista dagen är 31 mars.", " i mars."])("keeps the text after it: %j", (text) => {
+      const answer = `Ansök ${unfinished}${text}`;
+      expect(stripInrefs(answer)).toBe(answer);
+      expect(resolveInrefs(answer, SOURCES)).toBe(answer.replace("<", "&lt;"));
+    });
+
+    it("is hidden while it can be finished, and left out where the answer ends", () => {
+      expect(trimPartialInref(`Ansök.${unfinished}`)).toBe("Ansök.");
+      expect(stripInrefs(`Ansök.${unfinished}`)).toBe("Ansök.");
+    });
+  }
+);
+
 describe("resolveInrefs", () => {
   it("rewrites tags to private 1-based markers by id prefix", () => {
     expect(resolveInrefs('Fakta.<inref id="b3291cc0"/> Mer.<inref id="a5477f85"/>', SOURCES)).toBe(
@@ -46,8 +63,8 @@ describe("resolveInrefs", () => {
     );
   });
 
-  it("waits for a complete tag before numbering it", () => {
-    expect(resolveInrefs('Fakta.<inref id="a5477f85"', SOURCES)).toBe('Fakta.<inref id="a5477f85"');
+  it("does not number a tag that the answer was stopped in", () => {
+    expect(resolveInrefs('Fakta.<inref id="a5477f85"', SOURCES)).toBe("Fakta.");
   });
 });
 
@@ -116,6 +133,18 @@ describe("stripInrefs", () => {
 });
 
 describe("trimPartialInref", () => {
+  it("shows the text after a tag as soon as it can be no part of it", () => {
+    for (const broken of [
+      "<inref",
+      "<inref id=",
+      '<inref id="a5477f85"',
+      '<inref id="a5477f85"/'
+    ]) {
+      const answer = `Ansök ${broken}\n\nSista dagen är 31 mars.`;
+      expect(trimPartialInref(answer)).toBe(answer);
+    }
+  });
+
   it("hides an incomplete trailing tag", () => {
     expect(trimPartialInref("Svar <in")).toBe("Svar ");
     expect(trimPartialInref('Svar <inref id="a54')).toBe("Svar ");
