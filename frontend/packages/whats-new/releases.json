@@ -296,12 +296,12 @@
             "allOf": ["apps"]
           },
           "title": {
-            "en": "Keep recording while you look at an app's results",
-            "sv": "Fortsätt spela in medan du tittar på en apps resultat"
+            "en": "Keep recording while you look at the list of results",
+            "sv": "Fortsätt spela in medan du tittar på listan med resultat"
           },
           "body": {
-            "en": "A recording in an app goes on when you open its results, and the tab now says so. In an app that you had opened from the Dashboard, the recording used to be lost.",
-            "sv": "En inspelning i en app fortsätter när du öppnar resultaten, och nu står det på fliken. I en app som du hade öppnat från Översikt gick inspelningen tidigare förlorad."
+            "en": "A recording in an app goes on when you open the list of results, and the tab now says so. In an app that you had opened from the Dashboard, the recording used to be lost. Opening one of the results still ends it, so send it in first.",
+            "sv": "En inspelning i en app fortsätter när du öppnar listan med resultat, och nu står det på fliken. I en app som du hade öppnat från Översikt gick inspelningen tidigare förlorad. Om du öppnar ett av resultaten avslutas den fortfarande, så skicka in den först."
           }
         },
         {
