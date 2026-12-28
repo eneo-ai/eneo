@@ -129,6 +129,8 @@ class ErrorCodes(int, Enum):
     # (tests/unit/test_error_code_reservations.py), so other codes go on at 9100.
     # An app that takes audio has no transcription model it may use in its space.
     TRANSCRIPTION_MODEL_UNAVAILABLE = 9100
+    # A space has no transcription model it may use, so its knowledge takes no audio.
+    KNOWLEDGE_TRANSCRIPTION_MODEL_UNAVAILABLE = 9101
 
 
 class NotFoundException(Exception):
@@ -526,6 +528,12 @@ class TranscriptionModelUnavailableException(Exception):
     pass
 
 
+class KnowledgeTranscriptionModelUnavailableException(Exception):
+    """Raised when audio is added to knowledge in a space with no model to use for it."""
+
+    pass
+
+
 class SecurityClassificationMismatchException(Exception):
     """Raised when a resource does not meet the space's security classification."""
 
@@ -634,6 +642,11 @@ EXCEPTION_MAP = {
         400,
         None,
         ErrorCodes.TRANSCRIPTION_MODEL_UNAVAILABLE,
+    ),
+    KnowledgeTranscriptionModelUnavailableException: (
+        400,
+        None,
+        ErrorCodes.KNOWLEDGE_TRANSCRIPTION_MODEL_UNAVAILABLE,
     ),
     SecurityClassificationMismatchException: (
         400,

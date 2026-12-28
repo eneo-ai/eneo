@@ -166,7 +166,8 @@ describe("getErrorMessage", () => {
     [9063, 409],
     [9064, 409],
     [9086, 400],
-    [9100, 400]
+    [9100, 400],
+    [9101, 400]
   ])("localizes backend refusal %i in both supported languages", (code, status) => {
     const error = apiErrorFromResponse(errorResponse(status), {
       message: "Backend English refusal",

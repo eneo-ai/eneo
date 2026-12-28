@@ -698,6 +698,7 @@
   "eneo_error_9034": "This assistant uses knowledge sources with unavailable embedding models. Please review the knowledge settings.",
   "eneo_error_9035": "The AI model does not meet this space's security classification requirements.",
   "eneo_error_9100": "This app takes audio, but it has no transcription model that can be used in this space. Someone who can edit the app needs to select one. If there is none to select, an administrator needs to enable one for the space.",
+  "eneo_error_9101": "This space has no transcription model that can be used, so audio cannot be added to its knowledge. An administrator needs to enable one for the space.",
   "eneo_error_9036": "An external tool service is temporarily unavailable. Please try again later.",
   "eneo_error_9037": "An external tool service rejected the connection credentials. Contact your administrator to verify the server configuration.",
   "eneo_error_9042": "Credential encryption is not configured. Ask a system administrator to set ENCRYPTION_KEY and restart the backend.",

@@ -7,6 +7,7 @@ from eneo.main.datetime_utils import datetime_or_utc_min
 from eneo.main.exceptions import (
     BadRequestException,
     KnowledgeModelUnavailableException,
+    KnowledgeTranscriptionModelUnavailableException,
     ModelNotAvailableException,
     NoModelSelectedException,
     NotFoundException,
@@ -305,6 +306,17 @@ class Space:
 
         # Get the most recently added model as a fallback
         return self.get_latest_transcription_model()
+
+    def require_knowledge_transcription_model(self) -> TranscriptionModel:
+        """The model that transcribes audio added to the space's knowledge."""
+        model = self.get_default_transcription_model()
+        if model is None:
+            raise KnowledgeTranscriptionModelUnavailableException(
+                "This space has no transcription model that can be used, so audio "
+                "cannot be added to its knowledge. Enable a transcription model in "
+                "the space settings."
+            )
+        return model
 
     @property
     def embedding_models(self):

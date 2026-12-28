@@ -8,6 +8,7 @@ import pytest
 
 from eneo.main.exceptions import (
     BadRequestException,
+    KnowledgeTranscriptionModelUnavailableException,
     ModelNotAvailableException,
     NoModelSelectedException,
     SecurityClassificationMismatchException,
@@ -443,6 +444,17 @@ def test_only_a_transcription_model_the_space_may_use_is_picked_for_it(
 
     _space_with(space, transcription=[lowered, unclassified, switched_off], level=2)
     assert pick(space) is None
+
+
+def test_knowledge_takes_audio_only_with_a_transcription_model_it_may_use(space: Space):
+    usable, lowered = _model(level=2), _model(level=1)
+
+    _space_with(space, transcription=[lowered, usable], level=2)
+    assert space.require_knowledge_transcription_model() is usable
+
+    _space_with(space, transcription=[lowered], level=2)
+    with pytest.raises(KnowledgeTranscriptionModelUnavailableException):
+        space.require_knowledge_transcription_model()
 
 
 @pytest.mark.parametrize(

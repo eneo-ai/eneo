@@ -1,4 +1,4 @@
-"""An app needs a transcription model to run audio, and for nothing else."""
+"""Audio in an app or in knowledge needs a transcription model; nothing else does."""
 
 import asyncio
 import wave
@@ -19,13 +19,18 @@ from eneo.apps.app_runs.api import app_run_worker
 from eneo.audit.application.audit_service import AuditService
 from eneo.audit.domain.action_types import ActionType
 from eneo.completion_models.infrastructure.completion_service import CompletionService
-from eneo.database.tables.ai_models_table import CompletionModels, TranscriptionModels
+from eneo.database.tables.ai_models_table import (
+    CompletionModels,
+    EmbeddingModels,
+    TranscriptionModels,
+)
 from eneo.database.tables.app_table import AppRuns
 from eneo.database.tables.security_classifications_table import SecurityClassification
 from eneo.database.tables.tenant_table import Tenants
 from eneo.files.transcriber import Transcriber
 from eneo.jobs.job_manager import job_manager
 from eneo.main.exceptions import ErrorCodes
+from eneo.worker import routes as worker_routes
 from tests.integration.fixtures.locks import wait_until_blocked
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -63,18 +68,51 @@ async def space(
 
 
 @pytest.fixture
-async def recording(client, headers) -> str:
+def meeting() -> tuple[str, bytes, str]:
     audio = BytesIO()
     with wave.open(audio, "wb") as wav:
         wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
         wav.writeframes(bytes(1600))
+    return ("meeting.wav", audio.getvalue(), "audio/wav")
+
+
+@pytest.fixture
+async def recording(client, headers, meeting) -> str:
     uploaded = await client.post(
-        "/api/v1/files/",
-        files={"upload_file": ("meeting.wav", audio.getvalue(), "audio/wav")},
-        headers=headers,
+        "/api/v1/files/", files={"upload_file": meeting}, headers=headers
     )
     assert uploaded.status_code == 200, uploaded.text
     return uploaded.json()["id"]
+
+
+@pytest.fixture
+async def collection(
+    client, headers, space, db_container, admin_user, embedding_model_factory
+) -> str:
+    async with db_container() as container:
+        session = container.session()
+        provider_id = await session.scalar(
+            sa.select(TranscriptionModels.provider_id).where(
+                TranscriptionModels.id == space.transcription_model_id
+            )
+        )
+        model = await embedding_model_factory(
+            session,
+            "embedder",
+            is_enabled=True,
+            tenant_id=admin_user.tenant_id,
+            provider_id=provider_id,
+        )
+        embedder = {"id": str(model.id)}
+    url = f"{SPACES}{space.id}/"
+    await _patch(client, headers, url, {"embedding_models": [embedder]})
+    created = await client.post(
+        f"{url}knowledge/groups/",
+        json={"name": "Minutes", "embedding_model": embedder},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
 
 
 async def _patch(client, headers, url: str, body: dict) -> dict:
@@ -127,6 +165,14 @@ async def _run(client, headers, app: dict, *, file_id: str | None = None):
     )
 
 
+async def _add_to_knowledge(client, headers, collection: str, file: tuple):
+    return await client.post(
+        f"/api/v1/groups/{collection}/info-blobs/upload/",
+        files={"file": file},
+        headers=headers,
+    )
+
+
 async def _classify(db_container, tenant_id, *, completion: int, transcription: int):
     """Turn on classification with every model of a kind at one level.
 
@@ -151,6 +197,7 @@ async def _classify(db_container, tenant_id, *, completion: int, transcription: 
             ids[level] = row.id
         for table, level in (
             (CompletionModels, completion),
+            (EmbeddingModels, completion),
             (TranscriptionModels, transcription),
         ):
             await session.execute(
@@ -483,6 +530,53 @@ async def test_recording_only_goes_to_a_model_that_meets_the_space_classificatio
     assert text.status_code == 203, text.text
 
 
+@pytest.mark.parametrize(
+    ("model", "status"),
+    [("in-the-space", 202), ("not-in-the-space", 400), ("below-the-space", 400)],
+)
+async def test_audio_for_knowledge_is_refused_before_it_is_queued(
+    client,
+    headers,
+    space,
+    collection,
+    meeting,
+    db_container,
+    admin_user,
+    model,
+    status,
+):
+    if model == "not-in-the-space":
+        await _set_transcription_models(client, headers, space, [])
+    if model == "below-the-space":
+        ids = await _classify(
+            db_container, admin_user.tenant_id, completion=2, transcription=2
+        )
+        classification = {"security_classification": {"id": str(ids[2])}}
+        await _patch(client, headers, f"{SPACES}{space.id}/", classification)
+        await _set_model_classification(
+            db_container, space.transcription_model_id, ids[1]
+        )
+
+    audio = await _add_to_knowledge(client, headers, collection, meeting)
+    text = await _add_to_knowledge(
+        client, headers, collection, ("minutes.txt", b"We meet at nine", "text/plain")
+    )
+
+    assert audio.status_code == status, audio.text
+    assert text.status_code == 202, text.text
+    queued = [text.json()["id"]]
+    if status == 202:
+        queued.append(audio.json()["id"])
+    else:
+        assert (
+            audio.json()["eneo_error_code"]
+            == ErrorCodes.KNOWLEDGE_TRANSCRIPTION_MODEL_UNAVAILABLE
+        )
+    # A job for the refused file would fail later and ask people to try again.
+    jobs = (await _get(client, headers, "/api/v1/jobs/"))["items"]
+    assert {job["id"] for job in jobs} == set(queued)
+
+
 async def test_raising_the_classification_only_warns_about_apps_that_take_audio(
     client, headers, space, db_container, admin_user
 ):
@@ -517,6 +611,16 @@ def transcribe(monkeypatch) -> AsyncMock:
     return transcribe
 
 
+async def _take(work, job_id: str) -> None:
+    """Let the worker do the queued job."""
+    delivery = ArqJob(job_id, redis=job_manager._redis)
+    async with asyncio.timeout(5):
+        while (info := await delivery.info()) is None:
+            await asyncio.sleep(0.01)
+    [params] = info.args
+    await work({"job_id": job_id}, params)
+
+
 async def _work(client, headers, db_container, run) -> str:
     """Let the worker take the queued run, and return the status it ends with."""
     assert run.status_code == 203, run.text
@@ -525,12 +629,7 @@ async def _work(client, headers, db_container, run) -> str:
         job_id = await container.session().scalar(
             sa.select(AppRuns.job_id).where(AppRuns.id == UUID(run_id))
         )
-    delivery = ArqJob(str(job_id), redis=job_manager._redis)
-    async with asyncio.timeout(5):
-        while (info := await delivery.info()) is None:
-            await asyncio.sleep(0.01)
-    [params] = info.args
-    await app_run_worker.run_app({"job_id": str(job_id)}, params)
+    await _take(app_run_worker.run_app, str(job_id))
     finished = await client.get(f"/api/v1/app-runs/{run_id}/", headers=headers)
     assert finished.status_code == 200, finished.text
     return finished.json()["status"]
@@ -570,3 +669,20 @@ async def test_queued_recording_is_transcribed_with_the_model_of_the_space(
     assert await _work(client, headers, db_container, run) == "complete"
     model = transcribe.await_args.kwargs["transcription_model"]
     assert model.id == space.transcription_model_id
+
+
+async def test_queued_knowledge_audio_is_not_sent_to_a_model_the_space_has_lost(
+    client, headers, space, collection, meeting, monkeypatch
+):
+    transcribe = AsyncMock()
+    monkeypatch.setattr(Transcriber, "transcribe_prepared_from_filepath", transcribe)
+    added = await _add_to_knowledge(client, headers, collection, meeting)
+    assert added.status_code == 202, added.text
+    await _set_transcription_models(client, headers, space, [])
+
+    job_id = added.json()["id"]
+    await _take(worker_routes.transcription, job_id)
+
+    job = await _get(client, headers, f"/api/v1/jobs/{job_id}/")
+    assert job["status"] == "failed"
+    transcribe.assert_not_awaited()
