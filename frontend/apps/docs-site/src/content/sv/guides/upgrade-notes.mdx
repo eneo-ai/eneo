@@ -1,6 +1,6 @@
 ---
 title: Uppgraderingsanteckningar
-translationSource: guides/upgrade-notes.mdx@c91f8dda0de2
+translationSource: guides/upgrade-notes.mdx@7d34b528d833
 ---
 
 import { Callout } from "nextra/components";
@@ -141,7 +141,6 @@ flowchart TB
 | [API-nycklar som borde ha gått ut slutar fungera](#api-keys-expire) | Integrationer och moduler med API-nycklar; organisationer med policyn för oanvända nycklar | Ersätt nycklarna; kontrollera policyns antal dagar |
 | Varje meddelande i en konversations historik har ett nytt fält `stated_context`: datum, lokal tid och tidszon som modellen fick veta för den turen, eller `null`. Sessionsdelen i chattströmmen i version 3 har samma fält för en tur där en tid angavs | API-konsumenter | Inget; fältet är valfritt |
 | Att köra en tjänst ger `403` när ytan inte längre godtar tjänstens modell: modellen är inte aktiverad i ytan, eller har en lägre säkerhetsklassificering än ytan. 2.3 körde tjänsten ändå | API-klienter som kör tjänster; de som redigerar tjänster | Kontrollera före uppgraderingen att varje tjänst har en modell som ytan godtar, och välj en annan där det behövs |
-| [Statistiken räknar installationens dygn](#statistics-days) | API-klienter som skickar datum till `/api/v1/analysis/` eller `/api/v1/token-usage/`; installationer utanför svensk tid | Kontrollera hur klienten anger en period; sätt `DEFAULT_TIMEZONE` |
 | Gruppchattar är föråldrade och ersätts av assistenter med specialister. Deras endpoints och `group_chat_id` fungerar som förut men är markerade som föråldrade i OpenAPI-specifikationen, så en genererad klient kan varna för dem | API-konsumenter som använder gruppchattar | Inget; bygg nya integrationer på assistenter med specialister, se [Gruppchattar](/docs/api#group-chats-deprecated) |
 
 ### Gallring, loggar och lagring [#retention-logs-storage]
@@ -374,27 +373,6 @@ När policyn för oanvända nycklar (`auto_expire_unused_days`) lät en nyckel g
 En körning tar högst 500 nycklar ur varje urval: nycklar efter sitt slutdatum, nycklar registrerade som utgångna men fortfarande öppna, nycklar vars rotationsfrist har gått ut, och oanvända nycklar per organisation. Nycklar utöver gränsen väntar till en senare natt. En oanvänd nyckel, eller en som är registrerad som utgången men fortfarande öppen, fungerar till dess; en nyckel efter sitt slutdatum eller sin rotationsfrist nekas redan vid inloggningen, och bara det registrerade läget och granskningsraden väntar. Jobbets granskningsrader (`api_key_expired`, och `api_key_revoked` efter en rotation) skrivs nu också när organisationen har stängt av granskningsloggen eller åtgärden.
 
 **Gör:** före uppgraderingen, leta i **Admin > API-nycklar** upp nycklarna med statusen Utgången som en integration eller modul fortfarande använder, och nycklarna som policyn kommer att låta gå ut. Skapa en ny nyckel och lägg in den i integrationen, eller i modulens konfiguration för en moduls tjänstenyckel. Sätt policyns antal dagar längre än det längsta uppehållet för en tjänst som använder en nyckel. En nyckel som har gått ut kommer inte tillbaka när policyn stängs av. Se [Nattligt underhåll](/docs/api-key-management#nightly-maintenance).
-
-### Statistiken räknar installationens dygn [#statistics-days]
-
-Insikter, Användning och administrationens översikt räknar ett dygn från midnatt till midnatt i installationens tidszon, `DEFAULT_TIMEZONE` (standard `Europe/Stockholm`). I 2.3 skilde sig sidorna åt: några räknade läsarens dygn, andra dygnen i UTC, i serverprocessens tidszon eller i Sverige. Den första timmen på ett svenskt dygn, två på sommaren, kunde räknas till dagen före, och en och samma period hade olika siffror på olika sidor.
-
-Alla endpoints under `/api/v1/analysis/` och `/api/v1/token-usage/` följer nu samma regel:
-
-- Ett datum, eller en tid utan UTC-förskjutning, är i installationens tidszon. Under `/api/v1/analysis/` var det UTC och under `/api/v1/token-usage/` serverprocessens tidszon, som är UTC om inte `TZ` är satt.
-- Slutet på en period räknas inte med. Tidigare räknades det som hände på exakt den tidpunkten.
-
-En tid med UTC-förskjutning är just den tidpunkten, precis som förut.
-
-De svar under `/api/v1/token-usage/` som upprepar perioden, i `start_date` och `end_date`, anger nu alltid en UTC-förskjutning, till exempel `2026-12-01T00:00:00+01:00`. Tidigare hade de en bara när anropet hade det.
-
-**Gör:**
-
-- Sätt `DEFAULT_TIMEZONE` när installationens användare inte har svensk tid.
-- Fortsätt skicka dagen efter den sista som slut när en API-klient frågar efter hela dygn. Lägg till `T00:00:00Z` på datumen om den behöver dygnen i UTC. Se [Perioder i statistiken](/docs/api#periods-in-statistics).
-- Kontrollera att en API-klient som läser `start_date` och `end_date` i svaren klarar en UTC-förskjutning.
-
-Inget som är sparat ändras, och en tidigare period kan läsas på nytt. Siffrorna kan skilja sig från dem ni har noterat med det som hände under ett dygns första timmar.
 
 ## Detaljer: gallring, loggar och lagring [#details-retention]
 
