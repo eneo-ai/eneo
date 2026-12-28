@@ -1577,6 +1577,7 @@
   "references": "referenser",
   "stop_recording": "Stoppa inspelning",
   "start_recording": "Starta inspelning",
+  "recording_in_progress": "Spelar in",
   "processing_recording": "Bearbetar inspelning...",
   "recording_error": "Inspelningsfel:",
   "recording_error_permission": "Mikrofonåtkomst blockerades. Kontrollera webbläsarens eller systemets behörigheter.",

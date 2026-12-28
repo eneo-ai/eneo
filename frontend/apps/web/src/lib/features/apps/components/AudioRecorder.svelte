@@ -436,6 +436,8 @@
   });
 
   onDestroy(() => {
+    if (isRecording) onRecordingStateChange(false);
+
     // Clean up any objectURLs to prevent memory leaks
     if (audioURL) {
       URL.revokeObjectURL(audioURL);

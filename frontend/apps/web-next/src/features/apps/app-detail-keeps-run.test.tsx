@@ -13,9 +13,15 @@ vi.mock("@/features/spaces/use-space", () => ({
 vi.mock("./results/results-table", () => ({ ResultsTable: () => <p>Resultatvy</p> }));
 // A run view with state of its own, as the real one has (the typed text and its uploads).
 vi.mock("./run/run-view", () => ({
-  RunView: () => {
+  RunView: ({ onRecordingChange }: { onRecordingChange: (recording: boolean) => void }) => {
     const [text, setText] = useState("");
-    return <textarea aria-label="Fråga" value={text} onChange={(e) => setText(e.target.value)} />;
+    return (
+      <>
+        <textarea aria-label="Fråga" value={text} onChange={(e) => setText(e.target.value)} />
+        <button onClick={() => onRecordingChange(true)}>Starta inspelning</button>
+        <button onClick={() => onRecordingChange(false)}>Stoppa inspelning</button>
+      </>
+    );
   }
 }));
 afterEach(cleanup);
@@ -58,4 +64,16 @@ it("keeps the run form mounted and its entered text while Resultat is looked at"
   expect((screen.getByLabelText("Fråga") as HTMLTextAreaElement).value).toBe(
     "Sammanfatta protokollet"
   );
+});
+
+it("says on the tab that a recording goes on, also while Resultat is looked at", () => {
+  openApp();
+  fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Resultat" }));
+
+  expect(screen.getByText("Resultatvy")).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Kör Spelar in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stoppa inspelning" }));
+
+  expect(screen.getByRole("tab", { name: "Kör" })).toBeTruthy();
 });

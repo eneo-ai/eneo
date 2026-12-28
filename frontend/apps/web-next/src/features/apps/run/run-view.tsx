@@ -27,7 +27,15 @@ import { inputFieldRules } from "@/features/files/upload-plan";
  * The "run" surface of an app: its identity, the dynamic input form, and a
  * submit that creates a run and forwards to the result page.
  */
-export function RunView({ app, resultHref }: { app: App; resultHref: (runId: string) => string }) {
+export function RunView({
+  app,
+  resultHref,
+  onRecordingChange
+}: {
+  app: App;
+  resultHref: (runId: string) => string;
+  onRecordingChange?: (recording: boolean) => void;
+}) {
   const t = useTranslations();
   const router = useRouter();
   const { trackJob } = useJobs();
@@ -141,7 +149,7 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
               className="bg-muted/40 phone:min-h-0 phone:border-0 phone:bg-transparent phone:p-0 flex min-h-[12rem] w-full flex-col items-center justify-center gap-4 rounded-lg border p-6"
               {...fieldProblemProps("app-run-inputs", inputProblem)}
             >
-              <AppInputs app={app} inputs={inputs} />
+              <AppInputs app={app} inputs={inputs} onRecordingChange={onRecordingChange} />
             </div>
             <FieldProblem id="app-run-inputs" problem={inputProblem} />
             <div>

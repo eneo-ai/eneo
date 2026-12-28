@@ -7,6 +7,7 @@
   import { IconLoadingSpinner } from "@eneo/icons/loading-spinner";
   import LoadError from "$lib/components/LoadError.svelte";
   import { createAppRunList } from "$lib/features/apps/createAppRunList.svelte";
+  import RecordingMark from "$lib/features/apps/components/RecordingMark.svelte";
   import DashboardAppRunView from "./DashboardAppRunView.svelte";
   import DashboardAppResultsTable from "./DashboardAppResultsTable.svelte";
 
@@ -14,6 +15,7 @@
 
   const results = createAppRunList(() => data.app);
   let activeTab = $state<"run" | "results">("run");
+  let isRecording = $state(false);
 </script>
 
 <svelte:head>
@@ -65,6 +67,7 @@
       onclick={() => (activeTab = "run")}
     >
       {m.run()}
+      {#if isRecording}<RecordingMark />{/if}
     </button>
     <button
       class="border-b-2 px-4 py-2 text-sm font-medium transition-colors"
@@ -81,7 +84,7 @@
   <div class="flex-grow overflow-y-auto">
     <div class="h-full" hidden={activeTab !== "run"}>
       {#key data.app.id}
-        <DashboardAppRunView />
+        <DashboardAppRunView onRecordingStateChange={(active) => (isRecording = active)} />
       {/key}
     </div>
     {#if activeTab === "results"}
