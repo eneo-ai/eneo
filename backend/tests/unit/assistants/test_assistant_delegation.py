@@ -5,9 +5,10 @@ import copy
 import dataclasses
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timezone
 from functools import partial
+from time import monotonic
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import AsyncMock, Mock
@@ -88,6 +89,41 @@ if TYPE_CHECKING:
     from tests.unit.assistants.test_assistant_turn_preparation import TurnFixture
 
 pytest_plugins = ["tests.unit.assistants.test_assistant_turn_preparation"]
+
+
+LetTimePass = Callable[[float], Awaitable[None]]
+
+
+@pytest.fixture
+async def let_time_pass(monkeypatch: pytest.MonkeyPatch) -> LetTimePass:
+    """``asyncio.sleep`` that takes no time: the clocks move instead.
+
+    Both the budget and the event loop's deadlines see the time pass. A limit
+    of many seconds then expires where the test says so, never because the
+    machine was slow. Create the budget before the first call: its start is
+    read from the real clock.
+    """
+    loop = asyncio.get_running_loop()
+    passed = 0.0
+
+    def clock() -> float:
+        return monotonic() + passed
+
+    monkeypatch.setattr(loop, "time", clock)
+    monkeypatch.setattr(
+        "eneo.completion_models.domain.execution_budget.monotonic", clock
+    )
+
+    def move_clocks(seconds: float) -> None:
+        nonlocal passed
+        passed += seconds
+
+    async def sleep(seconds: float) -> None:
+        # Runs once the sleep is waiting, so deadlines before its end fire first.
+        loop.call_soon(move_clocks, seconds)
+        await asyncio.sleep(seconds)
+
+    return sleep
 
 
 def response(
@@ -2798,6 +2834,7 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
 async def test_what_is_left_when_an_answer_has_ended_does_not_count(
     turn: TurnFixture,
     monkeypatch: pytest.MonkeyPatch,
+    let_time_pass: LetTimePass,
     breaks_off: bool,
     slow: Literal["close", "save", "second save"],
 ):
@@ -2810,7 +2847,7 @@ async def test_what_is_left_when_an_answer_has_ended_does_not_count(
         assistant_service,
         "ExecutionBudget",
         lambda: ExecutionBudget(
-            ExecutionLimits(duration_seconds=0.3, reserved_seconds=0)
+            ExecutionLimits(duration_seconds=30, reserved_seconds=0)
         ),
     )
     lost = litellm.exceptions.APIConnectionError(
@@ -2825,7 +2862,7 @@ async def test_what_is_left_when_an_answer_has_ended_does_not_count(
     async def take(step: str) -> None:
         if step == slow:
             # Longer than the whole turn may take.
-            await asyncio.sleep(0.4)
+            await let_time_pass(31)
 
     async def close(*args: object) -> None:
         await take("close")
@@ -2871,7 +2908,7 @@ async def test_what_is_left_when_an_answer_has_ended_does_not_count(
 
 
 async def test_a_turn_can_run_out_of_time_after_a_specialist_has_answered(
-    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, let_time_pass: LetTimePass
 ):
     """The specialist's answer has ended, but not the answer to the question."""
     specialist = copy.deepcopy(turn.assistant)
@@ -2881,7 +2918,7 @@ async def test_a_turn_can_run_out_of_time_after_a_specialist_has_answered(
         assistant_service,
         "ExecutionBudget",
         lambda: ExecutionBudget(
-            ExecutionLimits(duration_seconds=0.3, reserved_seconds=0)
+            ExecutionLimits(duration_seconds=30, reserved_seconds=0)
         ),
     )
 
@@ -2895,7 +2932,7 @@ async def test_a_turn_can_run_out_of_time_after_a_specialist_has_answered(
                 arguments=_consultation_arguments(specialist.id),
                 stream=True,
             )
-        await asyncio.sleep(10)
+        await let_time_pass(31)
 
     turn.provider.side_effect = answer
     turn.history.wait_for_partial_save = lambda task: asyncio.wait({task})
