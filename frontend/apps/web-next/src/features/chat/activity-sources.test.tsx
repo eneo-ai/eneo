@@ -193,4 +193,37 @@ describe("source list", () => {
     expect(within(dialog).getByText("Välj tåg före flyg.")).toBeTruthy();
     await expectNoAxeViolations(dialog);
   });
+
+  it("shows an excerpt whose server sent columns in another shape, without them", async () => {
+    const column = { name: "Dokumenttyp", label: "Dokumenttyp", value: "Policy" };
+    const reference: Schema<"McpToolReferencePublic"> = {
+      id: "reference-1",
+      uri: "eneo://info-blob/document-1#chunk-0",
+      content: "Välj tåg före flyg.",
+      meta: {
+        title: "Resepolicy.docx",
+        source_metadata: [
+          {},
+          null,
+          { ...column, name: undefined },
+          { ...column, label: { sv: "Dokumenttyp" } },
+          { ...column, value: null },
+          { ...column, value: ["Policy", null] },
+          column
+        ]
+      }
+    };
+    const sources = mergeSources([], [], [reference]).map((source) => ({
+      ...source,
+      origin: null,
+      pageRange: null
+    }));
+    renderInApp(<SourceList messageId="answer-1" sources={sources} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Resepolicy.docx Utdrag 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resepolicy.docx · Utdrag 1" });
+    expect(within(dialog).getByText("Välj tåg före flyg.")).toBeTruthy();
+    expect(within(dialog).getByRole("term").textContent).toBe("Dokumenttyp");
+    expect(within(dialog).getByRole("definition").textContent).toBe("Policy");
+  });
 });

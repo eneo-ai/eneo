@@ -41,7 +41,7 @@ describe("partnerKnowledge", () => {
     ).toEqual([{ id: "import-1", name: "Byggnad", kind: "sharepoint", itemIds: ["i1", "i2"] }]);
   });
 
-  it("keeps the assistant's order, so the first one named is the first it was given", () => {
+  it("keeps the API's order, where the source that was imported first comes first", () => {
     const together = { wrapper_id: "import-1", wrapper_name: "Byggnad" };
     const names = partnerKnowledge({
       integration_knowledge_list: [

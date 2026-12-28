@@ -80,15 +80,25 @@ function knowledgeExcerptNumber(uri: string): number | undefined {
   return Number.isSafeInteger(number) ? number + 1 : undefined;
 }
 
-/** Another MCP server's text and `_meta` are its own; only Eneo's have the shapes below. */
+/** Eneo's own knowledge has this address, but any MCP server can send one, with its own `_meta`. */
 function isKnowledgeReference(uri: string): boolean {
   return uri.startsWith("eneo://info-blob/");
 }
 
-/** A SharePoint document's columns, which the excerpt's header has as text for the model. */
-function knowledgeProperties(ref: McpToolReference): SourceMetadataEntry[] | undefined {
+function isSourceMetadataEntry(entry: unknown): entry is SourceMetadataEntry {
+  const { name, label, value } = (entry ?? {}) as Record<string, unknown>;
+  return [name, label, ...(Array.isArray(value) ? value : [value])].every(
+    (text) => typeof text === "string"
+  );
+}
+
+/**
+ * A SharePoint document's columns, which the excerpt's header has as text for the model.
+ * One in another shape is left out, since drawing it would take the whole page down.
+ */
+function knowledgeProperties(ref: McpToolReference): SourceMetadataEntry[] {
   const entries = isKnowledgeReference(ref.uri) ? mcpMeta(ref).source_metadata : null;
-  return Array.isArray(entries) ? (entries as SourceMetadataEntry[]) : undefined;
+  return Array.isArray(entries) ? entries.filter(isSourceMetadataEntry) : [];
 }
 
 /**
@@ -204,7 +214,7 @@ export function mergeSources(
               pageRange,
               section,
               ...(excerptNumber === undefined ? {} : { excerptNumber }),
-              ...(properties && { properties })
+              ...(properties.length > 0 && { properties })
             }
       };
     });
