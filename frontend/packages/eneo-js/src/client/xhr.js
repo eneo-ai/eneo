@@ -34,11 +34,11 @@ export function xhr(
     };
     xhr.onerror = () => {
       onError?.(xhr);
-      reject();
+      reject(new Error("The server could not be reached."));
     };
     xhr.ontimeout = () => {
       onTimeout?.(xhr);
-      reject();
+      reject(new Error("The server did not answer in time."));
     };
     xhr.onload = () => {
       if (xhr.readyState === xhr.DONE) {
