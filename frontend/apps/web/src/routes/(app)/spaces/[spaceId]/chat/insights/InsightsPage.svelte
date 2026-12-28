@@ -20,8 +20,6 @@
   const eneo = getEneo();
   const chat = getChatService();
   const insights = initInsightsService(eneo, () => chat.partner);
-
-  let question = $state("");
 </script>
 
 {#snippet figure(count: number | undefined)}
@@ -88,11 +86,11 @@
           class="placeholder:text-muted focus-within:border-strongest hover:border-strongest border-default flex min-h-14 items-center gap-4 border-b px-2"
           onsubmit={(e) => {
             e.preventDefault();
-            if (!question.trim() || insights.asking) {
+            if (!insights.draft.trim() || insights.asking) {
               return;
             }
-            insights.askQuestion(question);
-            question = "";
+            insights.askQuestion(insights.draft);
+            insights.draft = "";
           }}
         >
           <label class="sr-only" for="insights-question">{m.ask_a_question()}</label>
@@ -100,7 +98,7 @@
             id="insights-question"
             name="insights-question"
             type="text"
-            bind:value={question}
+            bind:value={insights.draft}
             class="flex-grow appearance-none p-2 text-lg focus:outline-none"
             placeholder={m.ask_a_question()}
             autocomplete="off"
@@ -111,7 +109,7 @@
             variant="ghost"
             size="icon"
             aria-label={m.send_the_question()}
-            disabled={insights.asking || !question.trim()}
+            disabled={insights.asking || !insights.draft.trim()}
             ><IconSendArrow aria-hidden="true"></IconSendArrow></Button
           >
         </form>

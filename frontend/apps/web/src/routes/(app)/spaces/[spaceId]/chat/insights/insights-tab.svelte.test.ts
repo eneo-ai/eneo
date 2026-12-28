@@ -133,6 +133,26 @@ it("asks about the period of the figures while a date is not complete", async ()
   expect(figures()).toEqual(["30", "60"]);
 });
 
+it("takes an answer away with its dates, and leaves its question to be asked again", async () => {
+  const answer = page.getByText("Mest om bygglov.");
+  render(InsightsPage);
+  await question.fill("Vad handlar frågorna om?");
+  send();
+  await expect.element(answer).toBeVisible();
+  await expect.element(question).toHaveValue("");
+
+  await beginLater();
+  await expect.element(answer).not.toBeInTheDocument();
+  await expect.element(question).toHaveValue("Vad handlar frågorna om?");
+
+  send();
+  await expect.element(answer).toBeVisible();
+  await question.fill("Vilka frågor gäller bygglov?");
+  await beginLater();
+  await expect.element(answer).not.toBeInTheDocument();
+  await expect.element(question).toHaveValue("Vilka frågor gäller bygglov?");
+});
+
 it("asks once for figures that cannot be loaded, and again when the person wants to", async () => {
   const { container } = render(InsightsPage);
   await vi.waitFor(() => expect(figures()).toEqual(["30", "60"]));
@@ -319,7 +339,10 @@ it("loads the rest of the conversations when that is refused at first", async ()
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 });
 
-describe("an analysis that ends when another assistant is open", () => {
+describe.each([
+  ["another assistant is open", () => void (chat.partner = avtal), { chatPartner: avtal }],
+  ["other dates have been chosen", () => beginLater(), { startDate: "2026-11-25" }]
+])("an analysis that ends when %s", (_, change, chosen) => {
   type End = { resolve: (answer: unknown) => void; reject: (error: Error) => void };
 
   /** Held back until the test lets it end. */
@@ -348,7 +371,7 @@ describe("an analysis that ends when another assistant is open", () => {
     send();
     await vi.waitFor(() => expect(api[request]).toHaveBeenCalledOnce());
 
-    chat.partner = avtal;
+    await change();
     await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
     if (answer) late.resolve({ status: "completed", answer });
     else late.reject(new Error("offline"));
@@ -359,22 +382,20 @@ describe("an analysis that ends when another assistant is open", () => {
     await expect.element(page.getByRole("region")).not.toBeInTheDocument();
   });
 
-  it("does not hold up a question about the next one", async () => {
+  it("does not hold up the next question", async () => {
     const late = holdBack(api.ask);
     render(InsightsPage);
     await question.fill("Vad handlar frågorna om?");
     send();
     await vi.waitFor(() => expect(api.ask).toHaveBeenCalledOnce());
 
-    chat.partner = avtal;
+    await change();
     await expect.element(page.getByRole("region")).not.toBeInTheDocument();
     api.ask.mockResolvedValueOnce({ answer: "Mest om hyra.", status: "completed" });
     await question.fill("Vilka avtal gäller det?");
     send();
     await expect.element(page.getByText("Mest om hyra.")).toBeVisible();
-    expect(api.ask).toHaveBeenLastCalledWith(
-      expect.objectContaining({ chatPartner: expect.objectContaining({ id: "a2" }) })
-    );
+    expect(api.ask).toHaveBeenLastCalledWith(expect.objectContaining(chosen));
 
     late.resolve({ answer: "Mest om bygglov.", status: "completed" });
     await settled();
