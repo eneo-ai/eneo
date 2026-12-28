@@ -229,7 +229,7 @@ class BaseModelMigrationService:
                     f"Invalid migration: source and target models are the same ('{from_model.name}')."
                 )
 
-            self._ensure_source_model_not_already_migrated(from_model)
+            self._ensure_not_already_migrated(from_model, to_model)
             await self._ensure_partial_migrations_keep_same_target(
                 from_model_id, to_model_id, user.tenant_id
             )
@@ -516,11 +516,18 @@ class BaseModelMigrationService:
             )
 
     @staticmethod
-    def _ensure_source_model_not_already_migrated(from_model: Any) -> None:
+    def _ensure_not_already_migrated(from_model: Any, to_model: Any) -> None:
+        """A migrated model is closed for good: nothing can use it any more, so
+        what is moved to it would stop working."""
         if getattr(from_model, "migrated_to_model_id", None) is not None:
             raise ValidationException(
                 f"Source model '{from_model.name}' has already been migrated. "
                 f"A model can only be migrated once."
+            )
+        if getattr(to_model, "migrated_to_model_id", None) is not None:
+            raise ValidationException(
+                f"Target model '{to_model.name}' has already been migrated. "
+                f"Choose a model that is still in use."
             )
 
     async def _insufficient_classification(

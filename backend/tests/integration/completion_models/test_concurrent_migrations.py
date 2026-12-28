@@ -217,6 +217,30 @@ async def test_a_model_is_not_migrated_to_two_targets(
     }
 
 
+@pytest.mark.parametrize("source", ["b", "c"], ids=["back-again", "from-another"])
+async def test_a_model_that_is_migrated_meanwhile_is_no_target(
+    db_container, models, admin_user, source
+):
+    """Nothing can use it any more, so what was moved to it would stop working."""
+    with pytest.raises(
+        ValidationException, match="Target model 'a' has already been migrated"
+    ):
+        await _both(
+            db_container,
+            models,
+            admin_user,
+            (models.a, models.b),
+            (getattr(models, source), models.a),
+        )
+
+    assert await models.outcome(db_container) == {
+        "app": "B",
+        "space": ["B"],
+        "moved": {"A": "B"},
+        "history": [("A", "B", "completed")],
+    }
+
+
 async def test_a_target_that_is_migrated_meanwhile_takes_along_what_it_was_given(
     db_container, models, admin_user
 ):
