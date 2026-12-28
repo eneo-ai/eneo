@@ -4,7 +4,8 @@ import { getEneo } from "$lib/core/Eneo";
 import { getEneoSocket } from "$lib/core/EneoSocket";
 
 /**
- * The runs of one app. They are read one time at a time, so an answer never replaces a newer one.
+ * The runs of one app. They are read again for every change, also while an answer is on its way:
+ * one that does not come must not hold the others back. An answer never replaces a newer one.
  */
 class AppRunList {
   /** Not set until the runs have been read. */
@@ -13,7 +14,8 @@ class AppRunList {
   /** The runs that were read before that stay, but may no longer be all of them. */
   failed = $state(false);
   #list: () => Promise<AppRunSparse[]>;
-  #changed = false;
+  #asked = 0;
+  #answered = 0; // the newest question that has an answer
   #deleted = new Set<string>();
 
   constructor(list: () => Promise<AppRunSparse[]>) {
@@ -21,28 +23,19 @@ class AppRunList {
   }
 
   async read() {
-    if (this.reading) {
-      this.#changed = true;
-      return;
-    }
+    const question = ++this.#asked;
     this.reading = true;
-    do {
-      this.#changed = false;
-      try {
-        const runs = await this.#list();
-        this.runs = runs.filter(({ id }) => !this.#deleted.has(id));
-        this.failed = false;
-      } catch (error) {
-        console.error(error);
-        this.failed = true;
-      }
-    } while (this.#changed);
-    this.reading = false;
-  }
-
-  /** The app has been left. An answer that is still to come is the last. */
-  leave() {
-    this.#changed = false;
+    let runs: AppRunSparse[] | undefined;
+    try {
+      runs = await this.#list();
+    } catch (error) {
+      console.error(error);
+    }
+    if (question < this.#answered) return;
+    this.#answered = question;
+    if (runs) this.runs = runs.filter(({ id }) => !this.#deleted.has(id));
+    this.failed = !runs;
+    this.reading = question < this.#asked;
   }
 
   /** Leaves out a deleted run, also from an answer that was asked for before that. */
@@ -75,13 +68,9 @@ export function createAppRunList(getApp: () => App) {
     const id = appId;
     const current = list;
     untrack(() => void current.read());
-    const unsubscribe = subscribe("app_run_updates", (update) => {
+    return subscribe("app_run_updates", (update) => {
       if (update.app_id === id) void current.read();
     });
-    return () => {
-      unsubscribe();
-      current.leave();
-    };
   });
 
   return {
