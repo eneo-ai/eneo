@@ -2727,6 +2727,25 @@ async def test_nested_pauses_account_the_waited_time_once():
     assert 0.15 <= budget.paused_seconds < 0.3
 
 
+async def _streamed(*parts: str, broken_off_by: Exception | None = None):
+    for index, part in enumerate(parts):
+        await asyncio.sleep(0.01)
+        ends = index == len(parts) - 1 and broken_off_by is None
+        yield SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=part, reasoning_content=None, tool_calls=None
+                    ),
+                    finish_reason="stop" if ends else None,
+                )
+            ],
+            usage=litellm.Usage(prompt_tokens=20, completion_tokens=7, total_tokens=27),
+        )
+    if broken_off_by is not None:
+        raise broken_off_by
+
+
 async def test_turn_deadline_is_suspended_while_the_response_writer_holds_control(
     turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
 ):
@@ -2742,28 +2761,8 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         ),
     )
 
-    def streamed(*parts: str):
-        async def chunks():
-            for index, part in enumerate(parts):
-                await asyncio.sleep(0.01)
-                yield SimpleNamespace(
-                    choices=[
-                        SimpleNamespace(
-                            delta=SimpleNamespace(
-                                content=part, reasoning_content=None, tool_calls=None
-                            ),
-                            finish_reason="stop" if index == len(parts) - 1 else None,
-                        )
-                    ],
-                    usage=litellm.Usage(
-                        prompt_tokens=20, completion_tokens=7, total_tokens=27
-                    ),
-                )
-
-        return chunks()
-
     async def answer_in_parts(**kwargs: object):
-        return streamed("One ", "two ", "three.")
+        return _streamed("One ", "two ", "three.")
 
     turn.provider.side_effect = answer_in_parts
 
@@ -2784,6 +2783,139 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         await asyncio.sleep(0.2)
     assert "".join(texts) == "One two three."
     turn.history.complete_question_with_answer.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("breaks_off", "slow"),
+    [
+        (False, "close"),
+        (False, "save"),
+        (True, "close"),
+        (True, "save"),
+        (True, "second save"),
+    ],
+)
+async def test_what_is_left_when_an_answer_has_ended_does_not_count(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    breaks_off: bool,
+    slow: Literal["close", "save", "second save"],
+):
+    """A complete answer cannot run out of time, and one that broke off is told
+    with its own reason."""
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    monkeypatch.setattr(
+        assistant_service,
+        "ExecutionBudget",
+        lambda: ExecutionBudget(
+            ExecutionLimits(duration_seconds=0.3, reserved_seconds=0)
+        ),
+    )
+    lost = litellm.exceptions.APIConnectionError(
+        message="gone", llm_provider="openai", model="gpt-4o-mini"
+    )
+
+    async def answer(**kwargs: object):
+        return _streamed("Ten ", "days.", broken_off_by=lost if breaks_off else None)
+
+    saved: list[object] = []
+
+    async def take(step: str) -> None:
+        if step == slow:
+            # Longer than the whole turn may take.
+            await asyncio.sleep(0.4)
+
+    async def close(*args: object) -> None:
+        await take("close")
+
+    async def save(**kwargs: object) -> None:
+        if slow == "second save":
+            raise RuntimeError("The database is gone.")
+        await take("save")
+        saved.append(kwargs["answer"])
+
+    async def save_again(**kwargs: object) -> None:
+        await take("second save")
+        saved.append(kwargs["answer"])
+
+    turn.provider.side_effect = answer
+    turn.history.complete_question_with_answer.side_effect = save
+    turn.history.wait_for_partial_save = lambda task: asyncio.wait({task})
+    monkeypatch.setattr(
+        "eneo.sessions.session_service.persist_partial_question_answer", save_again
+    )
+    monkeypatch.setattr(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter.close_provider_stream",
+        close,
+    )
+
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="How long?",
+            assistant_id=turn.assistant.id,
+            delegation_plan=plan,
+            stream=True,
+            version=2,
+        )
+    events = [event async for event in reply.answer]
+
+    assert "".join(event.text or "" for event in events) == "Ten days."
+    assert [
+        event.error_reason
+        for event in events
+        if event.response_type == ResponseType.ERROR
+    ] == (["provider_unavailable"] if breaks_off else [])
+    assert saved == ["Ten days."]
+
+
+async def test_a_turn_can_run_out_of_time_after_a_specialist_has_answered(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
+):
+    """The specialist's answer has ended, but not the answer to the question."""
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    monkeypatch.setattr(
+        assistant_service,
+        "ExecutionBudget",
+        lambda: ExecutionBudget(
+            ExecutionLimits(duration_seconds=0.3, reserved_seconds=0)
+        ),
+    )
+
+    async def answer(**kwargs: object):
+        messages = cast(list[dict[str, object]], kwargs["messages"])
+        if SPECIALIST_INSTRUCTION in str(messages[0]["content"]):
+            return _streamed("Ten ", "days.")
+        if messages[-1]["role"] != "tool":
+            return response(
+                tool=CONSULT_ASSISTANT_TOOL,
+                arguments=_consultation_arguments(specialist.id),
+                stream=True,
+            )
+        await asyncio.sleep(10)
+
+    turn.provider.side_effect = answer
+    turn.history.wait_for_partial_save = lambda task: asyncio.wait({task})
+    monkeypatch.setattr(
+        "eneo.sessions.session_service.persist_partial_question_answer", AsyncMock()
+    )
+
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="How long?",
+            assistant_id=turn.assistant.id,
+            delegation_plan=plan,
+            stream=True,
+            version=2,
+        )
+    events = [event async for event in reply.answer]
+
+    [consulted] = [event for event in events if event.consultations][-1].consultations
+    assert (consulted.status, consulted.answer) == ("complete", "Ten days.")
+    assert events[-1].error_reason == "execution_limit_duration"
 
 
 async def test_widget_without_orchestration_keeps_its_configured_output_limit(
