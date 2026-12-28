@@ -92,11 +92,9 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
         ).status_code == 401
         # The existing credential-authenticated API remains available.
         cookies = {"audit_session_id": audit_access_session}
-        download = await client.get(
-            f"{base}/download", headers=auth_headers, cookies=cookies
-        )
-        assert download.content == content
-        assert download.cookies.get("audit_session_id") == audit_access_session
+        assert (
+            await client.get(f"{base}/download", headers=auth_headers, cookies=cookies)
+        ).content == content
 
         # Every download above left an entry that says why the log was opened.
         entries = (
@@ -337,26 +335,44 @@ class TestAsyncExportJobCreation:
         assert response.status_code == 422
 
 
-async def test_whoever_exports_the_log_is_not_asked_for_a_reason_again(
-    client, auth_headers, audit_access_session, sample_audit_logs, redis_client
+async def test_no_answer_puts_an_earlier_reason_back(
+    client,
+    auth_headers,
+    audit_access_session,
+    sample_audit_logs,
+    test_user,
+    redis_client,
 ):
-    """The browser forgets the session an hour after it was last handed over."""
+    """The answer to an export can come after a new reason has been given. If it
+    handed the browser its own session, what is read next would be logged with
+    the earlier reason."""
     exports = "/api/v1/audit/logs/export"
     started = await client.post(
         f"{exports}/async", json={"format": "csv"}, headers=auth_headers
     )
     job_id = started.json()["job_id"]
     try:
-        status = await client.get(f"{exports}/{job_id}/status", headers=auth_headers)
-        cancelled = await client.post(
-            f"{exports}/{job_id}/cancel", headers=auth_headers
-        )
-        at_once = await client.get(exports, headers=auth_headers)
+        answers = {
+            "list": await client.get("/api/v1/audit/logs", headers=auth_headers),
+            "one user": await client.get(
+                f"/api/v1/audit/logs/user/{test_user}", headers=auth_headers
+            ),
+            "export at once": await client.get(exports, headers=auth_headers),
+            "export started": started,
+            "status": await client.get(
+                f"{exports}/{job_id}/status", headers=auth_headers
+            ),
+            "cancelled": await client.post(
+                f"{exports}/{job_id}/cancel", headers=auth_headers
+            ),
+        }
 
-        for answer in (started, status, cancelled, at_once):
-            assert answer.status_code == 200, answer.text
-            assert answer.cookies.get("audit_session_id") == audit_access_session
-            assert "max-age=3600" in answer.headers["set-cookie"].lower()
+        assert {answer.status_code for answer in answers.values()} == {200}
+        assert [
+            name
+            for name, answer in answers.items()
+            if "audit_session_id" in answer.cookies
+        ] == []
     finally:
         async for key in redis_client.scan_iter(match=f"audit_export*{job_id}"):
             await redis_client.delete(key)

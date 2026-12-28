@@ -19,7 +19,6 @@ from eneo.main.container.container import Container
 from eneo.server.dependencies.container import get_container
 
 AUDIT_SESSION_COOKIE = "audit_session_id"
-AUDIT_SESSION_SECONDS = 3600
 
 SESSION_REQUIRED_MESSAGE = (
     "Audit access requires justification. Please provide an access reason."
@@ -80,15 +79,12 @@ def session_expired() -> HTTPException:
 
 async def require_audit_access(
     request: Request,
-    response: Response,
     container: Annotated[Container, Depends(audit_container)],
 ) -> AuditAccess:
     """The caller's access session, kept alive for another hour.
 
     The caller is already an authenticated administrator when this runs. The
-    session must be theirs and of their tenant. The browser gets the same hour,
-    or it would forget a session that is in use. FastAPI leaves the cookie out
-    when a route returns a response of its own, so such a route sets it itself.
+    session must be theirs and of their tenant.
     """
     session_id = request.cookies.get(AUDIT_SESSION_COOKIE)
     if not session_id:
@@ -101,12 +97,17 @@ async def require_audit_access(
         raise session_expired()
 
     await sessions.extend_session(session_id)
-    set_session_cookie(response, session_id)
     return AuditAccess.of(session_id, session)
 
 
 def set_session_cookie(response: Response, session_id: str) -> None:
-    """Hand the browser the session id for another hour."""
+    """Hand the browser the id of a session that has just been created.
+
+    No other answer may do that. One that comes late would put an earlier
+    session back, and what is read next would be logged with its reason. The
+    cookie has no end of its own, since only the server knows when the session
+    was last used.
+    """
     # Outside tests the cookie is cross-site capable and HTTPS only; a test
     # client talks plain HTTP to localhost.
     testing = get_settings().testing
@@ -116,6 +117,5 @@ def set_session_cookie(response: Response, session_id: str) -> None:
         httponly=True,
         secure=not testing,
         samesite="lax" if testing else "none",
-        max_age=AUDIT_SESSION_SECONDS,
         path="/api/v1",
     )
