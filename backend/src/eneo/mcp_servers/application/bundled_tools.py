@@ -92,8 +92,8 @@ async def live_bundled_catalog(server: MCPServer) -> list[dict[str, Any]] | None
         log_error(
             logger,
             logging.WARNING,
-            "Could not list the bundled runtime's tools at %s",
-            endpoint,
+            "Could not list the current tools of the bundled server '%s'",
+            server.name,
             error=exc,
         )
         return None

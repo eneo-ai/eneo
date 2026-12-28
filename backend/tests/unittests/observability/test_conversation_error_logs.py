@@ -7,6 +7,7 @@ where it was raised.
 """
 
 import ast
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -201,6 +202,27 @@ def test_no_error_text_is_logged_on_the_conversation_path():
         for name, tree in _conversation_code()
         for call in _logged_texts(tree, set())
     ] == [], "log it with eneo.observability.error_log.log_error"
+
+
+def test_no_log_line_about_an_mcp_server_has_its_address():
+    """It can hold a password or a key. The server's name says which one it is."""
+    assert [
+        f"{file.name}:{node.lineno}: {ast.unparse(node)}"
+        for file in sorted((SOURCE_ROOT / "mcp_servers").rglob("*.py"))
+        for node in ast.walk(ast.parse(file.read_text()))
+        if isinstance(node, ast.Call)
+        and (
+            ast.unparse(node.func) == "log_error"
+            or isinstance(node.func, ast.Attribute)
+            and node.func.attr in LOG_METHODS
+            and _is_logger(node.func.value)
+        )
+        and any(
+            re.fullmatch(r"(?:.*_)?(?:url|endpoint|address)", name)
+            for part in ast.walk(node)
+            for name in [getattr(part, "id", None) or getattr(part, "attr", "")]
+        )
+    ] == []
 
 
 def test_a_refused_documents_sentence_names_only_its_type():
