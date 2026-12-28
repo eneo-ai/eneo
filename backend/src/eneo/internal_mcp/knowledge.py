@@ -31,6 +31,7 @@ from eneo.internal_mcp.foundation import (
 )
 from eneo.main.exceptions import NotFoundException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
+from eneo.mcp_servers.infrastructure.client.mcp_client import RESOURCE_TEXT_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -454,9 +455,13 @@ def _chunk_resource(
     resource uri or its ``_meta``. Source properties (SharePoint columns) go
     in the text header for the model and in ``_meta`` for the reference UI.
     """
-    header_lines = [f"Title: {title}"]
-    header_lines.extend(format_source_metadata_lines(source_metadata))
-    header_lines.append(f"document_id: {info_blob_id}")
+    header = f"Title: {title}\n"
+    excerpt = f"document_id: {info_blob_id}\n\n{text}"
+    for line in format_source_metadata_lines(source_metadata):
+        # Eneo's MCP client cuts a longer text at its end, where the passage is,
+        # so a property goes in only if everything still fits.
+        if len(f"{header}{line}\n{excerpt}".encode()) <= RESOURCE_TEXT_MAX_BYTES:
+            header += f"{line}\n"
     resource_meta: dict[str, Any] = {
         "title": title,
         "info_blob_id": str(info_blob_id),
@@ -472,7 +477,7 @@ def _chunk_resource(
         resource=TextResourceContents(
             uri=AnyUrl(f"eneo://info-blob/{info_blob_id}#chunk-{chunk_no}"),
             mimeType="text/plain",
-            text="\n".join(header_lines) + f"\n\n{text}",
+            text=header + excerpt,
             # `title` is the generic meta key the reference UI reads for the
             # chip label (falls back to the uri host otherwise).
             _meta=resource_meta,
