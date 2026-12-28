@@ -1576,6 +1576,7 @@
   "references": "references",
   "stop_recording": "Stop recording",
   "start_recording": "Start recording",
+  "recording_in_progress": "Recording",
   "processing_recording": "Processing recording...",
   "recording_error": "Recording error:",
   "recording_error_permission": "Microphone access was blocked. Check browser or OS permissions.",

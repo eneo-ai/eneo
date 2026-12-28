@@ -4,6 +4,7 @@ import { render } from "vitest-browser-svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../app.css";
 import { m } from "$lib/paraglide/messages";
+import { expectNoAxeViolations } from "$lib/test/axe";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -56,6 +57,11 @@ const textFiles = {
   type: "text-upload",
   accepted_file_types: [{ mimetype: "text/plain", size_limit: 1024, extensions: [".txt"] }],
   limit: { max_files: 10, max_size: 10240 }
+};
+const microphoneInput = {
+  type: "audio-recorder",
+  accepted_file_types: [{ mimetype: "audio/webm", size_limit: 1024, extensions: [".webm"] }],
+  limit: { max_files: 1, max_size: 1024 }
 };
 let opened = $state.raw(app("a1"));
 
@@ -215,5 +221,43 @@ describe.each([
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(uploads).toHaveLength(6);
     expect(mocks.removeUpload).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  ["a space", SpacePage],
+  ["the dashboard", DashboardPage]
+])("a recording in %s", (_, AppPage) => {
+  const recording = () => page.getByText(m.recording_in_progress(), { exact: true });
+
+  async function record() {
+    const stream = new AudioContext().createMediaStreamDestination().stream;
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(stream);
+    opened = app("a1", microphoneInput);
+    const view = open(AppPage);
+    await expect.element(recording()).not.toBeInTheDocument();
+    await button(m.start_recording()).click();
+    return { ...view, microphone: stream.getAudioTracks()[0] };
+  }
+
+  it("goes on while the results are shown, and the tab says so until it is stopped", async () => {
+    const { container, microphone } = await record();
+    await tab(m.results()).click();
+    await expect.element(button(m.stop_recording())).not.toBeInTheDocument();
+    expect(microphone.readyState).toBe("live");
+    await expect.element(recording()).toBeVisible();
+    await expectNoAxeViolations(container);
+
+    await tab(`${m.run()} ${m.recording_in_progress()}`).click();
+    await button(m.stop_recording()).click();
+    await expect.element(recording()).not.toBeInTheDocument();
+  });
+
+  it("ends when another app is opened", async () => {
+    const { microphone, switchTo } = await record();
+    await expect.element(recording()).toBeVisible();
+    await switchTo("a2");
+    await expect.element(recording()).not.toBeInTheDocument();
+    expect(microphone.readyState).toBe("ended");
   });
 });

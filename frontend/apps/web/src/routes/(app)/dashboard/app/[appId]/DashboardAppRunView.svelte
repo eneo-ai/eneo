@@ -11,6 +11,10 @@
   import { formatEmojiTitle } from "$lib/core/formatting/formatEmojiTitle";
   import { m } from "$lib/paraglide/messages";
 
+  type Props = { onRecordingStateChange?: (isRecording: boolean) => void };
+
+  let { onRecordingStateChange }: Props = $props();
+
   const run = createAppRun((result, app) =>
     goto(resolve(`/dashboard/app/${app.id}/results/${result.id}`))
   );
@@ -30,7 +34,7 @@
 
   <div class="flex flex-grow flex-col gap-4 px-4 pb-4">
     <div class="flex w-full flex-col gap-4">
-      <AppInput app={run.app} bind:text={run.text} compact />
+      <AppInput app={run.app} bind:text={run.text} compact {onRecordingStateChange} />
     </div>
 
     {#snippet runButton()}

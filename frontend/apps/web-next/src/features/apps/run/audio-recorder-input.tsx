@@ -88,13 +88,15 @@ export function AudioRecorderInput({
   description,
   files,
   onAddFiles,
-  onRemoveFile
+  onRemoveFile,
+  onRecordingChange
 }: {
   field: InputField;
   description?: string | null;
   files: RunFile[];
   onAddFiles: (files: File[], rules: ReturnType<typeof inputFieldRules>) => void;
   onRemoveFile: (key: string) => void;
+  onRecordingChange?: (recording: boolean) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -121,6 +123,12 @@ export function AudioRecorderInput({
     const message = error || warning;
     if (message) announce(message);
   }, [error, warning, announce]);
+
+  useEffect(() => {
+    if (!recording) return;
+    onRecordingChange?.(true);
+    return () => onRecordingChange?.(false);
+  }, [recording, onRecordingChange]);
 
   // A reload loses a recording until it is queued for the run and uploaded,
   // also while Stop is finalizing it.
