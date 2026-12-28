@@ -117,7 +117,7 @@ it.each(["it is stopped", "the form goes away"])("tells of a recording until %s"
   expect(onRecordingChange).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
   const stop = await screen.findByRole("button", { name: "Stoppa inspelning" });
-  expect(onRecordingChange.mock.calls).toEqual([[true]]);
+  await waitFor(() => expect(onRecordingChange.mock.calls).toEqual([[true]]));
 
   if (end === "it is stopped") fireEvent.click(stop);
   else unmount();
