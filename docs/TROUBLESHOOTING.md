@@ -2,6 +2,11 @@
 
 This guide covers common issues encountered when setting up, deploying, or using Eneo, along with their solutions.
 
+When you deploy a release bundle, add `--env-file .env --env-file release.env` to
+the `docker compose` commands below. To avoid repeating them, run
+`export COMPOSE_ENV_FILES=.env,release.env` once in the shell (Docker Compose
+2.24 or later).
+
 ---
 
 ## 🔍 Quick Diagnosis
