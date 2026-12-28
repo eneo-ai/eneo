@@ -30,15 +30,19 @@ CONVERSATION_PATH = (
 # Deletes models, never sees a conversation, and names the constraint that
 # stopped a deletion.
 NOT_ON_THE_PATH = "completion_models/infrastructure/model_cleanup_worker.py"
-# Here only the functions that run once a tool was called: what the call sent
-# can be a document. Connecting logs the server's reason.
-TOOL_CALLS = {
+# Here only some functions: what a tool call sent can be a document, and an HTTP
+# error quotes the server's address, which can hold a password. `connect` is left
+# out because it logs Eneo's own reasons too: test_mcp_client_error_logs.py runs it.
+MCP_SERVERS = {
     "mcp_servers/infrastructure/client/mcp_client.py": {
+        "_handle_session_message",
         "call_tool",
         "list_tools",
         "log_teardown_error",
+        "read_resource",
     },
     "mcp_servers/infrastructure/proxy/mcp_proxy_session.py": {
+        "_discover_identity_scoped_tools",
         "call_tool",
         "call_tools_parallel",
         "approved_app_view",
@@ -179,7 +183,7 @@ def _conversation_code() -> Iterator[tuple[str, ast.AST]]:
             name = file.relative_to(SOURCE_ROOT).as_posix()
             if name != NOT_ON_THE_PATH:
                 yield name, ast.parse(file.read_text())
-    for name, functions in TOOL_CALLS.items():
+    for name, functions in MCP_SERVERS.items():
         found = {
             node.name: node
             for node in ast.walk(ast.parse((SOURCE_ROOT / name).read_text()))

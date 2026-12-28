@@ -494,10 +494,12 @@ class MCPProxySession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(
-                "[MCPProxy] Failed identity-scoped tool discovery for '%s': %s",
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed identity-scoped tool discovery for '%s'",
                 server.name,
-                exc,
+                error=exc,
             )
             return []
 
