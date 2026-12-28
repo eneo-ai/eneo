@@ -506,6 +506,38 @@ describe("CrawlerPage", () => {
       expect(screen.queryByRole("button", { name: "Intranätet" })).toBeNull();
     });
 
+    it("does not move the list while a page of it is tried again", async () => {
+      const list = twoPages(overview);
+      let answer: (cursor: unknown) => unknown = list.answer;
+      state.overview = () => answer(lastOverviewQuery()?.cursor);
+      show();
+      const above = await screen.findByRole("group", { name: "Idag" });
+      let fail!: () => void;
+      const hold = () => new Promise((_, reject) => (fail = () => reject(new Error("away"))));
+      answer = () => Promise.reject(new Error("away"));
+      fireEvent.click(button("nästa"));
+      const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+      expect(above.isConnected).toBe(true);
+
+      answer = hold;
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      fail();
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBeNull());
+      expect(above.isConnected).toBe(true);
+    });
+
+    it("does not push the retry button down when the first read is tried again", async () => {
+      let answer: () => unknown = () => Promise.reject(new Error("away"));
+      state.overview = () => answer();
+      show();
+      const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+      answer = () => new Promise(() => {});
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      expect(screen.queryByText("Laddar...")).toBeNull();
+    });
+
     it("never shows one website's history under another's name", async () => {
       const [first] = overview().items;
       state.overview = () => ({

@@ -321,6 +321,11 @@ export function CrawlerPage() {
   // without data, keeps them.
   const [listReady, setListReady] = useState(false);
   if (!listReady && hasAnswered(overview)) setListReady(true);
+  // What stands above them keeps the last answer. It went and came with a page that could
+  // not be read, and moved the list, with the retry button, up and down.
+  const [lastAnswer, setLastAnswer] = useState(data);
+  if (data !== undefined && data !== lastAnswer) setLastAnswer(data);
+  const above = data ?? lastAnswer;
   const fetchedAt = useClientTimeText(data?.as_of, "date_time");
   const rows = isSchedule ? schedule : overview;
   const pages = pager(rows);
@@ -469,18 +474,18 @@ export function CrawlerPage() {
         }
       />
 
-      {overview.isPending ? (
+      {!listReady ? (
         <LoadingState rows={2} height={56} />
-      ) : data ? (
+      ) : above ? (
         <>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <p>
               {t("admin_crawler_ongoing")}
-              <strong className="ms-2 tabular-nums">{data.summary.ongoing}</strong>
+              <strong className="ms-2 tabular-nums">{above.summary.ongoing}</strong>
             </p>
             <p>
               {t("admin_crawler_queued")}
-              <strong className="ms-2 tabular-nums">{data.summary.queued}</strong>
+              <strong className="ms-2 tabular-nums">{above.summary.queued}</strong>
             </p>
             {/* Wrapped under the counts on a phone: the ghost button's own inset is
                 pulled back so its text starts on the gutter with the lines above. */}
@@ -489,26 +494,26 @@ export function CrawlerPage() {
                 variant="ghost"
                 size="sm"
                 // The name starts with what the button shows (2.5.3), then says what it does.
-                label={`${t("admin_crawler_issues")} · ${t("admin_crawler_last_day")} ${data.summary.issues}. ${t("admin_crawler_show_issues")}`}
+                label={`${t("admin_crawler_issues")} · ${t("admin_crawler_last_day")} ${above.summary.issues}. ${t("admin_crawler_show_issues")}`}
                 endContent={<ArrowRight aria-hidden="true" />}
                 onClick={showIssues}
               >
                 {t("admin_crawler_issues")} · {t("admin_crawler_last_day")}{" "}
-                <span className="tabular-nums">{data.summary.issues}</span>
+                <span className="tabular-nums">{above.summary.issues}</span>
               </Button>
             </div>
           </div>
 
-          <SchedulerHealth scheduler={data.scheduler} />
+          <SchedulerHealth scheduler={above.scheduler} />
 
-          {hasRecentRuns(data.calendar) ? (
+          {hasRecentRuns(above.calendar) ? (
             <DayCards
-              data={data}
+              data={above}
               value={dayValue}
               onChange={showDay}
               groupId={(day) => `${baseId}-${day}`}
             />
-          ) : isIdle(data) ? (
+          ) : isIdle(above) ? (
             <EmptyState
               icon={<Globe />}
               title={t("admin_crawler_no_runs_title")}
