@@ -51,14 +51,14 @@ function withoutCutOffInref(text: string): string {
 /**
  * An answer for the markdown renderer, with something else in place of each
  * citation. A broken one is shown as it is written. Taken for a tag, it would
- * be hidden with all the text after it.
+ * be hidden with all the text after it. What breaks it off can be the next
+ * citation, so the whole ones are replaced last.
  */
 export function replaceInrefs(text: string, replacement: (id: string) => string): string {
   if (!text.includes("<inref")) return text;
-  return withoutCutOffInref(text.replace(INREF_TAG, (_tag, id: string) => replacement(id))).replace(
-    BROKEN_INREF,
-    "&lt;"
-  );
+  return withoutCutOffInref(text)
+    .replace(BROKEN_INREF, "&lt;")
+    .replace(INREF_TAG, (_tag, id: string) => replacement(id));
 }
 
 /**

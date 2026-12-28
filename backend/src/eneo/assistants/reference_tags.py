@@ -91,13 +91,14 @@ def _settled_length(text: str) -> int:
 def strip_inline_references(text: str) -> str:
     """The answer without its citations, also one it was cut off inside, which
     still names the source it was citing."""
-    text = _without_citations(text)
+    # Looked for first. One that the next citation breaks off would seem to end
+    # the answer once that is out.
     tag = text.rfind("<")
     cut_off = _UNFINISHED_CITATION.fullmatch(text[tag:]) if tag != -1 else None
     # An id is one word. More than that is text after a quote never closed.
     if cut_off and not re.search(r"\s", cut_off["id"] or ""):
-        return text[:tag].rstrip(" \t")
-    return text
+        text = text[:tag].rstrip(" \t")
+    return _without_citations(text)
 
 
 class InlineReferenceStripper:
@@ -119,7 +120,7 @@ class InlineReferenceStripper:
         return self._release(self._held + text, strip_spaces=False)
 
     def strip(self, text: str) -> str:
-        return self._release(_without_citations(self._held + text))
+        return _without_citations(self._release(self._held + text))
 
     def _release(self, window: str, *, strip_spaces: bool = True) -> str:
         end = _settled_length(window)
