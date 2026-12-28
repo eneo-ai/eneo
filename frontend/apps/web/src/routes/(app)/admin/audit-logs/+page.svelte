@@ -424,7 +424,7 @@
     if (await clipboard.copy(JSON.stringify(json, null, 2))) copiedRowId = logId;
   }
 
-  /** The choices in the toolbar, as the server takes them. */
+  /** The choices in the toolbar, as the page and its address name them. */
   function chosenFilters(): typeof listFilters {
     const { start, end } = dateRange ?? {};
     // Counted as the server does: an emoji is one character, not two.
@@ -797,7 +797,7 @@
     return (entries[0]?.metadata.actor as { email?: string } | undefined)?.email;
   }
 
-  /** The last day in the list: the server is given the day after it. */
+  /** The last day in the list: `to_date` is the day after it. */
   function lastDay(toDate: string | undefined): string {
     if (!toDate) return "";
     try {
