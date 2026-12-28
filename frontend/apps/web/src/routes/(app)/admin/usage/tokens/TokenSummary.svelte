@@ -70,11 +70,13 @@
           loading={usage.loading}
           onretry={() => usage.show()}
         />
-      {:else if detailedStats}
-        <TokenOverviewTable tokenStats={detailedStats} {costRates}></TokenOverviewTable>
-      {:else}
+      {:else if !detailedStats}
         <div class="text-muted-foreground flex justify-center p-8">{m.loading()}</div>
       {/if}
+      <!-- Only hidden while a period is loaded, so that it is searched and sorted as before. -->
+      <div class="contents" hidden={!detailedStats}>
+        <TokenOverviewTable tokenStats={detailedStats} {costRates}></TokenOverviewTable>
+      </div>
     </Settings.Row>
   </Settings.Group>
   <UserTokenSummary {costRates} />
