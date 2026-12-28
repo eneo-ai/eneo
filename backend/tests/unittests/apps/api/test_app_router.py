@@ -190,13 +190,14 @@ async def test_update_app_folds_ordered_body_free_skills_into_single_parent_audi
     service = SimpleNamespace(
         update_app=AsyncMock(
             return_value=AppUpdate(
-                app=updated_app, previous=old_app, permissions=permissions
+                app=updated_app,
+                previous=old_app,
+                permissions=permissions,
+                previous_skills=before,
             )
         ),
     )
-    skill_repo = SimpleNamespace(
-        list_app_bindings=AsyncMock(side_effect=[before, after])
-    )
+    skill_repo = SimpleNamespace(list_app_bindings=AsyncMock(return_value=after))
     audit_service = SimpleNamespace(log_async=AsyncMock())
     container = SimpleNamespace(
         app_service=lambda: service,
@@ -230,6 +231,9 @@ async def test_update_app_folds_ordered_body_free_skills_into_single_parent_audi
     audit_call = audit_service.log_async.await_args.kwargs
     assert audit_call["action"] == ActionType.APP_UPDATED
     skills_change = audit_call["metadata"]["changes"]["skills"]
+    assert [
+        [entry["skill_id"] for entry in skills_change[side]] for side in ("old", "new")
+    ] == [[str(binding.skill_id) for binding in side] for side in (before, after)]
     assert [entry["position"] for entry in skills_change["new"]] == [0, 1]
     assert "instructions" not in str(skills_change)
     assert "description" not in str(skills_change)

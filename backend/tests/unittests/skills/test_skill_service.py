@@ -15,6 +15,7 @@ from eneo.roles.permissions import Permission
 from eneo.skills.application.skill_service import SkillService
 from eneo.skills.domain.skill import (
     SKILL_RUNTIME_POLICY_DEFAULTS,
+    AppSkillBindingReplacement,
     AssistantSkillBindingReplacement,
     ResolvedSkillBinding,
     SkillActivationMode,
@@ -673,15 +674,14 @@ async def test_resource_binding_resolves_local_and_published_catalogue_skills(
             assistant_id=getattr(space, parent_attribute).id,
             intents=[SkillBindingIntent(reference=value) for value in references],
         )
-        result = list(replacement.bindings)
     else:
-        result = await getattr(service, replace_method)(
+        replacement = await getattr(service, replace_method)(
             space_id=space.id,
             **{parent_id_name: getattr(space, parent_attribute).id},
             references=references,
         )
 
-    assert result == [local, replace(published, position=1)]
+    assert replacement.bindings == (local, replace(published, position=1))
     repo.resolve_local_references_for_binding_update.assert_awaited_once_with(
         space_id=space.id,
         references=[_binding_reference(local), _binding_reference(published)],
@@ -885,7 +885,7 @@ async def test_blocked_retained_bindings_can_be_reordered(owner: str):
             intents=_binding_intents(reversed_references),
         )
 
-    bindings = result.bindings if owner == "assistant" else result
+    bindings = result if owner == "governance" else result.bindings
     assert [binding.skill_id for binding in bindings] == [
         second.skill_id,
         first.skill_id,
@@ -1069,7 +1069,8 @@ async def test_existing_inactive_exact_revision_binding_can_be_reordered():
 async def test_explicit_empty_reference_list_clears_all_app_bindings():
     space = _space()
     repo = AsyncMock()
-    repo.list_app_bindings.return_value = [_binding()]
+    cleared = _binding()
+    repo.list_app_bindings.return_value = [cleared]
     service = _service(space=space, repo=repo)
 
     result = await service.replace_app_bindings(
@@ -1078,7 +1079,7 @@ async def test_explicit_empty_reference_list_clears_all_app_bindings():
         references=[],
     )
 
-    assert result == []
+    assert result == AppSkillBindingReplacement(previous=(cleared,), bindings=())
     repo.replace_app_bindings.assert_awaited_once_with(
         app_id=space.app.id,
         tenant_id=space.tenant_id,

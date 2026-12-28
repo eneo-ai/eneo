@@ -365,9 +365,9 @@ async def test_published_catalogue_skill_binds_and_executes_across_tenant_spaces
         )
 
         assert assistant_bindings.bindings[0].skill_space_id == organization.id
-        assert app_bindings[0].skill_space_id == organization.id
+        assert app_bindings.bindings[0].skill_space_id == organization.id
         assert assistant_bindings.bindings[0].source is SkillBindingSource.ORGANIZATION
-        assert app_bindings[0].source is SkillBindingSource.ORGANIZATION
+        assert app_bindings.bindings[0].source is SkillBindingSource.ORGANIZATION
         assert assistant_bindings.bindings[0].current_revision_id == draft.revision.id
         assert (
             assistant_bindings.bindings[0].attachable_revision_id

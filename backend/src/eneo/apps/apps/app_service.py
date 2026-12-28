@@ -91,6 +91,8 @@ class AppUpdate:
     # meantime is not taken for a part of it.
     previous: App
     permissions: list[ResourcePermission]
+    # The Skills it found, or None when it left them alone.
+    previous_skills: Sequence[ResolvedSkillBinding] | None = None
 
 
 class AppService:
@@ -515,12 +517,14 @@ class AppService:
             # Created while the space had no model, or the app's model was deleted.
             app.transcription_model = space.get_latest_transcription_model()
 
+        previous_skills = None
         if skill_references is not None:
-            await self.skill_service.replace_app_bindings(
+            replacement = await self.skill_service.replace_app_bindings(
                 space_id=app.space_id,
                 app_id=app_id,
                 references=skill_references,
             )
+            previous_skills = replacement.previous
 
         if (
             attachments is not None
@@ -539,7 +543,12 @@ class AppService:
         await self.icon_repo.release_replaced(previous.icon_id, icon_id)
 
         updated, permissions = self._for_presentation(app_in_db, space, actor)
-        return AppUpdate(app=updated, previous=previous, permissions=permissions)
+        return AppUpdate(
+            app=updated,
+            previous=previous,
+            permissions=permissions,
+            previous_skills=previous_skills,
+        )
 
     async def delete_app(self, app_id: UUID):
         space = await self.space_repo.get_space_by_app(app_id=app_id)

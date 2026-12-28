@@ -1018,6 +1018,13 @@ class AssistantSkillBindingReplacement:
 
 
 @dataclass(frozen=True)
+class AppSkillBindingReplacement:
+    # Read under the app's lock, so an edit that finished just before is in it.
+    previous: tuple[ResolvedSkillBinding, ...]
+    bindings: tuple[ResolvedSkillBinding, ...]
+
+
+@dataclass(frozen=True)
 class SkillBindingProjection:
     binding: ResolvedSkillBinding
     execution_blocked: bool

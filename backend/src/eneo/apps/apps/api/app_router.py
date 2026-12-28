@@ -108,13 +108,6 @@ async def update_app(
     current_user = container.user()
     space_service = container.space_service()
 
-    # Get old state
-    before_skill_entries: list[dict[str, object]] | None = None
-    if update_service_req.skill_bindings is not None:
-        before_skill_entries = skill_binding_audit_entries(
-            await container.skill_repo().list_app_bindings(app_id=id)
-        )
-
     completion_model_id = (
         update_service_req.completion_model.id
         if update_service_req.completion_model is not None
@@ -356,7 +349,8 @@ async def update_app(
         }
         change_summary.append("transcription model")
 
-    if before_skill_entries is not None:
+    if update.previous_skills is not None:
+        before_skill_entries = skill_binding_audit_entries(update.previous_skills)
         after_skill_entries = skill_binding_audit_entries(
             await container.skill_repo().list_app_bindings(app_id=id)
         )

@@ -12,6 +12,7 @@ from eneo.apps.apps.app_service import AppService
 from eneo.data_retention.constants import MAX_RETENTION_DAYS
 from eneo.main.exceptions import BadRequestException, UnauthorizedException
 from eneo.skills.domain.skill import (
+    AppSkillBindingReplacement,
     ResolvedSkillBinding,
     SkillBindingReference,
     SkillBindingSource,
@@ -173,8 +174,9 @@ async def test_update_app_omitted_skills_does_not_replace_or_run_fit(
     app = _configure_editable_app(service)
     service._validate_configured_context = AsyncMock()  # type: ignore[method-assign]
 
-    await service.update_app(app_id=app.id, name="Renamed")
+    update = await service.update_app(app_id=app.id, name="Renamed")
 
+    assert update.previous_skills is None
     service.skill_service.replace_app_bindings.assert_not_awaited()
     service._validate_configured_context.assert_not_awaited()
 
@@ -209,8 +211,11 @@ async def test_update_app_replaces_skills_before_fit_and_parent_persist(
 
     app.update.side_effect = lambda **_: events.append("parent_update")
 
+    found = (MagicMock(spec=ResolvedSkillBinding),)
+
     async def replace_bindings(**_):
         events.append("binding_replace")
+        return AppSkillBindingReplacement(previous=found, bindings=())
 
     async def validate_context(*_, **__):
         events.append("fit")
@@ -225,11 +230,12 @@ async def test_update_app_replaces_skills_before_fit_and_parent_persist(
     )
     service.repo.update.side_effect = persist_parent
 
-    await service.update_app(
+    update = await service.update_app(
         app_id=app.id,
         skill_references=references,
     )
 
+    assert update.previous_skills == found
     service.skill_service.replace_app_bindings.assert_awaited_once_with(
         space_id=app.space_id,
         app_id=app.id,
