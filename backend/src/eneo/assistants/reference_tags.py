@@ -13,6 +13,12 @@ INLINE_REFERENCE_PATTERN = re.compile(r'<inref\s+id="([0-9a-fA-F]{8})"\s*/?>')
 # A citation in every form the chat clients read, also of no source.
 _CITATION = re.compile(r'<inref\s+id="[^"<>]*"\s*/?>|</inref>')
 
+# A citation that has not got to its ">". No length limit: a tag may hold any
+# spacing and id, and a cap would let a long one out whole.
+_UNFINISHED_CITATION = re.compile(
+    r'<inref(?:\s+(?:id?|id=|id="(?P<id>[^"<>]*)(?:"\s*/?)?)?)?'
+)
+
 TBlob = TypeVar("TBlob")
 
 
@@ -68,21 +74,11 @@ def _without_citations(text: str) -> str:
     return "".join(kept) + text[start:]
 
 
-def _opens_citation(fragment: str) -> bool:
-    # No length limit: a tag may hold any spacing and id, and a cap would let
-    # a long one out whole.
-    return (
-        fragment.startswith("<inref")
-        and fragment[6:7].isspace()
-        and ">" not in fragment
-    )
-
-
 def _may_become_citation(fragment: str) -> bool:
     return (
         "<inref".startswith(fragment)
         or "</inref".startswith(fragment)
-        or _opens_citation(fragment)
+        or _UNFINISHED_CITATION.fullmatch(fragment) is not None
     )
 
 
@@ -97,7 +93,9 @@ def strip_inline_references(text: str) -> str:
     still names the source it was citing."""
     text = _without_citations(text)
     tag = text.rfind("<")
-    if tag != -1 and _opens_citation(text[tag:]):
+    cut_off = _UNFINISHED_CITATION.fullmatch(text[tag:]) if tag != -1 else None
+    # An id is one word. More than that is text after a quote never closed.
+    if cut_off and not re.search(r"\s", cut_off["id"] or ""):
         return text[:tag].rstrip(" \t")
     return text
 

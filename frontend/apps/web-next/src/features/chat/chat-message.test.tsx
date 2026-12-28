@@ -111,6 +111,18 @@ describe("ChatMessage", () => {
     expect(screen.getByText(/Se lagen/).textContent?.trim()).toBe("Se lagen");
   });
 
+  it.each([false, true])(
+    "keeps the text after a citation that is never finished (streaming: %s)",
+    (isStreaming) => {
+      const text = 'Ansök <inref id="abcd1234"/\n\nSista dagen är **31 mars**.';
+      const message: EneoUIMessage = { ...answer, parts: [{ type: "text", text }] };
+      const { container } = renderMessages(
+        <ChatMessage message={message} assistant={assistant} isStreaming={isStreaming} />
+      );
+      expect(container.textContent).toContain("Sista dagen är 31 mars.");
+    }
+  );
+
   it("keeps authored fragments, HTML attributes, links and code separate from answer controls", () => {
     const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
     const text = [

@@ -161,7 +161,7 @@ function StepDetails({
             defaultIsOpen={false}
           >
             <div className="text-ax-text-secondary text-[12.5px] leading-relaxed">
-              <MessageResponse>{step.text}</MessageResponse>
+              <MessageResponse isAnimating={step.status === "running"}>{step.text}</MessageResponse>
             </div>
           </Collapsible>
         </div>

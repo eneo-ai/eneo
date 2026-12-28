@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { splitPendingInref, stripInrefs } from "./inrefBuffer";
+import UNFINISHED_CITATIONS from "../../../../../../../backend/tests/fixtures/unfinished_citations.json";
+import { splitPendingInref, stripInrefs, withoutCutOffInref } from "./inrefBuffer";
 
 const A = '<inref id="aaaaaaaa"/>';
 const B = '<inref id="bbbbbbbb"></inref>';
@@ -58,6 +59,45 @@ describe("splitPendingInref", () => {
         expect(shown + pending).toBe(answer);
       }
     }
+  });
+});
+
+describe.each(UNFINISHED_CITATIONS.map((form) => form.replace("{}", "aaaaaaaa")))(
+  "a citation that goes no further than %j",
+  (unfinished) => {
+    it.each(["\n\nSista dagen är 31 mars.", " i mars."])("keeps the text after it: %j", (text) => {
+      const answer = `Ansök ${unfinished}${text}`;
+      expect(stripInrefs(answer)).toBe(answer);
+      expect(withoutCutOffInref(answer)).toBe(answer);
+    });
+
+    it("is held back while it can be finished, and left out where the answer ends", () => {
+      expect(splitPendingInref(`Ansök.${unfinished}`)).toEqual(["Ansök.", unfinished]);
+      expect(stripInrefs(`Ansök.${unfinished}`)).toBe("Ansök.");
+    });
+  }
+);
+
+describe("a stream with a citation that is never finished", () => {
+  it("goes on as soon as the text can be no part of one", () => {
+    const text = "\n\nSista dagen är 31 mars.";
+    for (const broken of [
+      "<inref",
+      "<inref id=",
+      '<inref id="aaaaaaaa"',
+      '<inref id="aaaaaaaa"/'
+    ]) {
+      const answer = `Ansök ${broken}${text}`;
+      for (let cut = 0; cut <= answer.length; cut++) {
+        const [first, held] = splitPendingInref(answer.slice(0, cut));
+        const [rest, pending] = splitPendingInref(held + answer.slice(cut));
+        expect([first + rest, pending], `${broken} cut at ${cut}`).toEqual([answer, ""]);
+      }
+    }
+  });
+
+  it("waits for a quote that can still be closed", () => {
+    expect(splitPendingInref('Se <inref id="Taxa 20')).toEqual(["Se ", '<inref id="Taxa 20']);
   });
 });
 

@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 from time import perf_counter
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -50,6 +51,11 @@ INTERNAL_MODEL = TEST_MODEL_CHATGPT.model_copy(
     }
 )
 SECRET_CONTENT = "Ärende 2026-123: personuppgifter"
+# How far a model can get with a citation without finishing it. Both apps' tests
+# read the same list.
+UNFINISHED_CITATIONS: list[str] = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "unfinished_citations.json").read_text()
+)
 
 
 def _widget(**overrides) -> Widget:
@@ -791,6 +797,24 @@ def test_the_stream_gives_what_a_restore_gives_wherever_a_chunk_ends(answer):
     for cut in range(len(answer) + 1):
         view = VisitorView(_widget(show_sources=False))
         assert _visible_text(view, [answer[:cut], answer[cut:]]) == expected
+
+
+@pytest.mark.parametrize("follows", ["\n\nSista dagen är 31 mars.", " i mars."])
+@pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
+def test_text_after_a_citation_that_is_never_finished_is_kept(unfinished, follows):
+    answer = f"Ansök {unfinished.format('a5477f85')}{follows}"
+
+    assert strip_inline_references(answer) == answer
+    for cut in range(len(answer) + 1):
+        view = VisitorView(_widget(show_sources=False))
+        assert _visible_text(view, [answer[:cut], answer[cut:]]) == answer
+
+
+@pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
+def test_a_citation_that_the_answer_was_cut_off_in_is_left_out(unfinished):
+    answer = f"Ansök {unfinished.format('a5477f85')}"
+
+    assert strip_inline_references(answer) == "Ansök"
 
 
 def test_a_long_run_of_spaces_costs_a_stream_no_more_than_a_scan_per_chunk():
