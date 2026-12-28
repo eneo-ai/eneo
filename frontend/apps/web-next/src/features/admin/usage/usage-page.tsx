@@ -516,21 +516,26 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
     }),
     placeholderData: keepPreviousData
   });
-  const settled = usage.data !== undefined && !usage.isPlaceholderData;
   const {
     answer: counted,
     lastPage: totalPages,
-    isPastTheEnd
+    isPastTheEnd,
+    isSettled
   } = useNumberedPages(usage, {
     list: [view.range, view.search],
     page: view.page,
+    countRows: (answer) => answer.total_users,
     countPages: (answer) => Math.ceil(answer.total_users / USER_USAGE_PAGE_SIZE),
     turnTo: (page) => onChange({ page })
   });
   const total = (counted ?? usage.data)?.total_users ?? 0;
+  const before = (view.page - 1) * USER_USAGE_PAGE_SIZE;
+  // The rows in view, or what the page has room for while another one stands in.
+  const rows =
+    usage.data && !usage.isPlaceholderData ? usage.data.users.length : USER_USAGE_PAGE_SIZE;
   const shown = t("pagination_showing_range", {
-    start: (view.page - 1) * USER_USAGE_PAGE_SIZE + 1,
-    end: Math.min(view.page * USER_USAGE_PAGE_SIZE, total),
+    start: before + 1,
+    end: Math.min(before + rows, total),
     total
   });
 
@@ -545,10 +550,10 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
   ].join("|");
   const announcedFor = useRef(resultsFor);
   useEffect(() => {
-    if (!settled || announcedFor.current === resultsFor) return;
+    if (!isSettled || announcedFor.current === resultsFor) return;
     announcedFor.current = resultsFor;
     announce(total > 0 ? shown : t("no_user_token_usage_data"));
-  }, [announce, resultsFor, settled, shown, t, total]);
+  }, [announce, resultsFor, isSettled, shown, t, total]);
 
   return (
     <div className="flex flex-col gap-6">

@@ -283,10 +283,12 @@ export function FolderDocuments({
   const {
     answer: counted = data,
     lastPage,
-    isPastTheEnd
+    isPastTheEnd,
+    isSettled
   } = useNumberedPages(documents, {
     list: [item.id, q],
     page,
+    countRows: (answer) => answer.total_count,
     countPages: (answer) => Math.ceil(answer.total_count / DOCUMENTS_PAGE_SIZE),
     turnTo: setPage
   });
@@ -319,7 +321,7 @@ export function FolderDocuments({
   // Pagination announces a page turn itself; the first load and a reload after
   // a sync are not results.
   const resultText = rangeText ?? (q !== "" ? emptyText : null);
-  const settled = data !== undefined && !documents.isFetching && !isPastTheEnd;
+  const settled = isSettled && !documents.isFetching;
   const asked = `${q}|${active?.sortKey ?? ""}|${active?.direction ?? ""}`;
   const announcedView = useRef(asked);
   useEffect(() => {

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { router, setRoute } from "@/test/navigation";
 import { expectNoAxeViolations } from "@/test/axe";
 import { bannerOf } from "@/test/banners";
-import { renderInApp } from "@/test/render";
+import { flushAnnouncements, recordAnnouncements, renderInApp } from "@/test/render";
 
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 
@@ -470,10 +470,32 @@ describe("UsagePage", () => {
       ).toBe("descending")
     );
     // From the cache, read when there were 25.
-    expect(usersCalls()).toHaveLength(2);
     expect(within(screen.getByRole("tabpanel")).getByText("1–25 av 26")).toBeTruthy();
     expect(screen.queryByText("1–25 av 25")).toBeNull();
     expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+  });
+
+  it("reads an order from before the last answer again, and says which users are shown", async () => {
+    apiState.users = 24;
+    const { table } = await openUsers();
+    apiState.users = 25;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    expect(await screen.findByText("1–25 av 25")).toBeTruthy();
+    await flushAnnouncements();
+    const said = recordAnnouncements();
+    let release = () => {};
+    apiState.held = new Promise((resolve) => (release = resolve));
+
+    fireEvent.click(within(table).getByRole("button", { name: "Totalt tokens" }));
+    // From the cache, read when there were 24.
+    const panel = within(screen.getByRole("tabpanel"));
+    expect(await panel.findByText("1–24 av 25")).toBeTruthy();
+    expect(within(table).getAllByRole("row")).toHaveLength(25);
+    release();
+    expect(await panel.findByText("1–25 av 25")).toBeTruthy();
+    expect(within(table).getAllByRole("row")).toHaveLength(26);
+    await flushAnnouncements();
+    expect(said).toEqual(["1–25 av 25"]);
   });
 
   it("shows the storage limit, free space, shares and members per space", async () => {

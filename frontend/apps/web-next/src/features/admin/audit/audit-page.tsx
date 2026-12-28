@@ -80,6 +80,7 @@ function LogsTab() {
   } = useNumberedPages(logsQuery, {
     list: { ...filters, page: undefined },
     page: filters.page,
+    countRows: (answer) => answer.total_count,
     countPages: (answer) => answer.total_pages,
     turnTo: (page) => patchFilters({ page })
   });

@@ -147,6 +147,7 @@ export function AdminUsersPage() {
   } = useNumberedPages(usersQuery, {
     list: { ...filters, page: undefined },
     page,
+    countRows: (answer) => answer.metadata.total_count,
     countPages: (answer) => answer.metadata.total_pages,
     turnTo: (page) => changeFilters({ page })
   });
