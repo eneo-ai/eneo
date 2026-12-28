@@ -245,6 +245,31 @@ describe("figures on the insights page", () => {
     expect(api.getAggregated).toHaveBeenCalledTimes(3);
   });
 
+  it("are the ones that were asked for last when an earlier answer comes before them", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    const earlier = hold(api.getAggregated, usage(6));
+    const last = hold(api.getAggregated, usage(7));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(2));
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(api.getAggregated).toHaveBeenCalledTimes(3));
+
+    earlier();
+    await settled();
+    last();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+
+    // The next time too.
+    await preset("30d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
+    await preset("7d").click();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+    expect(api.getAggregated).toHaveBeenCalledTimes(3);
+  });
+
   it("are not asked for with every digit of a date that is typed", async () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
