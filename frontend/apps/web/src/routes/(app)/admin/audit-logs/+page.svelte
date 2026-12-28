@@ -205,7 +205,9 @@
       ? m.audit_export_cancelling()
       : exportStatus === "pending"
         ? m.audit_export_preparing()
-        : m.audit_exporting()
+        : exportStatus === "unknown"
+          ? m.audit_export_status_error()
+          : m.audit_exporting()
   );
 
   // The buttons, the progress and the result of an export take each other's place.
@@ -677,6 +679,9 @@
   async function pollExport() {
     if (!exportJobId) return;
     const step = stopPolling();
+    const askAgain = () => {
+      pollTimer = setTimeout(pollExport, 2000);
+    };
     try {
       const status = await eneo.audit.exportStatus({ job_id: exportJobId });
       if (step !== exportStep) return;
@@ -708,11 +713,17 @@
         exportError = m.audit_export_cancelled();
         isExporting = false;
       } else {
-        // Continue polling (pending or processing)
-        pollTimer = setTimeout(pollExport, 2000);
+        askAgain(); // pending or processing
       }
     } catch (err) {
       if (step !== exportStep || hasAccessEnded(err)) return;
+      const isRefused = [403, 404].includes((err as { status?: number })?.status ?? 0);
+      if (!isRefused && exportStatus !== "completed") {
+        // Whatever kept the answer away, the export goes on at the server.
+        exportStatus = "unknown";
+        askAgain();
+        return;
+      }
       isExporting = false;
       exportStatus = "failed";
       exportError = m.audit_export_status_error();

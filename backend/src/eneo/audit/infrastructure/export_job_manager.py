@@ -27,10 +27,16 @@ class ExportJobManager:
     A job is read and written back whole, so once it is created only its worker
     may write it. Whoever cancels it writes a key of its own instead: the two
     would otherwise undo what the other had just written.
+
+    What the worker has written is therefore not all there is to know about a
+    job. `get_job` tells how it stands.
     """
 
     KEY_PREFIX = "audit_export"
     CANCEL_KEY_PREFIX = "audit_export_cancelled"  # not found when looking for jobs
+    # A worker writes its job every few thousand records. One that has been silent
+    # for this long was killed, and its job will never be finished.
+    LOST_AFTER_SECONDS = 15 * 60
 
     def __init__(self, redis: aioredis.Redis):
         super().__init__()
@@ -102,7 +108,10 @@ class ExportJobManager:
         return job
 
     async def get_job(self, tenant_id: UUID, job_id: UUID) -> Optional[ExportJob]:
-        """Get job status by ID.
+        """Get a job as it stands, for whoever asks about it.
+
+        A job is cancelled as soon as somebody has cancelled it, and failed when
+        its worker is lost, although the worker has written neither.
 
         Args:
             tenant_id: Tenant ID (for key construction and validation)
@@ -111,13 +120,36 @@ class ExportJobManager:
         Returns:
             ExportJob if found, None otherwise
         """
-        key = self._job_key(tenant_id, job_id)
-        data = await self.redis.get(key)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
+        return await self._as_it_stands(job) if job else None
 
+    async def _read_job(self, key: str) -> Optional[ExportJob]:
+        """What the worker wrote last, which is what it writes back."""
+        data = await self.redis.get(key)
         if not data:
             return None
-
         return ExportJob.from_redis_dict(cast(ExportJobRedisDict, json.loads(data)))
+
+    async def _as_it_stands(self, job: ExportJob) -> ExportJob:
+        if job.is_terminal():
+            return job
+        if await self._has_been_cancelled(job):
+            job.status = ExportJobStatus.CANCELLED
+        elif job.status is ExportJobStatus.PROCESSING and await self._is_lost(job):
+            job.status = ExportJobStatus.FAILED
+        return job
+
+    async def _has_been_cancelled(self, job: ExportJob) -> bool:
+        # One that was cancelled just before an upgrade can still be in the queue.
+        return job.cancelled or bool(
+            await self.redis.exists(self._cancel_key(job.tenant_id, job.job_id))
+        )
+
+    async def _is_lost(self, job: ExportJob) -> bool:
+        # Each write gives the key its full time to live again, so what is left of
+        # it tells when the last one was, by one clock for every host.
+        seconds_left = await self.redis.ttl(self._job_key(job.tenant_id, job.job_id))
+        return self._calculate_ttl_seconds() - seconds_left > self.LOST_AFTER_SECONDS
 
     async def update_progress(
         self,
@@ -139,7 +171,7 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return None
 
@@ -182,7 +214,7 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return None
 
@@ -228,7 +260,7 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return None
 
@@ -278,7 +310,7 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return None
 
@@ -323,7 +355,7 @@ class ExportJobManager:
         Returns:
             True if job was found and can be cancelled, False otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return False
 
@@ -358,7 +390,7 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return None
 
@@ -400,17 +432,14 @@ class ExportJobManager:
         Returns:
             True if job should be cancelled, False otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
+        job = await self._read_job(self._job_key(tenant_id, job_id))
         if not job:
             return True  # Job not found, treat as cancelled
 
-        # One that was cancelled just before an upgrade can still be in the queue.
-        return job.cancelled or bool(
-            await self.redis.exists(self._cancel_key(tenant_id, job_id))
-        )
+        return await self._has_been_cancelled(job)
 
     async def count_active_jobs(self, tenant_id: UUID) -> int:
-        """Count active (non-terminal) export jobs for a tenant.
+        """Count the export jobs of a tenant that wait or run.
 
         Used for concurrency limiting.
 
@@ -418,7 +447,7 @@ class ExportJobManager:
             tenant_id: Tenant ID
 
         Returns:
-            Number of pending or processing jobs
+            Number of pending or processing jobs, as `get_job` tells it
         """
         pattern = self._tenant_jobs_pattern(tenant_id)
         cursor = 0
@@ -432,11 +461,9 @@ class ExportJobManager:
             )
 
             for key in keys:
-                data = await self.redis.get(key)
-                if data:
-                    job = ExportJob.from_redis_dict(json.loads(data))
-                    if not job.is_terminal():
-                        active_count += 1
+                job = await self._read_job(key)
+                if job and not (await self._as_it_stands(job)).is_terminal():
+                    active_count += 1
 
             if cursor == 0:
                 break
@@ -480,11 +507,9 @@ class ExportJobManager:
             )
 
             for key in keys:
-                data = await self.redis.get(key)
-                if data:
-                    job = ExportJob.from_redis_dict(json.loads(data))
-                    if job.expires_at <= now:
-                        expired_jobs.append(job)
+                job = await self._read_job(key)
+                if job and job.expires_at <= now:
+                    expired_jobs.append(job)
 
             if cursor == 0:
                 break

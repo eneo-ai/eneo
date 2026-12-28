@@ -112,7 +112,7 @@ export function ExportDialog({
   } = useQuery({
     queryKey: ["audit-export", jobId],
     enabled: open && jobId !== null,
-    refetchInterval: pollWhile((job) => RUNNING.has(job?.status ?? ""), POLL_MS),
+    refetchInterval: pollWhile((job) => !job || RUNNING.has(job.status), POLL_MS),
     queryFn: () =>
       unwrap(
         browserApi.GET("/api/v1/audit/logs/export/{job_id}/status", {
@@ -160,16 +160,14 @@ export function ExportDialog({
 
   const expired =
     statusIsError && statusError instanceof EneoApiError && statusError.status === 404;
-  const running =
-    !expired && (status ? RUNNING.has(status.status) : jobId !== null && !statusIsError);
-  // The server accepts a cancellation at once, but the export ends only when a
-  // worker gets to it.
-  const cancelling =
-    running && cancel.variables === jobId && (cancel.isPending || cancel.isSuccess);
   const complete = status?.status === "completed";
   const failed = status?.status === "failed";
   const cancelled = status?.status === "cancelled";
-  const terminal = complete || failed || cancelled || statusIsError;
+  // Until the server has said that it is over. When it cannot tell, the export
+  // may well go on there.
+  const running = jobId !== null && !(complete || failed || cancelled || expired);
+  const cancelling =
+    running && cancel.variables === jobId && (cancel.isPending || cancel.isSuccess);
   const statusMessage = complete
     ? t("audit_export_completed")
     : cancelled
@@ -287,7 +285,7 @@ export function ExportDialog({
             >
               {t("cancel")}
             </Button>
-          ) : terminal && jobId ? (
+          ) : jobId ? (
             <>
               <Button variant="outline" onClick={dismiss}>
                 {t("close")}
