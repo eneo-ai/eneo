@@ -5,7 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../app.css";
 import { m } from "$lib/paraglide/messages";
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), goto: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  create: vi.fn(),
+  goto: vi.fn(),
+  upload: vi.fn(),
+  removeUpload: vi.fn(),
+  warn: vi.fn()
+}));
+vi.mock("$lib/components/toast", () => ({ toast: { warning: mocks.warn, error: vi.fn() } }));
 vi.mock("$app/navigation", () => ({
   goto: mocks.goto,
   afterNavigate: vi.fn(),
@@ -27,7 +34,10 @@ vi.mock("$app/stores", async () => {
   return { page: readable({ url: new URL("https://eneo.test/"), state: {} }) };
 });
 vi.mock("$lib/core/Eneo", () => ({
-  getEneo: () => ({ apps: { runs: { create: mocks.create, list: async () => [] } } })
+  getEneo: () => ({
+    apps: { runs: { create: mocks.create, list: async () => [] } },
+    files: { upload: mocks.upload, delete: mocks.removeUpload }
+  })
 }));
 vi.mock("$lib/core/EneoSocket", () => ({ getEneoSocket: () => ({ subscribe: () => () => {} }) }));
 vi.mock("$lib/features/spaces/SpacesManager", async () => {
@@ -40,31 +50,46 @@ vi.mock("$lib/features/apps/components/AppSwitcher.svelte", () => ({ default: ()
 import DashboardPage from "../../../routes/(app)/dashboard/app/[appId]/+page.svelte";
 import SpacePage from "../../../routes/(app)/spaces/[spaceId]/apps/[appId]/+page.svelte";
 
-const app = (id: string) =>
-  ({ id, name: id, input_fields: [{ type: "text-field" }], allowed_mimetypes: [] }) as never as App;
+const app = (id: string, input: object = { type: "text-field" }) =>
+  ({ id, name: id, input_fields: [input], allowed_mimetypes: [] }) as never as App;
+const textFiles = {
+  type: "text-upload",
+  accepted_file_types: [{ mimetype: "text/plain", size_limit: 1024, extensions: [".txt"] }],
+  limit: { max_files: 10, max_size: 10240 }
+};
 let opened = $state.raw(app("a1"));
 
 const field = () => page.getByRole("textbox");
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 
-/** Opens the first app and sends in a run, whose answer the test lets come. */
-async function submit(AppPage: typeof SpacePage | typeof DashboardPage) {
-  let answer!: (run: { id: string }) => void;
-  mocks.create.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+type AppPage = typeof SpacePage | typeof DashboardPage;
+
+function open(AppPage: AppPage) {
   const props = () =>
     ({ data: { currentSpace: { name: "Kansliet", personal: false }, app: opened } }) as never;
   const view = render(AppPage as typeof SpacePage, props());
   view.container.style.cssText =
     "position: relative; z-index: 10; display: flex; height: 100dvh; width: 100%;";
-  await field().fill("Protokoll");
-  await button(m.submit()).click();
-  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ app: app("a1") }));
   return {
+    container: view.container,
     unmount: view.unmount,
     switchTo: async (id: string) => {
       opened = app(id);
       await view.rerender(props());
-    },
+    }
+  };
+}
+
+/** Opens the first app and sends in a run, whose answer the test lets come. */
+async function submit(AppPage: AppPage) {
+  let answer!: (run: { id: string }) => void;
+  mocks.create.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const view = open(AppPage);
+  await field().fill("Protokoll");
+  await button(m.submit()).click();
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ app: app("a1") }));
+  return {
+    ...view,
     created: async () => {
       answer({ id: "r1" });
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -74,8 +99,7 @@ async function submit(AppPage: typeof SpacePage | typeof DashboardPage) {
 
 beforeEach(() => {
   opened = app("a1");
-  mocks.create.mockReset();
-  mocks.goto.mockReset();
+  for (const mock of Object.values(mocks)) mock.mockReset();
 });
 
 describe.each([
@@ -106,5 +130,69 @@ describe.each([
     unmount();
     await created();
     expect(mocks.goto).not.toHaveBeenCalled();
+  });
+});
+
+/** Opens an app that takes files and chooses some, whose uploads the test lets arrive. */
+function chooseFiles(AppPage: AppPage, count: number) {
+  const uploads: { signal: AbortSignal; arrive: () => void }[] = [];
+  mocks.upload.mockImplementation(({ file, abortController: { signal } }) => {
+    return new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("Cancelled")));
+      uploads.push({
+        signal,
+        arrive: () => resolve({ id: file.name, name: file.name, mimetype: file.type })
+      });
+    });
+  });
+  opened = app("a1", textFiles);
+  const view = open(AppPage);
+  const chosen = new DataTransfer();
+  for (let n = 1; n <= count; n++)
+    chosen.items.add(new File([`${n}`], `${n}.txt`, { type: "text/plain" }));
+  const input = view.container.querySelector<HTMLInputElement>("input[type=file]")!;
+  input.files = chosen.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  return { ...view, uploads };
+}
+
+describe.each([
+  ["a space", SpacePage],
+  ["the dashboard", DashboardPage]
+])("files that are still being uploaded in %s", (_, AppPage) => {
+  it("are not left out of a run", async () => {
+    mocks.create.mockResolvedValue({ id: "r1" });
+    const { uploads } = chooseFiles(AppPage, 2);
+    await vi.waitFor(() => expect(uploads).toHaveLength(2));
+    uploads[0].arrive();
+    await expect.element(button(m.submit())).toBeEnabled();
+
+    await button(m.submit()).click();
+    expect(mocks.warn).toHaveBeenCalledExactlyOnceWith(m.template_uploads_in_progress());
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    uploads[1].arrive();
+    await vi.waitFor(async () => {
+      await button(m.submit()).click();
+      expect(mocks.create).toHaveBeenCalled();
+    });
+    const files = [{ id: "1.txt" }, { id: "2.txt" }];
+    expect(mocks.create.mock.calls[0][0].inputs).toEqual({ files, text: null });
+  });
+
+  it("are stopped when the app is left", async () => {
+    const { switchTo, uploads } = chooseFiles(AppPage, 7);
+    // Five at a time: the first has arrived, five are on their way and one waits.
+    await vi.waitFor(() => expect(uploads).toHaveLength(5));
+    uploads[0].arrive();
+    await vi.waitFor(() => expect(uploads).toHaveLength(6));
+
+    await switchTo("a2");
+    await expect.element(field()).toBeVisible();
+
+    expect(uploads.slice(1).every(({ signal }) => signal.aborted)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(uploads).toHaveLength(6);
+    expect(mocks.removeUpload).not.toHaveBeenCalled();
   });
 });
