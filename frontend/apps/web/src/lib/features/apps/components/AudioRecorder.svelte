@@ -362,8 +362,10 @@
     }
     // Refused, or unplugged since it was opened.
     if (microphoneRefused || mediaStream?.active === false) microphoneOpens = openMicrophone();
+    const microphone = latestMicrophone;
     await microphoneOpens;
-    if (mediaStream && !isRecording) startRecording();
+    // One that was opened meanwhile, after the results were shown, waits for a click of its own.
+    if (microphone === latestMicrophone && mediaStream && !isRecording) startRecording();
   }
 
   const onAnimationFrame = () => {
