@@ -1071,23 +1071,22 @@ def test_what_is_left_after_the_question_is_shared_with_what_was_found_for_it():
     assert context.messages[-1].question == turns[-1].question
 
 
-@pytest.mark.parametrize("refused", [*Refusal, Refusal.OTHER | Refusal.TOO_LONG])
-def test_the_best_source_is_sent_again_even_if_there_is_no_room_for_it(refused):
+@pytest.mark.parametrize(
+    "refused", [Refusal.NONE, *Refusal, Refusal.OTHER | Refusal.TOO_LONG]
+)
+def test_the_best_source_is_sent_even_if_there_is_no_room_for_it(refused):
     # Without any, the model would answer from what it happens to know.
-    request = {
-        "prompt": _text(5_000),
-        "info_blob_chunks": _found(3),
-        "version": 2,
-        "max_tokens": 5_000,
-    }
+    context = _ask_after(
+        prompt=_text(5_000),
+        info_blob_chunks=_found(3),
+        version=2,
+        max_tokens=5_000,
+        refused=refused,
+    )
 
-    first = _ask_after(**request)
-    again = _ask_after(**request, refused=refused)
-
-    assert "stycke " not in first.prompt
-    assert "stycke 0 " in again.prompt
-    assert "stycke 1 " not in again.prompt
-    assert again.token_count == again.required_token_count
+    assert "stycke 0 " in context.prompt
+    assert "stycke 1 " not in context.prompt
+    assert context.token_count == context.required_token_count
 
 
 def test_a_note_does_not_take_the_place_of_the_only_source():

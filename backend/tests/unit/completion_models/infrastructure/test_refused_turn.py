@@ -37,6 +37,7 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 )
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.completion_models.infrastructure.context_builder import ContextBuilder
+from eneo.completion_models.infrastructure.static_prompts import SHOW_REFERENCES_PROMPT
 from eneo.files.file_models import File, FileType
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.main.exceptions import ProviderRejectedRequestException
@@ -75,11 +76,22 @@ class _Chunks:
 
 
 class _Provider:
-    """Takes in ``words`` words, and nothing that contains ``unwanted``."""
+    """Takes in ``words`` words, and nothing that contains ``unwanted``.
 
-    def __init__(self, *, words: int = 1_000_000, unwanted: str | None = None) -> None:
+    With ``silent`` it answers what it does not want with nothing but the reason
+    why it ended. That is how a question that Gemini blocks reaches Eneo.
+    """
+
+    def __init__(
+        self,
+        *,
+        words: int = 1_000_000,
+        unwanted: str | None = None,
+        silent: bool = False,
+    ) -> None:
         self.words = words
         self.unwanted = unwanted
+        self.silent = silent
         # Whether it opens the stream before it looks at the request.
         self.answers_first = False
         self.prompts: list[list[dict[str, Any]]] = []
@@ -90,9 +102,12 @@ class _Provider:
     async def __call__(self, **kwargs: Any) -> Any:
         self.prompts.append(copy.deepcopy(kwargs["messages"]))
         refusal = self._refusal(kwargs["model"])
-        if refusal is not None and not self.answers_first:
+        blocked = self.silent and refusal is not None
+        if refusal is not None and not blocked and not self.answers_first:
             raise refusal
-        if refusal is not None:
+        if blocked:
+            answer = _blocked(stream=kwargs["stream"])
+        elif refusal is not None:
             answer = _Chunks(refusal=refusal)
         else:
             tool, self.tool_call = self.tool_call, None
@@ -125,11 +140,19 @@ def _answer(tool: str | None, *, stream: bool) -> Any:
     call = SimpleNamespace(
         index=0, id="call-1", function=SimpleNamespace(name=tool, arguments="{}")
     )
-    fields = {
-        "content": None if tool else _ANSWER,
-        "tool_calls": [call] if tool else None,
-    }
-    finish_reason = "tool_calls" if tool else "stop"
+    return _ended(
+        "tool_calls" if tool else "stop",
+        stream=stream,
+        content=None if tool else _ANSWER,
+        tool_calls=[call] if tool else None,
+    )
+
+
+def _blocked(*, stream: bool) -> Any:
+    return _ended("content_filter", stream=stream, content=None, tool_calls=None)
+
+
+def _ended(finish_reason: str, *, stream: bool, **fields: Any) -> Any:
     if not stream:
         message = SimpleNamespace(**fields, reasoning_content=None)
         choice = SimpleNamespace(message=message, finish_reason=finish_reason)
@@ -362,10 +385,11 @@ async def test_a_conversation_goes_on_after_a_question_that_was_too_long(ask) ->
     assert response.total_token_count < 1_000
 
 
+@pytest.mark.parametrize("silent", [False, True], ids=["with an error", "silently"])
 async def test_a_conversation_goes_on_after_a_question_refused_for_what_it_says(
-    ask,
+    ask, silent: bool
 ) -> None:
-    provider = _Provider(unwanted="vapen")
+    provider = _Provider(unwanted="vapen", silent=silent)
 
     _, answer = await ask(
         provider,
@@ -600,24 +624,34 @@ async def test_everything_else_gives_way_before_the_best_source(
     assert 0 <= notes < 100
 
 
-async def test_a_source_goes_along_once_the_refused_question_has_left_room_for_it(
-    ask,
+@pytest.mark.parametrize(
+    ("limits", "requests"),
+    [({}, 1), ({"words": 5_000}, 2)],
+    ids=["the provider has room", "the provider refuses first"],
+)
+async def test_the_best_source_goes_along_where_eneo_finds_no_room_for_it(
+    ask, limits: dict[str, Any], requests: int
 ) -> None:
-    provider = _Provider(words=5_000)
+    # What fits is an estimate, and the provider can take in more. Its answer has
+    # to build on what was found then too.
+    provider = _Provider(**limits)
 
     _, answer = await ask(
         provider,
         _said("protokoll " * 1_600, ""),
         question="ord " * 3_500,
-        info_blob_chunks=_knowledge(1, words=1_000),
+        info_blob_chunks=_knowledge(2, words=1_000),
         version=2,
         max_input_tokens=5_000,
     )
 
     assert answer == _ANSWER
-    first, last = (json.dumps(prompt) for prompt in provider.prompts)
-    assert "stycke-0 " not in first
-    assert "stycke-0 " in last
+    assert len(provider.prompts) == requests
+    for messages in provider.prompts:
+        [instructions, *_] = [message["content"] for message in messages]
+        assert "stycke-0 " in instructions
+        assert "stycke-1 " not in instructions
+        assert SHOW_REFERENCES_PROMPT in instructions
 
 
 async def test_no_answer_is_asked_for_without_the_sources_it_should_build_on(
@@ -675,14 +709,20 @@ async def test_the_detailed_log_holds_the_request_that_was_answered(ask) -> None
     [
         ({"words": 2}, {}, TOO_LONG),
         ({"unwanted": "kostar"}, {}, REJECTED),
-        # Eneo found no room for the source. It is no reason to ask again.
+        ({"unwanted": "kostar", "silent": True}, {}, REJECTED),
+        # The best source is not left out, so this one is no reason to ask again.
         (
             {"unwanted": "kostar"},
             {"info_blob_chunks": _knowledge(1), "version": 2, "max_input_tokens": 100},
             REJECTED,
         ),
     ],
-    ids=["too long", "for what it says", "for what it says, next to a source"],
+    ids=[
+        "too long",
+        "for what it says",
+        "for what it says, silently",
+        "for what it says, next to a source",
+    ],
 )
 async def test_a_question_the_provider_does_not_want_is_refused_with_its_reason(
     ask, limits: dict[str, Any], request_: dict[str, Any], code: str
@@ -695,7 +735,7 @@ async def test_a_question_the_provider_does_not_want_is_refused_with_its_reason(
     assert refusal.value.code == code
     # Nothing could be left out, so asking again would change nothing.
     assert len(provider.prompts) == 1
-    assert "stycke-0 " not in provider.last_prompt
+    assert ("stycke-0 " in provider.last_prompt) == ("info_blob_chunks" in request_)
 
 
 async def test_a_question_is_sent_at_most_four_times(ask) -> None:

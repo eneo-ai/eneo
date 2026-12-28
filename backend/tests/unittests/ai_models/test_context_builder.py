@@ -228,27 +228,34 @@ def test_too_long_question_is_forwarded_to_provider(context_builder: ContextBuil
     assert context.token_count > 5
 
 
-def test_too_long_required_context_skips_knowledge(
+def test_too_long_required_context_takes_only_the_best_source(
     context_builder: ContextBuilder,
 ):
+    # Whether it is too long is for the provider to say. If it is not, the answer
+    # has to build on what was found.
     input_str = "Short query"
     prompt_str = "This is a super long prompt string"
-    chunk = MagicMock(
-        text="knowledge that must not make an oversized request even larger",
-        chunk_no=1,
-        info_blob_id=uuid4(),
-        info_blob_title="Knowledge",
-    )
+    chunks = [
+        MagicMock(
+            text=text,
+            chunk_no=1,
+            info_blob_id=uuid4(),
+            info_blob_title="Knowledge",
+        )
+        for text in ("the best match", "a match that would make it even longer")
+    ]
 
     context = context_builder.build_context(
         input_str=input_str,
         prompt=prompt_str,
-        info_blob_chunks=[chunk],
+        info_blob_chunks=chunks,
         max_tokens=7,
     )
 
     assert context.input == input_str
-    assert context.prompt == prompt_str
+    assert context.prompt.startswith(prompt_str)
+    assert "the best match" in context.prompt
+    assert "even longer" not in context.prompt
     assert context.token_count > 7
 
 

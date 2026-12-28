@@ -439,7 +439,7 @@ When a call to a model provider fails, chat users see a message that names the c
 | `provider_rate_limited` | The provider refused the request with 429 | Provider quota or your usage tier | After a short wait |
 | `provider_model_not_found` | The provider answered 404 for the configured model | Model configuration: the model was removed or renamed, or the deployment name is wrong | No; correct the model under **Admin → Models** |
 | `provider_context_window_exceeded` | The provider refused the request because it is longer than the model can take in | The question, its attachments and the conversation so far; or the model's token limits in Eneo are higher than what the provider serves | Not unchanged; see [Question Too Long for the Model](#question-too-long-for-the-model) |
-| `provider_rejected_request` | The provider refused the request as invalid for another reason (400) | The request or the model configuration | No |
+| `provider_rejected_request` | The provider refused the request as invalid for another reason (400), or its content filter refused the question or stopped the answer | The request or the model configuration | No |
 | `stream_error` | Eneo failed while handling the answer | Eneo | Report it with the time it happened |
 
 Anything else keeps the general `provider_error` message. `provider_unreachable` alone does not prove that the provider is down: if every provider fails this way at the same time, check the network between Eneo and the provider first.

@@ -1283,23 +1283,21 @@ class ContextBuilder:
 
         # Local counting is an estimate. Do not reject a request solely because
         # it crosses the configured limit: provider tokenization is authoritative
-        # and may accept it. Knowledge below receives no remaining budget, while
-        # the required prompt/input is still sent so the provider can decide.
-        if tokens_used > max_tokens and not refused:
+        # and may accept it. The required parts are sent all the same, so the
+        # provider can decide.
+        if tokens_used + best_source_tokens > max_tokens and not refused:
             logger.warning(
                 "Estimated context exceeds configured model limit: "
                 "%d estimated tokens vs %d configured tokens; sending request "
                 "to provider for authoritative validation",
-                tokens_used,
+                tokens_used + best_source_tokens,
                 max_tokens,
             )
 
-        # Add the knowledge in all the space that is left.
-        tokens_left = max(max_tokens - tokens_used, 0)
-        if refused:
-            # A source is never cut, and without any the model would answer from
-            # what it happens to know. The best one is sent whatever its size.
-            tokens_left = max(tokens_left, best_source_tokens)
+        # Add the knowledge in all the space that is left. A source is never cut,
+        # and without any the model would answer from what it happens to know. The
+        # best one is sent whatever its size.
+        tokens_left = max(max_tokens - tokens_used, best_source_tokens)
         _prompt.add_knowledge(chunks=info_blob_chunks, max_tokens=tokens_left)
         prompt_text = str(_prompt)
         tokens_used += _prompt.get_tokens_of_knowledge()

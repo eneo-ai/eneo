@@ -588,6 +588,22 @@ def _refusal(exc: Exception) -> ProviderRejectedRequestException | None:
     return refusal
 
 
+def _is_blocked(response: _LiteLLMResponse) -> bool:
+    """Whether the answer is empty because the provider refused the request.
+
+    Gemini answers a question that it blocks without an error. Only the reason
+    why the answer ended tells.
+    """
+    if not response.choices:
+        return False
+    choice = response.choices[0]
+    return choice.finish_reason == "content_filter" and not (
+        choice.message.content
+        or getattr(choice.message, "reasoning_content", None)
+        or choice.message.tool_calls
+    )
+
+
 def _log_level(exc: Exception) -> int:
     """How serious a failure is before the model has answered anything. A refused
     question can still be answered: it is sent again with less in it."""
@@ -1611,7 +1627,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     **litellm_kwargs,
                 ),
             )
-            answered = True
+            answered = not _is_blocked(response)
             request_input_tokens, request_was_estimated = (
                 self._resolve_request_input_tokens(
                     response=response,
@@ -1633,6 +1649,8 @@ class TenantModelAdapter(CompletionModelAdapter):
             finish_widget_model_call(
                 response, request_input_tokens, request_output_tokens
             )
+            if not answered:
+                raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
             cumulative_output_tokens += request_output_tokens
             used_output_estimate = used_output_estimate or request_output_was_estimated
             context_output_token_estimate = (
@@ -2224,6 +2242,11 @@ class TenantModelAdapter(CompletionModelAdapter):
                         or self.has_tool_calls
                     )
 
+                @property
+                def is_blocked(self) -> bool:
+                    """As ``_is_blocked``, for an answer that is streamed."""
+                    return self.finish_reason == "content_filter" and not self.has_begun
+
                 def usage_completion(self, *, stop: bool) -> Completion:
                     usage = self.usage
                     if self.used_input_estimate and usage is not None:
@@ -2543,6 +2566,8 @@ class TenantModelAdapter(CompletionModelAdapter):
                         else None,
                     ):
                         yield comp
+                    if result.is_blocked:
+                        raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
                     break
                 except Exception as exc:
                     refusal = None if result.has_begun else _refusal(exc)
