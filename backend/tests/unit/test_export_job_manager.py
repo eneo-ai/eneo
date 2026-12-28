@@ -1,6 +1,7 @@
 """Unit tests for ExportJobManager Redis operations."""
 
 import json
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -165,7 +166,6 @@ class TestExportJobRetrieval:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -213,7 +213,6 @@ class TestExportJobProgressUpdates:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": None,
             "completed_at": None,
@@ -314,7 +313,6 @@ class TestExportJobCompletion:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -390,7 +388,6 @@ class TestExportJobCancellation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -399,20 +396,6 @@ class TestExportJobCancellation:
         redis_mock.get.return_value = json.dumps(job_data)
 
         return manager, redis_mock, job_id, tenant_id
-
-    @pytest.mark.asyncio
-    async def test_set_cancelled_flags_job(self, manager_with_cancellable_job):
-        """Verify cancellation sets the cancelled flag."""
-        manager, redis_mock, job_id, tenant_id = manager_with_cancellable_job
-
-        result = await manager.set_cancelled(tenant_id, job_id)
-
-        assert result is True
-
-        # Verify Redis was updated with cancelled flag
-        call_args = redis_mock.setex.call_args
-        stored_data = json.loads(call_args[0][2])
-        assert stored_data["cancelled"] is True
 
     @pytest.mark.asyncio
     async def test_set_cancelled_returns_false_for_completed_job(self):
@@ -443,7 +426,6 @@ class TestExportJobCancellation:
             "file_path": "/app/exports/test.csv",
             "file_size_bytes": 1024000,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -457,38 +439,6 @@ class TestExportJobCancellation:
         redis_mock.setex.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_is_cancelled_returns_true_when_flagged(
-        self, manager_with_cancellable_job
-    ):
-        """Verify is_cancelled detects cancellation flag."""
-        manager, redis_mock, job_id, tenant_id = manager_with_cancellable_job
-
-        # Update mock to return cancelled job
-        now = datetime.now(timezone.utc)
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "processing",
-            "progress": 25,
-            "total_records": 1000,
-            "processed_records": 250,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": True,  # Flag set
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        result = await manager.is_cancelled(tenant_id, job_id)
-
-        assert result is True
-
-    @pytest.mark.asyncio
     async def test_is_cancelled_returns_true_for_missing_job(
         self, manager_with_cancellable_job
     ):
@@ -499,6 +449,67 @@ class TestExportJobCancellation:
         result = await manager.is_cancelled(tenant_id, job_id)
 
         assert result is True
+
+
+class _Redis:
+    """What the manager uses of Redis. Something can happen right after a read."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+        self.after_read: Callable[[], Awaitable[object]] | None = None
+
+    async def get(self, key: str) -> str | None:
+        value = self.data.get(key)
+        meanwhile, self.after_read = self.after_read, None
+        if meanwhile is not None:
+            await meanwhile()
+        return value
+
+    async def setex(self, key: str, _seconds: int, value: str) -> None:
+        self.data[key] = value
+
+    async def exists(self, key: str) -> int:
+        return int(key in self.data)
+
+
+class TestCancellationAndTheWorker:
+    """The one who cancels and the worker can write at the same time."""
+
+    @pytest.fixture
+    async def export(self):
+        redis, tenant_id, job_id = _Redis(), uuid4(), uuid4()
+        manager = ExportJobManager(redis)
+        await manager.create_job(job_id, tenant_id)
+        assert not await manager.is_cancelled(tenant_id, job_id)
+        return manager, redis, (tenant_id, job_id)
+
+    @pytest.mark.asyncio
+    async def test_the_worker_is_told_of_a_cancellation(self, export):
+        manager, _, job = export
+
+        assert await manager.set_cancelled(*job)
+
+        assert await manager.is_cancelled(*job)
+
+    @pytest.mark.asyncio
+    async def test_a_report_of_progress_does_not_undo_a_cancellation(self, export):
+        manager, redis, job = export
+        redis.after_read = lambda: manager.set_cancelled(*job)
+
+        await manager.update_progress(*job, processed_records=50, total_records=100)
+
+        assert await manager.is_cancelled(*job)
+        assert (await manager.get_job(*job)).progress == 50
+
+    @pytest.mark.asyncio
+    async def test_a_late_cancellation_does_not_reopen_an_export(self, export):
+        """It would hold one of the organisation's places until it expired."""
+        manager, redis, job = export
+        redis.after_read = lambda: manager.complete_job(*job, "/exports/a.csv", 9, 100)
+
+        await manager.set_cancelled(*job)
+
+        assert (await manager.get_job(*job)).status is ExportJobStatus.COMPLETED
 
 
 class TestExportJobConcurrencyLimit:
@@ -542,7 +553,6 @@ class TestExportJobConcurrencyLimit:
                 "file_path": None,
                 "file_size_bytes": None,
                 "error_message": None,
-                "cancelled": False,
                 "created_at": now.isoformat(),
                 "started_at": now.isoformat(),
                 "completed_at": None,
@@ -610,7 +620,6 @@ class TestExportJobConcurrencyLimit:
                 "file_path": None if status == "processing" else "/path/file.csv",
                 "file_size_bytes": None if status == "processing" else 1024,
                 "error_message": None,
-                "cancelled": False,
                 "created_at": now.isoformat(),
                 "started_at": now.isoformat(),
                 "completed_at": now.isoformat() if status == "completed" else None,
@@ -674,7 +683,6 @@ class TestExportJobCleanup:
                 "file_path": "/path/file.csv",
                 "file_size_bytes": 1024,
                 "error_message": None,
-                "cancelled": False,
                 "created_at": past.isoformat() if is_expired else now.isoformat(),
                 "started_at": past.isoformat() if is_expired else now.isoformat(),
                 "completed_at": past.isoformat() if is_expired else now.isoformat(),
@@ -845,7 +853,6 @@ class TestExportJobDomainModel:
             "file_path": "/app/exports/test.csv",
             "file_size_bytes": 2048000,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
