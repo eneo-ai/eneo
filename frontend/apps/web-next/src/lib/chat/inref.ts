@@ -48,13 +48,17 @@ export function resolveInrefs(text: string, sourceIds: (string | undefined)[]): 
 
 const INREF_TAG_AND_SPACES = new RegExp(`[ \\t]*${INREF_TAG.source}`, "g");
 
+/** The start of a citation, at the end of an answer that was stopped there. */
+const CUT_OFF_INREF = /<inref(?:\s[^<>]*)?$/;
+
 /**
- * An answer without its citations, for a copy or a screen reader: "9–17
- * <inref/>." reads "9–17.". A line break before one stays. An answer that was
- * stopped in the middle of a citation ends before it.
+ * A finished answer without its citations, for a copy or a screen reader:
+ * "9–17 <inref/>." reads "9–17.". A line break before one stays. An answer that
+ * was stopped in the middle of a citation ends before it, but no more text
+ * comes, so a lone "<" at the end is what the answer says.
  */
 export function stripInrefs(text: string): string {
-  return trimPartialInref(text).replace(INREF_TAG_AND_SPACES, "");
+  return text.replace(CUT_OFF_INREF, "").replace(INREF_TAG_AND_SPACES, "");
 }
 
 /**

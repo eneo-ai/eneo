@@ -9,6 +9,9 @@ const CLOSING_TAG = "</inref>";
 // with the spaces before it.
 const INREF = /[ \t]*<inref\s+id="[^"]+"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
 
+// The start of a citation, at the end of an answer that was stopped there.
+const CUT_OFF_INREF = /<inref(?:\s[^<>]*)?$/;
+
 /**
  * Splits streamed answer text into what can be shown now and a trailing
  * fragment that may still become an `<inref …/>` or `</inref>` tag.
@@ -28,12 +31,19 @@ export function splitPendingInref(buffer: string): [ready: string, pending: stri
 }
 
 /**
+ * An answer that was stopped in the middle of a citation ends before it. No
+ * more text comes now, so a lone "<" at the end is what the answer says.
+ */
+export function withoutCutOffInref(answer: string): string {
+  return answer.replace(CUT_OFF_INREF, "");
+}
+
+/**
  * An answer without its citations, for a copy or a screen reader: "9–17
- * <inref/>." reads "9–17.". A line break before one stays. An answer that was
- * stopped in the middle of a citation ends before it.
+ * <inref/>." reads "9–17.". A line break before one stays.
  */
 export function stripInrefs(answer: string): string {
-  return splitPendingInref(answer)[0].replace(INREF, "");
+  return withoutCutOffInref(answer).replace(INREF, "");
 }
 
 /**

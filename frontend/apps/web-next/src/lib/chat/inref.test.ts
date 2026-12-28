@@ -81,7 +81,14 @@ describe("stripInrefs", () => {
   });
 
   it("removes a tag that the answer was stopped in", () => {
-    expect(stripInrefs('Fakta.<inref id="a54')).toBe("Fakta.");
+    const tag = '<inref id="a5477f85"/>';
+    for (let end = "<inref".length; end < tag.length; end++) {
+      expect(stripInrefs(`Fakta.${tag.slice(0, end)}`)).toBe("Fakta.");
+    }
+  });
+
+  it.each(["<", "1 <<", "</", "a < b"])("keeps an answer that ends with %j in full", (answer) => {
+    expect(stripInrefs(answer)).toBe(answer);
   });
 });
 

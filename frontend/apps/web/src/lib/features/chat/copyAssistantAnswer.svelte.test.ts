@@ -37,4 +37,11 @@ describe("copyAssistantAnswer", () => {
     expect(markdown.trim()).toBe("Öppet **9–17**");
     expect(plain).toBe("Öppet 9–17");
   });
+
+  it("copies the character that a reference begins with when the answer ends there", async () => {
+    const { markdown, plain } = await copied("Mindre än skrivs <");
+
+    expect(markdown).toBe("Mindre än skrivs <");
+    expect(plain).toBe("Mindre än skrivs <");
+  });
 });
