@@ -88,6 +88,9 @@ const shown = (name: "model" | "user") => [
 ];
 const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 const retry = page.getByRole("button", { name: m.retry(), exact: true });
+/** Just under the limit for high use in 30 days, and over the one for 29. */
+const nearTheLimit = 490_000;
+const level = (name: string) => page.getByText(name, { exact: true });
 
 /** The period begins on 24 November. Each press begins it a day later. */
 async function beginLater(picker = 0) {
@@ -224,6 +227,16 @@ describe("the usage of each model and user", () => {
     expect(shown("model")).toEqual(["model-29"]);
   });
 
+  it("has a level for each user, which follows the number of days", async () => {
+    api.getUsersSummary.mockImplementation(async (range) => byUser(days(range), nearTheLimit));
+    openUsage();
+    await expect.element(level(m.usage_level_medium())).toBeVisible();
+
+    await beginLater(1);
+
+    await expect.element(level(m.usage_level_high())).toBeVisible();
+  });
+
   it("begins at the first page of another period, and leaves the person in the date", async () => {
     url.searchParams.set("page", "2");
     try {
@@ -326,9 +339,12 @@ describe("the usage of one user", () => {
   });
 
   it("has the same level as in the list of users", async () => {
-    // Under the limit for 30 days, and over the one for 29.
-    api.getUserSummary.mockResolvedValue(oneUser(1, 490_000));
+    api.getUserSummary.mockImplementation(async (_, range) => oneUser(days(range), nearTheLimit));
     openUser();
-    await expect.element(page.getByText(m.usage_level_medium(), { exact: true })).toBeVisible();
+    await expect.element(level(m.usage_level_medium())).toBeVisible();
+
+    await beginLater();
+
+    await expect.element(level(m.usage_level_high())).toBeVisible();
   });
 });
