@@ -282,8 +282,7 @@
                 <div class="pb-4">
                   <LoadError
                     message={m.insights_some_failed()}
-                    loading={(activity.failed && activity.loading) ||
-                      (tokens.failed && tokens.loading)}
+                    loading={[activity, tokens].every((one) => one.loading || !one.failed)}
                     onretry={retry}
                   />
                 </div>
