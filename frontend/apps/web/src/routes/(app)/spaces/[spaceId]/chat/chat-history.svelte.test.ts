@@ -61,12 +61,11 @@ const conversation = (id: number) => ({
 const list = vi.fn();
 const remove = vi.fn();
 
+type Opened = { open?: number; total: number; test?: boolean; tab?: string };
 /** Opens the history with the two newest of `total` conversations, and `open` in the chat. */
-function openHistory({ open, total, test }: { open?: number; total: number; test?: boolean }) {
+function openHistory({ open, total, test, tab = "history" }: Opened) {
   const opened = (open ? `&session_id=c${open}` : "") + (test ? "&test_specialists=1" : "");
-  route.url = new URL(
-    `https://eneo.test/spaces/s1/chat/?type=assistant&id=a1&tab=history${opened}`
-  );
+  route.url = new URL(`https://eneo.test/spaces/s1/chat/?type=assistant&id=a1&tab=${tab}${opened}`);
   replaceShallowState(route, route.url, {});
   const { container } = render(ChatPage, {
     data: {
@@ -222,6 +221,16 @@ it("does not leave a test of drafts to the chat that follows it", async () => {
   // Loaded again, the page opens a test when the address says so and names no conversation.
   await expect.poll(() => addressParams().get("session_id")).toBeNull();
   expect(addressParams().get("test_specialists")).toBeNull();
+});
+
+it("names the tab that is shown when the assistant has no insights to show", async () => {
+  openHistory({ total: 2, tab: "insights" });
+  await expect
+    .element(page.getByRole("tab", { name: m.chat() }))
+    .toHaveAttribute("aria-selected", "true");
+  opened.chat.currentConversation = conversation(2);
+  await expect.poll(() => addressParams().get("session_id")).toBe("c2");
+  expect(addressParams().get("tab")).toBe("chat");
 });
 
 it("keeps naming the open conversation when another one is deleted", async () => {
