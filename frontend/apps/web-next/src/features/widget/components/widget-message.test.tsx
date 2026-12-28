@@ -63,6 +63,20 @@ describe("WidgetMessage source links", () => {
     );
   });
 
+  it("shows no part of a reference that the answer was stopped in", () => {
+    renderInApp(
+      <ol>
+        <WidgetMessage
+          message={{ ...message([]), answer: 'Se taxan <inref id="aaaa' }}
+          index={0}
+          isLast
+          isLoading={false}
+        />
+      </ol>
+    );
+    expect(screen.getByText(/Se taxan/).textContent?.trim()).toBe("Se taxan");
+  });
+
   it("a knowledge source links out only to an absolute web address", () => {
     renderInApp(
       <ol>

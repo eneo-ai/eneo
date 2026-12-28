@@ -5,6 +5,10 @@
 const TAG = "<inref";
 const CLOSING_TAG = "</inref>";
 
+// A citation in every form a model writes it, as the Markdown lexer reads it,
+// with the spaces before it.
+const INREF = /[ \t]*<inref\s+id="[^"]+"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
+
 /**
  * Splits streamed answer text into what can be shown now and a trailing
  * fragment that may still become an `<inref …/>` or `</inref>` tag.
@@ -21,6 +25,15 @@ export function splitPendingInref(buffer: string): [ready: string, pending: stri
   const tail = buffer.slice(start);
   if (!couldBecomeTag(tail) || tail.includes(">")) return [buffer, ""];
   return [buffer.slice(0, start), tail];
+}
+
+/**
+ * An answer without its citations, for a copy or a screen reader: "9–17
+ * <inref/>." reads "9–17.". A line break before one stays. An answer that was
+ * stopped in the middle of a citation ends before it.
+ */
+export function stripInrefs(answer: string): string {
+  return splitPendingInref(answer)[0].replace(INREF, "");
 }
 
 /**

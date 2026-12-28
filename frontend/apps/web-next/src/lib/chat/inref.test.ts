@@ -72,6 +72,17 @@ describe("stripInrefs", () => {
   it("removes tags without replacement", () => {
     expect(stripInrefs('Fakta.<inref id="a5477f85"/> Mer.')).toBe("Fakta. Mer.");
   });
+
+  it("removes the spaces before a tag, and keeps a line break", () => {
+    expect(stripInrefs('Öppet 9–17 <inref id="a5477f85"/>. Ring oss.')).toBe(
+      "Öppet 9–17. Ring oss."
+    );
+    expect(stripInrefs('Öppet.\n<inref id="a5477f85"/>\nRing oss.')).toBe("Öppet.\n\nRing oss.");
+  });
+
+  it("removes a tag that the answer was stopped in", () => {
+    expect(stripInrefs('Fakta.<inref id="a54')).toBe("Fakta.");
+  });
 });
 
 describe("trimPartialInref", () => {

@@ -14,6 +14,7 @@
   import { initReferenceContext } from "./ReferenceContext.js";
   import { setDefaultCodeLanguage } from "./CodeLanguageContext.js";
   import { cn } from "$lib/utils.js";
+  import { splitPendingInref } from "$lib/features/chat/inrefBuffer";
   import type { CustomRenderers } from "./CustomComponents.js";
   import type { InfoBlob } from "@eneo/eneo-js";
   import type { ClassValue } from "svelte/elements";
@@ -53,7 +54,8 @@
   });
   setDefaultCodeLanguage(() => defaultCodeLanguage);
 
-  const tokens = $derived(lexer.lex(source));
+  // An answer that was stopped in the middle of a citation ends before it.
+  const tokens = $derived(lexer.lex(customRenderers.inref ? splitPendingInref(source)[0] : source));
 </script>
 
 <div class={cn("prose text-lg break-words", cls)}>

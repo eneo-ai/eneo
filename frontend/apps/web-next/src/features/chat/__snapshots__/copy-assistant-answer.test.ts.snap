@@ -2,7 +2,7 @@
 
 exports[`assistantRichTextClipboardPayload > preserves the complete clipboard representation of **Answer** <inref id="aaaaaaaa"/> <script>alert(1)</script> [link](javascript:alert(1)) 1`] = `
 {
-  "html": "<p><strong>Answer</strong>   <span title="Blocked URL: undefined" class="text-gray-500">link [blocked]</span></p>",
+  "html": "<p><strong>Answer</strong>  <span title="Blocked URL: undefined" class="text-gray-500">link [blocked]</span></p>",
   "plainText": "Answer  link [blocked]",
 }
 `;

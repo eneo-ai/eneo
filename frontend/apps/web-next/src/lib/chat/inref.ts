@@ -46,9 +46,15 @@ export function resolveInrefs(text: string, sourceIds: (string | undefined)[]): 
   });
 }
 
-/** Removes inref tags without replacement (clipboard copy). */
+const INREF_TAG_AND_SPACES = new RegExp(`[ \\t]*${INREF_TAG.source}`, "g");
+
+/**
+ * An answer without its citations, for a copy or a screen reader: "9–17
+ * <inref/>." reads "9–17.". A line break before one stays. An answer that was
+ * stopped in the middle of a citation ends before it.
+ */
 export function stripInrefs(text: string): string {
-  return text.replace(INREF_TAG, "");
+  return trimPartialInref(text).replace(INREF_TAG_AND_SPACES, "");
 }
 
 /**
