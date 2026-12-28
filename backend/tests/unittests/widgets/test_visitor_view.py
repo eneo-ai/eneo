@@ -810,6 +810,18 @@ def test_text_after_a_citation_that_is_never_finished_is_kept(unfinished, follow
         assert _visible_text(view, [answer[:cut], answer[cut:]]) == answer
 
 
+@pytest.mark.parametrize("follows", ["31/03.", " om 5 > 3.", ""])
+@pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
+def test_an_unfinished_citation_hides_nothing_after_the_next_one(unfinished, follows):
+    start = f"Ansök {unfinished.format('a5477f85')}"
+    answer = f'{start}<inref id="b3291cc0"/>{follows}'
+
+    assert strip_inline_references(answer) == start + follows
+    for cut in range(len(answer) + 1):
+        view = VisitorView(_widget(show_sources=False))
+        assert _visible_text(view, [answer[:cut], answer[cut:]]) == start + follows
+
+
 @pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
 def test_a_citation_that_the_answer_was_cut_off_in_is_left_out(unfinished):
     answer = f"Ansök {unfinished.format('a5477f85')}"

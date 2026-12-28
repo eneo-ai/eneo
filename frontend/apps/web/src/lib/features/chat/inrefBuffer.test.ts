@@ -71,6 +71,12 @@ describe.each(UNFINISHED_CITATIONS.map((form) => form.replace("{}", "aaaaaaaa"))
       expect(withoutCutOffInref(answer)).toBe(answer);
     });
 
+    it.each(["31/03.", " om 5 > 3.", ""])("hides nothing after the next one: %j", (text) => {
+      const answer = `Ansök ${unfinished}${A}${text}`;
+      expect(stripInrefs(answer)).toBe(`Ansök ${unfinished}${text}`);
+      expect(withoutCutOffInref(answer)).toBe(answer);
+    });
+
     it("is held back while it can be finished, and left out where the answer ends", () => {
       expect(splitPendingInref(`Ansök.${unfinished}`)).toEqual(["Ansök.", unfinished]);
       expect(stripInrefs(`Ansök.${unfinished}`)).toBe("Ansök.");

@@ -72,6 +72,16 @@ describe("Markdown while streaming", () => {
     expect(container.textContent).toContain("Sista dagen är 31 mars.");
   });
 
+  it("shows a citation that comes right after one that is never finished", async () => {
+    const { container } = render(Markdown, {
+      source: 'Ansök <inref id="aaaaaaaa<inref id="bbbbbbbb"/>31/03.',
+      customRenderers: { inref: InrefProbe }
+    });
+    const probe = container.querySelector("[data-inref-probe]") as HTMLElement | null;
+    expect(probe?.dataset.current).toBe("bbbbbbbb");
+    expect(container.textContent).toContain("31/03.");
+  });
+
   it.each(["<", "1 <<", "</"])("shows an answer that ends with %j in full", async (source) => {
     const { container } = render(Markdown, { source, customRenderers: { inref: InrefProbe } });
     expect(container.textContent?.trim()).toBe(source);

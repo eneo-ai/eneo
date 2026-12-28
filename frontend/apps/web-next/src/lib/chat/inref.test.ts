@@ -34,6 +34,14 @@ describe.each(UNFINISHED_CITATIONS.map((form) => form.replace("{}", "a5477f85"))
       expect(resolveInrefs(answer, SOURCES)).toBe(answer.replace("<", "&lt;"));
     });
 
+    it.each(["31/03.", " om 5 > 3.", ""])("hides nothing after the next one: %j", (text) => {
+      const answer = `Ansök ${unfinished}<inref id="b3291cc0"/>${text}`;
+      expect(stripInrefs(answer)).toBe(`Ansök ${unfinished}${text}`);
+      expect(resolveInrefs(answer, SOURCES)).toBe(
+        `Ansök ${unfinished.replace("<", "&lt;")}\uE0002\uE001${text}`
+      );
+    });
+
     it("is hidden while it can be finished, and left out where the answer ends", () => {
       expect(trimPartialInref(`Ansök.${unfinished}`)).toBe("Ansök.");
       expect(stripInrefs(`Ansök.${unfinished}`)).toBe("Ansök.");
