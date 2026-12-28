@@ -84,11 +84,6 @@ _AUDIT_SESSION_RATE_LIMIT = RateLimitConfig(
 
 _AUDIT_LOG_VIEW_ON_GET = (
     "Audited read: records AUDIT_LOG_VIEWED with the session's justification and "
-    "slides the audit session's idle expiry (Redis TTL and cookie). Recording the "
-    "access is the purpose of the audit trail; the logs go only to the caller."
-)
-_AUDIT_USER_LOGS_ON_GET = (
-    "Audited read: records AUDIT_LOG_VIEWED with the session's justification and "
     "slides the audit session's idle expiry. Recording the access is the purpose of "
     "the audit trail; the logs go only to the caller."
 )
@@ -566,8 +561,7 @@ async def list_audit_logs(
     # Enrich logs with actor information for UI display
     enriched_logs = await _enrich_logs_with_actor_info(logs, session)
 
-    # Create response object
-    response_data = AuditLogListResponse.model_validate(
+    return AuditLogListResponse.model_validate(
         {
             "logs": enriched_logs,
             "total_count": total_count,
@@ -576,17 +570,6 @@ async def list_audit_logs(
             "total_pages": total_pages,
         }
     )
-
-    # Convert to JSON response so we can set cookie
-    response = JSONResponse(
-        content=response_data.model_dump(mode="json"), status_code=200
-    )
-
-    # The server-side session was just extended; give the browser's cookie the
-    # same fresh hour so an active reader is not asked for a reason again.
-    set_session_cookie(response, access.session_id)
-
-    return response
 
 
 @router.get(
@@ -599,7 +582,7 @@ async def list_audit_logs(
     authentication=Authentication.USER,
     authorization=Permission.ADMIN,
     reason=_AUDIT_ADMIN_ACCESS_REASON,
-    effect_on_get=_AUDIT_USER_LOGS_ON_GET,
+    effect_on_get=_AUDIT_LOG_VIEW_ON_GET,
 )
 async def get_user_logs(
     user_id: Annotated[UUID, Path(..., description="User ID for GDPR export")],
@@ -926,7 +909,6 @@ async def export_audit_logs(
         metadata=metadata,
     )
 
-    set_session_cookie(response, access.session_id)
     return response
 
 
@@ -1204,7 +1186,6 @@ async def download_export(
         actor_type=actor_type,
         signed_link=False,
     )
-    set_session_cookie(response, access.session_id)
     return response
 
 
