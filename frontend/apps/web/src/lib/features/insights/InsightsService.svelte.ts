@@ -30,6 +30,9 @@ class InsightsService {
   conversationsLoaded = $state(false);
   /** The latest request for conversations failed. Stays while they are loaded again. */
   conversationsFailed = $state(false);
+  /** What is on its way to the list: a new one, or its next page. An earlier request, whose
+   * answer is left out, does not count. */
+  conversationsLoading = $state<"list" | "more" | null>(null);
   #nextCursor = $state<string | undefined>(undefined);
   /** Conversations to explore */
   conversations: ConversationSparse[] = $state([]);
@@ -113,6 +116,7 @@ class InsightsService {
     this.totalConversationCount = 0;
     this.conversationsLoaded = false;
     this.conversationsFailed = false;
+    this.conversationsLoading = null;
   }
 
   async #updateConversations(append = false) {
@@ -142,6 +146,7 @@ class InsightsService {
     }
 
     const requestId = ++this.#conversationsRequestId;
+    this.conversationsLoading = append ? "more" : "list";
 
     try {
       const conversations = await this.#eneo.analytics.insights.conversations.list({
@@ -184,19 +189,19 @@ class InsightsService {
       }
       this.conversationsFailed = true;
     }
+    this.conversationsLoading = null;
   }
 
-  loadMoreConversations = createAsyncState(async () => {
-    if (!this.#nextCursor) {
-      return;
-    }
-    await this.#updateConversations(true);
-  });
+  async loadMoreConversations() {
+    if (this.hasMoreConversations) await this.#updateConversations(true);
+  }
 
   /** Asks again for what could not be loaded: the next page, or the list from its start. */
-  retryConversations = createAsyncState(() => this.#updateConversations(this.hasMoreConversations));
+  retryConversations() {
+    return this.#updateConversations(this.hasMoreConversations);
+  }
 
-  searchConversations = createAsyncState(async (nameFilter: string) => {
+  async searchConversations(nameFilter: string) {
     const normalized = nameFilter.trim();
     if (normalized === this.conversationFilter.trim()) {
       return;
@@ -206,7 +211,7 @@ class InsightsService {
     this.previewedConversation = null;
     this.previewLoadError = null;
     await this.#updateConversations();
-  });
+  }
 
   loadConversationPreview = createAsyncState(async (conversation: { id: string }) => {
     this.previewLoadError = null;
