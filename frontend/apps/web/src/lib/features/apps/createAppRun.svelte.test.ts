@@ -1,7 +1,7 @@
 import type { App } from "@eneo/eneo-js";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../app.css";
 import { m } from "$lib/paraglide/messages";
 import { expectNoAxeViolations } from "$lib/test/axe";
@@ -229,22 +229,42 @@ describe.each([
   ["the dashboard", DashboardPage]
 ])("a recording in %s", (_, AppPage) => {
   const recording = () => page.getByText(m.recording_in_progress(), { exact: true });
+  const newMicrophone = () => new AudioContext().createMediaStreamDestination().stream;
+  const isOn = (microphone: MediaStream) => microphone.getAudioTracks()[0].readyState === "live";
+
+  /** Opens an app that records, in a browser with this answer about the microphone. */
+  function openRecorder(answer: () => Promise<MediaStream>) {
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(answer);
+    opened = app("a1", microphoneInput);
+    return open(AppPage);
+  }
+
+  /** Opens it in a browser that gives another microphone each time. */
+  async function openWithMicrophones() {
+    const given: MediaStream[] = [];
+    openRecorder(async () => {
+      given.push(newMicrophone());
+      return given.at(-1)!;
+    });
+    await vi.waitFor(() => expect(given).toHaveLength(1));
+    return given;
+  }
 
   async function record() {
-    const stream = new AudioContext().createMediaStreamDestination().stream;
-    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(stream);
-    opened = app("a1", microphoneInput);
-    const view = open(AppPage);
+    const microphone = newMicrophone();
+    const view = openRecorder(async () => microphone);
     await expect.element(recording()).not.toBeInTheDocument();
     await button(m.start_recording()).click();
-    return { ...view, microphone: stream.getAudioTracks()[0] };
+    return { ...view, microphone };
   }
+
+  afterEach(() => void vi.restoreAllMocks());
 
   it("goes on while the results are shown, and the tab says so until it is stopped", async () => {
     const { container, microphone } = await record();
     await tab(m.results()).click();
     await expect.element(button(m.stop_recording())).not.toBeInTheDocument();
-    expect(microphone.readyState).toBe("live");
+    expect(isOn(microphone)).toBe(true);
     await expect.element(recording()).toBeVisible();
     await expectNoAxeViolations(container);
 
@@ -258,6 +278,80 @@ describe.each([
     await expect.element(recording()).toBeVisible();
     await switchTo("a2");
     await expect.element(recording()).not.toBeInTheDocument();
-    expect(microphone.readyState).toBe("ended");
+    expect(isOn(microphone)).toBe(false);
+  });
+
+  it("is all that the microphone is on for while the results are shown", async () => {
+    const given = await openWithMicrophones();
+    await tab(m.results()).click();
+    await vi.waitFor(() => expect(isOn(given[0])).toBe(false));
+
+    await tab(m.run()).click();
+    await button(m.start_recording()).click();
+    await expect.element(button(m.stop_recording())).toBeVisible();
+    expect(given.map(isOn)).toEqual([false, true]);
+  });
+
+  it("starts when the microphone comes, once, if it was asked for before that", async () => {
+    const microphone = newMicrophone();
+    let give!: () => void;
+    const start = vi.spyOn(MediaRecorder.prototype, "start");
+    openRecorder(() => new Promise((resolve) => (give = () => resolve(microphone))));
+    await button(m.start_recording()).click();
+    await button(m.start_recording()).click();
+    expect(start).not.toHaveBeenCalled();
+
+    give();
+    await expect.element(button(m.stop_recording())).toBeVisible();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("does not keep a microphone that comes after the app has been left", async () => {
+    const microphone = newMicrophone();
+    let give: (() => void) | undefined;
+    const { switchTo } = openRecorder(
+      () => new Promise((resolve) => (give = () => resolve(microphone)))
+    );
+    await vi.waitFor(() => expect(give).toBeDefined());
+    await switchTo("a2");
+    give!();
+    await vi.waitFor(() => expect(isOn(microphone)).toBe(false));
+  });
+
+  it("can start when a microphone that was refused has been allowed", async () => {
+    let isAllowed = false;
+    openRecorder(async () => {
+      if (isAllowed) return newMicrophone();
+      throw new DOMException("Permission denied", "NotAllowedError");
+    });
+    const refusal = page.getByText(m.recording_error_permission());
+    await expect.element(refusal).toBeVisible();
+    await button(m.start_recording()).click();
+    await expect.element(refusal).toBeVisible();
+
+    isAllowed = true;
+    await button(m.start_recording()).click();
+    await expect.element(button(m.stop_recording())).toBeVisible();
+    await expect.element(refusal).not.toBeInTheDocument();
+  });
+
+  it("can start with another microphone when the first one has been unplugged", async () => {
+    const given = await openWithMicrophones();
+    given[0].getAudioTracks()[0].stop();
+    await button(m.start_recording()).click();
+    await expect.element(button(m.stop_recording())).toBeVisible();
+    expect(given.map(isOn)).toEqual([false, true]);
+  });
+
+  it("still says that it could not start when the results have been shown", async () => {
+    vi.spyOn(MediaRecorder.prototype, "start").mockImplementation(() => {
+      throw new Error("not supported");
+    });
+    await record();
+    await expect.element(page.getByText(m.recording_error())).toBeVisible();
+    await tab(m.results()).click();
+    await expect.element(page.getByText(m.recording_error())).not.toBeVisible();
+    await tab(m.run()).click();
+    await expect.element(page.getByText(m.recording_error())).toBeVisible();
   });
 });
