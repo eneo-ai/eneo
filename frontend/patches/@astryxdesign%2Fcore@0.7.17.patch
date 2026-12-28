@@ -90,7 +90,7 @@ index 4b70fcf650080c6663888ab8a5f1d7c9e2d398ab..5f1da7241690cc39e50b7edaa556eebb
       * The step increment for the input.
       * @default 1
 diff --git a/dist/NumberInput/NumberInput.js b/dist/NumberInput/NumberInput.js
-index 9f76b144a5f0bf63b09be33b1bc8650acd875609..a1bdc0e1a2b37c1c4dc2624831be49888340c9bd 100644
+index 9f76b144a5f0bf63b09be33b1bc8650acd875609..801bae7c98d635f32177d8621e08ec790d69cbd3 100644
 --- a/dist/NumberInput/NumberInput.js
 +++ b/dist/NumberInput/NumberInput.js
 @@ -278,6 +278,7 @@ export function NumberInput({
@@ -144,6 +144,20 @@ index 9f76b144a5f0bf63b09be33b1bc8650acd875609..a1bdc0e1a2b37c1c4dc2624831be4988
  
    // Handle focus
    // Tab into the field selects its text so typing replaces it. With
+@@ -570,8 +578,12 @@ export function NumberInput({
+     if (pendingInput.trim() === '') {
+       return null;
+     }
++    // Eneo patch: a number that is refused is not stepped from either.
++    if (getNumberInputRejection(pendingInput, rejectionRules) !== null) {
++      return value ?? null;
++    }
+     return parseInput(pendingInput) ?? value ?? null;
+-  }, [parseInput, pendingInput, value]);
++  }, [parseInput, pendingInput, rejectionRules, value]);
+   const getNextValue = useCallback(direction => getSteppedValue({
+     currentValue: valueForStepping,
+     direction,
 diff --git a/dist/NumberInput/numberInputCommit.d.ts b/dist/NumberInput/numberInputCommit.d.ts
 index 9a613d4fcd2eccb9961f6028e70ff391e6a1020f..8756c5d648e05643d5ae44195c65ee33b52aba48 100644
 --- a/dist/NumberInput/numberInputCommit.d.ts
@@ -254,7 +268,7 @@ index 017dd4d1892de175dc7e29c518e7da8242c37f18..6895b519d48f05e7a869efdd8fb1ad8d
    doc.head.appendChild(style);
  }
 diff --git a/src/NumberInput/NumberInput.tsx b/src/NumberInput/NumberInput.tsx
-index b4efc7082161077b9c1eba16e1ac4666122be200..39663d05f2dff2bedaf4ddb515b3b25fb686feb1 100644
+index b4efc7082161077b9c1eba16e1ac4666122be200..fb5da9cecc2351fce1222b803b27ed4b15506094 100644
 --- a/src/NumberInput/NumberInput.tsx
 +++ b/src/NumberInput/NumberInput.tsx
 @@ -272,7 +272,8 @@ export interface NumberInputEntryError {
@@ -371,6 +385,20 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..39663d05f2dff2bedaf4ddb515b3b25f
    );
  
    // Handle focus
+@@ -1055,8 +1084,12 @@ export function NumberInput({
+     if (pendingInput.trim() === '') {
+       return null;
+     }
++    // Eneo patch: a number that is refused is not stepped from either.
++    if (getNumberInputRejection(pendingInput, rejectionRules) !== null) {
++      return value ?? null;
++    }
+     return parseInput(pendingInput) ?? value ?? null;
+-  }, [parseInput, pendingInput, value]);
++  }, [parseInput, pendingInput, rejectionRules, value]);
+ 
+   const getNextValue = useCallback(
+     (direction: StepDirection) =>
 diff --git a/src/NumberInput/numberInputCommit.ts b/src/NumberInput/numberInputCommit.ts
 index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..6f06ce4687b297dba8525d5d5b1c848b75f6e857 100644
 --- a/src/NumberInput/numberInputCommit.ts

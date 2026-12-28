@@ -121,9 +121,13 @@ describe("NumberInput", () => {
     expect(onChange.mock.calls).toEqual(commits);
   });
 
-  it("steps from the committed number, not from the one it rejects", () => {
-    const { field, onChange, write } = renderField();
-    write("5");
+  it.each([
+    ["5", { min: 1000 }],
+    // Within the range, once it is read as 128.
+    ["128,000", { min: 1 }]
+  ])("steps from the committed number, not from %s, which it rejects", (text, range) => {
+    const { field, onChange, write } = renderField(range);
+    write(text);
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.keyDown(field, { key: "ArrowUp" });
     expect(onChange.mock.calls).toEqual([[50_001]]);
