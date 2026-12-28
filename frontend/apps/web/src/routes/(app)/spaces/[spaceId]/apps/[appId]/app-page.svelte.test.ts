@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../../../../app.css";
 import { m } from "$lib/paraglide/messages";
 import { expectNoAxeViolations } from "$lib/test/axe";
+import { getResultTitle } from "$lib/features/apps/getResultTitle";
 
 vi.mock("$app/navigation", () => ({
   goto: vi.fn(),
@@ -229,6 +230,82 @@ describe("results of the app that is open", () => {
     await settled();
 
     expect(links()).toEqual(["a1/results/run-two"]);
+  });
+
+  describe("when one is deleted and a new one comes first", () => {
+    /** Opens the question whether to delete the first of the runs "one" and "two". */
+    async function askToDeleteTheFirst() {
+      api.list.mockResolvedValueOnce(runs("one", "two"));
+      const { container } = await openResults("a1");
+      await vi.waitFor(() => expect(links()).toHaveLength(2));
+      await page.getByRole("button", { name: m.actions() }).first().click();
+      await page.getByRole("menuitem", { name: m.delete() }).click();
+      await expect.element(page.getByRole("alertdialog")).toHaveTextContent(title("one"));
+      return container;
+    }
+    async function aNewRunComesFirst() {
+      api.list.mockResolvedValueOnce(runs("newest", "one", "two"));
+      runChanged("a1");
+      await vi.waitFor(() => expect(links()).toHaveLength(3));
+    }
+    const title = (text: string) =>
+      m.confirm_delete_result({ resultTitle: getResultTitle(runs(text)[0]) });
+    const confirm = page.getByRole("alertdialog").getByRole("button", { name: m.delete() });
+
+    it("before the answer to the question, the one that was asked about goes", async () => {
+      await askToDeleteTheFirst();
+      await aNewRunComesFirst();
+
+      await expect.element(page.getByRole("alertdialog")).toHaveTextContent(title("one"));
+      await confirm.click();
+
+      await vi.waitFor(() =>
+        expect(links()).toEqual(["a1/results/run-newest", "a1/results/run-two"])
+      );
+      expect(api.remove.mock.calls).toEqual([[expect.objectContaining({ id: "run-one" })]]);
+    });
+
+    it.each([
+      ["still has it", ["newest", "one", "two"]],
+      ["no longer has it", ["newest", "two"]]
+    ])("while it is being deleted, the new one stays: the list %s", async (_, listed) => {
+      let deleted!: () => void;
+      api.remove.mockReturnValueOnce(new Promise<void>((resolve) => (deleted = resolve)));
+      await askToDeleteTheFirst();
+      await confirm.click();
+      api.list.mockResolvedValueOnce(runs(...listed));
+      runChanged("a1");
+      await vi.waitFor(() => expect(links()).toHaveLength(listed.length));
+
+      deleted();
+      await vi.waitFor(() =>
+        expect(links()).toEqual(["a1/results/run-newest", "a1/results/run-two"])
+      );
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+      api.list.mockResolvedValueOnce(runs("newest", "two"));
+      runChanged("a1");
+      await settled();
+
+      expect(links()).toEqual(["a1/results/run-newest", "a1/results/run-two"]);
+    });
+  });
+
+  it("hand focus on when a run is deleted: to the one beside it, then to their heading", async () => {
+    api.list.mockResolvedValueOnce(runs("one", "two"));
+    await openResults("a1");
+    await vi.waitFor(() => expect(links()).toHaveLength(2));
+    async function deleteTheFirst() {
+      await page.getByRole("button", { name: m.actions() }).first().click();
+      await page.getByRole("menuitem", { name: m.delete() }).click();
+      await page.getByRole("button", { name: m.delete(), exact: true }).click();
+    }
+
+    await deleteTheFirst();
+    await expect.element(page.getByRole("link", { name: /two/ })).toHaveFocus();
+
+    await deleteTheFirst();
+    await expect.element(page.getByText(m.no_previous_results_found())).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: m.results() })).toHaveFocus();
   });
 
   it("can be asked for again when they could not be loaded", async () => {
