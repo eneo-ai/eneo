@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitPendingInref } from "./inrefBuffer";
+import { splitPendingInref, stripInrefs } from "./inrefBuffer";
 
 const A = '<inref id="aaaaaaaa"/>';
 const B = '<inref id="bbbbbbbb"></inref>';
@@ -58,5 +58,32 @@ describe("splitPendingInref", () => {
         expect(shown + pending).toBe(answer);
       }
     }
+  });
+});
+
+describe("stripInrefs", () => {
+  // [1] stands for a tag.
+  it.each([
+    ["Öppet 9–17 [1]. Ring oss.", "Öppet 9–17. Ring oss."],
+    ["Öppet.\n[1]\nRing oss.", "Öppet.\n\nRing oss."],
+    ["Läs policyn [1]innan du ansöker.", "Läs policyn innan du ansöker."],
+    ["Läs policyn [1][1]innan du ansöker.", "Läs policyn innan du ansöker."],
+    ["Läs policyn [1]**innan** du ansöker.", "Läs policyn **innan** du ansöker."],
+    ["Läs policyn [1](se bilagan).", "Läs policyn (se bilagan)."],
+    ["- [1]Öppet 9–17", "- Öppet 9–17"],
+    ["1. Ring oss.\n   [1]Öppet 9–17", "1. Ring oss.\n   Öppet 9–17"],
+    ["**Öppet 9–17 [1]** på vardagar", "**Öppet 9–17** på vardagar"],
+    ["Det heter ”öppet [1]” och", "Det heter ”öppet” och"],
+    ["Det heter [1]”öppet” och", "Det heter ”öppet” och"],
+    ["(öppet 9–17 [1] [1]).", "(öppet 9–17)."],
+    ["Öppet 9–17 [1]", "Öppet 9–17"]
+  ])("takes the space before a tag, unless a word needs it: %s", (answer, copied) => {
+    expect(stripInrefs(answer.replaceAll("[1]", A))).toBe(copied);
+  });
+
+  it("removes a tag with a space in it in full, also right before a word", () => {
+    expect(stripInrefs('Läs policyn <inref id="aaaaaaaa"> </inref>innan.')).toBe(
+      "Läs policyn innan."
+    );
   });
 });

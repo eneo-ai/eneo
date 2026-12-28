@@ -5,9 +5,14 @@
 const TAG = "<inref";
 const CLOSING_TAG = "</inref>";
 
-// A citation in every form a model writes it, as the Markdown lexer reads it,
-// with the spaces before it.
-const INREF = /[ \t]*<inref\s+id="[^"]+"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
+// A citation in every form a model writes it, as the Markdown lexer reads it.
+const INREF = /<inref\s+id="[^"]+"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
+
+// Citations in a row, with the spaces before each.
+const INREFS_AND_SPACES = new RegExp(`(?:[ \\t]*${INREF.source})+`, "g");
+
+// What stands right after a word: a space, the end or a mark that closes.
+const FOLLOWS_A_WORD = /^[*_~`"'“”‘’«»]*(?:[\s.,;:!?…)\]}]|$)/;
 
 // The start of a citation, at the end of an answer that was stopped there.
 const CUT_OFF_INREF = /<inref(?:\s[^<>]*)?$/;
@@ -40,10 +45,15 @@ export function withoutCutOffInref(answer: string): string {
 
 /**
  * An answer without its citations, for a copy or a screen reader: "9–17
- * <inref/>." reads "9–17.". A line break before one stays.
+ * <inref/>." reads "9–17.". A line break before one stays, and so does the
+ * space in "9–17 <inref/>today".
  */
 export function stripInrefs(answer: string): string {
-  return withoutCutOffInref(answer).replace(INREF, "");
+  return withoutCutOffInref(answer).replace(
+    INREFS_AND_SPACES,
+    (inrefs, start: number, text: string) =>
+      FOLLOWS_A_WORD.test(text.slice(start + inrefs.length)) ? "" : inrefs.replace(INREF, "")
+  );
 }
 
 /**
