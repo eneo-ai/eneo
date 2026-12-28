@@ -618,9 +618,10 @@ Shared behaviour outside `composites`:
   the focus in it, while a page loads, when it cannot be read and when a refresh
   leaves a single page; don't keep a stack of cursors by hand.
 - Turning the pages of a list with page numbers: Astryx's `Pagination` outside
-  the list's `QueryStateBoundary`, with the number of pages from `useLastAnswer`
-  (`src/lib/hooks/use-last-answer.ts`), so that it also stays when a page cannot
-  be read.
+  the list's `QueryStateBoundary`, so that it also stays when a page cannot be
+  read, on `useNumberedPages` (`src/lib/hooks/use-numbered-pages.ts`). It counts
+  the pages and goes from a page past the end to the last one: show such a page
+  (`isPastTheEnd`) as loading, not as an empty list.
 - Settings switches that save on toggle: `useSettingSwitch`
   (`src/features/admin/use-setting-switch.ts`) — optimistic, reverts on error,
   queues a press made during a save.

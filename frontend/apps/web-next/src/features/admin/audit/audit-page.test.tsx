@@ -42,7 +42,8 @@ vi.mock("@/lib/api/browser", () => ({
       }
       if (path === "/api/v1/audit/logs") {
         const page = options?.params?.query?.page ?? 1;
-        const totalPages = Math.ceil(state.total / 100);
+        const total = state.total;
+        const totalPages = Math.ceil(total / 100);
         state.searches.push(options?.params?.query?.search);
         state.pages.push(page);
         await state.heldList;
@@ -79,7 +80,7 @@ vi.mock("@/lib/api/browser", () => ({
             page,
             page_size: 100,
             total_pages: totalPages,
-            total_count: state.total
+            total_count: total
           },
           response: new Response("{}")
         });
@@ -212,6 +213,21 @@ describe("AuditPage", () => {
     expect(await screen.findByText(/skapades \(sida 2\)/)).toBeTruthy();
     expect(screen.getByText("Sida 2 / 2 · 150")).toBeTruthy();
     expect(window.location.search).toBe("?page=2");
+  });
+
+  it("reads a page that was past the end again once the log has grown to it", async () => {
+    state.total = 100;
+    window.history.replaceState(null, "", "/admin/audit?page=2");
+    renderInApp(<AuditPage />, { route: "/admin/audit?page=2" });
+    // Opening the log is an entry of its own, which the next answer counts.
+    state.total = 101;
+    expect(await screen.findByText("Sida 1 / 2 · 101")).toBeTruthy();
+    expect(state.pages).toEqual([2, 1]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText(/skapades \(sida 2\)/)).toBeTruthy();
+    expect(state.pages).toEqual([2, 1, 2]);
+    expect(screen.getByText("Sida 2 / 2 · 101")).toBeTruthy();
   });
 
   it("does not offer a page again that has just been found to be gone", async () => {

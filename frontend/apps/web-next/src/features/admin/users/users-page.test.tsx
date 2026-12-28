@@ -634,6 +634,24 @@ describe("AdminUsersPage paging", () => {
     expect(api.GET).toHaveBeenCalledWith("/api/v1/admin/users/", usersQuery({ page: 2 }));
   });
 
+  it("reads a page that was past the end again once there are users on it", async () => {
+    let totalPages = 1;
+    serve((query) => ({
+      items:
+        Number(query.page) > totalPages ? [] : [user({ email: `sida${query.page}@kommun.se` })],
+      totalPages,
+      totalCount: totalPages === 1 ? 100 : 101
+    }));
+    searchParams.value = "page=2";
+    renderUsers();
+    // Someone has joined by the time the last page is read.
+    totalPages = 2;
+    expect(await screen.findByText("sida1@kommun.se")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("sida2@kommun.se")).toBeTruthy();
+  });
+
   it("fits a phone: page x of y instead of page numbers below the sm breakpoint", async () => {
     setViewport("phone");
     serve(() => ({ items: users, totalPages: 12 }));

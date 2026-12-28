@@ -19,6 +19,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { Table } from "@/components/astryx/table";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
+import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
 import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ import { Card } from "@/components/ui/card";
 import { storageQueryOptions, type StorageModel } from "@/features/storage/storage";
 import { browserApi } from "@/lib/api/browser";
 import { formatBytes } from "@/lib/format";
-import { useLastAnswer } from "@/lib/hooks/use-last-answer";
+import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
 import { MemberStack } from "@/features/spaces/members/member-stack";
 import {
@@ -517,18 +518,17 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
   });
   const settled = usage.data !== undefined && !usage.isPlaceholderData;
   const total = usage.data?.total_users ?? 0;
-  const counted = useLastAnswer([view.range, view.search], usage);
-  const totalPages = Math.max(1, Math.ceil((counted?.total_users ?? 0) / USER_USAGE_PAGE_SIZE));
+  const { lastPage: totalPages, isPastTheEnd } = useNumberedPages(usage, {
+    list: [view.range, view.search],
+    page: view.page,
+    countPages: (answer) => Math.ceil(answer.total_users / USER_USAGE_PAGE_SIZE),
+    turnTo: (page) => onChange({ page })
+  });
   const shown = t("pagination_showing_range", {
     start: (view.page - 1) * USER_USAGE_PAGE_SIZE + 1,
     end: Math.min(view.page * USER_USAGE_PAGE_SIZE, total),
     total
   });
-
-  // A page past the end (an old link, or fewer users now): show the last page.
-  useEffect(() => {
-    if (settled && view.page > totalPages) onChange({ page: totalPages });
-  }, [onChange, settled, totalPages, view.page]);
 
   // Announce the results of a new search, sort or range; not the first load,
   // and not a page change (Pagination announces those).
@@ -587,7 +587,9 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
         </form>
         <QueryStateBoundary query={usage} rows={5}>
           {(result) =>
-            result.users.length === 0 ? (
+            isPastTheEnd ? (
+              <LoadingState rows={5} />
+            ) : result.users.length === 0 ? (
               <p className="text-muted-foreground text-sm">{t("no_user_token_usage_data")}</p>
             ) : (
               <div className="flex flex-col gap-4" aria-busy={usage.isPlaceholderData || undefined}>

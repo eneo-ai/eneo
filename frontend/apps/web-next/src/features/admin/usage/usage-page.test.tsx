@@ -28,12 +28,15 @@ const apiState = vi.hoisted(() => ({
   failingStarts: new Set<string>(),
   calls: [] as { path: string; query: Query }[],
   models: [] as (typeof model)[],
-  spaces: 2
+  spaces: 2,
+  users: 30,
+  /** Holds back the answers to what is asked for from now on. */
+  held: null as Promise<void> | null
 }));
 
-/** 30 users: the first uses a lot, the second some, the rest little. */
+/** The first user uses a lot, the second some, the rest little. */
 function usersPage(query: Query) {
-  const all = Array.from({ length: 30 }, (_, index) => ({
+  const all = Array.from({ length: apiState.users }, (_, index) => ({
     user_id: `user-${index + 1}`,
     username: index === 0 ? "Anna Lind" : `user${index + 1}`,
     email: index === 0 ? "anna.lind@example.se" : `user${index + 1}`,
@@ -107,7 +110,7 @@ vi.mock("@/lib/api/browser", () => ({
                       transcription_models: []
                     }
                   : {};
-      return Promise.resolve({ data, response: new Response("{}") });
+      return Promise.resolve(apiState.held).then(() => ({ data, response: new Response("{}") }));
     }
   }
 }));
@@ -123,6 +126,8 @@ function resetApi() {
     { ...model, model_id: "model-2", model_nickname: "GPT-5 (annan konfiguration)" }
   ];
   apiState.spaces = 2;
+  apiState.users = 30;
+  apiState.held = null;
 }
 resetApi();
 
@@ -427,9 +432,26 @@ describe("UsagePage", () => {
 
   it("shows a page past the end as the last page", async () => {
     renderInApp(<UsagePage />, { route: "/admin/usage?tab=users&page=9" });
-
+    let release = () => {};
+    apiState.held = new Promise((resolve) => (release = resolve));
+    await waitFor(() => expect(usersCalls().map((call) => call.query.page)).toEqual([9, 2]));
+    // Page nine has no users, which says nothing about the period.
+    expect(
+      screen.queryByText("Ingen användarens tokenanvändningsdata tillgänglig för denna period.")
+    ).toBeNull();
+    expect(screen.getByText("Laddar...")).toBeTruthy();
+    release();
     expect(await screen.findByText("26–30 av 30")).toBeTruthy();
-    expect(usersCalls().at(-1)?.query.page).toBe(2);
+  });
+
+  it("reads a page that was past the end again once there are users on it", async () => {
+    apiState.users = 25;
+    renderInApp(<UsagePage />, { route: "/admin/usage?tab=users&page=2" });
+    // Someone has used Eneo for the first time when the last page is read.
+    apiState.users = 26;
+    expect(await screen.findByText("1–25 av 26")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("26–26 av 26")).toBeTruthy();
   });
 
   it("shows the storage limit, free space, shares and members per space", async () => {
