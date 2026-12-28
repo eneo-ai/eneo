@@ -91,9 +91,6 @@ class InsightsService {
         return;
       }
 
-      this.#previewRequestId += 1;
-      this.previewedConversation = null;
-      this.previewLoadError = null;
       this.conversationFilter = "";
       this.#clearAnalysis();
       this.#clearConversations();
@@ -119,6 +116,14 @@ class InsightsService {
     this.conversationsLoaded = false;
     this.conversationsFailed = false;
     this.conversationsLoading = null;
+    this.#clearPreview();
+  }
+
+  /** The conversation that was opened from the list, also one that is on its way. */
+  #clearPreview() {
+    this.#previewRequestId += 1;
+    this.previewedConversation = null;
+    this.previewLoadError = null;
   }
 
   /** The question that was asked, and its answer, also one that is on its way. */
@@ -222,8 +227,7 @@ class InsightsService {
     this.conversationFilter = normalized;
     this.#nextCursor = undefined;
     this.conversationsFailed = false;
-    this.previewedConversation = null;
-    this.previewLoadError = null;
+    this.#clearPreview();
     await this.#updateConversations();
   }
 

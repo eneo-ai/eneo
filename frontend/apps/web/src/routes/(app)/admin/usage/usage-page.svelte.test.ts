@@ -311,6 +311,7 @@ describe("the usage of one user", () => {
     await vi.waitFor(() => expect(requests()).toBe("29"));
     expect(shown("model")).toEqual(["model-29"]);
     await expect.element(page.getByText(/^OpenAI:/)).toHaveTextContent("OpenAI: 200 (100.00%)");
+    await expect.element(page.getByRole("row", { name: /model-29/ })).toHaveTextContent("200");
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     await expect.element(page.getByRole("region", { name: m.usage() })).toHaveFocus();
   });
