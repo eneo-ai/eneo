@@ -349,6 +349,37 @@ async def test_a_model_someone_chooses_is_kept_when_another_edit_overlaps(
     assert logged == [["transcription_model"], *logged_for_it]
 
 
+@pytest.mark.parametrize("edit", ["choose-another", "rename", "unpublish"])
+async def test_an_app_can_be_edited_after_its_model_was_deleted(
+    client, headers, space, db_container, transcription_model_factory, edit
+):
+    app = await _create_app(client, headers, space, "audio-upload")
+    url = f"/api/v1/apps/{app['id']}/"
+    async with db_container() as container:
+        session = container.session()
+        other = await transcription_model_factory(session, "whisper-2")
+        other_id = str(other.id)
+        # A model in use cannot be deleted, unless an app is given it meanwhile.
+        await session.execute(
+            sa.update(TranscriptionModels)
+            .where(TranscriptionModels.id == space.transcription_model_id)
+            .values(deleted_at=sa.func.now())
+        )
+    await _set_transcription_models(client, headers, space, [other_id])
+    assert (await _get(client, headers, url))["transcription_model"] is None
+
+    method, path, body = {
+        "choose-another": ("PATCH", "", {"transcription_model": {"id": other_id}}),
+        "rename": ("PATCH", "", {"name": "Minutes"}),
+        "unpublish": ("POST", "publish/?published=false", None),
+    }[edit]
+    edited = await client.request(method, url + path, json=body, headers=headers)
+
+    assert edited.status_code == 200, edited.text
+    model = (await _get(client, headers, url))["transcription_model"]
+    assert (model and model["id"]) == (None if edit == "unpublish" else other_id)
+
+
 async def test_audio_app_keeps_its_model_when_the_space_gets_a_newer_one(
     client, headers, space, db_container, transcription_model_factory
 ):

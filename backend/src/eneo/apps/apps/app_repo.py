@@ -339,10 +339,11 @@ class AppRepository:
 
         prompt = await self._get_selected_prompt(app_id=id)
 
-        # Get transcription model using the repo
+        # A deleted model reads as none, as it does when the app is read with its
+        # space, so the app can still be edited and given another.
         transcription_model = None
         if entry_in_db.transcription_model_id:
-            transcription_model = await self.transcription_model_repo.one(
+            transcription_model = await self.transcription_model_repo.one_or_none(
                 entry_in_db.transcription_model_id
             )
 

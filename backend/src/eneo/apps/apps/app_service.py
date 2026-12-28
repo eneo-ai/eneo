@@ -512,7 +512,7 @@ class AppService:
             icon_id=icon_id,
         )
         if app.takes_audio and app.transcription_model is None:
-            # Created while the space had no transcription model.
+            # Created while the space had no model, or the app's model was deleted.
             app.transcription_model = space.get_latest_transcription_model()
 
         if skill_references is not None:
