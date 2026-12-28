@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { AppWindow, Play, Upload } from "lucide-react";
 import { useRouter } from "@/lib/navigation";
 import { useTranslations } from "use-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import {
   FieldProblem,
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { useAnnounceChange } from "@/lib/hooks/use-announce-change";
 import { cn } from "@/lib/utils";
 import { useJobs } from "@/features/jobs/use-jobs";
@@ -22,6 +23,7 @@ import { takesAudio, type App } from "../apps";
 import { AppInputs } from "./app-inputs";
 import { releasePreviews } from "@/features/files/use-file-uploads";
 import { useAppRunInputs, type RunFile } from "./use-app-run";
+import { useHeldFields } from "./use-held-fields";
 import { useFileDrop } from "@/features/files/use-file-drop";
 import { inputFieldRules } from "@/features/files/upload-plan";
 
@@ -34,29 +36,10 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
   const router = useRouter();
   const { trackJob } = useJobs();
   const inputs = useAppRunInputs();
+  const [holdsRecording, setHoldsRecording] = useState(false);
+  const holds = inputs.hasInput || holdsRecording;
 
   const icon = iconUrl(app.icon_id);
-  // Said instead of asking for input, so nobody records audio that cannot be run.
-  const missingModel = !app.completion_model
-    ? t("no_completion_model_description")
-    : takesAudio(app.input_fields) && !app.transcription_model?.usable_in_space
-      ? t("eneo_error_9100")
-      : null;
-  const dropField = app.input_fields.find((field) =>
-    ["text-upload", "audio-upload", "image-upload"].includes(field.type)
-  );
-  const { dragging, handlers } = useFileDrop(
-    (files) => {
-      if (!missingModel && dropField) void inputs.addFiles(files, inputFieldRules(dropField));
-    },
-    { enabled: !missingModel && dropField !== undefined }
-  );
-  const announce = useAnnounce();
-  useEffect(() => {
-    if (dragging) announce(t("drop_files_here_upload", { appName: app.name }));
-  }, [dragging, announce, t, app.name]);
-  useAnnounceChange(missingModel);
-
   const run = useMutation({
     mutationFn: ({ files, text }: { files: RunFile[]; text: string }) =>
       unwrap(
@@ -80,10 +63,47 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
     }
   });
 
+  // A run that is refused gives its files back, so the fields wait for the answer as well.
+  const { fields, outdated } = useHeldFields(app.input_fields, holds || run.isPending);
+  // Said instead of asking for input, so nobody records audio that cannot be run.
+  const blockedReason =
+    outdated && !run.isPending
+      ? t("app_input_changed")
+      : !app.completion_model
+        ? t("no_completion_model_description")
+        : takesAudio(app.input_fields) && !app.transcription_model?.usable_in_space
+          ? t("eneo_error_9100")
+          : null;
+  const blocked = blockedReason !== null;
+  useAnnounceChange(blockedReason);
+
+  // Removing the last of what a blocked form holds also removes the button that did it.
+  const group = useRef<HTMLDivElement>(null);
+  const rescueFocus = useFocusRescue();
+  const heldBlocked = useRef(false);
+  useEffect(() => {
+    if (heldBlocked.current && !holds) rescueFocus(group.current);
+    heldBlocked.current = blocked && holds;
+  }, [blocked, holds, rescueFocus]);
+
+  const dropField = fields.find((field) =>
+    ["text-upload", "audio-upload", "image-upload"].includes(field.type)
+  );
+  const { dragging, handlers } = useFileDrop(
+    (files) => {
+      if (!blocked && dropField) void inputs.addFiles(files, inputFieldRules(dropField));
+    },
+    { enabled: !blocked && dropField !== undefined }
+  );
+  const announce = useAnnounce();
+  useEffect(() => {
+    if (dragging) announce(t("drop_files_here_upload", { appName: app.name }));
+  }, [dragging, announce, t, app.name]);
+
   const [submitted, setSubmitted] = useState(false);
   const [waitNoticed, setWaitNoticed] = useState(false);
   const inputProblem =
-    submitted && !missingModel && !inputs.hasInput ? t("input_data_required_tooltip") : null;
+    submitted && !blocked && !inputs.hasInput ? t("input_data_required_tooltip") : null;
 
   // Submit is never disabled: without input the problem shows at the inputs,
   // and focus moves to the first; while files upload, it asks to wait.
@@ -139,23 +159,32 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
         </div>
 
         <div
+          ref={group}
           id="app-run-inputs"
           role="group"
+          tabIndex={-1}
           aria-label={t("input")}
           className={cn(
-            "bg-muted/40 flex min-h-[12rem] w-full flex-col items-center justify-center gap-4 rounded-lg border p-6",
-            !missingModel && "phone:min-h-0 phone:border-0 phone:bg-transparent phone:p-0"
+            "bg-muted/40 focus-visible:outline-ring flex min-h-[12rem] w-full flex-col items-center justify-center gap-4 rounded-lg border p-6 focus-visible:outline-2 focus-visible:outline-offset-2",
+            !blocked && "phone:min-h-0 phone:border-0 phone:bg-transparent phone:p-0"
           )}
           {...fieldProblemProps("app-run-inputs", inputProblem)}
         >
-          {missingModel && (
-            <p className="text-muted-foreground max-w-[50ch] text-center text-sm">{missingModel}</p>
+          {blocked && (
+            <p className="text-muted-foreground max-w-[50ch] text-center text-sm">
+              {blockedReason}
+            </p>
           )}
           {/* Kept mounted: an app read again without its model must not throw away a recording. */}
-          <AppInputs app={app} inputs={inputs} blocked={missingModel !== null} />
+          <AppInputs
+            fields={fields}
+            inputs={inputs}
+            blocked={blocked}
+            onHoldsRecordingChange={setHoldsRecording}
+          />
         </div>
         <FieldProblem id="app-run-inputs" problem={inputProblem} />
-        {!missingModel && (
+        {!blocked && (
           <div>
             {/* Never disabled: busy, it keeps focus and a second press is ignored. On a
                 phone it is docked at the bottom, under the thumb. */}

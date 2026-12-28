@@ -1,6 +1,6 @@
 import { Download, Mic, Square, Trash2 } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { Button } from "@astryxdesign/core/Button";
@@ -90,6 +90,7 @@ export function AudioRecorderInput({
   field,
   description,
   blocked = false,
+  onHoldsRecordingChange,
   files,
   onAddFiles,
   onRemoveFile
@@ -97,6 +98,7 @@ export function AudioRecorderInput({
   field: InputField;
   description?: string | null;
   blocked?: boolean;
+  onHoldsRecordingChange?: (holds: boolean) => void;
   files: RunFile[];
   onAddFiles: (files: File[], rules: ReturnType<typeof inputFieldRules>) => void;
   onRemoveFile: (key: string) => void;
@@ -124,11 +126,22 @@ export function AudioRecorderInput({
   const captureRef = useRef<Capture | null>(null);
   const previewUrlRef = useRef<string | null>(null);
 
+  // A recording that ends without sound leaves nothing here to show the error at while blocked.
+  const tell = useEffectEvent((message: string) => {
+    if (error && blocked) toast.error(message);
+    else announce(message);
+  });
   useEffect(() => {
     const message = error || warning;
-    if (message) announce(message);
-  }, [error, warning, announce]);
+    if (message) tell(message);
+  }, [error, warning]);
   useAnnounceChange(kept);
+
+  useEffect(() => {
+    if (!holdsRecording) return;
+    onHoldsRecordingChange?.(true);
+    return () => onHoldsRecordingChange?.(false);
+  }, [holdsRecording, onHoldsRecordingChange]);
 
   // A reload loses a recording until it is queued for the run and uploaded,
   // also while Stop is finalizing it.
@@ -358,7 +371,7 @@ export function AudioRecorderInput({
   }
 
   const intro = blocked ? kept : description;
-  if (blocked && !holdsRecording && files.length === 0 && !error) return null;
+  if (blocked && !holdsRecording && files.length === 0) return null;
   return (
     <div className="flex w-full max-w-[60ch] flex-col items-center gap-3">
       {intro && <span className="text-muted-foreground text-center text-sm">{intro}</span>}

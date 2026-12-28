@@ -1,4 +1,4 @@
-import type { App } from "../apps";
+import type { InputField } from "../apps";
 import { AudioRecorderInput } from "./audio-recorder-input";
 import { TextInput } from "./text-input";
 import type { useAppRunInputs } from "./use-app-run";
@@ -10,17 +10,19 @@ import { UploadInput } from "./upload-input";
  * already holds, so the person can save or remove it.
  */
 export function AppInputs({
-  app,
+  fields,
   inputs,
-  blocked
+  blocked,
+  onHoldsRecordingChange
 }: {
-  app: App;
+  fields: InputField[];
   inputs: ReturnType<typeof useAppRunInputs>;
   blocked: boolean;
+  onHoldsRecordingChange: (holds: boolean) => void;
 }) {
   return (
     <div className="flex w-full flex-col items-center gap-4 empty:hidden">
-      {app.input_fields.map((field, index) => {
+      {fields.map((field, index) => {
         const description = field.description ?? undefined;
         if (field.type === "text-field") {
           return (
@@ -40,6 +42,7 @@ export function AppInputs({
               field={field}
               description={description}
               blocked={blocked}
+              onHoldsRecordingChange={onHoldsRecordingChange}
               files={inputs.files}
               onAddFiles={inputs.addFiles}
               onRemoveFile={inputs.removeFile}
