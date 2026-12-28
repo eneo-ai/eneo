@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from httpx import ASGITransport, AsyncClient, Response
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
@@ -1007,6 +1009,45 @@ async def assistant_with_specialist(
     return lead
 
 
+async def _ask(
+    app: Any, url: str, *, when_told: Callable[[], Awaitable[None]], **request: Any
+) -> Response:
+    """Ask, and run `when_told` at the moment the client is sent a failure.
+
+    An ordinary test client gets a streamed answer when it is complete, too late to
+    see whether the answer had been saved by then."""
+
+    async def watched(scope: Any, receive: Any, send: Any) -> None:
+        async def watched_send(message: Any) -> None:
+            if b"event: error" in message.get("body", b""):
+                await when_told()
+            await send(message)
+
+        await app(scope, receive, watched_send)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=watched), base_url="http://test.local"
+    ) as client:
+        return await client.post(url, **request)
+
+
+async def _read_last_message(
+    client: AsyncClient, assistant_id: str, headers: dict[str, str]
+) -> dict[str, Any]:
+    [conversation] = (
+        await client.get(
+            "/api/v1/conversations/",
+            params={"assistant_id": assistant_id},
+            headers=headers,
+        )
+    ).json()["items"]
+    history = await client.get(
+        f"/api/v1/conversations/{conversation['id']}/", headers=headers
+    )
+    assert history.status_code == 200, history.text
+    return history.json()["messages"][-1]
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "stream"])
@@ -1032,6 +1073,7 @@ async def assistant_with_specialist(
     ],
 )
 async def test_a_failed_turn_keeps_what_it_had_answered(
+    app,
     client,
     default_user_token,
     assistant_with_specialist,
@@ -1062,28 +1104,27 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
         *([_generated_image()] if file else []),
         *([failure] if failure else []),
     ]
-    response = await client.post(asked, json=question, headers=headers)
+    read: list[dict[str, Any]] = []
+
+    async def read_answer() -> None:
+        read.append(
+            await _read_last_message(client, assistant_with_specialist, headers)
+        )
+
+    response = await _ask(
+        app, asked, when_told=read_answer, json=question, headers=headers
+    )
 
     if stream:
         assert response.status_code == 200, response.text
-        assert ("event: error" in response.text) is (failure is not None)
+        # A client that is told of a failure may open the conversation at once.
+        assert len(read) == (failure is not None)
     else:
         assert response.status_code == status, response.text
         assert response.json().get("code") == code
-
-    # Read at once, as a client does that is told of a failure.
-    [conversation] = (
-        await client.get(
-            "/api/v1/conversations/",
-            params={"assistant_id": assistant_with_specialist},
-            headers=headers,
-        )
-    ).json()["items"]
-    history = await client.get(
-        f"/api/v1/conversations/{conversation['id']}/", headers=headers
-    )
-    assert history.status_code == 200, history.text
-    message = history.json()["messages"][-1]
+    if not read:
+        await read_answer()
+    [message] = read
     assert message["question"] == "Draw the chart."
     assert message["answer"] == (_TEXT.text if text else "")
     assert [
@@ -1106,6 +1147,7 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_a_failed_turn_is_told_once_when_the_first_save_fails(
+    app,
     client,
     default_user_token,
     assistant_with_specialist,
@@ -1119,21 +1161,23 @@ async def test_a_failed_turn_is_told_once_when_the_first_save_fails(
     monkeypatch.setattr(SessionService, "complete_question_with_answer", fail)
     answer[:] = [_TEXT, _FAILURE]
     headers = {"Authorization": f"Bearer {default_user_token}"}
+    read: list[str] = []
 
-    response = await client.post(
+    async def read_answer() -> None:
+        message = await _read_last_message(client, assistant_with_specialist, headers)
+        read.append(message["answer"])
+
+    response = await _ask(
+        app,
         f"/api/v1/assistants/{assistant_with_specialist}/sessions/",
+        when_told=read_answer,
         json={"question": "Draw the chart.", "stream": True},
         headers=headers,
     )
 
-    assert response.text.count("event: error") == 1
     assert "provider_unreachable" in response.text
-    # Read at once: the second try has saved it.
-    session_id = json.loads(response.text.split("data: ", 1)[1].splitlines()[0])[
-        "session_id"
-    ]
-    history = await client.get(f"/api/v1/conversations/{session_id}/", headers=headers)
-    assert history.json()["messages"][-1]["answer"] == _TEXT.text
+    # Told once, and by then the second try has saved it.
+    assert read == [_TEXT.text]
 
 
 @pytest.mark.integration
