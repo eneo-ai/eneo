@@ -289,6 +289,22 @@
           }
         },
         {
+          "id": "app-recording-goes-on",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Keep recording while you look at an app's results",
+            "sv": "Fortsätt spela in medan du tittar på en apps resultat"
+          },
+          "body": {
+            "en": "A recording in an app goes on when you open its results, and the tab now says so. In an app that you had opened from the Dashboard, the recording used to be lost.",
+            "sv": "En inspelning i en app fortsätter när du öppnar resultaten, och nu står det på fliken. I en app som du hade öppnat från Översikt gick inspelningen tidigare förlorad."
+          }
+        },
+        {
           "id": "no-access-page-explained",
           "type": "fixed",
           "area": "platform",
@@ -312,6 +328,22 @@
           "body": {
             "en": "When the server could not be reached, such as during an update, an error message could show technical code. It now says that the connection to the server failed, that something went wrong, or that an upload was too large.",
             "sv": "När servern inte gick att nå, till exempel under en uppdatering, kunde ett felmeddelande visa teknisk kod. Nu står det att anslutningen till servern misslyckades, att något gick fel eller att en uppladdning var för stor."
+          }
+        },
+        {
+          "id": "insights-figures-follow-the-period",
+          "type": "fixed",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["admin", "insights", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "See the right number of days in Insights and Usage",
+            "sv": "Se rätt antal dagar under Insikter och Användning"
+          },
+          "body": {
+            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. Figures and answers always belong to the period you have chosen, also in the Insights of an assistant, and if they cannot be loaded the page says so and lets you try again.",
+            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffror och svar hör alltid till den period du har valt, även under en assistents Insikter, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
           }
         },
         {
@@ -452,20 +484,6 @@
           "body": {
             "en": "The upgrade clears the contents of existing question logs. Removing a question also clears any later logs that included it. In Insights, question details tell you when there is no log to display.",
             "sv": "Uppgraderingen tömmer innehållet i befintliga frågeloggar. När en fråga sedan tas bort tömmer Eneo även loggar för senare frågor där den ingick. Under Insikter visar frågedetaljerna när det saknas en logg att visa."
-          }
-        },
-        {
-          "id": "insights-figures-follow-the-period",
-          "type": "fixed",
-          "area": "admin",
-          "audience": "admin",
-          "title": {
-            "en": "See the right number of days in Insights and Usage",
-            "sv": "Se rätt antal dagar under Insikter och Användning"
-          },
-          "body": {
-            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. The figures always belong to the period you have chosen, also in the Insights of an assistant, and if they cannot be loaded the page says so and lets you try again.",
-            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffrorna hör alltid till den period du har valt, även under en assistents Insikter, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
           }
         },
         {
