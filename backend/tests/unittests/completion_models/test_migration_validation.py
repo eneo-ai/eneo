@@ -20,6 +20,7 @@ from eneo.completion_models.application.completion_model_migration_service impor
     CompletionModelMigrationService,
 )
 from eneo.completion_models.domain.completion_model import CompletionModel
+from eneo.main.exceptions import ValidationException
 from eneo.security_classifications.domain.entities.security_classification import (
     SecurityClassification,
 )
@@ -168,19 +169,27 @@ class TestTargetDeprecated:
         assert "kwargs_reset" in result.warning_codes
 
 
-class TestAlreadyMigratedSource:
+class TestAlreadyMigrated:
+    @pytest.mark.parametrize(
+        ("migrated", "refusal"),
+        [
+            ("source", "Source model 'gpt-4o' has already been migrated"),
+            ("target", "Target model 'gpt-4o-mini' has already been migrated"),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_validate_migration_rejects_already_migrated_source(self):
+    async def test_validate_migration_rejects_an_already_migrated_model(
+        self, migrated, refusal
+    ):
         from_model = _make_model(name="gpt-4o")
-        from_model.migrated_to_model_id = uuid4()
         to_model = _make_model(name="gpt-4o-mini")
+        moved = from_model if migrated == "source" else to_model
+        moved.migrated_to_model_id = uuid4()
 
-        service = _build_service(repo_side_effect=[from_model, from_model, to_model])
+        service = _build_service(repo_side_effect=[from_model, to_model])
 
-        with pytest.raises(Exception) as exc_info:
+        with pytest.raises(ValidationException, match=refusal):
             await service.validate_migration(from_model.id, to_model.id, uuid4())
-
-        assert "already been migrated" in str(exc_info.value)
 
 
 class TestLowerTokenLimit:

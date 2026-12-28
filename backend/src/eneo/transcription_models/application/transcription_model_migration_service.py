@@ -61,7 +61,7 @@ class TranscriptionModelMigrationService(BaseModelMigrationService):
     ) -> ValidationResult:
         from_model = await self.model_repo.one(model_id=from_model_id)
         to_model = await self.model_repo.one(model_id=to_model_id)
-        self._ensure_source_model_not_already_migrated(from_model)
+        self._ensure_not_already_migrated(from_model, to_model)
 
         issues: list[str] = []
         issue_codes: list[str] = []
