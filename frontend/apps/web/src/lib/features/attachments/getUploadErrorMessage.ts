@@ -1,4 +1,5 @@
 import { EneoError } from "@eneo/eneo-js";
+import { getErrorMessage } from "$lib/core/errors/getErrorMessage";
 import { formatBytes } from "$lib/core/formatting/formatBytes";
 import { m } from "$lib/paraglide/messages";
 
@@ -30,7 +31,7 @@ export function getUploadErrorMessage(error: unknown): string {
     const message = error.getReadableMessage();
     if (message) return message;
     // The answer of a proxy, whose limit on the size of a request can be lower than Eneo's.
-    return error.status === 413 ? m.failure_reason_too_large() : m.request_failed();
+    return error.status === 413 ? m.failure_reason_too_large() : getErrorMessage(error);
   }
 
   if (error instanceof Error && error.message) {
