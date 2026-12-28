@@ -228,6 +228,25 @@ it("does not say that nothing matches a search that could not be made", async ()
   expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ nameFilter: "bygglov" }));
 });
 
+it("does not blame a new search for what the one before could not load", async () => {
+  api.list.mockResolvedValue({ items: [conversation("one")], next_cursor: "next", total_count: 2 });
+  render(InsightsPage);
+  await openConversations();
+  const dialog = page.getByRole("dialog");
+  api.list.mockImplementationOnce(refuse);
+  await dialog.getByRole("button", { name: m.load_more_conversations() }).click();
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+
+  let answer!: (conversations: object) => void;
+  api.list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  await dialog.getByRole("textbox").fill("bygglov");
+  await expect.element(dialog.getByText(m.loading_ellipsis())).toBeVisible();
+  expect(dialog.getByRole("alert").query()).toBeNull();
+
+  answer({ items: [conversation("two")], next_cursor: null, total_count: 1 });
+  await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
+});
+
 describe("a request for the period before that is never answered", () => {
   const dialog = page.getByRole("dialog");
   const more = dialog.getByRole("button", { name: m.load_more_conversations() });

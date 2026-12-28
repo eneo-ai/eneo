@@ -208,6 +208,7 @@ class InsightsService {
     }
     this.conversationFilter = normalized;
     this.#nextCursor = undefined;
+    this.conversationsFailed = false;
     this.previewedConversation = null;
     this.previewLoadError = null;
     await this.#updateConversations();
