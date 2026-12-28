@@ -3719,7 +3719,6 @@
   "usage_total_requests": "Totalt antal förfrågningar",
   "usage_tokens_avg_per_request": "tokens i snitt/förfrågan",
   "usage_by_organization": "Användning per organisation",
-  "usage_loading_model_breakdown": "Laddar modelluppdelning...",
   "usage_top_models": "Vanligaste modellerna",
   "usage_requests_label": "förfrågningar",
   "usage_complete_model_breakdown": "Fullständig modelluppdelning",
