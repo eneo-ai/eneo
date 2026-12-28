@@ -290,22 +290,42 @@ describe("results of the app that is open", () => {
     });
   });
 
-  it("hand focus on when a run is deleted: to the one beside it, then to their heading", async () => {
-    api.list.mockResolvedValueOnce(runs("one", "two"));
-    await openResults("a1");
-    await vi.waitFor(() => expect(links()).toHaveLength(2));
+  describe("hand focus on when a run is deleted", () => {
     async function deleteTheFirst() {
       await page.getByRole("button", { name: m.actions() }).first().click();
       await page.getByRole("menuitem", { name: m.delete() }).click();
       await page.getByRole("button", { name: m.delete(), exact: true }).click();
     }
+    const heading = page.getByRole("heading", { name: m.results() });
 
-    await deleteTheFirst();
-    await expect.element(page.getByRole("link", { name: /two/ })).toHaveFocus();
+    it("to the one beside it, then to their heading", async () => {
+      api.list.mockResolvedValueOnce(runs("one", "two"));
+      await openResults("a1");
+      await vi.waitFor(() => expect(links()).toHaveLength(2));
 
-    await deleteTheFirst();
-    await expect.element(page.getByText(m.no_previous_results_found())).toBeVisible();
-    await expect.element(page.getByRole("heading", { name: m.results() })).toHaveFocus();
+      await deleteTheFirst();
+      await expect.element(page.getByRole("link", { name: /two/ })).toHaveFocus();
+
+      await deleteTheFirst();
+      await expect.element(page.getByText(m.no_previous_results_found())).toBeVisible();
+      await expect.element(heading).toHaveFocus();
+    });
+
+    it("to their heading also when they could not be read again before that", async () => {
+      api.list.mockResolvedValueOnce(runs("one"));
+      await openResults("a1");
+      await vi.waitFor(() => expect(links()).toHaveLength(1));
+      api.list.mockRejectedValueOnce(new Error("offline"));
+      runChanged("a1");
+      await expect.element(page.getByRole("alert")).toBeVisible();
+
+      await deleteTheFirst();
+
+      await vi.waitFor(() => expect(links()).toEqual([]));
+      await expect.element(heading).toHaveFocus();
+      await userEvent.keyboard("{Tab}");
+      await expect.element(page.getByRole("button", { name: m.retry() })).toHaveFocus();
+    });
   });
 
   it("can be asked for again when they could not be loaded", async () => {

@@ -59,8 +59,7 @@
   $: table.update(results);
 </script>
 
-<div class="overflow-x-auto" data-focus-region>
-  <h2 tabindex="-1" data-content-heading class="sr-only">{m.results()}</h2>
+<div class="overflow-x-auto">
   <Table.Root {viewModel} resourceName="result" emptyMessage={m.no_previous_results_found()}
   ></Table.Root>
 </div>
