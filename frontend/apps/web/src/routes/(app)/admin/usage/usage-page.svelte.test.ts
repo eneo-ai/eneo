@@ -286,6 +286,26 @@ describe("the usage of one user", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("is not asked for twice when one part fails again before the other has come", async () => {
+    openUser();
+    await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
+    api.getUserSummary.mockRejectedValueOnce(backendError()).mockRejectedValueOnce(backendError());
+    api.getUserModelBreakdown.mockRejectedValueOnce(backendError());
+    await beginLater();
+    await expect.element(retry).toHaveAttribute("aria-busy", "false");
+
+    const models = hold(api.getUserModelBreakdown, byModel(29));
+    await retry.click();
+    await vi.waitFor(() => expect(api.getUserSummary).toHaveBeenCalledTimes(3));
+    await expect.element(retry).toHaveAttribute("aria-busy", "false");
+    await retry.click();
+    await vi.waitFor(() => expect(requests()).toBe("29"));
+    models();
+    await vi.waitFor(() => expect(shown("model")).toEqual(["model-29"]));
+    // For the first period, when it failed, and when it was tried again.
+    expect(api.getUserModelBreakdown).toHaveBeenCalledTimes(3);
+  });
+
   it("says that there is no such user", async () => {
     api.getUserSummary.mockRejectedValue(
       new EneoError("User not found", "RESPONSE", 404, 9000, {}, { endpoint: "GET@/" })
