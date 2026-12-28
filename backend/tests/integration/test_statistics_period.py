@@ -3,6 +3,10 @@
 Both web apps state a period as two dates. Every endpoint behind their statistics is
 asked about one day here, and has to count exactly what happened on that day where the
 installation is.
+
+The insights of one assistant or group chat take the conversations that began on the
+day, with the questions in them; the other endpoints take the questions asked on it.
+Here every question is asked when its conversation begins, so both are the same.
 """
 
 import time
@@ -239,6 +243,9 @@ async def test_every_page_counts_the_same_day(
         counted[f"overview, {kind}"] = of_total(len(listed[kind]))
 
     tokens = await get("/token-usage/", **start_end)
+    # The answer says which moments the dates were, whatever clock its reader has.
+    answered = [datetime.fromisoformat(tokens[end]) for end in start_end]
+    assert answered == [moments["first"], moments["just after"]]
     for model in tokens["models"]:
         total = model["total_token_usage"]
         counted[f"usage, {model['model_name']} model"] = of_total(total)

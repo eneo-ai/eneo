@@ -386,6 +386,13 @@ and `to_date`, or `start_time` and `end_time`:
   `DEFAULT_TIMEZONE`, and `GET /api/v1/settings/` names it in `default_timezone`.
 - A time with an offset, such as `2026-12-01T00:00:00Z`, is that exact moment.
   Write the `+` of an offset as `%2B` in the address.
+- The answers under `/api/v1/token-usage/` that repeat the period, in `start_date`
+  and `end_date`, always give an offset, such as `2026-12-01T00:00:00+01:00`.
+
+A question and its tokens belong to the moment the question was asked. The
+insights of one assistant or group chat, under `/api/v1/analysis/assistants/` and
+`/api/v1/analysis/conversation-insights/`, go by conversation instead: there, a
+question belongs to the moment its conversation began, even if it was asked later.
 
 For the tokens used in December 2026, its last day included:
 

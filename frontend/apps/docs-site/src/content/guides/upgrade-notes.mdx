@@ -379,10 +379,13 @@ The endpoints under `/api/v1/analysis/` and `/api/v1/token-usage/` now share one
 
 A time with an offset is that exact moment, as before.
 
+The answers under `/api/v1/token-usage/` that repeat the period, in `start_date` and `end_date`, now always give a UTC offset, such as `2026-12-01T00:00:00+01:00`. They used to have one only when the request had.
+
 **Do:**
 
 - Set `DEFAULT_TIMEZONE` when the installation's users are not on Swedish time.
 - Keep sending the day after the last one as the end when an API client asks for whole days. Add `T00:00:00Z` to the dates if it needs the days of UTC. See [Periods in statistics](/docs/api#periods-in-statistics).
+- Check that an API client that reads `start_date` and `end_date` in the answers can take an offset.
 
 Nothing stored is changed, and an earlier period can be read again. Its figures can differ from those you noted by what happened in the first hours of a day.
 
