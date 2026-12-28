@@ -22,6 +22,7 @@
   import { countDays, lastDays, periodQuery, type Period } from "$lib/core/helpers/period";
 
   import InteractiveGraph from "./InteractiveGraph.svelte";
+  import type { ComponentProps } from "svelte";
   import { writable } from "svelte/store";
   import { m } from "$lib/paraglide/messages";
   import LoadError from "$lib/components/LoadError.svelte";
@@ -79,6 +80,12 @@
     () => period,
     remembered((period) => eneo.usage.tokens.getSummary(periodQuery(period)))
   );
+
+  /** What the chart shows. Kept here, since the chart goes away while a period is loaded. */
+  const graph = $state<Pick<ComponentProps<typeof InteractiveGraph>, "datasetKey" | "filter">>({
+    datasetKey: "byDate",
+    filter: "sessions"
+  });
 
   let analyticsData = $derived(usage.value?.data);
   /** Only when both periods have been loaded. */
@@ -366,6 +373,8 @@
                       data={usage.value.data}
                       timeframe={midnights(usage.value.period)}
                       {partialDataInfo}
+                      bind:datasetKey={graph.datasetKey}
+                      bind:filter={graph.filter}
                     ></InteractiveGraph>
 
                     <!-- Stat Cards Panel - Nordic Precision v4 (Uniform Cards with Scroll) -->

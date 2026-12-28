@@ -32,7 +32,16 @@ vi.mock("$lib/core/Eneo", () => ({
     usage: { tokens: { getSummary: api.getSummary } }
   })
 }));
-vi.mock("./InteractiveGraph.svelte", () => ({ default: () => {} }));
+const chart = vi.hoisted(() => ({}) as { props: { config: { options: ChartOptions } } });
+type ChartOptions = {
+  dataset: [
+    { source: { type: string; created_at: string }[] },
+    { transform: { config: { value: string } } }
+  ];
+};
+vi.mock("$lib/components/chart/index.js", () => ({
+  Root: (_: unknown, props: typeof chart.props) => void (chart.props = props)
+}));
 
 import InsightsPage from "./+page.svelte";
 
@@ -43,8 +52,8 @@ const days = (start: string, end: string) =>
 
 const usage = (count: number) => ({
   assistants: [],
-  sessions: [{ count, created_at: null }],
-  questions: []
+  sessions: [{ count, created_at: "2026-12-23T09:00:00Z" }],
+  questions: [{ count, created_at: "2026-12-23T09:00:00Z" }]
 });
 const activity = (count: number) => ({
   active_assistant_count: count,
@@ -80,6 +89,13 @@ const figure = (heading: string) =>
     ?.textContent?.trim();
 const figures = () =>
   [m.conversations_started(), m.active_users(), m.active_assistants(), m.tokens()].map(figure);
+
+/** What the chart is told to draw, and the days, weekdays or hours that it has figures for. */
+const drawn = () => {
+  const [{ source }, { transform }] = chart.props.config.options.dataset;
+  const { value } = transform.config;
+  return [value, ...source.filter(({ type }) => type === value).map((row) => row.created_at)];
+};
 
 /** Presses keys in one part of the first day of the period. */
 async function typeStart(part: "year" | "month" | "day", keys: string) {
@@ -251,6 +267,27 @@ describe("figures on the insights page", () => {
 
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledOnce();
     expect(header()).toContain(m.insights_period_many({ count: 30, start: "24/11", end: "23/12" }));
+  });
+});
+
+describe("the chart on the insights page", () => {
+  it("goes on showing what the person has chosen when the period is changed", async () => {
+    openInsights();
+    await vi.waitFor(() => expect(drawn()).toEqual(["sessions", "2026-12-23"]));
+
+    await page.getByRole("button", { name: m.new_questions(), exact: true }).click();
+    await page.getByRole("button", { name: m.by_hour(), exact: true }).click();
+    // Ten o'clock in Sweden.
+    await vi.waitFor(() => expect(drawn()).toEqual(["questions", "10"]));
+
+    const answer = hold(api.getAggregated, usage(7));
+    await preset("7d").click();
+    await expect
+      .element(page.getByRole("button", { name: m.by_hour(), exact: true }))
+      .not.toBeInTheDocument();
+    answer();
+    await vi.waitFor(() => expect(figures()).toEqual(["7", "7", "7", "7"]));
+    expect(drawn()).toEqual(["questions", "10"]);
   });
 });
 

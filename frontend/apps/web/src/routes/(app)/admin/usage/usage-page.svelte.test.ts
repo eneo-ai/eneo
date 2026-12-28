@@ -193,6 +193,26 @@ describe("the usage of each model and user", () => {
     expect(request).toHaveBeenCalledTimes(asked + 1);
   });
 
+  it("is searched and sorted as before when the period is changed", async () => {
+    openUsage();
+    await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
+    const search = page.getByRole("textbox", { name: m.ui_filter(), exact: true }).first();
+    const sorted = () => document.querySelector('th[aria-sort="ascending"]')?.textContent?.trim();
+    await search.fill("model");
+    await page.getByRole("button", { name: m.total_tokens(), exact: true }).first().click();
+    await vi.waitFor(() => expect(sorted()).toBe(m.total_tokens()));
+    const answer = hold(api.getSummary, byModel(29));
+
+    await beginLater();
+    await vi.waitFor(() => expect(api.getSummary).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(shown("model")).toEqual([]));
+    answer();
+
+    await vi.waitFor(() => expect(shown("model")).toEqual(["model-29"]));
+    await expect.element(search).toHaveValue("model");
+    expect(sorted()).toBe(m.total_tokens());
+  });
+
   it("is asked for once for a date, also when the person leaves the field", async () => {
     openUsage();
     await vi.waitFor(() => expect(shown("user")).toEqual(["user-30"]));
