@@ -107,8 +107,10 @@ export class ChatService {
   #eneo: Eneo;
   #toolCallResultCache = new SvelteMap<string, Promise<ToolCallOutcome>>();
   currentConversation = $state<Conversation>(emptyConversation());
-  totalConversations = $state<number>(0);
   loadedConversations = $state<ConversationSparse[]>([]);
+  /** How many more the server has than are loaded. */
+  #notLoaded = $state(0);
+  totalConversations = $derived(this.loadedConversations.length + this.#notLoaded);
   /** The page URL named a conversation that no longer exists; the chat stays usable for a new one. */
   missingConversation = $state(false);
   /** The conversation to open when it arrives, unless the view has gone on to something else. */
@@ -403,7 +405,7 @@ export class ChatService {
       this.#historyReload = null;
       this.#historyOutdated = false;
       this.loadedConversations = data.initialHistory?.items ?? [];
-      this.totalConversations = data.initialHistory?.total_count ?? 0;
+      this.#countNotLoaded(data.initialHistory?.total_count ?? 0);
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
 
       this.#opening = null;
@@ -744,12 +746,16 @@ export class ChatService {
     const added = response.items.filter(({ id }) => !shown.some((known) => known.id === id));
     this.loadedConversations = [...shown, ...added];
     this.#nextCursor = response.next_cursor ?? null;
-    this.totalConversations = response.total_count;
+    this.#countNotLoaded(response.total_count);
     // One that was started elsewhere since the list was opened is counted, but on no
     // later page.
-    this.#historyOutdated =
-      !this.#nextCursor && this.loadedConversations.length < response.total_count;
+    this.#historyOutdated = !this.#nextCursor && this.#notLoaded > 0;
     return true;
+  }
+
+  /** One that is being deleted can still be shown when the server no longer counts it. */
+  #countNotLoaded(onServer: number) {
+    this.#notLoaded = Math.max(0, onServer - this.loadedConversations.length);
   }
 
   /**
@@ -796,9 +802,7 @@ export class ChatService {
     await this.#eneo.conversations.delete(conversation);
     this.#historyChanges++;
 
-    const remaining = this.loadedConversations.filter(({ id }) => id !== conversation.id);
-    this.totalConversations -= this.loadedConversations.length - remaining.length;
-    this.loadedConversations = remaining;
+    this.loadedConversations = this.loadedConversations.filter(({ id }) => id !== conversation.id);
 
     if (this.#opening?.id === conversation.id) this.#opening = null;
     // Another one that has been chosen meanwhile still opens in its place.

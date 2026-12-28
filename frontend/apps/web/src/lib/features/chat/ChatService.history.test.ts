@@ -380,6 +380,25 @@ describe("ChatService deleting from the history", () => {
     expect(chat.totalConversations).toBe(4);
   });
 
+  it("counts it once when a page comes before the server's answer to it", async () => {
+    const conversations = server(3);
+    let confirm!: () => void;
+    const deleteOnServer = conversations.delete.getMockImplementation()!;
+    conversations.delete.mockImplementationOnce(async (conversation) => {
+      await deleteOnServer(conversation);
+      await new Promise<void>((resolve) => (confirm = resolve));
+    });
+    const chat = new ChatService(open(conversations));
+
+    const deletion = chat.deleteConversation({ id: "3" });
+    await chat.loadMoreConversations();
+    confirm();
+    await deletion;
+
+    expect(ids(chat)).toBe("2 1");
+    expect(chat.totalConversations).toBe(2);
+  });
+
   it("leaves the count of an assistant opened meanwhile alone", async () => {
     const conversations = server(2);
     let deleted!: () => void;
