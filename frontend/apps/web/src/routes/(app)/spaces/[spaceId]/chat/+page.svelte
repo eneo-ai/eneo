@@ -109,6 +109,8 @@
       if ((url.searchParams.get("session_id") ?? "") === sessionId) return;
       if (sessionId) url.searchParams.set("session_id", sessionId);
       else url.searchParams.delete("session_id");
+      // The page has left Insights by itself for an assistant without them.
+      if (url.searchParams.has("tab")) url.searchParams.set("tab", $currentTab);
       // A test of drafts has begun or been deleted. It is saved with the conversation, and
       // the chat that follows it is no test.
       url.searchParams.delete("test_specialists");
