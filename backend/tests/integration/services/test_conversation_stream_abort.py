@@ -1222,6 +1222,68 @@ async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", [None, _FAILURE, _LIMIT], ids=["success", "failure", "limit"]
+)
+@pytest.mark.parametrize("endpoint", ["assistant", "conversation"])
+async def test_a_conversation_deleted_during_its_answer_takes_the_image_with_it(
+    client,
+    default_user_token,
+    assistant_with_specialist,
+    answer,
+    endpoint,
+    failure,
+):
+    headers = {"Authorization": f"Bearer {default_user_token}"}
+
+    async def images() -> list[dict[str, Any]]:
+        listed = await client.get("/api/v1/files/", headers=headers)
+        assert listed.status_code == 200, listed.text
+        return listed.json()["items"]
+
+    async def delete_conversation() -> None:
+        assert len(await images()) == 1
+        [conversation] = (
+            await client.get(
+                "/api/v1/conversations/",
+                params={"assistant_id": assistant_with_specialist},
+                headers=headers,
+            )
+        ).json()["items"]
+        deleted = await client.delete(
+            f"/api/v1/conversations/{conversation['id']}/", headers=headers
+        )
+        assert deleted.status_code == 204, deleted.text
+
+    answer[:] = [
+        _TEXT,
+        _generated_image(),
+        delete_conversation,
+        *([failure] if failure else []),
+    ]
+    question = {"question": "Draw the chart."}
+    if endpoint == "conversation":
+        await client.post(
+            "/api/v1/conversations/",
+            json={
+                **question,
+                "assistant_id": assistant_with_specialist,
+                "stream": True,
+            },
+            headers=headers,
+        )
+    else:
+        await client.post(
+            f"/api/v1/assistants/{assistant_with_specialist}/sessions/",
+            json=question,
+            headers=headers,
+        )
+
+    assert await images() == []
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_a_failed_turn_is_told_once_when_the_first_save_fails(
     app,
     client,
