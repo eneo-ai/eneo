@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from fastapi.dependencies.models import Dependant
 
 from eneo.api.audit.access_session import AUDIT_SESSION_COOKIE, require_audit_access
@@ -40,8 +40,9 @@ def _request(cookies: dict[str, str]) -> SimpleNamespace:
 
 
 async def test_a_live_session_gives_its_reason_and_is_kept_alive(container, sessions):
+    response = Response()
     access = await require_audit_access(
-        _request({AUDIT_SESSION_COOKIE: SESSION_ID}), container
+        _request({AUDIT_SESSION_COOKIE: SESSION_ID}), response, container
     )
 
     admin = container.user()
@@ -49,6 +50,9 @@ async def test_a_live_session_gives_its_reason_and_is_kept_alive(container, sess
         SESSION_ID, admin.id, admin.tenant_id
     )
     sessions.extend_session.assert_awaited_once_with(SESSION_ID)
+    cookie = response.headers["set-cookie"]
+    assert cookie.startswith(f"{AUDIT_SESSION_COOKIE}={SESSION_ID};")
+    assert "Max-Age=3600" in cookie
     assert access.justification() == {
         "category": "incident",
         "description": "Reviewing a reported incident.",
@@ -59,7 +63,7 @@ async def test_a_live_session_gives_its_reason_and_is_kept_alive(container, sess
 
 async def test_a_request_without_a_session_is_asked_for_a_reason(container, sessions):
     with pytest.raises(HTTPException) as refused:
-        await require_audit_access(_request({}), container)
+        await require_audit_access(_request({}), Response(), container)
 
     assert refused.value.status_code == 401
     assert refused.value.headers == {"X-Error-Code": "AUDIT_SESSION_REQUIRED"}
@@ -75,7 +79,7 @@ async def test_a_session_that_has_ended_or_is_someone_elses_is_refused(
 
     with pytest.raises(HTTPException) as refused:
         await require_audit_access(
-            _request({AUDIT_SESSION_COOKIE: SESSION_ID}), container
+            _request({AUDIT_SESSION_COOKIE: SESSION_ID}), Response(), container
         )
 
     assert refused.value.status_code == 401

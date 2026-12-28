@@ -80,12 +80,15 @@ def session_expired() -> HTTPException:
 
 async def require_audit_access(
     request: Request,
+    response: Response,
     container: Annotated[Container, Depends(audit_container)],
 ) -> AuditAccess:
     """The caller's access session, kept alive for another hour.
 
     The caller is already an authenticated administrator when this runs. The
-    session must be theirs and of their tenant.
+    session must be theirs and of their tenant. The browser gets the same hour,
+    or it would forget a session that is in use. FastAPI leaves the cookie out
+    when a route returns a response of its own, so such a route sets it itself.
     """
     session_id = request.cookies.get(AUDIT_SESSION_COOKIE)
     if not session_id:
@@ -98,6 +101,7 @@ async def require_audit_access(
         raise session_expired()
 
     await sessions.extend_session(session_id)
+    set_session_cookie(response, session_id)
     return AuditAccess.of(session_id, session)
 
 
