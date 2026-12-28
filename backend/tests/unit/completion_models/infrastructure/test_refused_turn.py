@@ -661,21 +661,31 @@ async def test_the_detailed_log_holds_the_request_that_was_answered(ask) -> None
 
 
 @pytest.mark.parametrize(
-    ("limits", "code"),
-    [({"words": 2}, TOO_LONG), ({"unwanted": "kostar"}, REJECTED)],
-    ids=["too long", "for what it says"],
+    ("limits", "request_", "code"),
+    [
+        ({"words": 2}, {}, TOO_LONG),
+        ({"unwanted": "kostar"}, {}, REJECTED),
+        # Eneo found no room for the source. It is no reason to ask again.
+        (
+            {"unwanted": "kostar"},
+            {"info_blob_chunks": _knowledge(1), "version": 2, "max_input_tokens": 100},
+            REJECTED,
+        ),
+    ],
+    ids=["too long", "for what it says", "for what it says, next to a source"],
 )
 async def test_a_question_the_provider_does_not_want_is_refused_with_its_reason(
-    ask, limits: dict[str, Any], code: str
+    ask, limits: dict[str, Any], request_: dict[str, Any], code: str
 ) -> None:
     provider = _Provider(**limits)
 
     with pytest.raises(ProviderRejectedRequestException) as refusal:
-        await ask(provider)
+        await ask(provider, **request_)
 
     assert refusal.value.code == code
     # Nothing could be left out, so asking again would change nothing.
     assert len(provider.prompts) == 1
+    assert "stycke-0 " not in provider.last_prompt
 
 
 async def test_a_question_is_sent_at_most_four_times(ask) -> None:
