@@ -226,6 +226,67 @@ describe("ExportDialog", () => {
     expect(toastApiError).not.toHaveBeenCalled();
   });
 
+  it("follows an export that the server could not tell about at first", async () => {
+    const answer = (data: object) => ({ data, response: new Response("{}") });
+    api.POST.mockResolvedValueOnce(answer({ job_id: "job-1" }));
+    api.GET.mockRejectedValueOnce(new EneoApiError("Busy", { status: 503 })).mockResolvedValue(
+      answer({ job_id: "job-1", status: "processing", progress: 40 })
+    );
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+    await flush();
+    const isUnknown = () => screen.queryAllByText("Kunde inte kontrollera exportstatus").length > 0;
+    expect(isUnknown()).toBe(true);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    await flush(2_000);
+    expect(isUnknown()).toBe(false);
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+  });
+
+  it.each(["Avbryt", "Stäng"])(
+    "cancels an export that the server cannot tell about: %s",
+    async (name) => {
+      const answer = (data: object) => ({ data, response: new Response("{}") });
+      api.POST.mockResolvedValueOnce(answer({ job_id: "job-1" })).mockResolvedValue(
+        answer({ status: "cancellation_requested" })
+      );
+      api.GET.mockRejectedValue(new EneoApiError("Busy", { status: 503 }));
+      renderInApp(
+        <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+      await flush();
+      // It can be asked about again. A new export would leave this one running.
+      expect(screen.getAllByRole("button", { name: /^Försök igen/ })).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole("button", { name }));
+      await flush();
+      expect(cancelled()).toEqual(["job-1"]);
+    }
+  );
+
+  it.each([
+    { was: "failed", GET: { data: { status: "failed", progress: 40 } } },
+    { was: "cancelled", GET: { data: { status: "cancelled", progress: 40 } } },
+    { was: "gone", GET: new EneoApiError("Not found", { status: 404 }) }
+  ])("does not cancel an export that is over: $was", async ({ GET }) => {
+    api.POST.mockResolvedValueOnce({ data: { job_id: "job-1" }, response: new Response("{}") });
+    if (GET instanceof Error) api.GET.mockRejectedValue(GET);
+    else api.GET.mockResolvedValue({ ...GET, response: new Response("{}") });
+    renderInApp(
+      <ExportDialog open onOpenChange={() => {}} filters={{ page: 1, actions: [], search: "" }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Exportera" }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    await flush();
+    expect(cancelled()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Exportera" })).toBeTruthy();
+  });
+
   it("cancels an export when it is closed while the export starts", async () => {
     let started: (answer: object) => void = () => {};
     api.POST.mockReturnValueOnce(new Promise((resolve) => (started = resolve)));

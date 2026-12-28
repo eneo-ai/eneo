@@ -828,6 +828,28 @@ describe("an export that is over", () => {
     expect(files.calls).toHaveLength(0);
   });
 
+  test.each([0, 503])("is still followed when a question about it fails (%i)", async (status) => {
+    const files = downloads();
+    audit.exportStatus.mockRejectedValueOnce(refused(status)).mockResolvedValue(completed);
+    openPage();
+    await exportButton().click();
+    const progress = page.getByRole("progressbar", { name: m.audit_export_status_error() });
+    await expect.element(progress).toBeInTheDocument();
+    expect(page.getByRole("alert").query()).toBeNull();
+
+    await expect.poll(() => files.calls.length, { timeout: 5000 }).toBe(1);
+    await expect.element(exportButton()).toBeEnabled();
+  });
+
+  test.each([403, 404])("is let go when the server will not tell about it (%i)", async (status) => {
+    audit.exportStatus.mockRejectedValue(refused(status));
+    openPage();
+    await exportButton().click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(m.audit_export_status_error());
+    expect(page.getByRole("progressbar").query()).toBeNull();
+    expect(audit.exportStatus).toHaveBeenCalledOnce();
+  });
+
   test("says so when it never began, also after it was cancelled", async () => {
     const job = later();
     audit.requestExport.mockReturnValueOnce(job.answer);

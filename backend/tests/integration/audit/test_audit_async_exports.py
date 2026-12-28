@@ -4,7 +4,8 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -281,6 +282,100 @@ class TestAsyncExportJobCreation:
 
         _, entry = queued[Task.LOG_AUDIT_EVENT]
         assert entry["metadata"]["filters_applied"] == stated
+
+    @pytest.mark.parametrize("when", ["queued", "running"])
+    async def test_the_worker_stops_at_a_cancellation(
+        self, sample_audit_logs, redis_client, db_session, tmp_path, monkeypatch, when
+    ):
+        from eneo.audit.application import audit_export_service, export_worker_task
+        from eneo.audit.application.audit_task_params import AuditExportTaskParams
+        from eneo.main.config import get_settings
+
+        settings = get_settings().model_copy(
+            update={"export_dir": tmp_path, "export_progress_interval": 1}
+        )
+        for module in (export_worker_task, audit_export_service):
+            monkeypatch.setattr(module, "get_settings", lambda: settings)
+        manager = ExportJobManager(redis_client)
+        job = (sample_audit_logs[0].tenant_id, uuid4())
+        await manager.create_job(job[1], job[0], format="jsonl")
+        noted = []
+        if when == "queued":
+            await manager.set_cancelled(*job)
+        else:
+            update_progress = ExportJobManager.update_progress
+
+            async def cancelled_meanwhile(self, **progress):
+                noted.append(progress["processed_records"])
+                await update_progress(self, **progress)
+                await self.set_cancelled(*job)
+
+            monkeypatch.setattr(
+                ExportJobManager, "update_progress", cancelled_meanwhile
+            )
+
+        try:
+            async with db_session() as session:
+                result = await export_worker_task.export_audit_logs_task(
+                    job_id=job[1],
+                    params=AuditExportTaskParams(tenant_id=job[0], format="jsonl"),
+                    session=session,
+                    redis=redis_client,
+                )
+            stored = json.loads(
+                await redis_client.get(f"audit_export:{job[0]}:{job[1]}")
+            )
+        finally:
+            async for key in redis_client.scan_iter(match=f"audit_export*{job[1]}"):
+                await redis_client.delete(key)
+
+        assert noted == ([] if when == "queued" else [0])
+        assert result["status"] == stored["status"] == "cancelled"
+        assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+    async def test_an_export_that_nobody_works_on_gives_its_place_back(
+        self, client, auth_headers, sample_audit_logs, redis_client, monkeypatch
+    ):
+        """The server has room for two. Each used to be taken for a day by an
+        export that had been cancelled, or whose worker had been killed."""
+        from eneo.jobs.job_manager import job_manager
+
+        monkeypatch.setattr(job_manager, "enqueue", AsyncMock())
+        exports = "/api/v1/audit/logs/export"
+
+        async def start():
+            return await client.post(
+                f"{exports}/async", json={"format": "csv"}, headers=auth_headers
+            )
+
+        async def status(job_id):
+            answer = await client.get(
+                f"{exports}/{job_id}/status", headers=auth_headers
+            )
+            return answer.json()["status"], answer.json()["error_message"]
+
+        tenant_id = sample_audit_logs[0].tenant_id
+        manager = ExportJobManager(redis_client)
+        started = [(await start()).json()["job_id"] for _ in range(2)]
+        try:
+            for job_id in started:
+                await manager.mark_processing(tenant_id, UUID(job_id))
+            assert (await start()).status_code == 429
+
+            cancelled, lost = started
+            await client.post(f"{exports}/{cancelled}/cancel", headers=auth_headers)
+            key = f"audit_export:{tenant_id}:{lost}"
+            await redis_client.expire(key, await redis_client.ttl(key) - 16 * 60)
+
+            assert await status(cancelled) == ("cancelled", None)
+            assert await status(lost) == ("failed", None)
+            replacements = [await start() for _ in range(2)]
+            assert [answer.status_code for answer in replacements] == [200, 200]
+            started += [answer.json()["job_id"] for answer in replacements]
+        finally:
+            for job_id in started:
+                async for key in redis_client.scan_iter(match=f"audit_export*{job_id}"):
+                    await redis_client.delete(key)
 
     @pytest.mark.parametrize("route", ["direct", "async"])
     async def test_a_persons_export_states_only_the_filters_it_follows(
