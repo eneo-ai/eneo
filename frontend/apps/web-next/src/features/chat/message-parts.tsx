@@ -286,7 +286,11 @@ export function McpSnippetButton({
                 </div>
               )}
               {snippet.content ? (
-                <MessageResponse className={ANSWER_TEXT_CLASS}>{snippet.content}</MessageResponse>
+                // At its default, the full height, the text would leave an empty stretch
+                // to scroll below what is shown above it.
+                <MessageResponse className={cn(ANSWER_TEXT_CLASS, "h-auto")}>
+                  {snippet.content}
+                </MessageResponse>
               ) : (
                 <p className="text-ax-text-secondary text-sm italic">
                   {t("mcp_resource_unknown_source")}
