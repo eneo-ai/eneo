@@ -79,11 +79,12 @@
   </div>
 
   <div class="flex-grow overflow-y-auto">
-    {#if activeTab === "run"}
+    <div class="h-full" hidden={activeTab !== "run"}>
       {#key data.app.id}
         <DashboardAppRunView />
       {/key}
-    {:else}
+    </div>
+    {#if activeTab === "results"}
       <div class="p-4" role="region" aria-label={m.results()} tabindex="-1">
         {#if results.failed}
           <LoadError

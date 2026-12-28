@@ -14,7 +14,8 @@ import { m } from "$lib/paraglide/messages";
  * `AttachmentManager` the input components read, with rules that follow the app.
  *
  * The page stays when another app is opened. It needs `{#key}` on the app's id around the
- * component that calls this, so that what is entered for one app never goes to another.
+ * component that calls this, so that what is entered for one app never goes to another. As long
+ * as the app is open it has to keep that component, also while something else is shown.
  *
  * __NOTE__: Can only be called during component initialisation.
  */
