@@ -123,6 +123,7 @@ export class ChatService {
   loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
   #historyChanges = 0; // conversations deleted and renamed here
+  #deletion: Promise<unknown> | null = null; // the latest one, until and after it is done
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -738,6 +739,8 @@ export class ChatService {
           cursor: from === "next" ? (this.#nextCursor ?? undefined) : undefined
         }
       });
+      // What is shown can have a conversation that this page no longer counts.
+      if (from === "next") await this.#deletion;
       if (version !== this.#historyVersion) return false;
     } while (changes !== this.#historyChanges);
 
@@ -753,7 +756,7 @@ export class ChatService {
     return true;
   }
 
-  /** One that is being deleted can still be shown when the server no longer counts it. */
+  /** One that was deleted elsewhere can still be shown when the server no longer counts it. */
   #countNotLoaded(onServer: number) {
     this.#notLoaded = Math.max(0, onServer - this.loadedConversations.length);
   }
@@ -786,11 +789,15 @@ export class ChatService {
     }
   }
 
-  /** Nobody asked for this, so a failure is not reported: loading more tries again. */
+  /**
+   * Reads as many as are shown, so that the list does not get shorter under its reader.
+   * Nobody asked for this, so a failure is not reported: loading more tries again.
+   */
   async reloadHistory() {
     this.#startNewHistory();
     const version = this.#historyVersion;
-    this.#historyReload = this.#readHistory("start").catch((error) => {
+    const limit = Math.max(PAGINATION.PAGE_SIZE, this.loadedConversations.length);
+    this.#historyReload = this.#readHistory("start", limit).catch((error) => {
       console.error("Error reading the history again", error);
       if (version === this.#historyVersion) this.#historyOutdated = true;
     });
@@ -798,7 +805,13 @@ export class ChatService {
   }
 
   /** Throws when the conversation is not deleted. */
-  async deleteConversation(conversation: { id: string }) {
+  deleteConversation(conversation: { id: string }): Promise<void> {
+    const deletion = this.#deleteConversation(conversation);
+    this.#deletion = deletion.catch(() => {});
+    return deletion;
+  }
+
+  async #deleteConversation(conversation: { id: string }) {
     await this.#eneo.conversations.delete(conversation);
     this.#historyChanges++;
 
