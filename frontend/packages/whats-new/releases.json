@@ -347,6 +347,22 @@
           }
         },
         {
+          "id": "statistics-count-the-same-days",
+          "type": "fixed",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["admin", "insights", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Get the same days on every statistics page",
+            "sv": "Få samma dygn på alla statistiksidor"
+          },
+          "body": {
+            "en": "Insights and Usage now count each day from midnight to midnight in the installation’s time zone, also in the Insights of an assistant. The first hour of a day, two in summer, could be counted on the day before, and which day it was depended on the page. The figures for an earlier period may therefore have changed a little.",
+            "sv": "Insikter och Användning räknar nu varje dygn från midnatt till midnatt i installationens tidszon, även under en assistents Insikter. Den första timmen på dygnet, två på sommaren, kunde räknas till dagen före, och det skilde sig mellan sidorna. Siffrorna för en tidigare period kan därför ha ändrats något."
+          }
+        },
+        {
           "id": "chat-send-files-without-text",
           "type": "fixed",
           "area": "chat",
@@ -484,20 +500,6 @@
           "body": {
             "en": "The upgrade clears the contents of existing question logs. Removing a question also clears any later logs that included it. In Insights, question details tell you when there is no log to display.",
             "sv": "Uppgraderingen tömmer innehållet i befintliga frågeloggar. När en fråga sedan tas bort tömmer Eneo även loggar för senare frågor där den ingick. Under Insikter visar frågedetaljerna när det saknas en logg att visa."
-          }
-        },
-        {
-          "id": "statistics-count-the-same-days",
-          "type": "fixed",
-          "area": "admin",
-          "audience": "admin",
-          "title": {
-            "en": "Get the same days on every statistics page",
-            "sv": "Få samma dygn på alla statistiksidor"
-          },
-          "body": {
-            "en": "Insights and Usage now count each day from midnight to midnight in the installation’s time zone, also in the Insights of an assistant. The first hour of a day, two in summer, could be counted on the day before, and which day it was depended on the page. The figures for an earlier period may therefore have changed a little.",
-            "sv": "Insikter och Användning räknar nu varje dygn från midnatt till midnatt i installationens tidszon, även under en assistents Insikter. Den första timmen på dygnet, två på sommaren, kunde räknas till dagen före, och det skilde sig mellan sidorna. Siffrorna för en tidigare period kan därför ha ändrats något."
           }
         },
         {
