@@ -404,7 +404,10 @@ class ExportJobManager:
         if not job:
             return True  # Job not found, treat as cancelled
 
-        return bool(await self.redis.exists(self._cancel_key(tenant_id, job_id)))
+        # One that was cancelled just before an upgrade can still be in the queue.
+        return job.cancelled or bool(
+            await self.redis.exists(self._cancel_key(tenant_id, job_id))
+        )
 
     async def count_active_jobs(self, tenant_id: UUID) -> int:
         """Count active (non-terminal) export jobs for a tenant.

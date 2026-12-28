@@ -39,6 +39,7 @@ class ExportJob(BaseModel):
         file_path: Path to generated file (set when completed)
         file_size_bytes: Size of generated file in bytes
         error_message: Error details if status is FAILED
+        cancelled: How a cancellation was noted before it got a key of its own
         created_at: When the job was created
         started_at: When processing started
         completed_at: When processing finished (success, failure, or cancel)
@@ -55,6 +56,7 @@ class ExportJob(BaseModel):
     file_path: Optional[str] = None
     file_size_bytes: Optional[int] = None
     error_message: Optional[str] = None
+    cancelled: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
@@ -75,6 +77,7 @@ class ExportJob(BaseModel):
             "file_path": self.file_path,
             "file_size_bytes": self.file_size_bytes,
             "error_message": self.error_message,
+            "cancelled": self.cancelled,
             "created_at": self.created_at.isoformat(),
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat()
@@ -105,6 +108,7 @@ class ExportJob(BaseModel):
                 if data.get("error_message") is None
                 else str(data["error_message"])
             ),
+            cancelled=bool(data.get("cancelled", False)),
             created_at=datetime.fromisoformat(str(data["created_at"])),
             started_at=datetime.fromisoformat(str(data["started_at"]))
             if data.get("started_at")
