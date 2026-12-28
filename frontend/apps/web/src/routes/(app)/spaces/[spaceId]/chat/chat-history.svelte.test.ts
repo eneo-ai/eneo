@@ -59,6 +59,7 @@ const conversation = (id: number) => ({
   messages: []
 });
 const list = vi.fn();
+const get = vi.fn();
 const remove = vi.fn();
 
 type Opened = { open?: number; total: number; test?: boolean; tab?: string };
@@ -67,9 +68,9 @@ function openHistory({ open, total, test, tab = "history" }: Opened) {
   const opened = (open ? `&session_id=c${open}` : "") + (test ? "&test_specialists=1" : "");
   route.url = new URL(`https://eneo.test/spaces/s1/chat/?type=assistant&id=a1&tab=${tab}${opened}`);
   replaceShallowState(route, route.url, {});
-  const { container } = render(ChatPage, {
+  const view = render(ChatPage, {
     data: {
-      eneo: { conversations: { list, delete: remove } },
+      eneo: { conversations: { list, get, delete: remove } },
       currentSpace: { name: "Kansliet", personal: false },
       chatPartner: {
         id: "a1",
@@ -87,8 +88,8 @@ function openHistory({ open, total, test, tab = "history" }: Opened) {
       }
     }
   } as never);
-  container.style.cssText = "display: flex; height: 100dvh; width: 100%;";
-  return container;
+  view.container.style.cssText = "display: flex; height: 100dvh; width: 100%;";
+  return view;
 }
 
 const row = (id: number) => page.getByRole("button", { name: `Conversation ${id}`, exact: true });
@@ -102,15 +103,51 @@ async function deleteFirst() {
 beforeEach(() => {
   route.state = {};
   list.mockReset();
+  get.mockReset();
   remove.mockReset().mockResolvedValue(undefined);
   showError.mockClear();
 });
 afterEach(restoreFrameUrl);
 
+it("opens a conversation, and names it in the address", async () => {
+  get.mockResolvedValueOnce(conversation(1));
+  openHistory({ total: 2 });
+  await row(1).click();
+  await expect.poll(() => addressParams().get("session_id")).toBe("c1");
+  expect(route.state).toEqual({ conversation: conversation(1), tab: "chat" });
+});
+
+it.each(["arrives", "fails"])(
+  "leaves the next page alone when a conversation %s that was chosen before it",
+  async (outcome) => {
+    let answer!: () => void;
+    const settled = new Promise((resolve, reject) => {
+      answer = () =>
+        outcome === "fails" ? reject(new Error("offline")) : resolve(conversation(1));
+    });
+    get.mockReturnValueOnce(settled);
+    const { unmount } = openHistory({ total: 2 });
+    await row(1).click();
+    await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+
+    unmount();
+    const nextPage = {};
+    replaceShallowState(route, "https://eneo.test/spaces/s1/assistants?sort=name", nextPage);
+    answer();
+    await settled.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(addressParams().get("sort")).toBe("name");
+    expect(addressParams().get("session_id")).toBeNull();
+    expect(route.state).toBe(nextPage);
+    expect(showError).not.toHaveBeenCalled();
+  }
+);
+
 it("loads one page for two quick presses, and keeps the keyboard's place", async () => {
   let answer!: (page: object) => void;
   list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-  const container = openHistory({ total: 5 });
+  const { container } = openHistory({ total: 5 });
   const more = page.getByRole("button", { name: m.load_more_conversations() });
 
   (more.element() as HTMLElement).focus();
