@@ -123,7 +123,7 @@ export class ChatService {
   loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
   #historyChanges = 0; // conversations deleted and renamed here
-  #deletion: Promise<unknown> | null = null; // the latest one, until and after it is done
+  #deletions: Promise<unknown> | null = null; // done when every one asked for here is
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -740,7 +740,7 @@ export class ChatService {
         }
       });
       // What is shown can have a conversation that this page no longer counts.
-      if (from === "next") await this.#deletion;
+      if (from === "next") await this.#deletions;
       if (version !== this.#historyVersion) return false;
     } while (changes !== this.#historyChanges);
 
@@ -807,7 +807,7 @@ export class ChatService {
   /** Throws when the conversation is not deleted. */
   deleteConversation(conversation: { id: string }): Promise<void> {
     const deletion = this.#deleteConversation(conversation);
-    this.#deletion = deletion.catch(() => {});
+    this.#deletions = Promise.allSettled([this.#deletions, deletion]);
     return deletion;
   }
 
