@@ -186,19 +186,23 @@ index 9a613d4fcd2eccb9961f6028e70ff391e6a1020f..8756c5d648e05643d5ae44195c65ee33
  export declare function getNumberInputRejection(input: string, options: NumberInputValidationOptions): NumberInputRejection | null;
  export declare function resolveNumberInputCommit(input: string, options: NumberInputValidationOptions & {
 diff --git a/dist/NumberInput/numberInputCommit.js b/dist/NumberInput/numberInputCommit.js
-index 492403b6a1606da8eecfe546d842a44a0f026bed..ab65dbab5107a5f140217e1c95e08fad92a7b97d 100644
+index 492403b6a1606da8eecfe546d842a44a0f026bed..73c59abedd5ebe41e3496a76f899992c47fa06bf 100644
 --- a/dist/NumberInput/numberInputCommit.js
 +++ b/dist/NumberInput/numberInputCommit.js
-@@ -59,10 +59,19 @@ function resolveCommitRange(options) {
+@@ -59,10 +59,23 @@ function resolveCommitRange(options) {
    };
  }
  
++// Eneo patch: a currency, a sign or a parenthesis after the number. Built at
++// runtime like the ones in numberParser.ts.
++const AFTER_NUMBER = new RegExp('[^\\p{Nd},.\\u066B]*$', 'u');
++
 +/**
 + * Eneo patch: whether the text has decimals, zeros included. One more digit is
 + * a decimal after a decimal sign, and belongs to the whole number elsewhere.
 + */
 +function hasDecimals(text, locale) {
-+  const longer = parseLocaleNumber(`${text}1`, locale);
++  const longer = parseLocaleNumber(text.replace(AFTER_NUMBER, '1$&'), locale);
 +  return longer != null && !Number.isInteger(longer);
 +}
 +
@@ -210,7 +214,7 @@ index 492403b6a1606da8eecfe546d842a44a0f026bed..ab65dbab5107a5f140217e1c95e08fad
   */
  export function getNumberInputRejection(input, options) {
    const trimmed = input.trim();
-@@ -75,7 +84,7 @@ export function getNumberInputRejection(input, options) {
+@@ -75,7 +88,7 @@ export function getNumberInputRejection(input, options) {
        kind: 'unreadable'
      };
    }
@@ -219,7 +223,7 @@ index 492403b6a1606da8eecfe546d842a44a0f026bed..ab65dbab5107a5f140217e1c95e08fad
      return {
        kind: 'fractional',
        value
-@@ -85,7 +94,8 @@ export function getNumberInputRejection(input, options) {
+@@ -85,7 +98,8 @@ export function getNumberInputRejection(input, options) {
      min,
      max
    } = resolveCommitRange(options);
@@ -400,7 +404,7 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..fb5da9cecc2351fce1222b803b27ed4b
    const getNextValue = useCallback(
      (direction: StepDirection) =>
 diff --git a/src/NumberInput/numberInputCommit.ts b/src/NumberInput/numberInputCommit.ts
-index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..6f06ce4687b297dba8525d5d5b1c848b75f6e857 100644
+index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..caf58ddac45891bb97ab47dd0c7ca2ae596c47c5 100644
 --- a/src/NumberInput/numberInputCommit.ts
 +++ b/src/NumberInput/numberInputCommit.ts
 @@ -22,11 +22,14 @@ interface NumberInputValidationOptions {
@@ -419,16 +423,20 @@ index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..6f06ce4687b297dba8525d5d5b1c848b
   */
  export type NumberInputRejection =
    {kind: 'unreadable'} | {kind: 'fractional' | 'outOfRange'; value: number};
-@@ -92,10 +95,19 @@ function resolveCommitRange(options: NumberInputValidationOptions): {
+@@ -92,10 +95,23 @@ function resolveCommitRange(options: NumberInputValidationOptions): {
    return {min, max};
  }
  
++// Eneo patch: a currency, a sign or a parenthesis after the number. Built at
++// runtime like the ones in numberParser.ts.
++const AFTER_NUMBER = new RegExp('[^\\p{Nd},.\\u066B]*$', 'u');
++
 +/**
 + * Eneo patch: whether the text has decimals, zeros included. One more digit is
 + * a decimal after a decimal sign, and belongs to the whole number elsewhere.
 + */
 +function hasDecimals(text: string, locale?: Locale): boolean {
-+  const longer = parseLocaleNumber(`${text}1`, locale);
++  const longer = parseLocaleNumber(text.replace(AFTER_NUMBER, '1$&'), locale);
 +  return longer != null && !Number.isInteger(longer);
 +}
 +
@@ -440,7 +448,7 @@ index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..6f06ce4687b297dba8525d5d5b1c848b
   */
  export function getNumberInputRejection(
    input: string,
-@@ -109,11 +121,19 @@ export function getNumberInputRejection(
+@@ -109,11 +125,19 @@ export function getNumberInputRejection(
    if (value == null || !Number.isFinite(value)) {
      return {kind: 'unreadable'};
    }
