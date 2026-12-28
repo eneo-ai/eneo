@@ -90,6 +90,8 @@ class RefusedTurn:
             self._max_tokens = required + max(can_give_way, 0) // 2
 
         leaner = self._build_context(max_tokens=self._max_tokens, refused=self._refused)
-        if reason is Refusal.TOO_LONG and leaner.token_count >= context.token_count:
-            return None
-        return None if leaner == context else leaner
+        if reason is Refusal.TOO_LONG:
+            left_out = leaner.token_count < context.token_count
+        else:
+            left_out = leaner.messages != context.messages
+        return leaner if left_out else None

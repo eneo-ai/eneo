@@ -1296,7 +1296,7 @@ class ContextBuilder:
 
         # Add the knowledge in all the space that is left.
         tokens_left = max(max_tokens - tokens_used, 0)
-        if Refusal.TOO_LONG in refused:
+        if refused:
             # A source is never cut, and without any the model would answer from
             # what it happens to know. The best one is sent whatever its size.
             tokens_left = max(tokens_left, best_source_tokens)
