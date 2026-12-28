@@ -52,7 +52,7 @@ describe("Markdown while streaming", () => {
 
   it("leaves out a citation that the answer was stopped in", async () => {
     const tag = '<inref id="aaaaaaaa"/>';
-    for (let end = 1; end < tag.length; end++) {
+    for (let end = "<inref".length; end < tag.length; end++) {
       const { container } = render(Markdown, {
         source: `Se taxan ${tag.slice(0, end)}`,
         customRenderers: { inref: InrefProbe }
@@ -60,8 +60,13 @@ describe("Markdown while streaming", () => {
       expect(container.textContent?.trim()).toBe("Se taxan");
     }
     // Text that shows no citations is left as it is.
-    const { container } = render(Markdown, { source: "5 <" });
-    expect(container.textContent?.trim()).toBe("5 <");
+    const { container } = render(Markdown, { source: "Se <inref" });
+    expect(container.textContent?.trim()).toBe("Se <inref");
+  });
+
+  it.each(["<", "1 <<", "</"])("shows an answer that ends with %j in full", async (source) => {
+    const { container } = render(Markdown, { source, customRenderers: { inref: InrefProbe } });
+    expect(container.textContent?.trim()).toBe(source);
   });
 
   it("keeps its extensions private to the component instead of the global marked", async () => {
