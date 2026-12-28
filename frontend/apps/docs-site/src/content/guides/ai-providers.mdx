@@ -448,7 +448,7 @@ The four outage reasons (`provider_unavailable`, `provider_timeout`, `provider_u
 
 ### Question Too Long for the Model
 
-**Symptoms**: Chat users see that what they sent is more than the model can handle. API clients get `provider_context_window_exceeded`, with HTTP status 400 or as an error in a stream that is already open.
+**Symptoms**: Chat users see that what they sent is more than the model can handle. API clients get `provider_context_window_exceeded`, with HTTP status 400 or, in a stream that is already open, as the `code` of its [`error` event](/docs/api#streaming-response-server-sent-events).
 
 The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The refused question stays in the conversation, and the conversation can go on with another one.
 
