@@ -418,6 +418,28 @@ describe("ChatService deleting from the history", () => {
     expect(chat.totalConversations).toBe(total);
   });
 
+  it("waits with a page for every deletion that is under way", async () => {
+    const conversations = server(6);
+    const confirm: Record<string, () => void> = {};
+    const deleteOnServer = conversations.delete.getMockImplementation()!;
+    conversations.delete.mockImplementation(async (conversation) => {
+      await deleteOnServer(conversation);
+      await new Promise<void>((resolve) => (confirm[conversation.id] = resolve));
+    });
+    const chat = new ChatService(open(conversations));
+
+    const deletions = [chat.deleteConversation({ id: "6" }), chat.deleteConversation({ id: "5" })];
+    const more = chat.loadMoreConversations();
+    await settled();
+    confirm["5"]();
+    await settled();
+    confirm["6"]();
+    await Promise.all([...deletions, more]);
+
+    expect(ids(chat)).toBe("4 3");
+    expect(chat.totalConversations).toBe(4);
+  });
+
   it("does not ask for a page again that came while a deletion failed", async () => {
     const conversations = server(5);
     let fail!: (error: Error) => void;
