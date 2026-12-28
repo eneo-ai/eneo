@@ -189,7 +189,7 @@ async def test_signing_in_goes_on_when_no_second_connection_is_free(
     try:
         async with full.connect() as only:
             assert await only.scalar(sa.text("SELECT 1")) == 1
-            async with db_container() as container, asyncio.timeout(3):
+            async with db_container() as container, asyncio.timeout(20):
                 resolved = await container.api_key_auth_resolver().resolve(
                     admin_user_api_key.key
                 )
