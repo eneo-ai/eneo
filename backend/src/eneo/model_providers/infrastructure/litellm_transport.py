@@ -331,9 +331,10 @@ def _status_code(exc: BaseException) -> int | None:
 
 # What a refusal says when the prompt is more than the model takes in: OpenAI's
 # error code, which servers with an OpenAI-compatible API send too, Mistral's
-# type, and the wordings of Mistral and vLLM.
+# type, and the wordings of Mistral, vLLM and xAI.
 _CONTEXT_WINDOW_TEXT = re.compile(
-    r"context_length_exceeded|prompt_too_long|maximum (?:context|model|input) length",
+    r"context_length_exceeded|prompt_too_long"
+    r"|maximum (?:context|model|input|prompt) length",
     re.IGNORECASE,
 )
 
@@ -376,6 +377,12 @@ def classify_provider_failure(exc: BaseException) -> ProviderFailure:
     # the concrete cause takes precedence over that generic stream wrapper.
     if statuses & {408, 504} or any(isinstance(c, _TIMEOUTS) for c in chain):
         return PROVIDER_TIMEOUT
+    # It also wraps what a content filter refuses in an open stream, for its
+    # router to try another model. The wrapper keeps the refusal's status.
+    if any(
+        isinstance(c, MidStreamFallbackError) and _status_code(c) == 400 for c in chain
+    ):
+        return PROVIDER_REJECTED_REQUEST
     if any(isinstance(c, _CONNECTION_DROPS) for c in chain):
         return PROVIDER_CONNECTION_LOST
     # Some providers answer an unknown model with 404 and LiteLLM may still

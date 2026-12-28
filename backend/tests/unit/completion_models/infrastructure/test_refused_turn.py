@@ -20,7 +20,11 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
-from litellm.exceptions import ContentPolicyViolationError, ContextWindowExceededError
+from litellm.exceptions import (
+    ContentPolicyViolationError,
+    ContextWindowExceededError,
+    MidStreamFallbackError,
+)
 
 from eneo.ai_models.completion_models.completion_model import (
     CompletionModel,
@@ -101,7 +105,13 @@ class _Provider:
         prompt = self.last_prompt
         about = {"model": model, "llm_provider": "openai"}
         if self.unwanted is not None and self.unwanted in prompt:
-            return ContentPolicyViolationError(message="content_filter", **about)
+            filtered = ContentPolicyViolationError(message="content_filter", **about)
+            if not self.answers_first:
+                return filtered
+            # In an open stream LiteLLM wraps a filter's refusal, and only that.
+            return MidStreamFallbackError(
+                message=str(filtered), original_exception=filtered, **about
+            )
         if len(prompt.split()) > self.words:
             return ContextWindowExceededError(message="too long", **about)
         return None

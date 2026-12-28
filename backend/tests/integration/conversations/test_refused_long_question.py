@@ -8,7 +8,11 @@ from uuid import UUID, uuid4
 
 import litellm
 import pytest
-from litellm.exceptions import ContentPolicyViolationError, ContextWindowExceededError
+from litellm.exceptions import (
+    ContentPolicyViolationError,
+    ContextWindowExceededError,
+    MidStreamFallbackError,
+)
 
 from eneo.database.tables.ai_models_table import CompletionModels
 from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
@@ -64,7 +68,13 @@ class _Provider:
         if len(text.split()) > _PROVIDER_LIMIT_WORDS:
             return ContextWindowExceededError(message="Too long.", **about)
         if "vapen" in text:
-            return ContentPolicyViolationError(message="Filtered.", **about)
+            filtered = ContentPolicyViolationError(message="Filtered.", **about)
+            if not self.answers_first:
+                return filtered
+            # In an open stream LiteLLM wraps a filter's refusal, and only that.
+            return MidStreamFallbackError(
+                message=str(filtered), original_exception=filtered, **about
+            )
         return None
 
     async def _stream(self, refusal: Exception | None) -> AsyncIterator[Any]:
