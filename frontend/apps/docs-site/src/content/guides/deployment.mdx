@@ -353,7 +353,7 @@ value and a comment.
 
       **Choose one mode:**
       - **Settings stored in Eneo** (`FEDERATION_ENABLED=true`, recommended for new installations): also set `ENCRYPTION_KEY` and `ENEO_SUPER_API_KEY`, run `up -d` again so that the services read the values, and register the IdP once with the sysadmin API (`PUT`, then `/test`). Administrators then change the client ID, client secret and allowed email domains under **Administration › Sign-in (SSO)**, without a restart, and every change is audited. The `OIDC_*` sign-in variables are ignored, never a fallback.
-      - **Settings in the server configuration** (`FEDERATION_ENABLED=false`, the template value): set `OIDC_DISCOVERY_ENDPOINT`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `env_backend.env`, for configuration as code. Every change needs a restart, and administrators cannot change anything in Eneo.
+      - **Settings in the server configuration** (`FEDERATION_ENABLED=false`, the template value): set `OIDC_DISCOVERY_ENDPOINT`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `env_backend.env`, for configuration as code. Every change needs another `up -d`, and administrators cannot change anything in Eneo.
 
       The backend reads `FEDERATION_ENABLED` at startup. Existing installations keep their mode on upgrade; to switch, [move the settings into Eneo](/guides/oidc-federation/single-tenant#move-the-settings-into-eneo). `FEDERATION_PER_TENANT_ENABLED` is a deprecated alias of `FEDERATION_ENABLED`; the backend logs a warning when it is used.
     </Callout>
