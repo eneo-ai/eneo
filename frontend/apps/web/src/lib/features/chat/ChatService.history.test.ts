@@ -475,6 +475,51 @@ describe("ChatService deleting from the history", () => {
     expect(ids(chat)).toBe("8");
     expect(chat.totalConversations).toBe(1);
   });
+
+  it("does not hold back the history of an assistant opened meanwhile", async () => {
+    const conversations = server(5);
+    let deleted!: () => void;
+    conversations.delete.mockReturnValueOnce(new Promise((resolve) => (deleted = resolve)));
+    const chat = new ChatService(open(conversations));
+
+    const deletion = chat.deleteConversation({ id: "5" });
+    chat.init({
+      ...open(conversations, "assistant-2"),
+      initialHistory: { items: [{ id: "8" }], total_count: 2, next_cursor: 7 } as never
+    });
+    conversations.list.mockResolvedValueOnce({ items: [{ id: "7" }], total_count: 2 });
+    const more = chat.loadMoreConversations();
+    await settled();
+
+    expect(ids(chat)).toBe("8 7");
+    expect(chat.loadingMoreConversations).toBe(false);
+    deleted();
+    await Promise.all([deletion, more]);
+    expect(chat.totalConversations).toBe(2);
+  });
+
+  it("is counted once also when its assistant has been left and opened again", async () => {
+    const conversations = server(5);
+    let confirm!: () => void;
+    const deleteOnServer = conversations.delete.getMockImplementation()!;
+    conversations.delete.mockImplementationOnce(async (conversation) => {
+      await deleteOnServer(conversation);
+      await new Promise<void>((resolve) => (confirm = resolve));
+    });
+    const before = open(conversations);
+    const chat = new ChatService(before);
+
+    const deletion = chat.deleteConversation({ id: "5" });
+    chat.init(open(server(2), "assistant-2"));
+    chat.init(before);
+    const more = chat.loadMoreConversations();
+    await settled();
+    confirm();
+    await Promise.all([deletion, more]);
+
+    expect(ids(chat)).toBe("4 3 2");
+    expect(chat.totalConversations).toBe(4);
+  });
 });
 
 it("does not get a conversation's old name back from a list from before it was renamed", async () => {
