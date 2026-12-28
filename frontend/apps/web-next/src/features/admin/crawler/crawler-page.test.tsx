@@ -114,6 +114,8 @@ const state = vi.hoisted(() => ({
    * promise answers when it settles, and fails the read when it rejects.
    */
   overview: undefined as (() => unknown) | null | undefined,
+  /** Replaces the scheduled websites, as the overview above. */
+  schedule: undefined as (() => unknown) | undefined,
   /** Replaces the crawl history of a website, as the overview above. */
   history: undefined as ((cursor: unknown) => unknown) | undefined
 }));
@@ -132,7 +134,7 @@ vi.mock("@/lib/api/browser", () => ({
         path === "/api/v1/admin/crawler/"
           ? (state.overview ?? overview)()
           : path === "/api/v1/admin/crawler/websites/"
-            ? schedule()
+            ? (state.schedule ?? schedule)()
             : path === "/api/v1/admin/crawler/runs/{id}/"
               ? details(options?.params?.path?.id)
               : path === "/api/v1/admin/crawler/websites/{id}/runs/"
@@ -170,6 +172,7 @@ afterEach(() => {
   state.requests = [];
   state.posted = [];
   state.overview = undefined;
+  state.schedule = undefined;
   state.history = undefined;
 });
 
@@ -351,6 +354,70 @@ describe("CrawlerPage", () => {
           .at(-1)?.query
       ).toMatchObject({ sort: "url" })
     );
+  });
+
+  describe("the figures above the scheduled websites, which are read on their own", () => {
+    const away = () => Promise.reject(new Error("away"));
+    const OLD = "Kunde inte uppdatera översikten. Senast hämtade uppgifter visas.";
+    const NONE = "Kunde inte hämta crawleröversikten.";
+    const websites = () => screen.findByRole("table", { name: "Schemalagda webbplatser" });
+    const openSchedule = () => fireEvent.click(screen.getByRole("tab", { name: "Schema" }));
+    const listReads = () =>
+      state.requests.filter((request) => request.path === "/api/v1/admin/crawler/websites/").length;
+    const allIsWell = () => ({
+      ...overview(),
+      scheduler: { ...overview().scheduler, status: "ok", failed: 0 }
+    });
+
+    it("says that they are old until they have been read again", async () => {
+      state.overview = allIsWell;
+      show();
+      expect(await screen.findByText("Fungerar")).toBeTruthy();
+
+      state.overview = away;
+      openSchedule();
+      expect(await websites()).toBeTruthy();
+      expect(await screen.findByText(OLD)).toBeTruthy();
+      expect(screen.getByText(/Senast hämtat/)).toBeTruthy();
+
+      state.overview = overview;
+      const readBefore = listReads();
+      fireEvent.click(screen.getByRole("button", { name: /^Försök igen/ }));
+      expect(await screen.findByText("Delvis fel")).toBeTruthy();
+      expect(screen.queryByText(OLD)).toBeNull();
+      expect(await websites()).toBeTruthy();
+      // Only what had failed was read again.
+      expect(listReads()).toBe(readBefore);
+    });
+
+    it("tells of them and of the list in one place, and tries both again", async () => {
+      show();
+      expect(await screen.findByText("Delvis fel")).toBeTruthy();
+      state.overview = away;
+      state.schedule = away;
+      openSchedule();
+      expect(await screen.findByText(NONE)).toBeTruthy();
+      const retry = screen.getByRole("button", { name: /^Försök igen/ });
+
+      state.overview = allIsWell;
+      state.schedule = undefined;
+      fireEvent.click(retry);
+      expect(await websites()).toBeTruthy();
+      expect(await screen.findByText("Fungerar")).toBeTruthy();
+      expect(screen.queryByText(NONE)).toBeNull();
+      expect(retry.isConnected).toBe(false);
+    });
+
+    it("does not call them old when there are none", async () => {
+      state.overview = away;
+      show();
+      await screen.findByText(NONE);
+      openSchedule();
+      expect(await websites()).toBeTruthy();
+      expect(await screen.findByText(NONE)).toBeTruthy();
+      expect(screen.queryByText(OLD)).toBeNull();
+      expect(screen.queryByText(/Senast hämtat/)).toBeNull();
+    });
   });
 
   it("opens a run's details, with the source and a confirmed re-run", async () => {
