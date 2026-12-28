@@ -756,6 +756,8 @@ Eneo is designed to be deployed across multiple environments and orchestration p
 
 This diagram shows how Eneo's components are containerized and deployed. Current deployment uses Docker Compose or Podman. Kubernetes support is planned via Helm charts.
 
+It shows the Svelte deployment, like the diagram of the [high-level architecture](#high-level-architecture-c4-level-2).
+
 <details>
 <summary>View container deployment architecture</summary>
 

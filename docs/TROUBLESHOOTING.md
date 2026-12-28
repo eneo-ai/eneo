@@ -43,38 +43,47 @@ curl -w "%{http_code}" -s -o /dev/null http://localhost:8123/api/healthz
 
 **Backend Health Response**:
 
+The answer below is shortened. It also tells how the file storage
+(`object_content`) and each retention task (`retention`) stand.
+
 *Healthy System (HTTP 200)*:
 ```json
 {
-  "status": "OK",
-  "timestamp": "2025-01-20T10:30:45.123456+00:00",
-  "backend": {
-    "status": "healthy",
-    "last_heartbeat": "2025-01-20T10:30:45.123456+00:00",
-    "details": "Backend API server operational"
-  },
-  "worker": {
-    "status": "healthy",
-    "last_heartbeat": "2025-01-20T10:30:45.123456+00:00",
-    "details": "Worker statistics and status"
+  "detail": {
+    "status": "HEALTHY",
+    "timestamp": "2025-01-20T10:30:45.123456+00:00",
+    "backend": {
+      "status": "HEALTHY",
+      "last_heartbeat": "2025-01-20T10:30:45.123456+00:00",
+      "details": "Backend API server operational"
+    },
+    "worker": {
+      "status": "HEALTHY",
+      "last_heartbeat": "2025-01-20T10:30:45.123456+00:00",
+      "details": "Worker statistics and status"
+    }
   }
 }
 ```
 
-*Unhealthy System (HTTP 500)*:
+*Unhealthy System (HTTP 503)*. This one has the format of the API's errors, with
+the report in `details`. For now, `detail` repeats it:
 ```json
 {
-  "status": "UNHEALTHY",
-  "timestamp": "2025-01-20T10:30:45.123456+00:00",
-  "backend": {
-    "status": "healthy",
-    "last_heartbeat": "2025-01-20T10:30:45.123456+00:00",
-    "details": "Backend API server operational"
-  },
-  "worker": {
-    "status": "unhealthy",
-    "last_heartbeat": null,
-    "details": "Worker health check key not found or expired"
+  "message": "Something went wrong.",
+  "details": {
+    "status": "UNHEALTHY",
+    "timestamp": "2025-01-20T10:30:45.123456+00:00",
+    "backend": {
+      "status": "HEALTHY",
+      "last_heartbeat": "2025-01-20T10:30:45.123456+00:00",
+      "details": "Backend API server operational"
+    },
+    "worker": {
+      "status": "UNHEALTHY",
+      "last_heartbeat": null,
+      "details": "Worker health check key not found or expired"
+    }
   }
 }
 ```
@@ -89,13 +98,13 @@ curl -w "%{http_code}" -s -o /dev/null http://localhost:8123/api/healthz
 ```
 
 **HTTP Status Codes**:
-- `200 OK`: All system components healthy and operational
-- `500 Internal Server Error`: Critical system components down (worker, Redis)
+- `200 OK`: The system works. The status is `DEGRADED` when the file storage or a retention task needs attention
+- `503 Service Unavailable`: The worker, Redis or the file storage is down
 
 **Worker Status Meanings**:
-- `healthy`: ARQ worker is running and processing jobs
-- `unhealthy`: Worker health check key expired (worker down)
-- `unknown`: Redis connection error or worker status unclear
+- `HEALTHY`: ARQ worker is running and processing jobs
+- `UNHEALTHY`: Worker health check key expired (worker down)
+- `UNKNOWN`: Redis connection error or worker status unclear
 
 ---
 
@@ -426,19 +435,18 @@ be reached rather than that the password was wrong.
 **Problem**: Authentication fails with token errors.
 
 **Solutions**:
-1. **Check JWT_SECRET matching**:
-   ```bash
-   # Ensure JWT_SECRET is identical in backend and frontend
-   grep JWT_SECRET backend/.env
-   grep JWT_SECRET frontend/apps/web/.env
-   ```
+1. **Sign in again.** The backend signs tokens with its `JWT_SECRET` and
+   refuses those that were signed with an earlier value. Only the backend reads
+   the secret; the web apps do not.
 
-2. **Generate new JWT secret**:
+2. **Replace the secret** only when it is missing or has leaked. Everyone has to
+   sign in again. When `API_KEY_HASH_SECRET` is empty, set it to the current
+   `JWT_SECRET` first, or every API key stops working:
    ```bash
    # Generate secure secret
    openssl rand -hex 32
-   
-   # Update both backend and frontend .env files
+
+   # backend/.env
    JWT_SECRET=your-new-secret
    ```
 
@@ -448,12 +456,12 @@ be reached rather than that the password was wrong.
    - Clear localStorage and sessionStorage
    - Refresh page
 
-4. **Restart services**:
+4. **Recreate the services** (`restart` keeps the old secret):
    ```bash
-   docker compose restart frontend backend
+   docker compose up -d
    ```
 
-**Prevention**: Always use the same JWT_SECRET in both backend and frontend.
+**Prevention**: Keep the backend's `JWT_SECRET` when you upgrade or move the installation.
 
 </details>
 
