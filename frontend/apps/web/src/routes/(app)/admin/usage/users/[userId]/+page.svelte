@@ -18,7 +18,7 @@
   import LoadError from "$lib/components/LoadError.svelte";
   import { periodQuery } from "$lib/core/helpers/period";
   import { ChosenPeriod } from "$lib/features/insights/ChosenPeriod.svelte";
-  import { PeriodFigures, retryFailed } from "$lib/features/insights/PeriodFigures.svelte";
+  import { PeriodFigures } from "$lib/features/insights/PeriodFigures.svelte";
   import { m } from "$lib/paraglide/messages";
   import { EneoError, type ModelUsage } from "@eneo/eneo-js";
   import { buildCostRateMap, type CostRateMap } from "$lib/features/ai-models/costRates";
@@ -33,6 +33,7 @@
 
   /** The same for every period, so it stays while figures are loaded. */
   let username = $state<string>();
+  /** The models are taken from here too, so that they are parts of the same total. */
   const summary = new PeriodFigures(
     () => chosen.value,
     async (period) => {
@@ -46,14 +47,9 @@
       }
     }
   );
-  const breakdown = new PeriodFigures(
-    () => chosen.value,
-    (period) => eneo.usage.tokens.getUserModelBreakdown(userId, periodQuery(period))
-  );
   const user = $derived(summary.value?.user);
-  const modelBreakdown = $derived(breakdown.value);
+  const models = $derived(user?.models_used ?? []);
   const heading = $derived(username ?? (summary.loading ? m.loading() : m.user()));
-  const retry = () => retryFailed([summary, breakdown]);
 
   // Lazily resolved cost rate map. Fetched once per mount; if the request
   // fails we silently fall back to "–" cost cells rather than blocking the page.
@@ -69,10 +65,8 @@
 
   // Group models by provider for better visualization
   const modelsByProvider = $derived.by(() => {
-    if (!modelBreakdown?.models) return [];
-
     return Object.values(
-      modelBreakdown.models.reduce(
+      models.reduce(
         (acc, model) => {
           const provider = model.model_provider ?? model.model_org ?? "Unknown";
           if (!acc[provider]) {
@@ -171,9 +165,7 @@
   // showing "–" as soon as the model list resolves.
   $effect(() => {
     void costRates;
-    if (modelBreakdown?.models) {
-      modelTable.update([...modelBreakdown.models]);
-    }
+    modelTable.update([...models]);
   });
 
   const thresholds = $derived(usageThresholds(chosen.value));
@@ -187,12 +179,9 @@
   }
 
   // Get top 5 models by token usage
-  const topModels = $derived.by(() => {
-    if (!modelBreakdown?.models) return [];
-    return [...modelBreakdown.models]
-      .sort((a, b) => b.total_token_usage - a.total_token_usage)
-      .slice(0, 5);
-  });
+  const topModels = $derived(
+    [...models].sort((a, b) => b.total_token_usage - a.total_token_usage).slice(0, 5)
+  );
 </script>
 
 <svelte:head>
@@ -226,7 +215,11 @@
     <!-- Takes the focus when the button to try again goes away. -->
     <div role="region" aria-label={m.usage()} tabindex="-1">
       {#if summary.failed}
-        <LoadError message={m.insights_load_failed()} loading={summary.loading} onretry={retry} />
+        <LoadError
+          message={m.insights_load_failed()}
+          loading={summary.loading}
+          onretry={() => summary.show()}
+        />
       {:else if user}
         <!-- User Overview Statistics -->
         <Settings.Page>
@@ -311,7 +304,7 @@
               </div>
             </Settings.Row>
 
-            {#if modelBreakdown && modelBreakdown.models && modelBreakdown.models.length > 0 && modelsByProvider.length > 0}
+            {#if modelsByProvider.length > 0}
               <Settings.Row
                 title={m.usage_by_organization()}
                 description="See how token usage is distributed across different AI model providers."
@@ -349,20 +342,7 @@
           </Settings.Group>
 
           <Settings.Group title={m.details()}>
-            {#if breakdown.failed}
-              <LoadError
-                message={m.insights_load_failed()}
-                loading={breakdown.loading}
-                onretry={retry}
-              />
-            {:else if !modelBreakdown}
-              <Settings.Row title={m.loading()} description="Loading detailed model breakdown...">
-                <div class="text-muted flex items-center gap-2">
-                  <div class="h-4 w-4 animate-spin rounded-full border-b-2 border-current"></div>
-                  <span>{m.usage_loading_model_breakdown()}</span>
-                </div>
-              </Settings.Row>
-            {:else if modelBreakdown.models.length > 0}
+            {#if models.length > 0}
               <Settings.Row
                 title={m.usage_top_models()}
                 description="Most frequently used AI models by this user."

@@ -22,8 +22,7 @@ vi.mock("$app/stores", async () => {
 const api = vi.hoisted(() => ({
   getSummary: vi.fn(),
   getUsersSummary: vi.fn(),
-  getUserSummary: vi.fn(),
-  getUserModelBreakdown: vi.fn()
+  getUserSummary: vi.fn()
 }));
 const models = { completionModels: [], embeddingModels: [], transcriptionModels: [] };
 vi.mock("$lib/core/Eneo", () => ({
@@ -71,6 +70,10 @@ const byUser = (count: number, tokens = 100) => ({
   total_users: 1,
   total_tokens: tokens
 });
+/** The figures for one user have the models with them, which the list leaves out. */
+const oneUser = (count: number, tokens = 100) => ({
+  user: { ...user("Anna", count, tokens), models_used: byModel(count, tokens).models }
+});
 
 /** Held back until the test lets the answer come. */
 function hold(request: Mock, answer: unknown) {
@@ -100,12 +103,7 @@ beforeEach(async () => {
   vi.mocked(goto).mockReset();
   api.getSummary.mockReset().mockImplementation(async (range) => byModel(days(range)));
   api.getUsersSummary.mockReset().mockImplementation(async (range) => byUser(days(range)));
-  api.getUserSummary
-    .mockReset()
-    .mockImplementation(async (_, range) => ({ user: user("Anna", days(range)) }));
-  api.getUserModelBreakdown
-    .mockReset()
-    .mockImplementation(async (_, range) => byModel(days(range)));
+  api.getUserSummary.mockReset().mockImplementation(async (_, range) => oneUser(days(range)));
 });
 
 afterEach(() => void vi.useRealTimers());
@@ -261,11 +259,8 @@ describe("the usage of one user", () => {
   it("belongs to the period, whichever answer comes last", async () => {
     openUser();
     await vi.waitFor(() => expect(requests()).toBe("30"));
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
-    const late = [
-      hold(api.getUserSummary, { user: user("Anna", 29) }),
-      hold(api.getUserModelBreakdown, byModel(29))
-    ];
+    expect(shown("model")).toEqual(["model-30"]);
+    const late = hold(api.getUserSummary, oneUser(29));
 
     await beginLater();
     await vi.waitFor(() => expect(api.getUserSummary).toHaveBeenCalledTimes(2));
@@ -277,20 +272,16 @@ describe("the usage of one user", () => {
 
     await beginLater();
     await vi.waitFor(() => expect(requests()).toBe("28"));
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-28"]));
-    late.forEach((answer) => answer());
+    late();
     await settled();
     expect(requests()).toBe("28");
     expect(shown("model")).toEqual(["model-28"]);
   });
 
-  it.each([
-    ["the totals", api.getUserSummary],
-    ["the models", api.getUserModelBreakdown]
-  ])("can be asked for again when %s could not be loaded", async (_, request) => {
+  it("can be asked for again, with models that add up to the total", async () => {
     const container = openUser();
     await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
-    request.mockRejectedValueOnce(backendError());
+    api.getUserSummary.mockRejectedValueOnce(backendError());
 
     await beginLater();
 
@@ -298,49 +289,15 @@ describe("the usage of one user", () => {
     expect(shown("model")).toEqual([]);
     expect(container.textContent).not.toContain("Raw text");
     await expectNoAxeViolations(container);
+    // Used as much again meanwhile.
+    api.getUserSummary.mockResolvedValueOnce(oneUser(29, 200));
     (retry.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(requests()).toBe("29"));
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-29"]));
+    expect(shown("model")).toEqual(["model-29"]);
+    await expect.element(page.getByText(/^OpenAI:/)).toHaveTextContent("OpenAI: 200 (100.00%)");
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-    expect(document.activeElement).not.toBe(document.body);
-  });
-
-  it("keeps the keyboard's place when one part comes before the other", async () => {
-    openUser();
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
-    api.getUserSummary.mockRejectedValueOnce(backendError());
-    api.getUserModelBreakdown.mockRejectedValueOnce(backendError());
-    await beginLater();
-    await expect.element(retry).toHaveAttribute("aria-busy", "false");
-
-    const models = hold(api.getUserModelBreakdown, byModel(29));
-    (retry.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(requests()).toBe("29"));
     await expect.element(page.getByRole("region", { name: m.usage() })).toHaveFocus();
-    models();
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-29"]));
-  });
-
-  it("is not asked for twice when one part fails again before the other has come", async () => {
-    openUser();
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
-    api.getUserSummary.mockRejectedValueOnce(backendError()).mockRejectedValueOnce(backendError());
-    api.getUserModelBreakdown.mockRejectedValueOnce(backendError());
-    await beginLater();
-    await expect.element(retry).toHaveAttribute("aria-busy", "false");
-
-    const models = hold(api.getUserModelBreakdown, byModel(29));
-    await retry.click();
-    await vi.waitFor(() => expect(api.getUserSummary).toHaveBeenCalledTimes(3));
-    await expect.element(retry).toHaveAttribute("aria-busy", "false");
-    await retry.click();
-    await vi.waitFor(() => expect(requests()).toBe("29"));
-    models();
-    await vi.waitFor(() => expect(shown("model")).toEqual(["model-29"]));
-    // For the first period, when it failed, and when it was tried again.
-    expect(api.getUserModelBreakdown).toHaveBeenCalledTimes(3);
   });
 
   it("says that there is no such user", async () => {
@@ -354,7 +311,7 @@ describe("the usage of one user", () => {
 
   it("has the same level as in the list of users", async () => {
     // Under the limit for 30 days, and over the one for 29.
-    api.getUserSummary.mockResolvedValue({ user: user("Anna", 1, 490_000) });
+    api.getUserSummary.mockResolvedValue(oneUser(1, 490_000));
     openUser();
     await expect.element(page.getByText(m.usage_level_medium(), { exact: true })).toBeVisible();
   });
