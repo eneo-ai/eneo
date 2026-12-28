@@ -154,6 +154,11 @@ class AppService:
         )
 
     async def _lock_app(self, app_id: UUID) -> App:
+        """Read an app to change it, once any other change to it has ended.
+
+        The whole app is written back, so a change that starts from an older
+        read undoes what someone else has saved since.
+        """
         app = await self.repo.get_for_update(app_id)
         if app is None:
             raise NotFoundException()
@@ -412,7 +417,6 @@ class AppService:
         skill_references: list[SkillBindingReference] | None = None,
     ) -> AppUpdate:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
-        app = space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
 
         if not actor.can_edit_apps():
@@ -437,14 +441,7 @@ class AppService:
                 },
             )
 
-        requires_context_validation = (
-            attachment_ids is not None
-            or completion_model_id is not None
-            or prompt_text is not None
-            or skill_references is not None
-        )
-        if requires_context_validation or is_provided(icon_id):
-            app = await self._lock_app(app_id)
+        app = await self._lock_app(app_id)
         previous = copy(app)
         await self.icon_repo.ensure_attachable(
             previous.icon_id,
@@ -683,7 +680,6 @@ class AppService:
         self, app_id: "UUID", publish: bool
     ) -> tuple[App, list[ResourcePermission]]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
-        app = space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
 
         if not actor.can_publish_apps():
@@ -697,8 +693,8 @@ class AppService:
                 },
             )
 
+        app = await self._lock_app(app_id)
         if publish:
-            app = await self._lock_app(app_id)
             composition = await self._compose_app_prompt(app)
             await self._validate_configured_context(app=app, composition=composition)
 

@@ -289,10 +289,28 @@ async def test_app_created_without_a_model_gets_the_space_model_when_it_takes_au
     assert (await _run(client, headers, app, file_id=recording)).status_code == 203
 
 
-async def test_a_model_change_is_logged_on_the_person_who_made_it(
-    client, headers, space, db_container, transcription_model_factory, monkeypatch
+@pytest.mark.parametrize(
+    ("other_edit", "logged_for_it"),
+    [
+        (("PATCH", "", {"prompt": {"text": "Be brief"}}), [["prompt"]]),
+        (("PATCH", "", {"name": "Minutes"}), [["name"]]),
+        (("POST", "publish/?published=false", None), []),
+    ],
+    ids=["prompt", "name", "unpublish"],
+)
+async def test_a_model_someone_chooses_is_kept_when_another_edit_overlaps(
+    client,
+    headers,
+    space,
+    db_container,
+    transcription_model_factory,
+    monkeypatch,
+    other_edit,
+    logged_for_it,
 ):
+    await _set_transcription_models(client, headers, space, [])
     app = await _create_app(client, headers, space, "audio-upload")
+    assert app["transcription_model"] is None
     async with db_container() as container:
         newer = await transcription_model_factory(container.session(), "whisper-2")
         newer_id = newer.id
@@ -300,32 +318,35 @@ async def test_a_model_change_is_logged_on_the_person_who_made_it(
         client, headers, space, [space.transcription_model_id, newer_id]
     )
     url = f"/api/v1/apps/{app['id']}/"
-    logged: list[dict] = []
-    prompt_edits: list[asyncio.Task] = []
+    logged: list[list[str]] = []
+    others: list[asyncio.Task] = []
 
     async def log(self, *, action, metadata, **_):
         if action != ActionType.APP_UPDATED:
             return
-        logged.append(metadata["changes"])
+        logged.append(list(metadata["changes"]))
         if len(logged) == 1:
-            # The model edit has written the app but not committed, so the prompt
-            # edit reads the old model and then waits for the new one.
-            prompt_edits.append(
+            # The choice is written but not committed, so the other edit reads an
+            # app without a model and then waits.
+            method, path, body = other_edit
+            others.append(
                 asyncio.create_task(
-                    _patch(client, headers, url, {"prompt": {"text": "Be brief"}})
+                    client.request(method, url + path, json=body, headers=headers)
                 )
             )
             async with db_container() as observer:
-                await wait_until_blocked(observer.session(), prompt_edits[0])
+                await wait_until_blocked(observer.session(), others[0])
 
     monkeypatch.setattr(AuditService, "log_async", log)
-    await _patch(client, headers, url, {"transcription_model": {"id": str(newer_id)}})
-    after = await prompt_edits[0]
+    chosen = str(space.transcription_model_id)
+    await _patch(client, headers, url, {"transcription_model": {"id": chosen}})
+    other = await others[0]
+    assert other.status_code == 200, other.text
 
-    assert after["transcription_model"]["id"] == str(newer_id)
-    model_edit, prompt_edit = logged
-    assert list(model_edit) == ["transcription_model"]
-    assert list(prompt_edit) == ["prompt"]
+    # Without the choice the app would have been given the newest model.
+    after = await _get(client, headers, url)
+    assert after["transcription_model"]["id"] == chosen
+    assert logged == [["transcription_model"], *logged_for_it]
 
 
 async def test_audio_app_keeps_its_model_when_the_space_gets_a_newer_one(

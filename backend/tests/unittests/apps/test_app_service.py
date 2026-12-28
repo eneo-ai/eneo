@@ -88,8 +88,8 @@ async def test_editor_cannot_change_app_retention(
     )
     app.id = uuid4()
     app.data_retention_days = 30
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
+    service.repo.get_for_update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
     with pytest.raises(UnauthorizedException, match="retention"):
@@ -118,8 +118,8 @@ async def test_retention_admin_can_set_or_clear_app_override(
     )
     app.id = uuid4()
     app.data_retention_days = 30
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
+    service.repo.get_for_update.return_value = app
     service.repo.update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
@@ -143,8 +143,8 @@ async def test_editor_can_edit_app_when_retention_is_omitted(
     )
     app.id = uuid4()
     app.data_retention_days = 30
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
+    service.repo.get_for_update.return_value = app
     service.repo.update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
@@ -157,7 +157,6 @@ async def test_editor_can_edit_app_when_retention_is_omitted(
 def _configure_editable_app(service: AppService):
     app = MagicMock(id=uuid4(), space_id=uuid4())
     space = MagicMock()
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
     actor = MagicMock()
     actor.can_edit_apps.return_value = True
@@ -176,7 +175,6 @@ async def test_update_app_omitted_skills_does_not_replace_or_run_fit(
 
     await service.update_app(app_id=app.id, name="Renamed")
 
-    service.repo.get_for_update.assert_not_awaited()
     service.skill_service.replace_app_bindings.assert_not_awaited()
     service._validate_configured_context.assert_not_awaited()
 
@@ -284,7 +282,6 @@ async def test_publish_raise_unauthorized_has_actionable_message(
     service: AppService,
 ):
     space = MagicMock()
-    space.get_app.return_value = MagicMock()
     service.space_repo.get_space_by_app.return_value = space
 
     actor = MagicMock()
@@ -604,7 +601,6 @@ async def test_publish_app_without_skills_keeps_legacy_context_fit_behavior(
 ):
     app = _runnable_app()
     space = MagicMock()
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
     actor = MagicMock()
     actor.can_publish_apps.return_value = True
