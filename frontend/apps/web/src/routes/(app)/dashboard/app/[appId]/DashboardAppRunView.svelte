@@ -29,31 +29,35 @@
   </div>
 
   <div class="flex flex-grow flex-col gap-4 px-4 pb-4">
-    <div class="flex w-full flex-col gap-4">
-      <AppInput app={run.app} bind:text={run.text} compact />
-    </div>
+    {#if run.refusal === null}
+      <div class="flex w-full flex-col gap-4">
+        <AppInput app={run.app} bind:text={run.text} compact />
+      </div>
 
-    {#snippet runButton()}
-      <Button
-        disabled={!run.hasData || run.isSubmitting}
-        onclick={run.submit}
-        class="h-auto w-full gap-2 py-3 text-lg"
-      >
-        <IconPlay />
-        {run.isSubmitting ? m.submitting() : m.submit()}
-      </Button>
-    {/snippet}
-    {#if run.hasData}
-      {@render runButton()}
+      {#snippet runButton()}
+        <Button
+          disabled={!run.hasData || run.isSubmitting}
+          onclick={run.submit}
+          class="h-auto w-full gap-2 py-3 text-lg"
+        >
+          <IconPlay />
+          {run.isSubmitting ? m.submitting() : m.submit()}
+        </Button>
+      {/snippet}
+      {#if run.hasData}
+        {@render runButton()}
+      {:else}
+        <Tooltip.Root>
+          <Tooltip.Trigger>
+            {#snippet child({ props })}
+              <span {...props} class="block">{@render runButton()}</span>
+            {/snippet}
+          </Tooltip.Trigger>
+          <Tooltip.Content>{m.input_data_required_tooltip()}</Tooltip.Content>
+        </Tooltip.Root>
+      {/if}
     {:else}
-      <Tooltip.Root>
-        <Tooltip.Trigger>
-          {#snippet child({ props })}
-            <span {...props} class="block">{@render runButton()}</span>
-          {/snippet}
-        </Tooltip.Trigger>
-        <Tooltip.Content>{m.input_data_required_tooltip()}</Tooltip.Content>
-      </Tooltip.Root>
+      <p class="text-secondary mx-auto max-w-[50ch] text-center">{run.refusal}</p>
     {/if}
   </div>
 </div>

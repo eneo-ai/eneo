@@ -36,7 +36,15 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
     currentAttachments.current.map((a) => a.fileRef).filter((file) => file !== undefined)
   );
   const hasData = $derived(files.length > 0 || !!text);
-  const dragDropEnabled = $derived(app.input_fields.some((field) => field.type.includes("upload")));
+  // Why the app cannot be run. Said instead of asking for input, so nobody records a meeting for it.
+  const refusal = $derived.by(() => {
+    if (app.completion_model === null) return m.no_completion_model_description();
+    const takesAudio = app.input_fields.some((field) => field.type.startsWith("audio"));
+    return takesAudio && !app.transcription_model?.usable_in_space ? m.eneo_error_9100() : null;
+  });
+  const dragDropEnabled = $derived(
+    refusal === null && app.input_fields.some((field) => field.type.includes("upload"))
+  );
 
   let isDragging = $state(false);
   let isSubmitting = $state(false);
@@ -76,6 +84,9 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
     },
     get hasData() {
       return hasData;
+    },
+    get refusal() {
+      return refusal;
     },
     get isSubmitting() {
       return isSubmitting;

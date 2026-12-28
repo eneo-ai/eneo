@@ -41,7 +41,7 @@
       </p>
     {/if}
 
-    {#if run.app.completion_model !== null}
+    {#if run.refusal === null}
       <div
         class="border-dynamic-dimmer bg-dynamic-dimmer flex min-h-[14rem] w-full flex-grow flex-col items-center justify-center gap-4 rounded-lg border py-6"
       >
@@ -73,10 +73,10 @@
       {/if}
     {:else}
       <div
-        class="border-dynamic-dimmer bg-dynamic-dimmer flex min-h-[14rem] w-full flex-grow flex-col items-center justify-center gap-4 rounded-lg border py-6 opacity-50"
+        class="border-dynamic-dimmer bg-dynamic-dimmer flex min-h-[14rem] w-full flex-grow flex-col items-center justify-center gap-4 rounded-lg border p-6"
       >
         <p class="text-secondary max-w-[50ch] text-center text-sm">
-          {m.no_completion_model_description()}
+          {run.refusal}
         </p>
       </div>
 
