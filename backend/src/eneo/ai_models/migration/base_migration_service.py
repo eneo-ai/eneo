@@ -189,8 +189,11 @@ class BaseModelMigrationService:
         normalized_entity_types: list[str] | None
         if isinstance(entity_types, str):
             normalized_entity_types = [entity_types]
+        elif entity_types is None:
+            normalized_entity_types = None
         else:
-            normalized_entity_types = entity_types
+            # Moved twice, a type would be reported with what the second time found.
+            normalized_entity_types = list(dict.fromkeys(entity_types))
 
         if normalized_entity_types is not None:
             invalid_types = [
@@ -210,6 +213,7 @@ class BaseModelMigrationService:
 
         # Validate models exist and belong to tenant
         try:
+            await self._lock_models(from_model_id, to_model_id, user.tenant_id)
             from_model = await self.model_repo.one_or_none(model_id=from_model_id)
             if from_model is None:
                 raise ValidationException(
@@ -390,6 +394,29 @@ class BaseModelMigrationService:
         )
 
     # --------------------------------------------------------------- internals
+    async def _lock_models(
+        self, from_model_id: UUID, to_model_id: UUID, tenant_id: UUID
+    ) -> None:
+        """Let one migration at a time decide about these models.
+
+        The marker and the history say what an earlier migration did, so both are
+        read only once a migration that is under way with either model has ended.
+        What refers to the models can still be saved meanwhile: a foreign key's
+        check does not wait for this lock.
+        """
+        model = self._model_table
+        locked = await self.session.scalars(
+            select(model)
+            .where(
+                model.id.in_([from_model_id, to_model_id]),
+                model.tenant_id == tenant_id,
+            )
+            .order_by(model.id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        locked.all()
+
     def _technical_failure(
         self, error: Exception, *, migration_id: UUID, tenant_id: UUID
     ) -> MigrationFailedError:
