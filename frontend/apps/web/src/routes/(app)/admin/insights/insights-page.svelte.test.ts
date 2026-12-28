@@ -249,12 +249,16 @@ describe("figures on the insights page", () => {
     openInsights();
     await vi.waitFor(() => expect(figures()).toEqual(["30", "30", "30", "30"]));
 
-    await typeStart("day", "{ArrowUp}{ArrowUp}{ArrowUp}");
-    await settled();
+    // The page's clock is the test's, so that a slow machine is not a slow typist.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() });
+    for (let digit = 1; digit <= 3; digit++) {
+      await typeStart("day", "{ArrowUp}");
+      vi.advanceTimersByTime(250);
+    }
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledOnce();
 
     await vi.waitFor(() => expect(figures()).toEqual(["27", "27", "27", "27"]));
-    await settled();
+    vi.advanceTimersByTime(1000);
     for (const request of Object.values(api)) expect(request).toHaveBeenCalledTimes(2);
   });
 

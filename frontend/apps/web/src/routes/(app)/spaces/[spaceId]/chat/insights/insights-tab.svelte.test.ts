@@ -122,7 +122,10 @@ it("asks about the period of the figures while a date is not complete", async ()
   await vi.waitFor(() => expect(figures()).toEqual(["30", "60"]));
   await question.fill("Vad handlar frågorna om?");
   document.querySelector<HTMLElement>('[role="spinbutton"][data-segment="day"]')!.focus();
+  // The page's clock is the test's, so that a slow machine is not a person who chooses 2 November.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() });
   await userEvent.keyboard("{Backspace}{Backspace}");
+  vi.advanceTimersByTime(1000);
 
   send();
 
