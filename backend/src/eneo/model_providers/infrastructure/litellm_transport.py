@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import re
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, NoReturn, cast
 
 import aiohttp
@@ -119,6 +119,12 @@ PROVIDER_REJECTED_REQUEST = ProviderFailure(
     retryable=False,
     unavailable=False,
     status=400,
+)
+# Refused in the middle of the answer. The provider then ends the stream as it
+# ends a finished answer, and only the finish reason `content_filter` tells.
+PROVIDER_FILTERED_ANSWER = replace(
+    PROVIDER_REJECTED_REQUEST,
+    message="The AI provider's content filter stopped the answer.",
 )
 PROVIDER_ERROR = ProviderFailure(
     code="provider_error",

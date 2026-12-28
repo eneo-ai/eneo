@@ -33,6 +33,7 @@ from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
     McpToolReference,
     ResponseType,
+    TokenUsage,
 )
 from eneo.completion_models.domain.execution_budget import ExecutionLimitReached
 from eneo.completion_models.domain.skill_activation import (
@@ -932,6 +933,13 @@ _FAILURE = Completion(
     error_reason="provider_unreachable",
     stop=True,
 )
+# The provider's content filter ends the stream as a finished answer ends it.
+_FILTERED = Completion(
+    text="",
+    stop=True,
+    finish_reason="content_filter",
+    usage=TokenUsage(prompt_tokens=30, completion_tokens=7),
+)
 # Eneo stops the turn where it stands, and saves what it had in a transaction of its own.
 _LIMIT = ExecutionLimitReached("tool_calls")
 _SOURCE = "https://example.test/opening-hours"
@@ -1120,6 +1128,22 @@ async def _read_last_message(
         ),
         pytest.param(
             True, False, _FAILURE, 503, "provider_unreachable", id="text-failure"
+        ),
+        pytest.param(
+            True,
+            True,
+            _FILTERED,
+            400,
+            "provider_rejected_request",
+            id="text-file-filtered",
+        ),
+        pytest.param(
+            False,
+            False,
+            _FILTERED,
+            400,
+            "provider_rejected_request",
+            id="filtered-before-any-text",
         ),
         pytest.param(
             True, True, _LIMIT, 422, "execution_limit_tool_calls", id="text-file-limit"
@@ -1425,6 +1449,18 @@ async def test_a_failed_turn_is_told_once_when_the_first_save_fails(
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("follow_up", [False, True], ids=["first", "follow-up"])
+@pytest.mark.parametrize(
+    ("failure", "code", "reason"),
+    [
+        (_FAILURE, "provider_unreachable", _FAILURE.error),
+        (
+            _FILTERED,
+            "provider_rejected_request",
+            "The AI provider's content filter stopped the answer.",
+        ),
+    ],
+    ids=["unreachable", "filtered"],
+)
 async def test_an_integration_that_streams_is_told_that_the_answer_broke_off(
     client,
     db_container,
@@ -1432,6 +1468,9 @@ async def test_an_integration_that_streams_is_told_that_the_answer_broke_off(
     completion_model_factory,
     answer,
     follow_up,
+    failure,
+    code,
+    reason,
 ):
     """The older endpoints' own audience: an API key and an ordinary assistant."""
     space_id = await _create_space(client, default_user_token)
@@ -1472,7 +1511,7 @@ async def test_an_integration_that_streams_is_told_that_the_answer_broke_off(
         event = first.text.split("data: ", 1)[1].splitlines()[0]
         asked = f"{asked}{json.loads(event)['session_id']}/"
 
-    answer[:] = [_TEXT, _FAILURE]
+    answer[:] = [_TEXT, failure]
     response = await client.post(
         asked, json={"question": "Summarise.", "stream": True}, headers=headers
     )
@@ -1483,4 +1522,5 @@ async def test_an_integration_that_streams_is_told_that_the_answer_broke_off(
     ]
     assert _TEXT.text in text
     assert error.startswith("event: error\n")
-    assert _FAILURE.error in error
+    told = json.loads(error.split("data: ", 1)[1])
+    assert (told["code"], told["error"]) == (code, reason)

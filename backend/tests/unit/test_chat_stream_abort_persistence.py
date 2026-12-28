@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import AsyncIterator
@@ -30,6 +31,7 @@ from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
     McpToolReference,
     ResponseType,
+    StreamFinishReason,
     TokenUsage,
     ToolCallMetadata,
 )
@@ -653,23 +655,45 @@ async def test_streaming_handle_response_no_partial_save_on_normal_completion():
     assert persist_calls == []
 
 
+def _ended(finish_reason: StreamFinishReason) -> Completion:
+    """The adapter's last chunk when the provider itself ended the answer."""
+    return Completion(
+        text="",
+        stop=True,
+        finish_reason=finish_reason,
+        usage=TokenUsage(prompt_tokens=30, completion_tokens=7),
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("can_save", [True, False])
+@pytest.mark.parametrize(
+    ("ending", "reason"),
+    [
+        (
+            Completion(
+                response_type=ResponseType.ERROR,
+                error="The connection to the AI provider was interrupted.",
+                error_code=503,
+                error_reason="provider_connection_lost",
+                stop=True,
+            ),
+            "provider_connection_lost",
+        ),
+        (_ended("content_filter"), "provider_rejected_request"),
+    ],
+    ids=["broken", "filtered"],
+)
 async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client(
-    can_save: bool,
+    can_save: bool, ending: Completion, reason: str
 ):
-    """The adapter ends a failed answer with an ERROR chunk instead of raising;
-    dropping it here let a cut-off answer reach the client as a finished one."""
+    """The adapter ends a failed answer with an ERROR chunk instead of raising,
+    and one that the content filter stopped with the reason on its last chunk.
+    Dropping either let a cut-off answer reach the client as a finished one."""
 
     async def fake_completion_stream():
         yield Completion(response_type=ResponseType.TEXT, text="Half an ")
-        yield Completion(
-            response_type=ResponseType.ERROR,
-            error="The connection to the AI provider was interrupted.",
-            error_code=503,
-            error_reason="provider_connection_lost",
-            stop=True,
-        )
+        yield replace(ending)
 
     response = SimpleNamespace(
         completion=fake_completion_stream(),
@@ -718,9 +742,38 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
 
     await session_service_module.drain_background_saves(timeout=1)
 
-    assert [e.error_reason for e in errors] == ["provider_connection_lost"]
+    assert [e.error_reason for e in errors] == [reason]
+    if ending.usage is not None:
+        assert save.call_args.kwargs["num_tokens_question"] == 30
+        assert save.call_args.kwargs["num_tokens_answer"] == 7
     assert len(logged_errors(records, "RuntimeError")) == (0 if can_save else 1)
     assert save_later.await_count == (0 if can_save else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish_reason", ["stop", "length"])
+async def test_an_answer_the_model_ended_itself_is_no_failure(
+    finish_reason: StreamFinishReason,
+):
+    """At its length limit too: the model said all it had room for."""
+
+    async def completion():
+        yield Completion(response_type=ResponseType.TEXT, text="An answer")
+        yield _ended(finish_reason)
+
+    stream = await _handle_streaming_response(
+        SimpleNamespace(
+            completion=completion(),
+            total_token_count=3,
+            usage=None,
+            extended_logging=None,
+        )
+    )
+
+    assert [chunk.response_type async for chunk in stream] == [
+        ResponseType.TEXT,
+        ResponseType.TOKEN_USAGE,
+    ]
 
 
 @pytest.mark.asyncio

@@ -128,6 +128,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_bundled_server,
     is_capability_purpose,
 )
+from eneo.model_providers.infrastructure import litellm_transport
 from eneo.object_content.content import ObjectContentError
 from eneo.observability.error_log import log_error
 from eneo.prompts.api.prompt_models import PromptCreate
@@ -501,6 +502,20 @@ def _failed_turn(exc: Exception, *, question_id: UUID) -> Completion:
         error_reason=(getattr(exc, "code", None) if explained else None)
         or "assistant_execution_failed",
         error_cause=exc if explained else None,
+        stop=True,
+    )
+
+
+def _filtered_answer(*, question_id: UUID) -> Completion:
+    """The error event for an answer that the provider's content filter stopped."""
+    failure = litellm_transport.PROVIDER_FILTERED_ANSWER
+    logger.warning(failure.message, extra={"question_id": str(question_id)})
+    return Completion(
+        response_type=ResponseType.ERROR,
+        error=failure.message,
+        error_code=failure.status,
+        error_reason=failure.code,
+        error_cause=failure.to_exception(),
         stop=True,
     )
 
@@ -3268,6 +3283,8 @@ class AssistantService:
                             # reading there and may open the conversation at
                             # once, so the answer is saved first.
                             failure = chunk
+                        elif chunk.finish_reason == "content_filter":
+                            failure = _filtered_answer(question_id=question_id)
 
                     reference_chunks, stored_mcp_references = _sources(
                         response_string, mcp_tool_references
