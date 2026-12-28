@@ -197,6 +197,23 @@ it("deletes the conversation that was chosen, also when the list has changed sin
   expect(remove.mock.calls.map(([{ id }]) => id)).toEqual(["c2", "c2"]);
 });
 
+it("says that a deletion failed, also when the list no longer has the conversation", async () => {
+  let fail!: (error: Error) => void;
+  remove.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+  openHistory({ total: 2 });
+  await deleteFirst();
+  list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 1, next_cursor: null });
+  await opened.chat.reloadHistory();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+
+  const error = new Error("offline");
+  fail(error);
+
+  await expect
+    .poll(() => showError)
+    .toHaveBeenCalledExactlyOnceWith(error, m.delete_conversation());
+});
+
 it("names no conversation in the address once the open one is deleted", async () => {
   openHistory({ open: 2, total: 2 });
   expect(addressParams().get("session_id")).toBe("c2");
