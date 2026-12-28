@@ -19,7 +19,12 @@ type InsightStatistics = Awaited<ReturnType<Eneo["analytics"]["insights"]["stati
 class InsightsService {
   #eneo: Eneo;
   /** The period for all insight requests */
-  chosen = new ChosenPeriod(() => this.#clearConversations());
+  chosen = new ChosenPeriod(() => {
+    this.#clearConversations();
+    // To be asked again, about the dates that are chosen now.
+    this.draft ||= this.question;
+    this.#clearAnalysis();
+  });
   /** Last chat partner */
   #chatPartner: ChatPartner = $state()!;
   /** Some basic statistics */
@@ -42,8 +47,11 @@ class InsightsService {
   previewedConversation = $state<Conversation | null>(null);
   previewLoadError = $state<string | null>(null);
   // Handling to ask some stuff
+  /** The question that is being written. */
+  draft = $state("");
   /** A question about the chat partner is being answered. */
   asking = $state(false);
+  /** The one that was asked last. */
   question = $state("");
   answer = $state("");
   analysisJobId = $state<string | null>(null);
@@ -84,16 +92,10 @@ class InsightsService {
       }
 
       this.#previewRequestId += 1;
-      this.#analysisPollRequestId += 1;
       this.previewedConversation = null;
       this.previewLoadError = null;
-      this.asking = false;
-      this.answer = "";
-      this.question = "";
       this.conversationFilter = "";
-      this.analysisJobId = null;
-      this.analysisJobStatus = null;
-      this.analysisJobError = null;
+      this.#clearAnalysis();
       this.#clearConversations();
     });
 
@@ -117,6 +119,17 @@ class InsightsService {
     this.conversationsLoaded = false;
     this.conversationsFailed = false;
     this.conversationsLoading = null;
+  }
+
+  /** The question that was asked, and its answer, also one that is on its way. */
+  #clearAnalysis() {
+    this.#analysisPollRequestId += 1;
+    this.asking = false;
+    this.question = "";
+    this.answer = "";
+    this.analysisJobId = null;
+    this.analysisJobStatus = null;
+    this.analysisJobError = null;
   }
 
   async #updateConversations(append = false) {
@@ -234,15 +247,12 @@ class InsightsService {
 
   async askQuestion(question: string) {
     this.chosen.settle();
-    const requestId = ++this.#analysisPollRequestId;
-    /** Another chat partner can be open when the answer comes. */
+    this.#clearAnalysis();
+    const requestId = this.#analysisPollRequestId;
+    /** Another chat partner or period can be chosen when the answer comes. */
     const isCurrent = () => requestId === this.#analysisPollRequestId;
     this.asking = true;
-    this.answer = "";
     this.question = question;
-    this.analysisJobId = null;
-    this.analysisJobStatus = null;
-    this.analysisJobError = null;
 
     try {
       const response = await this.#eneo.analytics.insights.ask({
