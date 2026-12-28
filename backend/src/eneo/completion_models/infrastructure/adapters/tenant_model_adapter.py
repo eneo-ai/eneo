@@ -574,6 +574,10 @@ async def _acompletion_call(**kwargs: Any) -> Any:
     return response
 
 
+# Eneo's own reasons to stop a turn: neither told nor logged as the provider's.
+_STOPPED_BY_ENEO = (ExecutionLimitReached, UnauthorizedException)
+
+
 def _refusal(exc: Exception) -> ProviderRejectedRequestException | None:
     """What ``exc`` is to the rest of Eneo when the provider refused the request."""
     failure = litellm_transport.classify_stream_failure(exc)
@@ -1969,6 +1973,8 @@ class TenantModelAdapter(CompletionModelAdapter):
             )
             return completion
 
+        except _STOPPED_BY_ENEO:
+            raise
         except Exception as exc:
             # A provider's error can echo the prompt: log its kinds, not its text.
             log_error(
@@ -2072,6 +2078,8 @@ class TenantModelAdapter(CompletionModelAdapter):
                 eneo_tools=provider_input.built_in_tools,
             )
 
+        except _STOPPED_BY_ENEO:
+            raise
         except Exception as exc:
             log_error(
                 logger,
@@ -3181,7 +3189,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             await close_provider_stream(active_provider_stream)
 
     def _stream_error(self, exc: Exception) -> Completion:
-        if isinstance(exc, (ExecutionLimitReached, UnauthorizedException)):
+        if isinstance(exc, _STOPPED_BY_ENEO):
             raise exc
         # Mid-stream errors: yield error event instead of raising
         failure = litellm_transport.classify_stream_failure(exc)
