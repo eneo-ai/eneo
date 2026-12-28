@@ -1,7 +1,8 @@
 /**
  * A `load` that returns a request without waiting for it. When the server renders the page
- * nothing handles such a request that fails, and Node ends the process for everyone. The
- * page would also have to tell late data apart from data for a page that is no longer open.
+ * nothing handles such a request that fails. Node ends the process for that, unless a hook
+ * steps in as `surviveFailedRequest` does in `hooks.server.ts` outside development. The page
+ * would also have to tell late data apart from data for a page that is no longer open.
  *
  * SvelteKit waits for what `load` returns, but not for what is inside it. This looks inside,
  * for calls that start with `eneo`, written there or held in a variable. It does not see a
@@ -51,7 +52,7 @@ const rule = {
     schema: [],
     messages: {
       unawaited:
-        "`load` returns this request without waiting for it, and on the server a failure would end the process. Await it here, or send it from the page.",
+        "`load` returns this request without waiting for it, so nothing handles a failure when the server renders the page. Await it here, or send it from the page.",
     },
   },
 
