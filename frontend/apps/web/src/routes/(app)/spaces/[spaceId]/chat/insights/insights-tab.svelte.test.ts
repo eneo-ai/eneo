@@ -8,6 +8,7 @@ import { expectNoAxeViolations } from "$lib/test/axe";
 const api = vi.hoisted(() => ({
   statistics: vi.fn(),
   list: vi.fn(),
+  get: vi.fn(),
   ask: vi.fn(),
   getJobStatus: vi.fn()
 }));
@@ -16,7 +17,7 @@ vi.mock("$lib/core/Eneo", () => ({
     analytics: {
       insights: {
         statistics: api.statistics,
-        conversations: { list: api.list },
+        conversations: { list: api.list, get: api.get },
         ask: api.ask,
         getJobStatus: api.getJobStatus
       }
@@ -61,6 +62,7 @@ beforeEach(async () => {
   await page.viewport(1400, 900);
   api.statistics.mockReset().mockImplementation(async (range: Range) => statistics(days(range)));
   api.list.mockReset().mockResolvedValue({ items: [], next_cursor: null, total_count: 0 });
+  api.get.mockReset();
   api.ask.mockReset().mockResolvedValue({ answer: "Mest om bygglov.", status: "completed" });
   api.getJobStatus.mockReset();
   chat.partner = klarsprak;
@@ -212,6 +214,42 @@ it("does not show conversations from the period before while the new ones are lo
 
   answer();
   await expect.element(dialog.getByText("two", { exact: true })).toBeVisible();
+});
+
+it.each([
+  ["has been read", true],
+  ["is still on its way", false]
+])("does not show a conversation from the period before that %s", async (_, read) => {
+  const list = (name: string) => ({ items: [conversation(name)], total_count: 1 });
+  api.list.mockResolvedValueOnce(list("one")).mockResolvedValueOnce(list("two"));
+  const opened = (name: string) => ({ ...conversation(name), messages: [] });
+  let answer!: () => void;
+  api.get.mockReturnValueOnce(new Promise((resolve) => (answer = () => resolve(opened("one")))));
+  const dialog = page.getByRole("dialog");
+  const row = (name: string) => dialog.getByRole("button", { name, exact: true });
+  const preview = dialog.getByText(m.insights_conversation_no_messages());
+  render(InsightsPage);
+  await openConversations();
+  await row("one").click();
+  await vi.waitFor(() => expect(api.get).toHaveBeenCalledOnce());
+  if (read) {
+    answer();
+    await expect.element(preview).toBeVisible();
+  }
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await beginLater();
+  await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  await openConversations();
+  await expect.element(row("two")).toBeVisible();
+  if (!read) answer();
+  await expect.element(dialog.getByText(m.insights_select_conversation())).toBeVisible();
+  expect(preview.query()).toBeNull();
+
+  api.get.mockResolvedValueOnce(opened("two"));
+  await row("two").click();
+  await expect.element(preview).toBeVisible();
 });
 
 it("does not say that there are no conversations when they could not be loaded", async () => {
