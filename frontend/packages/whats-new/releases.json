@@ -284,8 +284,8 @@
             "sv": "Försök igen när en apps resultat inte kunde hämtas"
           },
           "body": {
-            "en": "When an app's results could not be loaded, the page now says so and lets you try again. When you go straight to another app, you only see that app's results, and its form starts empty.",
-            "sv": "När en apps resultat inte kunde hämtas säger sidan nu det och låter dig försöka igen. Går du direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt."
+            "en": "When an app's results could not be loaded, the page now says so and lets you try again. When you go straight to another app, you only see that app's results, and its form starts empty. If you press Send before all your files have been uploaded, you are asked to wait, so that none is left out.",
+            "sv": "När en apps resultat inte kunde hämtas säger sidan nu det och låter dig försöka igen. Går du direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt. Trycker du på Skicka innan alla dina filer har laddats upp blir du ombedd att vänta, så att ingen fil lämnas utanför."
           }
         },
         {
