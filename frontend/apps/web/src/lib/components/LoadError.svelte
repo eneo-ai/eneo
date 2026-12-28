@@ -15,20 +15,18 @@
   }: {
     message: string;
     loading?: boolean;
-    /** Resolves when it has been loaded, or has failed again. */
-    onretry: () => void | Promise<void>;
+    onretry: () => unknown;
   } = $props();
 
   let box = $state<HTMLElement | null>(null);
+  /** Known once the person has been on the button. */
+  let surroundings: HTMLElement | null | undefined;
 
-  async function retry() {
-    if (loading) return;
-    const surroundings = box?.parentElement?.closest<HTMLElement>("[tabindex]");
-    await onretry();
+  // The button goes away once it has loaded, and the focus with it.
+  $effect(() => async () => {
     await tick();
-    // The button goes away once it has loaded, and the focus with it.
     if (document.activeElement === document.body) surroundings?.focus({ preventScroll: true });
-  }
+  });
 </script>
 
 <Alert.Root bind:ref={box} class="border-default">
@@ -43,7 +41,8 @@
       class="self-start aria-busy:cursor-wait aria-disabled:opacity-50 sm:self-auto"
       aria-disabled={loading}
       aria-busy={loading}
-      onclick={retry}
+      onfocus={() => (surroundings = box?.parentElement?.closest("[tabindex]"))}
+      onclick={() => loading || onretry()}
     >
       <RefreshCw data-icon="inline-start" class={cn(loading && "motion-safe:animate-spin")} />
       {m.retry()}

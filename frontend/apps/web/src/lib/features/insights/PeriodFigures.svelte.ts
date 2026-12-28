@@ -37,7 +37,6 @@ export class PeriodFigures<Figures, Choice extends Period = Period> {
     });
   }
 
-  /** Resolves when the figures for the choice are there, or could not be loaded. */
   async show() {
     const choice = this.#choice;
     if (!choice) return;
@@ -58,25 +57,23 @@ export class PeriodFigures<Figures, Choice extends Period = Period> {
 
 /**
  * Remembers the latest answers, so that a period that is chosen again has its figures at once.
- * They are as old as the first answer for it, so this is for a page that says when they are from.
+ * They are as old as the first answer for it, so the page has to say when they are from.
  */
 export function remembered<Figures>(load: (period: Period) => Promise<Figures>) {
-  let answers: { key?: string; figures: Figures }[] = [];
+  let answers: { period: Period; data: Figures; updated: number }[] = [];
   return async (period: Period) => {
-    const key = keyOf(period);
-    const known = () => answers.find((answer) => answer.key === key);
-    const loaded = known() ?? { key, figures: await load(period) };
+    const known = () => answers.find((answer) => keyOf(answer.period) === keyOf(period));
+    const loaded = known() ?? { period, data: await load(period), updated: Date.now() };
     // It is asked for again until an answer has come. The first one that does is kept.
     const answer = known() ?? loaded;
     answers = [answer, ...answers.filter((other) => other !== answer)].slice(0, REMEMBERED_ANSWERS);
-    return answer.figures;
+    return answer;
   };
 }
 
 /** Asks again for those of the figures that could not be loaded, unless they are on their way. */
-export async function retryFailed(
+export function retryFailed(
   figures: Pick<PeriodFigures<unknown>, "failed" | "loading" | "show">[]
 ) {
-  const again = figures.filter(({ failed, loading }) => failed && !loading);
-  await Promise.all(again.map((one) => one.show()));
+  for (const one of figures) if (one.failed && !one.loading) void one.show();
 }

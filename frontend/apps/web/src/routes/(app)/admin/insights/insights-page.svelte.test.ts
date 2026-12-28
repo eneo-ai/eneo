@@ -430,6 +430,31 @@ describe("figures that could not be loaded", () => {
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("do not make the others newer than they are when they come later", async () => {
+    const from = (time: string) => {
+      const loaded = new Date(`2026-12-23T${time}:00Z`);
+      vi.setSystemTime(loaded);
+      return m.updated_at({
+        time: loaded.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })
+      });
+    };
+    const first = from("12:00");
+    api.getAggregated.mockRejectedValueOnce(new Error("offline"));
+    openInsights();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await settled();
+
+    from("12:30");
+    await retry.click();
+    await vi.waitFor(() => expect(header()).toContain(first));
+
+    const second = from("12:45");
+    await preset("7d").click();
+    await vi.waitFor(() => expect(header()).toContain(second));
+    await preset("30d").click();
+    await vi.waitFor(() => expect(header()).toContain(first));
+  });
+
   it("are not asked for again until the person wants to", async () => {
     api.getAggregated.mockRejectedValueOnce(new Error("offline"));
     openInsights();

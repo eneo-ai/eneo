@@ -306,6 +306,23 @@ describe("the usage of one user", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("keeps the keyboard's place when one part comes before the other", async () => {
+    openUser();
+    await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
+    api.getUserSummary.mockRejectedValueOnce(backendError());
+    api.getUserModelBreakdown.mockRejectedValueOnce(backendError());
+    await beginLater();
+    await expect.element(retry).toHaveAttribute("aria-busy", "false");
+
+    const models = hold(api.getUserModelBreakdown, byModel(29));
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(requests()).toBe("29"));
+    await expect.element(page.getByRole("region", { name: m.usage() })).toHaveFocus();
+    models();
+    await vi.waitFor(() => expect(shown("model")).toEqual(["model-29"]));
+  });
+
   it("is not asked for twice when one part fails again before the other has come", async () => {
     openUser();
     await vi.waitFor(() => expect(shown("model")).toEqual(["model-30"]));
