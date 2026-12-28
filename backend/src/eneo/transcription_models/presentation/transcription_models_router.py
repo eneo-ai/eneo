@@ -341,6 +341,7 @@ async def migrate_transcription_model_usage(
                     changes={
                         "from_model_id": str(model_id),
                         "to_model_id": str(migration_request.to_model_id),
+                        "force_override": migration_request.force_override,
                         "migrated_count": result.migrated_count,
                         "failed_count": result.failed_count,
                         "duration": result.duration,

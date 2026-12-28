@@ -30,6 +30,9 @@ from eneo.ai_models.migration.base_migration_service import BaseModelMigrationSe
 from eneo.ai_models.migration.model_migration_history_repo import (
     ModelMigrationHistoryRepo,
 )
+from eneo.audit.application.audit_service import AuditService
+from eneo.audit.domain.action_types import ActionType
+from eneo.audit.domain.actor_types import ActorType
 from eneo.completion_models.application.completion_model_migration_service import (
     CompletionModelMigrationService,
 )
@@ -64,6 +67,7 @@ from eneo.events import (
 )
 from eneo.events.model_events import DomainEvent
 from eneo.main.exceptions import ValidationException
+from eneo.sysadmin import sysadmin_router
 from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 
 both_operator_routes = pytest.mark.parametrize(
@@ -122,6 +126,23 @@ async def _migration_history(db_container) -> list[Any]:
         return list(rows)
 
 
+@pytest.fixture
+def audit_log(monkeypatch) -> AsyncMock:
+    """Stands in for the queue that saves the audit entries."""
+    log_async = AsyncMock(return_value=None)
+    monkeypatch.setattr(AuditService, "log_async", log_async)
+    return log_async
+
+
+def _audited_migrations(audit_log: AsyncMock) -> list[dict[str, Any]]:
+    entries = [call.kwargs for call in audit_log.await_args_list]
+    return [
+        entry
+        for entry in entries
+        if entry["action"] == ActionType.COMPLETION_MODEL_MIGRATED
+    ]
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 @both_operator_routes
@@ -133,6 +154,7 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
     db_container,
     completion_model_factory,
     assistant_factory,
+    audit_log,
     monkeypatch,
     all_tenants,
 ):
@@ -193,6 +215,59 @@ async def test_sysadmin_migration_is_attributed_to_the_system(
     assert history.json()["initiated_by_name"] == "System"
     [event] = [event for event in started if event.migration_id == UUID(migration_id)]
     assert event.initiated_by == system_id
+    # The organisation's own administrators find it in their audit log.
+    [entry] = _audited_migrations(audit_log)
+    assert entry["tenant_id"] == tenant_id
+    assert (entry["actor_type"], entry["actor_id"]) == (ActorType.SYSTEM, None)
+    assert entry["entity_id"] == source_id
+    assert entry["description"] == (
+        "Sysadmin migrated model usage from gpt-3.5-turbo to gpt-4 (1 entities)"
+    )
+    assert entry["metadata"]["actor"] == {
+        "type": "sysadmin",
+        "via": "eneo_super_api_key",
+    }
+    changes = entry["metadata"]["changes"]
+    assert changes["migration_id"] == migration_id
+    assert (changes["migrated_count"], changes["force_override"]) == (1, False)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@both_operator_routes
+async def test_a_saved_migration_is_not_reported_as_failed_without_its_audit_entry(
+    client,
+    super_admin_token,
+    admin_user,
+    db_container,
+    completion_model_factory,
+    audit_log,
+    all_tenants,
+):
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(session, "gpt-4", provider="openai")
+        target = await completion_model_factory(session, "gpt-5", provider="openai")
+        source_id, target_id = source.id, target.id
+    audit_log.side_effect = chained_error()
+
+    with emitted(sysadmin_router.logger) as records:
+        result = await _migrate_as_operator(
+            client,
+            super_admin_token,
+            all_tenants=all_tenants,
+            tenant_id=admin_user.tenant_id,
+            source_id=source_id,
+            target_id=target_id,
+            confirm=True,
+        )
+
+    assert isinstance(result, dict), result
+    assert len(_audited_migrations(audit_log)) == 1
+    assert any(
+        result["migration_id"] in record.getMessage()
+        for record in logged_errors(records)
+    ), [record.getMessage() for record in records]
 
 
 @pytest.mark.integration
@@ -521,6 +596,7 @@ async def test_operator_override_of_a_classification_needs_both_flags(
     db_container,
     completion_model_factory,
     space_factory,
+    audit_log,
     all_tenants,
 ):
     async with db_container() as container:
@@ -583,6 +659,8 @@ async def test_operator_override_of_a_classification_needs_both_flags(
         assert isinstance(await migrate(confirm=True, override=True), dict)
         assert await space_models() == [target_id]
         assert any("force-overrode" in record.getMessage() for record in records)
+    [entry] = _audited_migrations(audit_log)
+    assert entry["metadata"]["changes"]["force_override"] is True
     async with db_container() as container:
         system_id = await container.user_repo().get_system_user_id_for_tenant(
             admin_user.tenant_id
