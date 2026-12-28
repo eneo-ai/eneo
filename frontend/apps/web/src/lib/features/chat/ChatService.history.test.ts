@@ -497,6 +497,35 @@ describe("ChatService deleting from the history", () => {
     expect(chat.totalConversations).toBe(2);
   });
 
+  it.each([
+    ["a deletion", (chat: ChatService) => chat.deleteConversation({ id: "5" })],
+    ["a new name", (chat: ChatService) => chat.renameConversation({ id: "5" }, "Avgifter")]
+  ])("does not ask an assistant opened meanwhile for a page again after %s", async (_, change) => {
+    const conversations = server(5);
+    let changed!: () => void;
+    const changing = new Promise<void>((resolve) => (changed = resolve));
+    conversations.delete.mockReturnValueOnce(changing);
+    conversations.rename.mockReturnValueOnce(changing);
+    let answer!: (page: unknown) => void;
+    conversations.list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const chat = new ChatService(open(conversations));
+
+    const asked = change(chat);
+    chat.init({
+      ...open(conversations, "assistant-2"),
+      initialHistory: { items: [{ id: "8" }], total_count: 2, next_cursor: 7 } as never
+    });
+    const more = chat.loadMoreConversations();
+    await settled();
+    changed();
+    await asked;
+    answer({ items: [{ id: "7" }], total_count: 2 });
+    await more;
+
+    expect(ids(chat)).toBe("8 7");
+    expect(conversations.list).toHaveBeenCalledOnce();
+  });
+
   it("is counted once also when its assistant has been left and opened again", async () => {
     const conversations = server(5);
     let confirm!: () => void;

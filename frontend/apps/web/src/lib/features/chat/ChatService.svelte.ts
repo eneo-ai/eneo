@@ -122,7 +122,7 @@ export class ChatService {
   /** The next page of the list has been asked for. */
   loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
-  #historyChanges = 0; // conversations deleted and renamed here
+  #historyChanges = 0; // conversations with the partner that are deleted or renamed here
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -808,8 +808,9 @@ export class ChatService {
 
   /** Throws when the conversation is not deleted. */
   async deleteConversation(conversation: { id: string }) {
+    const { id: partnerId } = this.#chatPartner;
     await this.#eneo.conversations.delete(conversation);
-    this.#historyChanges++;
+    if (partnerId === this.#chatPartner.id) this.#historyChanges++;
 
     this.loadedConversations = this.loadedConversations.filter(({ id }) => id !== conversation.id);
 
@@ -822,8 +823,9 @@ export class ChatService {
     const trimmed = (name ?? "").trim();
     if (!trimmed) return;
 
+    const { id: partnerId } = this.#chatPartner;
     await this.#eneo.conversations.rename(conversation, { name: trimmed });
-    this.#historyChanges++;
+    if (partnerId === this.#chatPartner.id) this.#historyChanges++;
 
     this.loadedConversations = this.loadedConversations.map((c) =>
       c.id === conversation.id ? { ...c, name: trimmed } : c
