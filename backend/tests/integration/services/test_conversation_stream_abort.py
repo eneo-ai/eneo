@@ -1105,23 +1105,35 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_a_failed_turn_is_told_once_when_it_cannot_be_saved(
-    client, default_user_token, assistant_with_specialist, answer, monkeypatch
+async def test_a_failed_turn_is_told_once_when_the_first_save_fails(
+    client,
+    default_user_token,
+    assistant_with_specialist,
+    answer,
+    slow_partial_save,
+    monkeypatch,
 ):
     async def fail(self: SessionService, **kwargs: Any) -> None:
         raise RuntimeError("The database is gone.")
 
     monkeypatch.setattr(SessionService, "complete_question_with_answer", fail)
     answer[:] = [_TEXT, _FAILURE]
+    headers = {"Authorization": f"Bearer {default_user_token}"}
 
     response = await client.post(
         f"/api/v1/assistants/{assistant_with_specialist}/sessions/",
         json={"question": "Draw the chart.", "stream": True},
-        headers={"Authorization": f"Bearer {default_user_token}"},
+        headers=headers,
     )
 
     assert response.text.count("event: error") == 1
     assert "provider_unreachable" in response.text
+    # Read at once: the second try has saved it.
+    session_id = json.loads(response.text.split("data: ", 1)[1].splitlines()[0])[
+        "session_id"
+    ]
+    history = await client.get(f"/api/v1/conversations/{session_id}/", headers=headers)
+    assert history.json()["messages"][-1]["answer"] == _TEXT.text
 
 
 @pytest.mark.integration
