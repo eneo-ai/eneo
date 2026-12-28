@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from eneo.audit.infrastructure.export_job_manager import ExportJobManager
+
 pytestmark = pytest.mark.usefixtures("audit_access_session")
 
 
@@ -29,7 +31,6 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
     media_type,
     content,
 ):
-    from eneo.audit.infrastructure.export_job_manager import ExportJobManager
     from eneo.authentication import signed_urls
 
     async with db_container() as container:
@@ -371,7 +372,6 @@ class TestAsyncExportJobStatus:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -420,7 +420,6 @@ class TestAsyncExportJobStatus:
             "file_path": f"/app/exports/{tenant_id}/{job_id}.csv",
             "file_size_bytes": 102400,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -482,7 +481,6 @@ class TestAsyncExportJobCancellation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -502,11 +500,13 @@ class TestAsyncExportJobCancellation:
             data = response.json()
             assert data["status"] == "cancellation_requested"
 
-            # Verify Redis was updated
-            updated_data = json.loads(await redis_client.get(key))
-            assert updated_data["cancelled"] is True
+            # The worker is told, and the job itself is left to it.
+            assert await ExportJobManager(redis_client).is_cancelled(tenant_id, job_id)
+            assert json.loads(await redis_client.get(key)) == job_data
         finally:
-            await redis_client.delete(key)
+            await redis_client.delete(
+                key, f"audit_export_cancelled:{tenant_id}:{job_id}"
+            )
 
     async def test_cancel_completed_job_fails(
         self, client, auth_headers, redis_client, db_container
@@ -530,7 +530,6 @@ class TestAsyncExportJobCancellation:
             "file_path": f"/app/exports/{tenant_id}/{job_id}.csv",
             "file_size_bytes": 102400,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -588,7 +587,6 @@ class TestAsyncExportDownload:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -632,7 +630,6 @@ class TestAsyncExportDownload:
             "file_path": f"/nonexistent/path/{job_id}.csv",
             "file_size_bytes": 102400,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -683,7 +680,6 @@ class TestAsyncExportConcurrencyLimit:
                 "file_path": None,
                 "file_size_bytes": None,
                 "error_message": None,
-                "cancelled": False,
                 "created_at": now.isoformat(),
                 "started_at": now.isoformat(),
                 "completed_at": None,
@@ -731,7 +727,6 @@ class TestAsyncExportMultiTenantIsolation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -772,7 +767,6 @@ class TestAsyncExportMultiTenantIsolation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -819,7 +813,6 @@ class TestAsyncExportErrorStates:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": "Database connection lost during export",
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -866,7 +859,6 @@ class TestAsyncExportErrorStates:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": "Database connection lost",
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -914,7 +906,6 @@ class TestAsyncExportProgressTracking:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,

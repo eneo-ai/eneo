@@ -24,14 +24,13 @@ class ExportJobManager:
     Key pattern: audit_export:{tenant_id}:{job_id}
     TTL: 24 hours (configurable via export_max_age_hours)
 
-    Provides atomic operations for:
-    - Job creation and tracking
-    - Progress updates
-    - Cancellation signaling
-    - Concurrency limiting per tenant
+    A job is read and written back whole, so once it is created only its worker
+    may write it. Whoever cancels it writes a key of its own instead: the two
+    would otherwise undo what the other had just written.
     """
 
     KEY_PREFIX = "audit_export"
+    CANCEL_KEY_PREFIX = "audit_export_cancelled"  # not found when looking for jobs
 
     def __init__(self, redis: aioredis.Redis):
         super().__init__()
@@ -41,6 +40,10 @@ class ExportJobManager:
     def _job_key(self, tenant_id: UUID, job_id: UUID) -> str:
         """Generate Redis key for a job."""
         return f"{self.KEY_PREFIX}:{tenant_id}:{job_id}"
+
+    def _cancel_key(self, tenant_id: UUID, job_id: UUID) -> str:
+        """Generate Redis key that exists once a job has been cancelled."""
+        return f"{self.CANCEL_KEY_PREFIX}:{tenant_id}:{job_id}"
 
     def _tenant_jobs_pattern(self, tenant_id: UUID) -> str:
         """Generate pattern to match all jobs for a tenant."""
@@ -310,7 +313,7 @@ class ExportJobManager:
     ) -> bool:
         """Signal a job to be cancelled.
 
-        Sets the cancelled flag which the worker checks periodically.
+        Leaves a note which the worker looks for periodically.
         The worker will then stop processing and mark the job as CANCELLED.
 
         Args:
@@ -327,15 +330,8 @@ class ExportJobManager:
         if not job.can_be_cancelled():
             return False
 
-        job.cancelled = True
-
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
         await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
+            self._cancel_key(tenant_id, job_id), self._calculate_ttl_seconds(), "1"
         )
 
         logger.info(
@@ -408,7 +404,7 @@ class ExportJobManager:
         if not job:
             return True  # Job not found, treat as cancelled
 
-        return job.cancelled
+        return bool(await self.redis.exists(self._cancel_key(tenant_id, job_id)))
 
     async def count_active_jobs(self, tenant_id: UUID) -> int:
         """Count active (non-terminal) export jobs for a tenant.
