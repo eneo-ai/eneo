@@ -52,7 +52,13 @@ import DashboardPage from "../../../routes/(app)/dashboard/app/[appId]/+page.sve
 import SpacePage from "../../../routes/(app)/spaces/[spaceId]/apps/[appId]/+page.svelte";
 
 const app = (id: string, input: object = { type: "text-field" }) =>
-  ({ id, name: id, input_fields: [input], allowed_mimetypes: [] }) as never as App;
+  ({
+    id,
+    name: id,
+    input_fields: [input],
+    allowed_mimetypes: [],
+    transcription_model: { usable_in_space: true }
+  }) as never as App;
 const textFiles = {
   type: "text-upload",
   accepted_file_types: [{ mimetype: "text/plain", size_limit: 1024, extensions: [".txt"] }],
@@ -302,6 +308,29 @@ describe.each([
     expect(start).not.toHaveBeenCalled();
 
     give();
+    await expect.element(button(m.stop_recording())).toBeVisible();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("does not start by itself for a click from before the results were shown", async () => {
+    const asked: { microphone: MediaStream; give: () => void }[] = [];
+    const start = vi.spyOn(MediaRecorder.prototype, "start");
+    openRecorder(() => {
+      const microphone = newMicrophone();
+      return new Promise((resolve) => asked.push({ microphone, give: () => resolve(microphone) }));
+    });
+    await button(m.start_recording()).click();
+    await tab(m.results()).click();
+    await expect.element(button(m.start_recording())).not.toBeInTheDocument();
+    await tab(m.run()).click();
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+
+    asked[1].give();
+    asked[0].give();
+    await vi.waitFor(() => expect(isOn(asked[0].microphone)).toBe(false));
+    expect(start).not.toHaveBeenCalled();
+
+    await button(m.start_recording()).click();
     await expect.element(button(m.stop_recording())).toBeVisible();
     expect(start).toHaveBeenCalledOnce();
   });
