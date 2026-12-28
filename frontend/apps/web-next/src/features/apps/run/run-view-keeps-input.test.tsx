@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
 import { flushAnnouncements, recordAnnouncements, renderInApp } from "@/test/render";
 import type { App } from "../apps";
 import { RunView } from "./run-view";
 
-const api = vi.hoisted(() => ({ POST: vi.fn() }));
+const api = vi.hoisted(() => ({ POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/features/jobs/use-jobs", () => ({ useJobs: () => ({ trackJob: vi.fn() }) }));
@@ -20,7 +20,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function app(type: App["input_fields"][number]["type"]): App {
+type FieldType = App["input_fields"][number]["type"];
+
+function app(type: FieldType): App {
   return {
     id: "app-1",
     name: "Protokoll",
@@ -28,7 +30,8 @@ function app(type: App["input_fields"][number]["type"]): App {
     input_fields: [
       {
         type,
-        limit: { max_files: 1, max_size: 1_000_000 },
+        description: "Spela in mötet",
+        limit: { max_files: 2, max_size: 1_000_000 },
         accepted_file_types: [
           { mimetype: "audio/webm", size_limit: 1_000_000, extensions: ["webm"] }
         ]
@@ -39,8 +42,9 @@ function app(type: App["input_fields"][number]["type"]): App {
   } as unknown as App;
 }
 
-/** jsdom has no microphone. This one hears what a test says into it. */
-function fakeMicrophone() {
+/** jsdom has no microphone. This one hears what a test says into it, once it is `allowed`. */
+function fakeMicrophone(allowed = Promise.resolve()) {
+  const started = vi.fn();
   const released = vi.fn();
   let hear: (data: Blob) => void;
   class Recorder extends EventTarget {
@@ -48,6 +52,7 @@ function fakeMicrophone() {
     state = "inactive";
     mimeType = "audio/webm";
     start() {
+      started();
       this.state = "recording";
       hear = (data) => this.dispatchEvent(Object.assign(new Event("dataavailable"), { data }));
     }
@@ -68,10 +73,16 @@ function fakeMicrophone() {
       createMediaStreamSource = () => ({ connect: () => {} });
     }
   );
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => stream } });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => allowed.then(() => stream) } });
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recording");
   vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
-  return { released, hear: (sound: string) => act(() => hear(new Blob([sound]))) };
+  return { started, released, hear: (sound: string) => act(() => hear(new Blob([sound]))) };
+}
+
+/** The server keeps an uploaded file until it is told to delete it. */
+function fakeStorage() {
+  api.POST.mockResolvedValue({ data: { id: "file-1" }, response: new Response("{}") });
+  api.DELETE.mockResolvedValue({ response: new Response(null, { status: 204 }) });
 }
 
 describe.each([
@@ -85,10 +96,9 @@ describe.each([
     { completion_model: null },
     "Ingen AI-modell tillgänglig. Kontakta din administratör för att aktivera modeller."
   ]
-] as const)("when a recorder app loses its %s while its page is open", (_, loss, reason) => {
-  const recorderApp = app("audio-recorder");
-  const page = (changes: Partial<App> = {}) => (
-    <RunView app={{ ...recorderApp, ...changes }} resultHref={(id) => `/runs/${id}`} />
+] as const)("when an audio app loses its %s while its page is open", (_, loss, reason) => {
+  const page = (changes: Partial<App> = {}, type: FieldType = "audio-recorder") => (
+    <RunView app={{ ...app(type), ...changes }} resultHref={(id) => `/runs/${id}`} />
   );
   const kept = "Din inspelning finns kvar. Du kan spara den som en fil.";
 
@@ -122,6 +132,91 @@ describe.each([
     expect(screen.getByRole("button", { name: "Använd denna inspelning" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Kör appen" })).toBeTruthy();
     expect(api.POST).not.toHaveBeenCalled();
+  });
+
+  it("starts no recording when the microphone is allowed afterwards", async () => {
+    const question = Promise.withResolvers<void>();
+    const microphone = fakeMicrophone(question.promise);
+    const { container, rerender } = renderInApp(page());
+    fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+
+    const said = recordAnnouncements();
+    rerender(page(loss));
+    await flushAnnouncements();
+    expect(said).toEqual([reason]);
+    expect(within(container).queryByText(kept)).toBeNull();
+    question.resolve();
+    await waitFor(() => expect(microphone.released).toHaveBeenCalledOnce());
+    expect(microphone.started).not.toHaveBeenCalled();
+    expect(within(container).queryAllByRole("button")).toHaveLength(0);
+
+    rerender(page());
+    const start = screen.getByRole("button", { name: "Starta inspelning" });
+    expect(start.getAttribute("aria-busy")).not.toBe("true");
+    fireEvent.click(start);
+    await screen.findByRole("button", { name: "Stoppa inspelning" });
+    expect(microphone.started).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an uploaded file until it is removed, but takes no other", async () => {
+    fakeStorage();
+    const { container, rerender } = renderInApp(page({}, "audio-upload"));
+    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const choose = (name: string) =>
+      fireEvent.change(picker, {
+        target: { files: [new File(["sound"], name, { type: "audio/webm" })] }
+      });
+    choose("möte.webm");
+    const remove = await screen.findByRole("button", { name: "Ta bort bilaga" });
+    remove.focus();
+
+    rerender(page(loss, "audio-upload"));
+    expect(within(container).getByText(reason)).toBeTruthy();
+    expect(within(container).getByText("möte.webm")).toBeTruthy();
+    expect(within(container).getAllByRole("button")).toEqual([remove]);
+    expect(document.activeElement).toBe(remove);
+    await expectNoAxeViolations(container);
+    // The system's file dialog can still be open.
+    choose("another.webm");
+    expect(api.POST).toHaveBeenCalledOnce();
+
+    fireEvent.click(remove);
+    await waitFor(() =>
+      expect(api.DELETE.mock.calls).toEqual([
+        ["/api/v1/files/{id}/", { params: { path: { id: "file-1" } } }]
+      ])
+    );
+    rerender(page({}, "audio-upload"));
+    expect(within(container).queryByText("möte.webm")).toBeNull();
+    expect(container.querySelector('input[type="file"]')).toBeTruthy();
+  });
+
+  it("keeps a recording that was added to the run until it is removed", async () => {
+    fakeStorage();
+    const microphone = fakeMicrophone();
+    const { container, rerender } = renderInApp(page());
+    fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+    const stop = await screen.findByRole("button", { name: "Stoppa inspelning" });
+    microphone.hear("a meeting");
+    fireEvent.click(stop);
+    fireEvent.click(await screen.findByRole("button", { name: "Använd denna inspelning" }));
+
+    rerender(page(loss));
+    fireEvent.click(screen.getByRole("button", { name: "Kassera" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Kassera" })
+    );
+    // Only the preview is gone: what was added is on the server, and would be sent.
+    const remove = screen.getByRole("button", { name: "Ta bort bilaga" });
+    expect(within(container).getAllByRole("button")).toEqual([remove]);
+    expect(within(container).queryByText(kept)).toBeNull();
+    expect(within(container).queryByText("Spela in mötet")).toBeNull();
+
+    fireEvent.click(remove);
+    await waitFor(() => expect(api.DELETE).toHaveBeenCalledOnce());
+    rerender(page());
+    expect(screen.getByRole("button", { name: "Starta inspelning" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ta bort bilaga" })).toBeNull();
   });
 
   it("asks for nothing new", async () => {

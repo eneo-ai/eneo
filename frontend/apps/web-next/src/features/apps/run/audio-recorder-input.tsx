@@ -84,7 +84,7 @@ function formatElapsed(seconds: number): string {
  * Svelte AudioRecorder: timesliced capture, size-limit auto-stop, a volume
  * meter, then a preview the user explicitly queues for the run. While the app
  * cannot be run (`blocked`) it starts no recording, but one that exists can be
- * finished and saved as a file.
+ * finished and saved as a file, and one that was queued can be removed.
  */
 export function AudioRecorderInput({
   field,
@@ -118,7 +118,7 @@ export function AudioRecorderInput({
   const [diagnostics, setDiagnostics] = useState<string | null>(null);
   const [recorded, setRecorded] = useState<{ file: File; url: string } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
-  const holdsRecording = phase !== "idle" || recorded !== null;
+  const holdsRecording = recording || phase === "stopping" || recorded !== null;
   const kept = blocked && holdsRecording ? t("app_recording_kept") : null;
 
   const captureRef = useRef<Capture | null>(null);
@@ -148,6 +148,16 @@ export function AudioRecorderInput({
     },
     []
   );
+
+  // The browser can still be asking for the microphone when the app loses its
+  // model. Nothing is recorded yet, so the answer must not start a recording.
+  useEffect(() => {
+    const capture = captureRef.current;
+    if (!blocked || capture?.phase !== "acquiring") return;
+    captureRef.current = null;
+    releaseCapture(capture);
+    setPhase("idle");
+  }, [blocked]);
 
   async function startRecording() {
     if (captureRef.current) return;
@@ -347,12 +357,11 @@ export function AudioRecorderInput({
     setDiagnostics(null);
   }
 
-  if (blocked && !holdsRecording && !error) return null;
+  const intro = blocked ? kept : description;
+  if (blocked && !holdsRecording && files.length === 0 && !error) return null;
   return (
     <div className="flex w-full max-w-[60ch] flex-col items-center gap-3">
-      {(kept || description) && (
-        <span className="text-muted-foreground text-center text-sm">{kept || description}</span>
-      )}
+      {intro && <span className="text-muted-foreground text-center text-sm">{intro}</span>}
 
       {files.length > 0 && (
         <div className="flex w-full min-w-0 flex-col gap-2">

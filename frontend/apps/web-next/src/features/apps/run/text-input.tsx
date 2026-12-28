@@ -5,22 +5,23 @@ import { Textarea } from "@/components/ui/textarea";
 export function TextInput({
   value,
   description,
-  readOnly,
+  blocked,
   onChange
 }: {
   value: string;
   description?: string | null;
-  readOnly: boolean;
+  blocked: boolean;
   onChange: (value: string) => void;
 }) {
   const t = useTranslations();
+  if (blocked && !value) return null;
   return (
     <div className="w-full max-w-[80ch] min-w-0">
       <Textarea
         aria-label={t("enter_your_question_here")}
         value={value}
         rows={4}
-        readOnly={readOnly}
+        readOnly={blocked}
         placeholder={description || t("enter_text_here")}
         className="bg-background phone:rounded-lg phone:px-3 max-h-[40dvh] resize-none rounded-2xl px-6 py-3 text-base shadow-sm"
         onChange={(event) => onChange(event.target.value)}

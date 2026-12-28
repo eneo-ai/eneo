@@ -44,13 +44,16 @@ const field: InputField = {
 };
 function show() {
   const onAddFiles = vi.fn();
-  return {
-    ...renderInApp(
-      <AudioRecorderInput field={field} files={[]} onAddFiles={onAddFiles} onRemoveFile={vi.fn()} />
-    ),
-    onAddFiles
-  };
+  const props = { field, files: [], onAddFiles, onRemoveFile: vi.fn() };
+  const view = renderInApp(<AudioRecorderInput {...props} />);
+  const block = () => view.rerender(<AudioRecorderInput {...props} blocked />);
+  return { ...view, onAddFiles, block };
 }
+/** What can happen before the browser has answered with a microphone. */
+const meanwhile = [
+  ["the page is left", (view: ReturnType<typeof show>) => view.unmount()],
+  ["the app can no longer be run", (view: ReturnType<typeof show>) => view.block()]
+] as const;
 beforeEach(() => {
   Recorder.instances = [];
   recorderFails = false;
@@ -85,20 +88,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("releases permission granted after unmount, and prevents concurrent capture starts", async () => {
+it.each(meanwhile)("starts once, and releases a microphone allowed after %s", async (_, end) => {
   let grant!: (stream: MediaStream) => void;
   getUserMedia.mockReturnValue(
     new Promise((resolve) => {
       grant = resolve;
     })
   );
-  const { unmount } = show();
+  const view = show();
   const start = screen.getByRole("button", { name: "Starta inspelning" });
   fireEvent.click(start);
   fireEvent.click(start);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
   expect(start.getAttribute("aria-busy")).toBe("true");
-  unmount();
+  end(view);
   await act(async () => grant(stream));
   expect(stopTrack).toHaveBeenCalledTimes(1);
   expect(Recorder.instances).toHaveLength(0);
@@ -324,21 +327,22 @@ it("retries compatible constraint failures with audio only, then records normall
   expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: true });
 });
 
-it("does not request a fallback microphone after unmount", async () => {
+it.each(meanwhile)("does not request a fallback microphone after %s", async (_, end) => {
   let reject!: (error: unknown) => void;
   getUserMedia.mockReturnValue(
     new Promise((_resolve, rejectPromise) => {
       reject = rejectPromise;
     })
   );
-  const { unmount } = show();
+  const view = show();
   fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
-  unmount();
+  end(view);
   await act(async () => reject(new DOMException("Unavailable", "NotFoundError")));
   expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/mikrofon/i)).toBeNull();
 });
 
-it("releases the fallback stream while applying optional constraints after unmount", async () => {
+it.each(meanwhile)("releases a fallback microphone still being set up after %s", async (_, end) => {
   let applied!: () => void;
   const applyConstraints = vi.fn(
     () =>
@@ -350,10 +354,10 @@ it("releases the fallback stream while applying optional constraints after unmou
   getUserMedia.mockRejectedValueOnce(
     new DOMException("Constraint unavailable", "OverconstrainedError")
   );
-  const { unmount } = show();
+  const view = show();
   fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
   await waitFor(() => expect(applyConstraints).toHaveBeenCalledTimes(1));
-  unmount();
+  end(view);
   expect(stopTrack).toHaveBeenCalledTimes(1);
   await act(async () => applied());
   expect(Recorder.instances).toHaveLength(0);

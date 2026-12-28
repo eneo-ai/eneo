@@ -6,8 +6,8 @@ import { UploadInput } from "./upload-input";
 
 /**
  * Renders one control per configured input field. While the app cannot be run
- * (`blocked`) nothing new is asked for, but a typed text and a recording stay:
- * the person may have them nowhere else.
+ * (`blocked`) no control takes in anything new, but each still shows what it
+ * already holds, so the person can save or remove it.
  */
 export function AppInputs({
   app,
@@ -23,13 +23,12 @@ export function AppInputs({
       {app.input_fields.map((field, index) => {
         const description = field.description ?? undefined;
         if (field.type === "text-field") {
-          if (blocked && !inputs.text) return null;
           return (
             <TextInput
               key={index}
               value={inputs.text}
               description={description}
-              readOnly={blocked}
+              blocked={blocked}
               onChange={inputs.setText}
             />
           );
@@ -47,12 +46,12 @@ export function AppInputs({
             />
           );
         }
-        if (blocked) return null;
         return (
           <UploadInput
             key={index}
             field={field}
             description={description}
+            blocked={blocked}
             files={inputs.files}
             onAddFiles={inputs.addFiles}
             onRemoveFile={inputs.removeFile}
