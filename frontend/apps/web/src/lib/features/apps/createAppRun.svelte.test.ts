@@ -61,6 +61,7 @@ let opened = $state.raw(app("a1"));
 
 const field = () => page.getByRole("textbox");
 const button = (name: string) => page.getByRole("button", { name, exact: true });
+const tab = (name: string) => page.getByRole("tab", { name, exact: true }).or(button(name));
 
 type AppPage = typeof SpacePage | typeof DashboardPage;
 
@@ -112,6 +113,14 @@ describe.each([
     expect(mocks.goto).toHaveBeenCalledExactlyOnceWith(result);
   });
 
+  it("opens also when the person looks at the results meanwhile", async () => {
+    const { created } = await submit(AppPage);
+    await tab(m.results()).click();
+    await expect.element(button(m.submit())).not.toBeInTheDocument();
+    await created();
+    expect(mocks.goto).toHaveBeenCalledExactlyOnceWith(result);
+  });
+
   it("leaves another app that has been opened meanwhile alone", async () => {
     const { created, switchTo } = await submit(AppPage);
     await switchTo("a2");
@@ -131,6 +140,18 @@ describe.each([
     await created();
     expect(mocks.goto).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ["a space", SpacePage],
+  ["the dashboard", DashboardPage]
+])("keeps what has been entered in %s while the results are shown", async (_, AppPage) => {
+  open(AppPage);
+  await field().fill("Protokoll");
+  await tab(m.results()).click();
+  await expect.element(button(m.submit())).not.toBeInTheDocument();
+  await tab(m.run()).click();
+  await expect.element(field()).toHaveValue("Protokoll");
 });
 
 /** Opens an app that takes files and chooses some, whose uploads the test lets arrive. */
