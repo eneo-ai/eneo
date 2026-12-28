@@ -102,6 +102,15 @@ describe("ChatMessage", () => {
     expect(open).toHaveBeenCalledWith(chip, { tab: "sources", source: 0 });
   });
 
+  it("shows no part of a citation that the answer was stopped in", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [{ type: "text", text: 'Se lagen <inref id="abcd' }]
+    };
+    renderMessages(<ChatMessage message={message} assistant={assistant} />);
+    expect(screen.getByText(/Se lagen/).textContent?.trim()).toBe("Se lagen");
+  });
+
   it("keeps authored fragments, HTML attributes, links and code separate from answer controls", () => {
     const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
     const text = [

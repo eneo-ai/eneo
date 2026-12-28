@@ -49,4 +49,8 @@ describe("answerText", () => {
     expect(answerText("")).toBe("");
     expect(answerText('<inref id="doc-1"/>')).toBe("");
   });
+
+  it("does not read out a reference that the answer was stopped in", () => {
+    expect(answerText('Öppet 9–17 <inref id="doc')).toBe("Öppet 9–17");
+  });
 });
