@@ -48,7 +48,14 @@ import {
 
 type CardQuery = Pick<
   UseQueryResult<unknown, Error>,
-  "data" | "isPending" | "isError" | "isFetching" | "errorUpdatedAt" | "dataUpdatedAt" | "error"
+  | "data"
+  | "isPending"
+  | "isError"
+  | "isFetching"
+  | "errorUpdatedAt"
+  | "dataUpdatedAt"
+  | "isFetchedAfterMount"
+  | "error"
 > & {
   /** One query's refetch, or several at once for a card that reads more than one. */
   refetch: () => unknown;
@@ -375,6 +382,7 @@ function ModelsCard() {
     isFetching: queries.some((entry) => entry.isFetching),
     errorUpdatedAt: failed?.errorUpdatedAt ?? 0,
     dataUpdatedAt: failed?.dataUpdatedAt ?? 0,
+    isFetchedAfterMount: failed?.isFetchedAfterMount ?? false,
     error: failed?.error ?? null,
     refetch: () => Promise.all(queries.map((entry) => entry.refetch()))
   };

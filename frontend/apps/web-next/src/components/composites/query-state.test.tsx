@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { keepPreviousData, onlineManager, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { EneoApiError } from "@/lib/api/errors";
@@ -28,6 +28,7 @@ function query<T>(overrides: Partial<QueryLike<T>>): QueryLike<T> {
     isFetching: false,
     errorUpdatedAt: 0,
     dataUpdatedAt: 0,
+    isFetchedAfterMount: true,
     refetch: vi.fn(),
     ...overrides
   };
@@ -362,6 +363,85 @@ describe("query failure with data on screen", () => {
     } finally {
       onlineManager.setOnline(true);
     }
+  });
+
+  describe("a failure from an earlier visit", () => {
+    const failing = () => Promise.reject<string[]>(new Error("away"));
+    /** A request that the test lets fail. */
+    function held() {
+      let fail!: () => void;
+      const answer = new Promise<string[]>((_, reject) => (fail = () => reject(new Error("away"))));
+      return { answer: () => answer, fail: () => act(async () => fail()) };
+    }
+    const retry = () => screen.queryByRole("button", { name: /^Försök igen/ });
+
+    it("is not shown while the content is read anew", async () => {
+      let read: () => Promise<string[]> = failing;
+      function Names() {
+        const list = useQuery({ queryKey: ["names-again"], queryFn: () => read() });
+        return <QueryStateBoundary query={list}>{names}</QueryStateBoundary>;
+      }
+      function Page() {
+        const [isOpen, setOpen] = useState(true);
+        return (
+          <>
+            <button type="button" onClick={() => setOpen(!isOpen)}>
+              Listan
+            </button>
+            {isOpen ? <Names /> : null}
+          </>
+        );
+      }
+      renderInApp(<Page />);
+      await waitFor(() => expect(retry()).not.toBeNull());
+
+      fireEvent.click(screen.getByRole("button", { name: "Listan" }));
+      const second = held();
+      read = second.answer;
+      fireEvent.click(screen.getByRole("button", { name: "Listan" }));
+      expect(screen.getByText("Laddar...")).toBeTruthy();
+      expect(retry()).toBeNull();
+
+      await second.fail();
+      await waitFor(() => expect(retry()).not.toBeNull());
+    });
+
+    it("does not take the place of the rows in view when its page is turned to again", async () => {
+      let read: () => Promise<string[]> = failing;
+      function Names() {
+        const [page, setPage] = useState(1);
+        const list = useQuery({
+          queryKey: ["names-page", page],
+          queryFn: () => (page === 1 ? Promise.resolve(["Anna"]) : read()),
+          placeholderData: keepPreviousData
+        });
+        return (
+          <>
+            <button type="button" onClick={() => setPage(3 - page)}>
+              Vänd
+            </button>
+            <QueryStateBoundary query={list}>{names}</QueryStateBoundary>
+          </>
+        );
+      }
+      renderInApp(<Names />);
+      const turn = screen.getByRole("button", { name: "Vänd" });
+      expect(await screen.findByText("Anna")).toBeTruthy();
+      fireEvent.click(turn);
+      await waitFor(() => expect(retry()).not.toBeNull());
+      fireEvent.click(turn);
+      expect(await screen.findByText("Anna")).toBeTruthy();
+
+      const second = held();
+      read = second.answer;
+      fireEvent.click(turn);
+      expect(screen.getByText("Anna")).toBeTruthy();
+      expect(retry()).toBeNull();
+
+      await second.fail();
+      await waitFor(() => expect(retry()).not.toBeNull());
+      expect(screen.queryByText("Anna")).toBeNull();
+    });
   });
 
   it("decides blocking from data, not from the error flag alone", () => {
