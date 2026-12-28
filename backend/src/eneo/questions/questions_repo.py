@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from uuid import UUID
@@ -11,6 +11,7 @@ from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.data_retention.derivations import copy_session_valid, readable_sessions
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
+from eneo.database.tables.files_table import Files
 from eneo.database.tables.info_blobs_table import InfoBlobs
 from eneo.database.tables.logging_table import logging_table
 from eneo.database.tables.mcp_tool_references_table import (
@@ -169,24 +170,31 @@ class QuestionRepository:
 
         return await self.session.scalar(stmt)
 
+    async def _still_there(
+        self, table: type[InfoBlobs] | type[Files], ids: Iterable[UUID]
+    ) -> set[UUID]:
+        """What an answer can refer to, held until the answer is saved.
+
+        A document or an image that was deleted while the answer was written has
+        to be left out, or its foreign key would refuse the whole answer.
+        """
+        return set(
+            await self.session.scalars(
+                sa.select(table.id)
+                .where(table.id.in_(ids))
+                .order_by(table.id)
+                .with_for_update(read=True, key_share=True)
+            )
+        )
+
     async def _add_references(
         self, question_id: int, chunks: list[InfoBlobChunkInDBWithScore]
     ) -> list[InfoBlobReferences]:
-        """Store the sources of an answer.
-
-        One that was deleted while the answer was written is left out, or its
-        foreign key would refuse the whole answer. The lock holds the others
-        until the answer is saved.
-        """
+        """Store the sources of an answer that are still there."""
         if not chunks:
             return []
-        kept = set(
-            await self.session.scalars(
-                sa.select(InfoBlobs.id)
-                .where(InfoBlobs.id.in_([chunk.info_blob_id for chunk in chunks]))
-                .order_by(InfoBlobs.id)
-                .with_for_update(read=True, key_share=True)
-            )
+        kept = await self._still_there(
+            InfoBlobs, [chunk.info_blob_id for chunk in chunks]
         )
         chunks = [chunk for chunk in chunks if chunk.info_blob_id in kept]
         if not chunks:
@@ -231,6 +239,19 @@ class QuestionRepository:
                 QuestionsFiles.type == "assistant",
             )
         )
+
+    async def _add_made_files(self, question_id: UUID, files: Sequence[File]) -> None:
+        """Attach the files a turn made that are still there.
+
+        The step that made them keeps the ids of the others too: its result
+        names each file by its place among them.
+        """
+        kept = await self._still_there(Files, [file.id for file in files])
+        files = [file for file in files if file.id in kept]
+        if files:
+            await self._add_files(
+                question_id=question_id, files=files, file_type="assistant"
+            )
 
     async def _add_files(
         self, question_id: UUID, files: list[File], file_type: str = "user"
@@ -490,11 +511,7 @@ class QuestionRepository:
                 chunks=info_blob_chunks,
             )
         if generated_files:
-            await self._add_files(
-                question_id=question_id,  # type: ignore[arg-type]  # helper annotated as int but ID is UUID
-                files=list(generated_files),
-                file_type="assistant",
-            )
+            await self._add_made_files(question_id=question_id, files=generated_files)
         if mcp_tool_references:
             await self._add_mcp_tool_references(
                 mcp_tool_references=mcp_tool_references,
@@ -596,10 +613,8 @@ class QuestionRepository:
             )
 
         if generated_files:
-            await self._add_files(
-                question_id=question_record.id,
-                files=generated_files,
-                file_type="assistant",
+            await self._add_made_files(
+                question_id=question_record.id, files=generated_files
             )
 
         if mcp_tool_references:

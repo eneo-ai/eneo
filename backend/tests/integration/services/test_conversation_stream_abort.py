@@ -336,10 +336,11 @@ async def test_persist_partial_question_answer_writes_via_fresh_session(
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("finished", [True, False], ids=["finished", "partial"])
-async def test_an_answer_is_saved_without_a_source_that_was_deleted_meanwhile(
+async def test_an_answer_is_saved_without_what_was_deleted_meanwhile(
     client, db_container, default_user, default_user_token, finished
 ):
-    """A crawl or an editor can delete a document while an answer cites it."""
+    """A crawl or an editor can delete a document while an answer cites it, and
+    its owner an image as soon as it has been made."""
     space_id = await _create_space(client, default_user_token)
     assistant_id = await _create_assistant(client, default_user_token, space_id)
 
@@ -380,7 +381,19 @@ async def test_an_answer_is_saved_without_a_source_that_was_deleted_meanwhile(
             assistant_id=UUID(assistant_id),
             completion_model=None,
         )
+        images = [
+            await container.file_service().save_image_from_bytes(_IMAGE)
+            for _ in range(2)
+        ]
+    async with db_container() as container:
+        await container.file_service().delete_file(images[0].id)
 
+    step = ToolCallInfo(
+        server_name="images",
+        tool_name="draw",
+        tool_call_id="call-1",
+        generated_file_ids=[image.id for image in images],
+    )
     deleted_id = uuid4()
     sources = [
         InfoBlobChunkInDBWithScore(
@@ -402,6 +415,8 @@ async def test_an_answer_is_saved_without_a_source_that_was_deleted_meanwhile(
                 num_tokens_question=4,
                 num_tokens_answer=6,
                 info_blob_chunks=sources,
+                generated_files=images,
+                tool_calls=[step],
             )
     else:
         await persist_partial_question_answer(
@@ -410,16 +425,22 @@ async def test_an_answer_is_saved_without_a_source_that_was_deleted_meanwhile(
             answer="We are open 8-16",
             num_tokens_answer=6,
             info_blob_chunks=sources,
+            generated_files=images,
+            tool_calls=[step],
         )
 
     async with db_container() as container:
-        repo = QuestionRepository(container.session(), include_user_uploads=False)
-        saved = await repo.get_for_tenant(
+        saved = await container.question_repo().get_for_tenant(
             id=question_id, tenant_id=default_user.tenant_id
         )
     assert saved is not None
     assert saved.answer == "We are open 8-16"
     assert [source.id for source in saved.info_blobs] == [document_id]
+    assert [file.id for file in saved.generated_files] == [images[1].id]
+    # The result names an image by its place among these ids, so they all stay.
+    assert [call.generated_file_ids for call in saved.tool_calls or []] == [
+        step.generated_file_ids
+    ]
 
 
 @pytest.mark.integration
@@ -945,15 +966,21 @@ def _generated_image() -> Completion:
 
 
 @pytest.fixture
-async def answer(monkeypatch) -> list[Completion | Exception]:
-    """What the model gives for the next question; an exception is raised."""
-    chunks: list[Completion | Exception] = []
+async def answer(
+    monkeypatch,
+) -> list[Completion | Exception | Callable[[], Awaitable[None]]]:
+    """What the model gives for the next question; an exception is raised, and a
+    function is what someone else does at that moment."""
+    chunks: list[Completion | Exception | Callable[[], Awaitable[None]]] = []
 
     async def get_response(self: CompletionService, *, model, **kwargs):
         async def stream():
             for chunk in chunks:
                 if isinstance(chunk, Exception):
                     raise chunk
+                if not isinstance(chunk, Completion):
+                    await chunk()
+                    continue
                 yield replace(chunk)
 
         return CompletionModelResponse(
@@ -1142,6 +1169,55 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
         )
         assert link.status_code == 200, link.text
         assert (await client.get(link.json()["url"])).content == _IMAGE
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, _FAILURE], ids=["success", "failure"])
+@pytest.mark.parametrize("endpoint", ["assistant", "conversation"])
+async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
+    client,
+    default_user_token,
+    assistant_with_specialist,
+    answer,
+    endpoint,
+    failure,
+):
+    headers = {"Authorization": f"Bearer {default_user_token}"}
+
+    async def delete_image() -> None:
+        listed = await client.get("/api/v1/files/", headers=headers)
+        [image] = listed.json()["items"]
+        deleted = await client.delete(f"/api/v1/files/{image['id']}/", headers=headers)
+        assert deleted.status_code == 204, deleted.text
+
+    answer[:] = [
+        _TEXT,
+        _generated_image(),
+        delete_image,
+        *([failure] if failure else []),
+    ]
+    response = await client.post(
+        "/api/v1/conversations/"
+        if endpoint == "conversation"
+        else f"/api/v1/assistants/{assistant_with_specialist}/sessions/",
+        json={
+            "question": "Draw the chart.",
+            "stream": True,
+            **(
+                {"assistant_id": assistant_with_specialist}
+                if endpoint == "conversation"
+                else {}
+            ),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert ("event: error" in response.text) is (failure is not None)
+    message = await _read_last_message(client, assistant_with_specialist, headers)
+    assert message["answer"] == _TEXT.text
+    assert message["generated_files"] == []
 
 
 @pytest.mark.integration
