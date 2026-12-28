@@ -166,6 +166,7 @@ class TestExportJobRetrieval:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
+            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -213,6 +214,7 @@ class TestExportJobProgressUpdates:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
+            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": None,
             "completed_at": None,
@@ -313,6 +315,7 @@ class TestExportJobCompletion:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
+            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -388,6 +391,7 @@ class TestExportJobCancellation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
+            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -426,6 +430,7 @@ class TestExportJobCancellation:
             "file_path": "/app/exports/test.csv",
             "file_size_bytes": 1024000,
             "error_message": None,
+            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -492,6 +497,17 @@ class TestCancellationAndTheWorker:
         assert await manager.is_cancelled(*job)
 
     @pytest.mark.asyncio
+    async def test_a_cancellation_from_before_an_upgrade_counts(self, export):
+        """It says so in the job itself, which can still be waiting for a worker."""
+        manager, redis, job = export
+        (key,) = redis.data
+        redis.data[key] = json.dumps({**json.loads(redis.data[key]), "cancelled": True})
+
+        await manager.mark_processing(*job)
+
+        assert await manager.is_cancelled(*job)
+
+    @pytest.mark.asyncio
     async def test_a_report_of_progress_does_not_undo_a_cancellation(self, export):
         manager, redis, job = export
         redis.after_read = lambda: manager.set_cancelled(*job)
@@ -553,6 +569,7 @@ class TestExportJobConcurrencyLimit:
                 "file_path": None,
                 "file_size_bytes": None,
                 "error_message": None,
+                "cancelled": False,
                 "created_at": now.isoformat(),
                 "started_at": now.isoformat(),
                 "completed_at": None,
@@ -620,6 +637,7 @@ class TestExportJobConcurrencyLimit:
                 "file_path": None if status == "processing" else "/path/file.csv",
                 "file_size_bytes": None if status == "processing" else 1024,
                 "error_message": None,
+                "cancelled": False,
                 "created_at": now.isoformat(),
                 "started_at": now.isoformat(),
                 "completed_at": now.isoformat() if status == "completed" else None,
@@ -683,6 +701,7 @@ class TestExportJobCleanup:
                 "file_path": "/path/file.csv",
                 "file_size_bytes": 1024,
                 "error_message": None,
+                "cancelled": False,
                 "created_at": past.isoformat() if is_expired else now.isoformat(),
                 "started_at": past.isoformat() if is_expired else now.isoformat(),
                 "completed_at": past.isoformat() if is_expired else now.isoformat(),
@@ -853,6 +872,7 @@ class TestExportJobDomainModel:
             "file_path": "/app/exports/test.csv",
             "file_size_bytes": 2048000,
             "error_message": None,
+            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
