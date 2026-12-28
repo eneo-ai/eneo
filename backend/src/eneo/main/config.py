@@ -1024,13 +1024,15 @@ class Settings(BaseSettings):
             )
         return v
 
-    @field_validator("default_timezone")
+    @field_validator("default_timezone", "widget_budget_timezone")
     @classmethod
-    def validate_default_timezone(cls, v: str) -> str:
+    def validate_timezone(cls, v: str, info: ValidationInfo) -> str:
         zone = v.strip()
+        if not zone and info.field_name == "widget_budget_timezone":
+            return zone
         if zone not in _IANA_TIME_ZONES:
             raise ValueError(
-                "DEFAULT_TIMEZONE must be an IANA time zone name "
+                f"{str(info.field_name).upper()} must be an IANA time zone name "
                 "(for example: Europe/Stockholm)"
             )
         return zone
