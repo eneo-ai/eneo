@@ -308,6 +308,8 @@ OBJECT_CONTENT_PENDING_STALE_SECONDS=300
 # Controls PostgreSQL connection pooling. Every API and worker process owns an
 # independent pool. Size PostgreSQL max_connections for the sum of all process
 # pool maxima, plus headroom for migrations and administration.
+# A process needs at least 2 connections (size + overflow): asking an assistant,
+# for one, uses two at once.
 # Symptoms of misconfiguration: API timeouts, "QueuePool limit reached" errors,
 # or PostgreSQL "too many connections" errors.
 # ----------------------------------------------------------------------------
