@@ -4,7 +4,6 @@
 
 import { browser } from "$app/environment";
 import { PAGINATION } from "$lib/core/constants";
-import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
 import { createClassContext } from "$lib/core/helpers/createClassContext";
 import { getEneo } from "$lib/core/Eneo";
 import { periodQuery, type Period } from "$lib/core/helpers/period";
@@ -45,6 +44,8 @@ class InsightsService {
   hasMoreConversations = $derived(Boolean(this.#nextCursor));
   /** Currently previewed conversation */
   previewedConversation = $state<Conversation | null>(null);
+  /** The one that was chosen last is on its way. */
+  previewLoading = $state(false);
   previewLoadError = $state<string | null>(null);
   // Handling to ask some stuff
   /** The question that is being written. */
@@ -123,6 +124,7 @@ class InsightsService {
   #clearPreview() {
     this.#previewRequestId += 1;
     this.previewedConversation = null;
+    this.previewLoading = false;
     this.previewLoadError = null;
   }
 
@@ -231,23 +233,20 @@ class InsightsService {
     await this.#updateConversations();
   }
 
-  loadConversationPreview = createAsyncState(async (conversation: { id: string }) => {
+  async loadConversationPreview(conversation: { id: string }) {
     this.previewLoadError = null;
+    this.previewLoading = true;
     const requestId = ++this.#previewRequestId;
-    let loadedConversation;
+    const isCurrent = () => requestId === this.#previewRequestId;
     try {
-      loadedConversation = await this.#eneo.analytics.insights.conversations.get(conversation);
-    } catch (error) {
-      if (requestId === this.#previewRequestId) {
-        this.previewLoadError = "failed";
-      }
-      return;
+      const loaded = await this.#eneo.analytics.insights.conversations.get(conversation);
+      if (isCurrent()) this.previewedConversation = loaded;
+    } catch {
+      if (isCurrent()) this.previewLoadError = "failed";
+    } finally {
+      if (isCurrent()) this.previewLoading = false;
     }
-    if (requestId !== this.#previewRequestId) {
-      return;
-    }
-    this.previewedConversation = loadedConversation;
-  });
+  }
 
   async askQuestion(question: string) {
     this.chosen.settle();

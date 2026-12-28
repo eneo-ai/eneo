@@ -243,13 +243,77 @@ it.each([
   await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
   await openConversations();
   await expect.element(row("two")).toBeVisible();
-  if (!read) answer();
   await expect.element(dialog.getByText(m.insights_select_conversation())).toBeVisible();
+  if (!read) {
+    answer();
+    await settled();
+    await expect.element(dialog.getByText(m.insights_select_conversation())).toBeVisible();
+  }
   expect(preview.query()).toBeNull();
 
   api.get.mockResolvedValueOnce(opened("two"));
   await row("two").click();
   await expect.element(preview).toBeVisible();
+});
+
+describe("a conversation that is on its way", () => {
+  const dialog = page.getByRole("dialog");
+  const row = (name: string) => dialog.getByRole("button", { name, exact: true });
+  const loading = dialog.getByText(m.loading_ellipsis());
+  const none = dialog.getByText(m.insights_select_conversation());
+  /** The conversations that are asked for, to be answered one by one. */
+  let asked: { arrives: () => void; fails: () => void }[];
+
+  beforeEach(async () => {
+    asked = [];
+    api.list.mockImplementation(async ({ nameFilter }: { nameFilter?: string }) => ({
+      items: nameFilter ? [conversation("two")] : [conversation("one"), conversation("two")],
+      next_cursor: null,
+      total_count: nameFilter ? 1 : 2
+    }));
+    api.get.mockImplementation(
+      ({ id }: { id: string }) =>
+        new Promise((resolve, reject) => {
+          asked.push({
+            arrives: () => resolve({ ...conversation(id), messages: [] }),
+            fails: () => reject(new Error("offline"))
+          });
+        })
+    );
+    render(InsightsPage);
+    await openConversations();
+    await row("one").click();
+    await expect.element(loading).toBeVisible();
+  });
+
+  it.each(["arrives", "fails"] as const)(
+    "is put away by a search, also when it %s after it",
+    async (outcome) => {
+      await dialog.getByRole("textbox").fill("two");
+      await expect.element(row("one")).not.toBeInTheDocument();
+      await expect.element(none).toBeVisible();
+
+      asked[0][outcome]();
+      await settled();
+      await expect.element(none).toBeVisible();
+      expect(dialog.getByRole("alert").query()).toBeNull();
+    }
+  );
+
+  it.each(["arrives", "fails"] as const)(
+    "is still waited for when the one that was chosen before it %s",
+    async (outcome) => {
+      await row("two").click();
+      await vi.waitFor(() => expect(asked).toHaveLength(2));
+
+      asked[0][outcome]();
+      await settled();
+      await expect.element(loading).toBeVisible();
+
+      asked[1].arrives();
+      await expect.element(dialog.getByText(m.insights_conversation_no_messages())).toBeVisible();
+    }
+  );
 });
 
 it("does not say that there are no conversations when they could not be loaded", async () => {
