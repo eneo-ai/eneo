@@ -84,7 +84,10 @@
   <div class="flex-grow overflow-y-auto">
     <div class="h-full" hidden={activeTab !== "run"}>
       {#key data.app.id}
-        <DashboardAppRunView onRecordingStateChange={(active) => (isRecording = active)} />
+        <DashboardAppRunView
+          runActive={activeTab === "run"}
+          onRecordingStateChange={(active) => (isRecording = active)}
+        />
       {/key}
     </div>
     {#if activeTab === "results"}

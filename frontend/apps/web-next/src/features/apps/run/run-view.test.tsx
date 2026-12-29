@@ -31,7 +31,9 @@ function app(fields: Pick<App["input_fields"][number], "type">[]): App {
 
 it("shows missing input at the inputs on submit, and moves focus to the first", async () => {
   api.POST.mockResolvedValue({ data: { id: "run-1" }, response: new Response("{}") });
-  renderInApp(<RunView app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />);
+  renderInApp(
+    <RunView runActive app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
+  );
 
   const submit = screen.getByRole("button", { name: "Kör appen" });
   expect(submit.hasAttribute("disabled")).toBe(false);
@@ -64,7 +66,7 @@ it.each([
   let created: (value: unknown) => void = () => {};
   api.POST.mockReturnValueOnce(new Promise((resolve) => (created = resolve)));
   const { unmount } = renderInApp(
-    <RunView app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
   );
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sammanfatta protokollet" } });
   fireEvent.click(screen.getByRole("button", { name: "Kör appen" }));
@@ -78,7 +80,9 @@ it.each([
 });
 
 it("moves focus to an upload input's file picker when it is the first input", () => {
-  renderInApp(<RunView app={app([{ type: "text-upload" }])} resultHref={(id) => `/runs/${id}`} />);
+  renderInApp(
+    <RunView runActive app={app([{ type: "text-upload" }])} resultHref={(id) => `/runs/${id}`} />
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Kör appen" }));
 
@@ -101,7 +105,7 @@ it("asks to wait while a file uploads, and keeps focus on a busy submit", async 
         })
   );
   const { container } = renderInApp(
-    <RunView app={app([{ type: "text-upload" }])} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={app([{ type: "text-upload" }])} resultHref={(id) => `/runs/${id}`} />
   );
   const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
   fireEvent.change(picker, {
@@ -137,7 +141,7 @@ const dropArea = () => screen.getByRole("group", { name: "Åtgärder för appen"
 it("shows a named page overlay outside the picker and uploads once when dropped over the picker", async () => {
   api.POST.mockResolvedValue({ data: { id: "file-1" }, response: new Response("{}") });
   const { container } = renderInApp(
-    <RunView app={app([{ type: "text-upload" }])} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={app([{ type: "text-upload" }])} resultHref={(id) => `/runs/${id}`} />
   );
   const title = dropArea();
   fireEvent.dragEnter(title, drag());
@@ -168,7 +172,7 @@ it("uses the first upload field's rules for a page drop", async () => {
   configured.input_fields[2]!.accepted_file_types = [
     { mimetype: "image/png", extensions: ["png"], size_limit: 1000 }
   ];
-  renderInApp(<RunView app={configured} resultHref={(id) => `/runs/${id}`} />);
+  renderInApp(<RunView runActive app={configured} resultHref={(id) => `/runs/${id}`} />);
   const title = dropArea();
   fireEvent.drop(title, drag([new File(["%PDF"], "first.pdf", { type: "application/pdf" })]));
   await screen.findAllByText("first.pdf");
@@ -181,7 +185,7 @@ it("uses the first upload field's rules for a page drop", async () => {
 
 it.each(["text-field", "audio-recorder"] as const)("does not enable page drop for %s", (type) => {
   const { container } = renderInApp(
-    <RunView app={app([{ type }])} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={app([{ type }])} resultHref={(id) => `/runs/${id}`} />
   );
   const title = dropArea();
   fireEvent.dragEnter(title, drag());
@@ -196,7 +200,7 @@ it("does not enable page drop without a completion model", () => {
   const configured = app([{ type: "text-upload" }]);
   configured.completion_model = null;
   const { container } = renderInApp(
-    <RunView app={configured} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={configured} resultHref={(id) => `/runs/${id}`} />
   );
   fireEvent.dragEnter(container.firstElementChild!, drag());
   expect(
@@ -205,19 +209,25 @@ it("does not enable page drop without a completion model", () => {
 });
 
 it("does not repeat the app's name: the page's own heading names it", () => {
-  renderInApp(<RunView app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />);
+  renderInApp(
+    <RunView runActive app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
+  );
   expect(screen.queryByText("Sammanfattaren")).toBeNull();
   expect(screen.queryByRole("heading")).toBeNull();
 });
 
 it("keeps the run button in the group a phone docks under the thumb", () => {
-  renderInApp(<RunView app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />);
+  renderInApp(
+    <RunView runActive app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
+  );
   const docked = screen.getByRole("group", { name: "Åtgärder för appen" });
   expect(within(docked).getByRole("button", { name: "Kör appen" })).toBeTruthy();
 });
 
 it("starts the card on the page's left line from 768 px, under the heading and the tabs", () => {
-  renderInApp(<RunView app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />);
+  renderInApp(
+    <RunView runActive app={app([{ type: "text-field" }])} resultHref={(id) => `/runs/${id}`} />
+  );
   // Not a centred card floating in bands of its own: the page's line, no inset.
   const surface = screen.getByRole("group", { name: "Indata" }).closest(".flex-1")!;
   expect(surface.className).toContain("wide:items-start");

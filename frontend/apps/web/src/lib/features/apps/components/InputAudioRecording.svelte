@@ -17,6 +17,7 @@
   import { downloadFile } from "$lib/core/helpers/download";
   import { fade } from "svelte/transition";
 
+  export let runActive: boolean;
   export let description: string | undefined = m.record_audio_device();
   export let onRecordingStateChange: (isRecording: boolean) => void = () => {};
 
@@ -148,6 +149,7 @@
   <FileSizeValidationPanel errors={validationErrors} />
 {:else}
   <AudioRecorder
+    {runActive}
     maxBytes={maxRecordingBytes}
     onRecordingStateChange={(active) => {
       isRecording = active;

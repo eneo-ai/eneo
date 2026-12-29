@@ -60,7 +60,10 @@
   <Page.Main>
     <Page.Tab id="run">
       {#key data.app.id}
-        <AppRunView onRecordingStateChange={(active) => (isRecording = active)} />
+        <AppRunView
+          runActive={$tabs === "run"}
+          onRecordingStateChange={(active) => (isRecording = active)}
+        />
       {/key}
     </Page.Tab>
     <Page.Tab id="results">

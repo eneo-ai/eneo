@@ -3,12 +3,14 @@
   import { IconStop } from "@eneo/icons/stop";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import { onDestroy } from "svelte";
+  import { browser } from "$app/environment";
 
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
 
   type RecordingStopReason = "manual" | "limit" | "stall" | "error";
 
+  export let runActive: boolean;
   export let onRecordingDone: (params: {
     blob: Blob;
     mimeType: string;
@@ -164,9 +166,8 @@
     }
 
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints
-      });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      return { stream, fallback: false };
     } catch (error) {
       await collectMediaDiagnostics("Primary getUserMedia failed", error);
       // No other one is asked for once the results are shown.
@@ -177,18 +178,8 @@
       recordingStats.errors.push("Retrying getUserMedia with relaxed audio constraints");
 
       try {
-        const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const track = fallbackStream.getAudioTracks()[0];
-        if (track?.applyConstraints) {
-          try {
-            await track.applyConstraints(audioConstraints);
-          } catch (applyError) {
-            const applyErrorMsg = `Failed to apply audio constraints: ${formatMediaError(applyError)}`;
-            recordingStats.errors.push(applyErrorMsg);
-            console.warn(applyErrorMsg, applyError);
-          }
-        }
-        return fallbackStream;
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        return { stream, fallback: true };
       } catch (fallbackError) {
         await collectMediaDiagnostics("Fallback getUserMedia failed", fallbackError);
         throw fallbackError;
@@ -366,7 +357,8 @@
     const microphone = latestMicrophone;
     await microphoneOpens;
     // One that was opened meanwhile, after the results were shown, waits for a click of its own.
-    if (microphone === latestMicrophone && mediaStream && !isRecording) startRecording();
+    if (runActive && microphone === latestMicrophone && mediaStream && !isRecording)
+      startRecording();
   }
 
   const onAnimationFrame = () => {
@@ -413,12 +405,25 @@
     closeMicrophone();
     const microphone = latestMicrophone;
     try {
-      const stream = await requestAudioStream(microphone);
+      const { stream, fallback } = await requestAudioStream(microphone);
       if (microphone !== latestMicrophone) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      // Own the tracks before waiting for setup, so leaving Run can release them immediately.
       mediaStream = stream;
+      const track = stream.getAudioTracks()[0];
+      if (fallback && track?.applyConstraints) {
+        try {
+          await track.applyConstraints(audioConstraints);
+        } catch (error) {
+          if (microphone !== latestMicrophone) return;
+          const message = `Failed to apply audio constraints: ${formatMediaError(error)}`;
+          recordingStats.errors.push(message);
+          console.warn(message, error);
+        }
+        if (microphone !== latestMicrophone) return;
+      }
       if (microphoneRefused) recordingState = "idle";
       microphoneRefused = false;
 
@@ -475,10 +480,8 @@
     volumeLevel = 0;
   }
 
-  // While the results are shown the form is hidden, and has no width. The microphone is then
-  // only on for a recording that goes on.
-  let width = 0;
-  $: needsMicrophone = isRecording || width > 0;
+  // Only a recording that has already started can keep the microphone on Results.
+  $: needsMicrophone = browser && (runActive || isRecording);
   $: if (needsMicrophone) microphoneOpens = openMicrophone();
   else closeMicrophone();
 
@@ -503,7 +506,7 @@
   });
 </script>
 
-<div class="flex flex-col items-center justify-center gap-2" bind:clientWidth={width}>
+<div class="flex flex-col items-center justify-center gap-2">
   <div data-is-recording={isRecording} data-state={recordingState} class="recording-widget">
     <Tooltip.Root>
       <Tooltip.Trigger>
