@@ -565,7 +565,9 @@
     userSearchResults = searches
       ? userSearchResults.filter((user) => user.email.toLowerCase().includes(wanted))
       : [];
-    showUserDropdown = userSearchResults.length > 0;
+    // Only the user's interaction opens the suggestions. A late reply can
+    // update their contents after the user has moved on to another filter.
+    showUserDropdown = searches;
     if (!searches) return;
 
     userSearchTimer = setTimeout(async () => {
@@ -584,7 +586,6 @@
       }
       if (search !== latestUserSearch) return;
       userSearchResults = found;
-      showUserDropdown = true; // whom it found, or that it found nobody
       isSearchingUsers = false;
       userSearchCompleted = true; // for the empty state, also after an error
     }, 300);
@@ -1335,11 +1336,9 @@
                   type="text"
                   bind:value={searchQuery}
                   oninput={(e) => editSearch(e.currentTarget.value)}
-                  onfocus={() =>
-                    searchScope === "user" &&
-                    searchQuery.length >= 3 &&
-                    (userSearchResults.length > 0 || userSearchCompleted) &&
-                    (showUserDropdown = true)}
+                  onfocus={() => {
+                    showUserDropdown = searchScope === "user" && searchQuery.length >= 3;
+                  }}
                   placeholder={searchScope === "entity"
                     ? m.audit_search_placeholder_entity()
                     : m.audit_search_placeholder_user()}

@@ -1,6 +1,7 @@
 import { EneoError } from "@eneo/eneo-js";
 import { resetLocalTimeZone, setLocalTimeZone } from "@internationalized/date";
 import { page, userEvent } from "@vitest/browser/context";
+import { tick } from "svelte";
 import { render } from "vitest-browser-svelte";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import "../../../../app.css";
@@ -288,30 +289,61 @@ describe("the filters in use", () => {
   });
 
   test.each([
-    ["nobody", "a click"],
-    ["nobody", "the keyboard"],
-    ["a user", "a click"],
-    ["a user", "the keyboard"]
-  ])("a search that found %s gives the filters back to %s", async (found, how) => {
+    ["nobody", "before", "a click"],
+    ["nobody", "after", "a click"],
+    ["nobody", "before", "the keyboard"],
+    ["nobody", "after", "the keyboard"],
+    ["a user", "before", "a click"],
+    ["a user", "after", "a click"],
+    ["a user", "before", "the keyboard"],
+    ["a user", "after", "the keyboard"]
+  ])("a search finding %s %s leaving via %s keeps filters clear", async (found, when, how) => {
     const bo = { id: "user-2", email: "bo@example.com" };
-    users.list.mockResolvedValue({ items: found === "nobody" ? [] : [bo] });
+    const lookup = later();
+    const results = { items: found === "nobody" ? [] : [bo] };
+    users.list.mockReturnValueOnce(lookup.answer);
     openPage();
     await searchUsers("bo@");
+    await expect.poll(() => users.list.mock.calls.length).toBe(1);
     // It lies over the other filters and the button that applies them.
     const answer =
       found === "nobody"
         ? page.getByText(m.audit_no_users_found())
         : page.getByRole("option", { name: bo.email });
-    await expect.element(answer).toBeVisible();
+    if (when === "before") {
+      lookup.resolve(results);
+      await expect.element(answer).toBeVisible();
+    }
 
     if (how === "a click") await page.getByText(log.description).click();
     else applyButton().element().focus();
+    if (when === "after") {
+      lookup.resolve(results);
+      await lookup.answer;
+      await tick();
+      expect(answer.query()).toBeNull();
+    }
     await expect.element(answer).not.toBeInTheDocument();
     await press(m.audit_apply_filters());
     expect(audit.list).toHaveBeenCalledExactlyOnceWith({ page: 1, page_size: 100, ...noFilters });
 
     await userField().click();
     await expect.element(answer).toBeVisible();
+    expect(users.list).toHaveBeenCalledOnce();
+  });
+
+  test("returning to the field before the answer arrives shows the suggestions", async () => {
+    const lookup = later();
+    users.list.mockReturnValueOnce(lookup.answer);
+    openPage();
+    await searchUsers("bo@");
+    await expect.poll(() => users.list.mock.calls.length).toBe(1);
+    applyButton().element().focus();
+    await userField().click();
+
+    lookup.resolve({ items: [{ id: "user-2", email: "bo@example.com" }] });
+    await expect.element(page.getByRole("option", { name: "bo@example.com" })).toBeVisible();
+    expect(users.list).toHaveBeenCalledOnce();
   });
 
   test("the list, the export and the address hold the same day", async () => {
