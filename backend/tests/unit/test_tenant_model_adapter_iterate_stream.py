@@ -33,7 +33,11 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.files.model_file_references import file_handle
 from eneo.main import stream_lifecycle
 from eneo.main.config import get_settings
-from eneo.main.exceptions import OpenAIException, UnauthorizedException
+from eneo.main.exceptions import (
+    OpenAIException,
+    ProviderRejectedRequestException,
+    UnauthorizedException,
+)
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
 from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session
@@ -42,6 +46,7 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalWaitResult,
 )
 from eneo.model_providers.infrastructure.litellm_transport import (
+    PROVIDER_REJECTED_REQUEST,
     PROVIDER_UNREACHABLE,
 )
 from eneo.widgets.application import widget_ask_service
@@ -516,6 +521,47 @@ async def test_last_provider_finish_reason_survives_a_usage_only_chunk(reason):
     assert chunks[-1].usage.completion_tokens == 7
 
 
+async def _refused_midway():
+    yield _text_chunk("Avgiften ")
+    raise PROVIDER_REJECTED_REQUEST.to_exception()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("asked_again", "reason", "known"),
+    [
+        (PROVIDER_REJECTED_REQUEST.to_exception(), "provider_rejected_request", True),
+        (httpx.ConnectError("refused"), "provider_unreachable", False),
+        (
+            PreparedModelStream(_refused_midway(), [], {}, None, has_tools=False),
+            "provider_rejected_request",
+            False,
+        ),
+    ],
+    ids=["refused for good", "then unreachable", "then refused midway"],
+)
+async def test_a_question_that_was_blocked_tells_what_it_used_when_that_is_known(
+    asked_again, reason, known
+):
+    usage = SimpleNamespace(prompt_tokens=30, completion_tokens=0, total_tokens=30)
+    blocked = _AsyncChunkStream(
+        [
+            _text_chunk("", finish_reason="content_filter"),
+            SimpleNamespace(choices=[], usage=usage),
+        ]
+    )
+
+    *_, error = await _collect(
+        _make_completion_adapter(),
+        blocked,
+        ask_again=AsyncMock(side_effect=[asked_again]),
+    )
+
+    assert (error.response_type, error.error_reason) == (ResponseType.ERROR, reason)
+    assert error.finish_reason == ("content_filter" if known else None)
+    assert (error.usage and error.usage.prompt_tokens) == (30 if known else None)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method_name", "phase"),
@@ -787,6 +833,62 @@ async def test_non_streaming_supports_multiple_tool_rounds(upload_free):
     assert {ref.uri for ref in completion.mcp_tool_references} == {
         "https://example.test/shared"
     }
+
+
+class _ImageMCPProxy(_FakeMCPProxy):
+    async def call_tools_parallel(self, proxy_calls):
+        image = {"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"}
+        return [{"content": [image], "is_error": False} for _ in proxy_calls]
+
+
+def _blocked_after_a_tool(before: str | None = None) -> list[SimpleNamespace]:
+    return [
+        _response(content=before, tool_calls=[_response_tool_call("call_1", "{}")]),
+        _response(finish_reason="content_filter"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        _blocked_after_a_tool(),
+        [_response(reasoning_content="Hm.", finish_reason="content_filter")],
+    ],
+    ids=["a tool has run", "the model has only reasoned"],
+)
+async def test_a_whole_answer_that_is_blocked_with_nothing_in_it_is_refused(
+    responses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = AsyncMock(side_effect=responses)
+    monkeypatch.setattr(tenant_model_adapter, "_acompletion_call", send)
+
+    with pytest.raises(ProviderRejectedRequestException) as refusal:
+        await _make_completion_adapter().get_response(
+            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=_FakeMCPProxy()
+        )
+
+    assert refusal.value.code == "provider_rejected_request"
+    # The model had begun, so the question is not sent again.
+    assert refusal.value.turn_started
+
+
+@pytest.mark.parametrize(
+    ("before", "tools"),
+    [("Jag letar.", _FakeMCPProxy), (None, _ImageMCPProxy)],
+    ids=["text", "an image"],
+)
+async def test_a_whole_answer_that_is_blocked_keeps_what_is_in_it(
+    before, tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = AsyncMock(side_effect=_blocked_after_a_tool(before))
+    monkeypatch.setattr(tenant_model_adapter, "_acompletion_call", send)
+
+    completion = await _make_completion_adapter().get_response(
+        context=SimpleNamespace(), model_kwargs={}, mcp_proxy=tools()
+    )
+
+    assert completion.text == before
+    assert len(completion.generated_images or []) == (tools is _ImageMCPProxy)
 
 
 async def test_non_streaming_never_logs_the_answer_or_its_reasoning(

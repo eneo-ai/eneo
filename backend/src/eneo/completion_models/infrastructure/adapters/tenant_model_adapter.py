@@ -1963,6 +1963,11 @@ class TenantModelAdapter(CompletionModelAdapter):
                     if not await _follow_up_completion():
                         break
 
+                if choice.finish_reason == "content_filter" and not (
+                    answer_text or captured_images
+                ):
+                    # Blocked after a tool has run, or while the model reasoned.
+                    raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
                 if captured_refs:
                     completion.mcp_tool_references = captured_refs
                 if captured_images:
@@ -2164,6 +2169,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         # The provider stream currently being read. Each tool round replaces
         # it; whichever one is active when the loop ends is closed below.
         active_provider_stream: AsyncIterator[_LiteLLMStreamChunk] | None = None
+        blocked: Completion | None = None
         try:
             logger.info(
                 f"[TenantModelAdapter] {self.litellm_model}: Starting stream iteration"
@@ -2553,6 +2559,7 @@ class TenantModelAdapter(CompletionModelAdapter):
             # Some providers refuse a request first when its stream is read. As
             # long as the model has not begun, it can be sent again.
             while True:
+                blocked = None
                 try:
                     async for comp in _drain_stream(
                         source_stream,
@@ -2567,6 +2574,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                     ):
                         yield comp
                     if result.is_blocked:
+                        blocked = result.usage_completion(stop=True)
                         raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
                     break
                 except Exception as exc:
@@ -3207,13 +3215,16 @@ class TenantModelAdapter(CompletionModelAdapter):
             )
 
         except Exception as exc:
-            yield self._stream_error(exc)
+            # Nothing came after the blocked request, or only refusals: they use
+            # nothing, so what the question has used is known.
+            used = blocked if blocked and _refusal(exc) else Completion()
+            yield self._stream_error(exc, used)
         finally:
             # A finished stream is already exhausted; an aborted one still holds
             # the provider's HTTP response until it is closed.
             await close_provider_stream(active_provider_stream)
 
-    def _stream_error(self, exc: Exception) -> Completion:
+    def _stream_error(self, exc: Exception, used: Completion) -> Completion:
         if isinstance(exc, _STOPPED_BY_ENEO):
             raise exc
         # Mid-stream errors: yield error event instead of raising
@@ -3237,7 +3248,8 @@ class TenantModelAdapter(CompletionModelAdapter):
                 },
             )
 
-        return Completion(
+        return replace(
+            used,
             text="",
             error=(
                 failure.message
