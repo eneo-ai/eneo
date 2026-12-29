@@ -287,12 +287,25 @@ describe("a conversation that is on its way", () => {
   });
 
   it.each(["arrives", "fails"] as const)(
-    "is put away by a search, also when it %s after it",
+    "cannot be selected again during a search, also when its preview %s later",
     async (outcome) => {
+      let finishSearch!: () => void;
+      api.list.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishSearch = () =>
+              resolve({ items: [conversation("two")], next_cursor: null, total_count: 1 });
+          })
+      );
       await dialog.getByRole("textbox").fill("two");
+      await vi.waitFor(() => expect(finishSearch).toBeDefined());
       await expect.element(row("one")).not.toBeInTheDocument();
+      await expect.element(row("two")).not.toBeInTheDocument();
       await expect.element(none).toBeVisible();
 
+      finishSearch();
+      await expect.element(row("two")).toBeVisible();
+      expect(row("one").query()).toBeNull();
       asked[0][outcome]();
       await settled();
       await expect.element(none).toBeVisible();

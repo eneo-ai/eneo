@@ -107,7 +107,7 @@ class InsightsService {
     });
   }
 
-  /** Those that were loaded are for another period or chat partner. */
+  /** Rows, pagination and preview belong to one partner, period and search. */
   #clearConversations() {
     this.#conversationsRequestId += 1;
     this.#lastConversationsKey = null;
@@ -227,9 +227,7 @@ class InsightsService {
       return;
     }
     this.conversationFilter = normalized;
-    this.#nextCursor = undefined;
-    this.conversationsFailed = false;
-    this.#clearPreview();
+    this.#clearConversations();
     await this.#updateConversations();
   }
 
