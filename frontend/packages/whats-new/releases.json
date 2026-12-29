@@ -165,6 +165,22 @@
           }
         },
         {
+          "id": "long-documents-read-in-full",
+          "type": "fixed",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Get answers from the whole of a long document",
+            "sv": "Få svar från hela det långa dokumentet"
+          },
+          "body": {
+            "en": "An assistant that decides for itself when to search its knowledge can now read a long document from beginning to end. Parts of the text could be missing before without the assistant noticing, so ask again if an earlier answer seemed incomplete.",
+            "sv": "En assistent som själv avgör när den ska söka i sina kunskapskällor kan nu läsa ett långt dokument från början till slut. Tidigare kunde delar av texten saknas utan att assistenten märkte det, så fråga gärna igen om ett tidigare svar verkade ofullständigt."
+          }
+        },
+        {
           "id": "website-source-browsing",
           "type": "improved",
           "area": "knowledge",
@@ -188,6 +204,22 @@
           "body": {
             "en": "Eneo retries a first import that stalls in the queue or gets interrupted. If it times out, the source tells you how to proceed. With edit access, choose Full Sync for one item or Resync all items for a group.",
             "sv": "Eneo försöker starta om en första import som fastnat i kön eller avbrutits. Om tiden går ut visar källan hur du går vidare. Med redigeringsrätt kan du välja Fullständig synk för ett enskilt objekt eller Synka om alla objekt för en grupp."
+          }
+        },
+        {
+          "id": "beta-chat-names-sharepoint-knowledge",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants"]
+          },
+          "title": {
+            "en": "See which SharePoint knowledge an assistant uses",
+            "sv": "Se vilken SharePoint-kunskap en assistent använder"
+          },
+          "body": {
+            "en": "In the beta web app, the button next to the chat box also names what an assistant can search in SharePoint. If that content is inserted into every message, you also see the name under Activity and next to the document in the list of sources. When you open an excerpt, you can read the passage even if some document properties did not fit.",
+            "sv": "I webbappens beta visar knappen vid chattrutan även vad assistenten kan söka i från SharePoint. Om innehållet infogas i varje meddelande ser du också namnet under Aktivitet och vid dokumentet i listan med källor. När du öppnar ett utdrag kan du läsa texten även om alla dokumentegenskaper inte fick plats."
           }
         },
         {

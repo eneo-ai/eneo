@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveInrefs } from "@/lib/chat/inref";
-import type { EneoUIMessage } from "@/lib/chat/types";
+import type { EneoUIMessage, KnowledgeOrigin } from "@/lib/chat/types";
 import CITATION_FORMS from "../../../../../../backend/tests/fixtures/citation_forms.json";
 import { currentStep, deriveActivity } from "./activity";
 import { ActivityTimings } from "./activity-timings";
@@ -95,6 +95,51 @@ describe("deriveActivity", () => {
     ]);
     expect(activity.hasActivity).toBe(true);
     expect(activity.errorCount).toBe(0);
+  });
+
+  describe("a document from SharePoint", () => {
+    const url = "https://kommun.sharepoint.com/sites/bygg/Riktlinje.pdf";
+    const document = {
+      type: "source-document",
+      sourceId: "d1",
+      mediaType: "text/plain",
+      title: "Riktlinje.pdf",
+      providerMetadata: {
+        eneo: {
+          group_id: null,
+          website_id: null,
+          integration_knowledge_id: "item-2",
+          metadata: { title: "Riktlinje.pdf", url }
+        }
+      }
+    } as Part;
+    const activityWith = (origin: KnowledgeOrigin) =>
+      deriveActivity(assistant([document]), { knowledge: [...knowledge, origin] });
+
+    it("is named by the knowledge it was imported with, not by the site's address", () => {
+      const { steps, sources } = activityWith({
+        id: "import-1",
+        name: "Byggnad",
+        kind: "sharepoint",
+        itemIds: ["item-1", "item-2"]
+      });
+      expect(steps[0]).toMatchObject({ kind: "knowledge", origins: [{ name: "Byggnad" }] });
+      expect(sources[0]).toMatchObject({ title: "Riktlinje.pdf", url, origin: "Byggnad" });
+    });
+
+    it("that was imported on its own says where it is, not its name twice", () => {
+      const { steps, sources } = activityWith({
+        id: "item-2",
+        name: "Riktlinje.pdf",
+        kind: "sharepoint",
+        itemIds: ["item-2"]
+      });
+      expect(steps[0]).toMatchObject({ kind: "knowledge", origins: [{ name: "Riktlinje.pdf" }] });
+      expect(sources[0]).toMatchObject({
+        title: "Riktlinje.pdf",
+        origin: "kommun.sharepoint.com"
+      });
+    });
   });
 
   it("has nothing to show for a plain answer", () => {

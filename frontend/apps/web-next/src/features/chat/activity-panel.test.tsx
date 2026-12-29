@@ -249,6 +249,47 @@ describe("ActivityPanel", () => {
     expect(items[1]!.textContent).toContain("riksdagen.se");
   });
 
+  it("shows each source a search found something in with its kind and name", async () => {
+    const found = (sourceId: string, ids: Record<string, string>): Part =>
+      ({
+        type: "source-document",
+        sourceId,
+        mediaType: "text/plain",
+        title: sourceId,
+        providerMetadata: { eneo: ids }
+      }) as Part;
+    const activity = deriveActivity(
+      {
+        ...message,
+        parts: [
+          found("doc-1", { group_id: "group-1" }),
+          found("doc-2", { website_id: "site-1" }),
+          found("doc-3", { integration_knowledge_id: "item-1" }),
+          found("doc-4", { integration_knowledge_id: "item-2" })
+        ]
+      },
+      {
+        knowledge: [
+          ...knowledge,
+          { id: "site-1", name: "LOU-vägledning", kind: "website" },
+          { id: "import-1", name: "Byggnad", kind: "sharepoint", itemIds: ["item-1", "item-2"] }
+        ]
+      }
+    );
+    renderInApp(<StepList activity={activity} durations={null} sessionId={null} />);
+    const step = screen.getByText("Sökte i kunskap").closest("li")!;
+    const origins = within(step).getAllByRole("listitem");
+    expect(origins.map((origin) => origin.textContent)).toEqual([
+      "Samling: Upphandlingspolicy",
+      "Webbplats: LOU-vägledning",
+      "SharePoint: Byggnad"
+    ]);
+    expect(origins[2]!.querySelector("img")?.getAttribute("src")).toBe(
+      "/integration-logos/sharepoint.png"
+    );
+    await expectNoAxeViolations(document.body);
+  });
+
   /** The sources of an answer that was given one and cites none. */
   function uncited(state: "streaming" | "done") {
     const excerpt: Part = {

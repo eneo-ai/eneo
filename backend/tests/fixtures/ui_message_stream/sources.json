@@ -141,6 +141,7 @@
           },
           "group_id": null,
           "website_id": null,
+          "integration_knowledge_id": null,
           "original_available": true,
           "source_metadata": [],
           "score": 0.87
@@ -179,6 +180,7 @@
           },
           "group_id": null,
           "website_id": null,
+          "integration_knowledge_id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
           "original_available": true,
           "source_metadata": [],
           "score": 0.87
@@ -347,6 +349,7 @@
               },
               "group_id": null,
               "website_id": null,
+              "integration_knowledge_id": null,
               "original_available": true,
               "source_metadata": [],
               "score": 0.87
@@ -376,6 +379,7 @@
               },
               "group_id": null,
               "website_id": null,
+              "integration_knowledge_id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
               "original_available": true,
               "source_metadata": [],
               "score": 0.87

@@ -122,6 +122,7 @@ async def test_collection_listing_endpoint_keeps_its_contract(
         "metadata",
         "group_id",
         "website_id",
+        "integration_knowledge_id",
         "original_available",
         "source_metadata",
     }
@@ -130,5 +131,6 @@ async def test_collection_listing_endpoint_keeps_its_contract(
     assert first["metadata"]["size"] == len(("Handbook chapter 0 " * 50).encode())
     assert first["group_id"] == str(collection_id)
     assert first["website_id"] is None
+    assert first["integration_knowledge_id"] is None
     assert first["original_available"] is False
     assert first["source_metadata"] == []

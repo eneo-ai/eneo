@@ -362,7 +362,7 @@ Which columns are included follows the library's own column settings:
 - Hidden and read-only columns, and SharePoint's own file-record columns (created, modified, author, file name, version, compliance and media columns), are left out.
 - Person and lookup columns are left out, because Microsoft Graph only exposes their numeric identifiers for a file.
 
-Values are stored as text in the library's column order, with each value capped at 500 characters and at most 40 columns per document. Multi-value columns keep each value. A change to a column value alone is picked up by the next synchronization or webhook notification, like a change to the file's contents, and re-indexes the document. Renaming a document with properties also updates its indexed source title.
+Values are stored as text in the library's column order, with each value capped at 500 characters and at most 40 columns per document. Multi-value columns keep each value. In the knowledge mode _On demand (search tool)_, the model reads each excerpt together with the document's properties, at most 8 KiB in all. The excerpt has priority: properties that do not fit are left out. A change to a column value alone is picked up by the next synchronization or webhook notification, like a change to the file's contents, and re-indexes the document. Renaming a document with properties also updates its indexed source title.
 
 Documents imported before this feature gain their properties the next time they change in SharePoint or when a full synchronization runs for the imported item. SharePoint pages and OneDrive files without a backing list carry no properties. Reading the columns needs no Microsoft Entra permission beyond `Sites.Read.All` / `Files.Read.All`. If the columns or a file's property values cannot be read, synchronization preserves previously imported properties; a new document is still imported without them. A successful read with no remaining properties clears the previously stored values.
 
@@ -392,6 +392,8 @@ When a space has two or more sources, status buttons above the list (**All**, **
 The actions menu of a source imported together has **Resync all items**, which queues a full synchronization of every item in it; a single item has **Full Sync** in its own menu. A synchronization started this way shows as **Queued** until the server starts it, and while one is queued or running the menu offers _A sync is already queued or running_ instead, so a second click cannot queue it twice.
 
 Items whose last sync failed or indexed nothing are also flagged when you pick knowledge for an assistant. In the chat, an assistant whose knowledge is inserted into every message shows _No sources found in the knowledge_ under an answer that used no sources, so an empty or broken source does not pass unnoticed.
+
+In the React app, the chat gives a source the name it has in the **Knowledge** list. The **Knowledge** button by the message field lists what the assistant can search. When the assistant's knowledge is inserted into every message, the name also shows under **Activity** and beside the document in the answer's sources.
 
 #### Sync progress
 

@@ -189,4 +189,67 @@ describe("source list", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
+
+  it("opens a SharePoint excerpt with the document's columns beside the passage", async () => {
+    const reference: Schema<"McpToolReferencePublic"> = {
+      id: "reference-1",
+      uri: "eneo://info-blob/document-1#chunk-0",
+      content:
+        "Title: Resepolicy.docx\nGiltig till: 2027-12-31\ndocument_id: document-1\n\nVälj tåg före flyg.",
+      meta: {
+        title: "Resepolicy.docx",
+        source_metadata: [
+          { name: "GiltigTill", label: "Giltig till", value: "2027-12-31T00:00:00Z", kind: "date" }
+        ]
+      }
+    };
+    const sources = mergeSources([], [], [reference]).map((source) => ({
+      ...source,
+      origin: null,
+      pageRange: null
+    }));
+    renderInApp(<SourceList messageId="answer-1" sources={sources} />);
+    expect(screen.getByText("Välj tåg före flyg.", { selector: "span" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Resepolicy.docx Utdrag 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resepolicy.docx · Utdrag 1" });
+    expect(within(dialog).getByText("Giltig till").nextElementSibling?.textContent).toBe(
+      "2027-12-31"
+    );
+    expect(within(dialog).getByText("Välj tåg före flyg.")).toBeTruthy();
+    await expectNoAxeViolations(dialog);
+  });
+
+  it("shows an excerpt whose server sent columns in another shape, without them", async () => {
+    const column = { name: "Dokumenttyp", label: "Dokumenttyp", value: "Policy" };
+    const reference: Schema<"McpToolReferencePublic"> = {
+      id: "reference-1",
+      uri: "eneo://info-blob/document-1#chunk-0",
+      content: "Välj tåg före flyg.",
+      meta: {
+        title: "Resepolicy.docx",
+        source_metadata: [
+          {},
+          null,
+          { ...column, name: undefined },
+          { ...column, label: { sv: "Dokumenttyp" } },
+          { ...column, value: null },
+          { ...column, value: ["Policy", null] },
+          column
+        ]
+      }
+    };
+    const sources = mergeSources([], [], [reference]).map((source) => ({
+      ...source,
+      origin: null,
+      pageRange: null
+    }));
+    renderInApp(<SourceList messageId="answer-1" sources={sources} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Resepolicy.docx Utdrag 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resepolicy.docx · Utdrag 1" });
+    expect(within(dialog).getByText("Välj tåg före flyg.")).toBeTruthy();
+    expect(within(dialog).getByRole("term").textContent).toBe("Dokumenttyp");
+    expect(within(dialog).getByRole("definition").textContent).toBe("Policy");
+  });
 });

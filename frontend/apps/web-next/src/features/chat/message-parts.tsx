@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "use-intl";
 import { useId, type RefObject } from "react";
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
+import { SourceMetadataList, type SourceMetadataEntry } from "@/features/knowledge/source-metadata";
 import type { Schema } from "@/lib/api/models";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, SessionData, ToolApprovalData } from "@/lib/chat/types";
@@ -30,6 +31,8 @@ export type McpSnippetSource = {
   pageRange?: string | null;
   section?: string | null;
   excerptNumber?: number;
+  /** A SharePoint document's columns. */
+  properties?: SourceMetadataEntry[];
 };
 
 export type SourceChip = {
@@ -47,6 +50,8 @@ type McpMeta = {
   title?: unknown;
   pageRange?: unknown;
   section?: unknown;
+  source_metadata?: unknown;
+  info_blob_id?: unknown;
 };
 
 function mcpMeta(ref: McpToolReference): McpMeta {
@@ -54,7 +59,13 @@ function mcpMeta(ref: McpToolReference): McpMeta {
 }
 
 function mcpReferenceTitle(ref: McpToolReference): string {
-  return asString(mcpMeta(ref).title) ?? hostOf(ref.uri) ?? ref.uri;
+  const title = asString(mcpMeta(ref).title);
+  if (title) return title;
+  if (ref.uri.startsWith("eneo://info-blob/") && ref.content) {
+    const headerTitle = /^Title: ([^\r\n]+)\r?\n/.exec(ref.content)?.[1];
+    if (headerTitle) return headerTitle;
+  }
+  return hostOf(ref.uri) ?? ref.uri;
 }
 
 function mcpSourceLabel(ref: McpToolReference): string {
@@ -68,21 +79,57 @@ function isMcpImageReference(ref: McpToolReference): boolean {
   return (ref.mime_type ?? "").startsWith("image/");
 }
 
-/** Knowledge references identify excerpts by zero-based chunk number in their URI. */
-function knowledgeExcerptNumber(uri: string): number | undefined {
-  const match = /^eneo:\/\/info-blob\/[^#]+#chunk-(\d+)$/.exec(uri);
-  if (!match) return undefined;
-  const number = Number(match[1]);
-  return Number.isSafeInteger(number) ? number + 1 : undefined;
+/** Any MCP server can send an Eneo URI with its own metadata. */
+function isSourceMetadataEntry(entry: unknown): entry is SourceMetadataEntry {
+  const { name, label, value } = (entry ?? {}) as Record<string, unknown>;
+  return [name, label, ...(Array.isArray(value) ? value : [value])].every(
+    (text) => typeof text === "string"
+  );
 }
 
-/** The MCP resource's title and internal document ID are tool context, not excerpt text. */
-function mcpSnippetContent(
-  uri: string,
-  content: string | null | undefined
-): string | null | undefined {
-  if (!content || !uri.startsWith("eneo://info-blob/")) return content;
-  return content.replace(/^Title:[^\r\n]*\r?\ndocument_id:[^\r\n]*\r?\n\r?\n/, "");
+/**
+ * The server puts a single ID line after the title and properties. Match
+ * the URI independently of metadata. Older stored headers allowed blank
+ * lines and even a different document_id in a multiline column value.
+ */
+function knowledgePassage(ref: McpToolReference, documentId: string): McpToolReference["content"] {
+  const { content } = ref;
+  if (!content?.startsWith("Title: ")) return content;
+  for (const boundary of content.matchAll(/^document_id: ([^\r\n]+)\r?\n\r?\n/gm)) {
+    if (boundary[1] === documentId) return content.slice(boundary.index + boundary[0].length);
+  }
+  // Some older search results were saved with only part of the header.
+  // Never present that as a passage. Directly injected text has no header.
+  const meta = mcpMeta(ref);
+  if (
+    ref.uri.includes("#chunk-") &&
+    meta.info_blob_id === documentId &&
+    typeof meta.title === "string" &&
+    content.startsWith(`Title: ${meta.title}\n`)
+  ) {
+    return null;
+  }
+  return content;
+}
+
+function mcpSnippet(ref: McpToolReference): McpSnippetSource {
+  const meta = mcpMeta(ref);
+  const snippet: McpSnippetSource = {
+    uri: ref.uri,
+    content: ref.content,
+    pageRange: asString(meta.pageRange),
+    section: asString(meta.section)
+  };
+  const match = /^eneo:\/\/info-blob\/([^/#?\s]+)(?:#chunk-(\d+))?$/.exec(ref.uri);
+  if (!match?.[1]) return snippet;
+  snippet.content = knowledgePassage(ref, match[1]);
+  const chunk = Number(match[2]);
+  if (Number.isSafeInteger(chunk + 1)) snippet.excerptNumber = chunk + 1;
+  if (Array.isArray(meta.source_metadata)) {
+    const properties = meta.source_metadata.filter(isSourceMetadataEntry);
+    if (properties.length) snippet.properties = properties;
+  }
+  return snippet;
 }
 
 export function sessionDataFromParts(parts: Part[]): SessionData | null {
@@ -162,27 +209,16 @@ export function mergeSources(
     .map((ref) => {
       const meta = mcpMeta(ref);
       const sourceType = asString(meta.sourceType);
-      const pageRange = asString(meta.pageRange);
-      const section = asString(meta.section);
       const externalUrl =
         sourceType === "crawl-page" || sourceType === "web-search"
           ? sanitizeWebHref(ref.uri)
           : undefined;
-      const excerptNumber = knowledgeExcerptNumber(ref.uri);
       return {
         key: `mcp-${ref.id}`,
         title: mcpSourceLabel(ref),
         url: externalUrl,
         sourceId: ref.id,
-        mcpSnippet: externalUrl
-          ? undefined
-          : {
-              uri: ref.uri,
-              content: mcpSnippetContent(ref.uri, ref.content),
-              pageRange,
-              section,
-              ...(excerptNumber === undefined ? {} : { excerptNumber })
-            }
+        mcpSnippet: externalUrl ? undefined : mcpSnippet(ref)
       };
     });
   return [...docs, ...web, ...mcp];
@@ -235,11 +271,22 @@ export function McpSnippetDialog({
                   : null}
               </p>
             )}
+            {snippet.properties && (
+              <div className="mb-3">
+                <SourceMetadataList entries={snippet.properties} />
+              </div>
+            )}
             {snippet.content ? (
-              <MessageResponse className={ANSWER_TEXT_CLASS}>{snippet.content}</MessageResponse>
+              // At its default, the full height, the text would leave an empty stretch
+              // to scroll below what is shown above it.
+              <MessageResponse className={cn(ANSWER_TEXT_CLASS, "h-auto")}>
+                {snippet.content}
+              </MessageResponse>
             ) : (
               <p className="text-ax-text-secondary text-sm italic">
-                {t("mcp_resource_unknown_source")}
+                {snippet.excerptNumber
+                  ? t("chat_source_excerpt_unavailable")
+                  : t("mcp_resource_unknown_source")}
               </p>
             )}
           </LayoutContent>

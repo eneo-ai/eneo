@@ -170,6 +170,11 @@ Emitted for references retrieved **before** generation (right after
 stream. The SDK keeps it as a `source-document` part in stream order
 (`filename` is absent).
 
+`providerMetadata.eneo` says which knowledge the document was found in, by one
+of `group_id` (a collection), `website_id` and `integration_knowledge_id` (one
+item imported from SharePoint or Confluence); the others are null. The client
+takes the name from the partner's knowledge.
+
 ### `file` (generated files)
 
 ```json
@@ -304,6 +309,16 @@ The SDK's own `tool-approval-request` part is **not used**.
 MCP resource citations produced by a tool call; emitted with the snapshot
 that carries them, before that snapshot's tool parts. Not transient (one
 part per batch, no id).
+
+For knowledge resources (`eneo://info-blob/{id}` with an optional
+`#chunk-{n}`), the model sees the same text saved in `content`. The header
+starts with `Title: ` and ends with `document_id: {id}\n\n`. The ID matches
+the URI. The excerpt starts immediately after that boundary, even if `meta` is
+missing. A title or a property may contain line breaks.
+
+The text is at most 8 KiB. The passage has priority, and a property that does
+not fit is left out of the header. `meta.source_metadata` has them all, or is
+missing when they take more than 16 KiB together.
 
 ### `data-consultation` (eneo)
 
