@@ -92,6 +92,7 @@
   "help_assistant_installed": "Installerad",
   "help_assistant_available": "Tillgänglig",
   "usage_total_tokens": "Totalt antal tokens",
+  "usage_error_loading_model_breakdown": "Fel vid inläsning av modelluppdelning",
   "no_usage_data": "Ingen användningsdata för denna period",
   "storage_used": "Använt lagringsutrymme",
   "shared": "Delat",

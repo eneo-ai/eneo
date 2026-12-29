@@ -92,6 +92,7 @@
   "help_assistant_installed": "Installed",
   "help_assistant_available": "Available",
   "usage_total_tokens": "Total tokens",
+  "usage_error_loading_model_breakdown": "Error Loading Model Breakdown",
   "no_usage_data": "No usage data for this period",
   "storage_used": "Storage used",
   "shared": "Shared",

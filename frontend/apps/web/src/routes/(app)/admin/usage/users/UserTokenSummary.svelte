@@ -4,127 +4,58 @@
 
 <script lang="ts">
   import { Settings } from "$lib/components/layout";
-  import {
-    EneoError,
-    type UserSortBy,
-    type UserTokenUsage,
-    type UserTokenUsageSummary
-  } from "@eneo/eneo-js";
+  import type { UserSortBy, UserTokenUsage } from "@eneo/eneo-js";
   import type { CostRateMap } from "$lib/features/ai-models/costRates";
   import UserOverviewBar from "./UserOverviewBar.svelte";
   import UserTokenTable from "./UserTokenTable.svelte";
-  import { CalendarDate, type DateValue } from "@internationalized/date";
   import { getEneo } from "$lib/core/Eneo";
+  import { periodQuery } from "$lib/core/helpers/period";
   import DateRangePicker from "$lib/components/DateRangePicker.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
+  import { ChosenPeriod } from "$lib/features/insights/ChosenPeriod.svelte";
+  import { PeriodFigures } from "$lib/features/insights/PeriodFigures.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
   import { m } from "$lib/paraglide/messages";
   import { resolve } from "$app/paths";
   import { Button } from "$lib/components/ui/button";
   import { Input as SearchInput } from "$lib/components/ui/input";
+  import { usageThresholds } from "./usage-level";
   import { readUserUsageQuery, userUsageUrl } from "./usage-query";
 
   type Props = { costRates: CostRateMap };
   const { costRates }: Props = $props();
-
-  let userStats = $state<UserTokenUsageSummary | null>(null);
-  let isLoading = $state(false);
-  let error = $state<string | null>(null);
-  let fetchId = 0;
 
   const paginationState = $derived(readUserUsageQuery($page.url));
   let searchDraft = $derived(paginationState.search);
 
   const eneo = getEneo();
 
-  const now = new Date();
-  const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  const BASE_DAYS = 30;
-  const BASE_HIGH_THRESHOLD = 500_000;
-  const BASE_MEDIUM_THRESHOLD = 50_000;
-
-  let dateRange = $state({
-    start: today.subtract({ days: 30 }),
-    end: today
+  // Another period may not have as many pages.
+  const chosen = new ChosenPeriod(() => {
+    if (paginationState.page > 1) navigate({ page: 1 }, { replaceState: true });
   });
+  const thresholds = $derived(usageThresholds(chosen.value));
 
-  // Scale thresholds proportionally to the selected date range
-  const thresholds = $derived.by(() => {
-    if (!dateRange.start || !dateRange.end) {
-      return { high: BASE_HIGH_THRESHOLD, medium: BASE_MEDIUM_THRESHOLD };
-    }
-    const startMs = new Date(dateRange.start.toString()).getTime();
-    const endMs = new Date(dateRange.end.toString()).getTime();
-    const days = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)));
-    const scale = days / BASE_DAYS;
-    return {
-      high: Math.round(BASE_HIGH_THRESHOLD * scale),
-      medium: Math.round(BASE_MEDIUM_THRESHOLD * scale)
-    };
-  });
-
-  async function updateUserStats(
-    timeframe: { start: CalendarDate; end: CalendarDate },
-    page: number,
-    perPage: number,
-    sortBy: UserSortBy,
-    sortOrder: "asc" | "desc",
-    search: string
-  ) {
-    const id = ++fetchId;
-    isLoading = true;
-    error = null;
-    try {
-      const result = await eneo.usage.tokens.getUsersSummary({
-        startDate: timeframe.start.toString(),
-        // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-        endDate: timeframe.end.add({ days: 1 }).toString(),
-        page: page,
-        perPage: perPage,
-        sortBy: sortBy,
-        sortOrder: sortOrder,
+  const usage = new PeriodFigures(
+    () => ({ ...chosen.value, ...paginationState }),
+    ({ start, end, search, ...list }) =>
+      eneo.usage.tokens.getUsersSummary({
+        ...periodQuery({ start, end }),
+        ...list,
         search: search || undefined
-      });
-      if (id !== fetchId) return; // Stale response, discard
-      userStats = result;
-    } catch (err: unknown) {
-      if (id !== fetchId) return;
-      error = err instanceof EneoError ? err.message : "unknown error";
-      console.error("Failed to load user token usage:", err);
-    } finally {
-      if (id === fetchId) {
-        isLoading = false;
-      }
-    }
-  }
-
-  function handleDateChange(range: { start: DateValue; end: DateValue }) {
-    dateRange = range as { start: CalendarDate; end: CalendarDate };
-    // Reset to page 1 when date range changes to avoid empty pages
-    const url = new URL($page.url);
-    if (url.searchParams.has("page")) {
-      url.searchParams.set("page", "1");
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic URL built from current page
-      goto(url, { replaceState: true });
-    }
-  }
-
-  // Single effect handles all data fetching — triggered by dateRange or pagination changes
-  $effect(() => {
-    const { page, perPage, sortBy, sortOrder, search } = paginationState;
-    if (dateRange.start && dateRange.end) {
-      updateUserStats(dateRange, page, perPage, sortBy, sortOrder, search);
-    }
-  });
+      })
+  );
+  const userStats = $derived(usage.value);
 
   function onUserClick(user: UserTokenUsage) {
     const query = $page.url.search;
     goto(resolve(`/admin/usage/users/${user.user_id}${query}`));
   }
 
-  function navigate(change: Parameters<typeof userUsageUrl>[1]) {
+  function navigate(change: Parameters<typeof userUsageUrl>[1], options?: { replaceState: true }) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- same-route URL retaining current filters
-    goto(userUsageUrl($page.url, change), { noScroll: true, keepFocus: true });
+    goto(userUsageUrl($page.url, change), { ...options, noScroll: true, keepFocus: true });
   }
 
   function onPageChange(page: number) {
@@ -138,7 +69,7 @@
 <Settings.Group title={m.usage_by_user()}>
   <Settings.Row title={m.usage_by_user_description()} description="" fullWidth>
     <div slot="toolbar" class="mb-4">
-      <DateRangePicker bind:value={dateRange} onValueCommit={handleDateChange}></DateRangePicker>
+      <DateRangePicker bind:value={chosen.range}></DateRangePicker>
     </div>
 
     <form
@@ -168,15 +99,17 @@
       >
     </form>
 
-    {#if isLoading}
+    {#if usage.failed}
+      <LoadError
+        message={m.insights_load_failed()}
+        loading={usage.loading}
+        onretry={() => usage.show()}
+      />
+    {:else if !userStats}
       <div class="flex justify-center p-8">
         <div class="text-muted-foreground">{m.loading_user_token_usage()}</div>
       </div>
-    {:else if error}
-      <div class="flex justify-center p-8">
-        <div class="text-negative-stronger">{error}</div>
-      </div>
-    {:else if userStats && userStats.users.length > 0}
+    {:else if userStats.users.length > 0}
       <UserOverviewBar
         {userStats}
         highThreshold={thresholds.high}

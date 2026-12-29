@@ -10,7 +10,7 @@
   import { formatBytes } from "$lib/core/formatting/formatBytes";
   import { formatDateTime } from "$lib/core/formatting/dateTime";
   import BlobPreview from "$lib/features/knowledge/components/BlobPreview.svelte";
-  import CrawlLoadError from "$lib/features/knowledge/CrawlLoadError.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import { m } from "$lib/paraglide/messages";
   import WebsiteFolderNav from "./WebsiteFolderNav.svelte";
   import type { WebsiteContentFilters } from "./websiteContentFilters";
@@ -175,7 +175,7 @@
       placeholder={m.website_source_search()}
     />
     {#if failed}
-      <CrawlLoadError
+      <LoadError
         message={m.website_source_content_load_failed()}
         {loading}
         onretry={() => load(retryCursor)}
