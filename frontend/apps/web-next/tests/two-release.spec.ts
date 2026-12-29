@@ -13,7 +13,6 @@ import {
 const swapCommand = process.env.TWO_RELEASE_SWAP_CMD;
 const run = promisify(execFile);
 
-test.skip(!swapCommand, "Requires two production builds and a local server-swap executable.");
 test.use({ storageState: { cookies: [], origins: [] }, actionTimeout: 10_000 });
 test.setTimeout(120_000);
 

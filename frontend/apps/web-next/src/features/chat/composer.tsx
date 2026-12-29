@@ -8,8 +8,6 @@ import {
   BookOpen,
   ChevronDown,
   CircleAlert,
-  Folder,
-  Globe,
   Paperclip,
   Presentation,
   Square,
@@ -33,6 +31,7 @@ import { revealProblems } from "@/components/composites/field-problem";
 import type { ChatPartner, KnowledgeOrigin } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import { ComposerAttachments } from "./attachments";
+import { KnowledgeOriginLabel } from "./knowledge-origin-label";
 import { tableQuoteSummary } from "./side-panel/question-quote";
 import type { useAttachments } from "./use-attachments";
 
@@ -155,7 +154,7 @@ function ComposerTextarea({
 /**
  * "Kunskap: <källa>" pill for partners with knowledge attached. Knowledge is
  * read-only per conversation: the popover explains the configured search
- * timing and lists the collections and websites the assistant can use.
+ * timing and lists what the assistant can use, each by its full name.
  */
 function KnowledgePill({
   knowledge,
@@ -189,17 +188,16 @@ function KnowledgePill({
             )}
           </p>
           <ul className="flex flex-col gap-1">
-            {knowledge.map((origin) => {
-              const Icon = origin.kind === "website" ? Globe : Folder;
-              return (
-                <li key={origin.id} className="flex min-w-0 items-center gap-2 text-[13px]">
-                  <Icon aria-hidden="true" className="text-ax-text-secondary size-3.5 shrink-0" />
-                  <span className="truncate pointer-coarse:break-words pointer-coarse:whitespace-normal">
-                    {origin.name}
-                  </span>
-                </li>
-              );
-            })}
+            {knowledge.map((origin) => (
+              <li key={origin.id} className="flex min-w-0 gap-2 text-[13px]">
+                <KnowledgeOriginLabel
+                  origin={origin}
+                  iconSize={14}
+                  iconClassName="text-ax-text-secondary"
+                  nameClassName="min-w-0 break-words"
+                />
+              </li>
+            ))}
           </ul>
         </div>
       }

@@ -65,6 +65,7 @@ class GeneratedDocumentRejected(ValueError):
     ``reason`` names a refusal a reader's editor has words of its own for;
     ``context`` holds the facts of it, such as the slides whose content does
     not fit. The message says the same in plain English for every other caller.
+    It is logged, so it never quotes the document or a name in it.
     """
 
     def __init__(
@@ -166,7 +167,7 @@ def _validate_ooxml(
 def _read_part(archive: zipfile.ZipFile, name: str) -> bytes:
     info = archive.getinfo(name)
     if info.file_size > _MAX_PART_BYTES:
-        raise GeneratedDocumentRejected(f"Package part {name} is too large")
+        raise GeneratedDocumentRejected("A package part is too large")
     with archive.open(info) as part:
         return part.read(_MAX_PART_BYTES + 1)
 

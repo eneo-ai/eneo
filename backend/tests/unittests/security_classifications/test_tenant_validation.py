@@ -68,19 +68,3 @@ async def test_raises_when_classification_not_found():
             reference=ModelId(id=uuid4()),
             tenant_id=uuid4(),
         )
-
-
-@pytest.mark.asyncio
-async def test_cross_tenant_reference_treated_as_not_found():
-    """A classification that exists in another tenant is invisible from
-    here — the WHERE clause filters by tenant_id, so the lookup returns
-    None and we raise the same NotFoundException as for a wholly missing id.
-    The router never sees the difference, which is the desired behaviour."""
-    session = _session_returning(None)
-
-    with pytest.raises(NotFoundException):
-        await resolve_tenant_security_classification(
-            session,
-            reference=ModelId(id=uuid4()),
-            tenant_id=uuid4(),
-        )

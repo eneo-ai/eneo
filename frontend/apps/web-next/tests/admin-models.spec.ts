@@ -41,8 +41,14 @@ test.describe("the models on a tablet", () => {
 
   test("keep their table and the type segments", async ({ page }) => {
     await page.goto("/admin/models");
-    await expect(page.getByRole("main").getByRole("table").first()).toBeVisible();
-    await expect(page.getByRole("radiogroup", { name: "Modelltyp" })).toBeVisible();
+    const table = page.getByRole("main").getByRole("table").first();
+    const segments = page.getByRole("radiogroup", { name: "Modelltyp" });
+    await expect(segments).toBeInViewport();
+    await table.scrollIntoViewIfNeeded();
+    await expect(table).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      820
+    );
   });
 
   test.describe("in dark mode", () => {

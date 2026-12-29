@@ -114,12 +114,13 @@ OIDC_ALLOWED_DOMAINS=[]
 # FEDERATION MODE
 # ----------------------------------------------------------------------------
 # The only selector of where the identity provider's settings live. Read at
-# startup: a change needs a restart. There is no fallback between the modes.
+# startup: run `up -d` again after a change. There is no fallback between the
+# modes.
 #
 # TRUE - Settings stored in Eneo (recommended for new installations):
 #   1. Set ENCRYPTION_KEY and ENEO_SUPER_API_KEY below; the backend refuses
 #      to start with this flag and no ENCRYPTION_KEY.
-#   2. Restart, then register the provider once:
+#   2. Run `up -d` again, then register the provider once:
 #      PUT /api/v1/sysadmin/tenants/{tenant_id}/federation, then .../federation/test
 #   3. Administrators then change the client ID, client secret and allowed
 #      email domains under Administration > Sign-in (SSO), without a restart;
@@ -129,7 +130,8 @@ OIDC_ALLOWED_DOMAINS=[]
 #
 # FALSE (default) - Settings in the server configuration:
 #   - Uses the OIDC_* variables above, for configuration as code
-#   - Every change needs a restart; administrators cannot change anything in Eneo
+#   - Every change needs another `up -d`; administrators cannot change anything
+#     in Eneo
 #   - Existing installations keep this on upgrade; to switch, see
 #     https://docs.eneo.ai/guides/oidc-federation/single-tenant#move-the-settings-into-eneo
 #
@@ -326,7 +328,7 @@ DB_POOL_PRE_PING=true
 
 # Chat uploads, background uploads and website files share bounded extraction:
 # every document is parsed in a short-lived child process under these limits.
-# Restart the backend and the workers after changing them. Linux enforces the
+# Recreate the backend and the workers after changing them. Linux enforces the
 # child address-space and CPU limits.
 # CONCURRENCY is per backend or worker process, so the worst-case extraction
 # memory of one process is CONCURRENCY x MEMORY_BYTES.

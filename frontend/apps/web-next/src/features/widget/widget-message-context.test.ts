@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationMessage } from "@eneo/eneo-js";
+import CITATION_FORMS from "../../../../../../backend/tests/fixtures/citation_forms.json";
 import { messageSources, referenceIndexer } from "./widget-message-context";
 
 type Reference = NonNullable<ConversationMessage["references"]>[number];
@@ -101,6 +102,24 @@ describe("widget message sources", () => {
       const index = referenceIndexer(message);
       expect(index("c0ffee01")).toBe(0);
       expect(index("c0ffee02")).toBe(1);
+    });
+
+    it.each([
+      ...CITATION_FORMS.map((form) => form.replace("{}", "c0ffee01")),
+      '<inref id="C0FFEE01"/>'
+    ])("lists a passage that the answer cites as %j", (tag) => {
+      const cited = passage("c0ffee01-0000-4000-8000-000000000001", UPLOAD, { title: "Taxa.pdf" });
+      const later = passage("c0ffee02-0000-4000-8000-000000000002", UPLOAD, { title: "Taxa.pdf" });
+      const message = {
+        answer: `Taxan ${tag} ${cite(later.id)}.`,
+        references: [],
+        mcp_tool_references: [cited, later]
+      };
+
+      expect(messageSources(message).map((source) => source.title)).toEqual(["Taxa.pdf"]);
+      const index = referenceIndexer(message);
+      // The neighbour cites the same document and would repeat its number.
+      expect([index("c0ffee01"), index("c0ffee02")]).toEqual([0, null]);
     });
 
     it("folds passages of one document, and one the question also carried, into one source", () => {

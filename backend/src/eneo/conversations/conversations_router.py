@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Annotated, Any, NoReturn, Optional, cast
@@ -72,6 +73,7 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalDecision,
     get_approval_manager,
 )
+from eneo.observability.error_log import log_error
 from eneo.questions.question import MessageFeedback
 from eneo.redis.rate_limit import (
     RateLimitConfig,
@@ -198,12 +200,14 @@ async def _validate_conversation_scope(
             _raise_conversation_scope_denied(
                 http_request, "Unable to verify API key scope for this session."
             )
-        except Exception as e:
+        except Exception as error:
             # DB error or unexpected failure — fail-closed: deny access
-            logger.error(
+            log_error(
+                logger,
+                logging.ERROR,
                 "Failed to resolve session for scope validation",
-                extra={"session_id": str(session_id), "error_type": type(e).__name__},
-                exc_info=True,
+                error=error,
+                extra={"session_id": str(session_id)},
             )
             _raise_conversation_scope_denied(
                 http_request, "Unable to verify API key scope for this session."
@@ -361,6 +365,15 @@ async def _authorized_session(container: Container, session_id: UUID) -> Session
     return session
 
 
+def _answering_version(version: int) -> int:
+    """The retrieval and generation version behind a chat API version.
+
+    Version 3 is version 2 with another stream framing. The services below
+    the router know only 1 and 2, and reject anything else.
+    """
+    return 2 if version == 3 else version
+
+
 @router.post(
     "/",
     description="Chat with an assistant or group chat; starts or continues a conversation and streams the response as Server-Sent Events when stream is true.",
@@ -445,8 +458,6 @@ async def chat(
             tool_assistant_id = request.tools.assistants[0].id
 
         # Use the dedicated ConversationService to handle routing logic.
-        # version=3 only changes the stream framing; retrieval and generation
-        # behave exactly like version=2.
         conversation_service = container.conversation_service()
         response = await conversation_service.ask_conversation(
             question=request.question,
@@ -456,7 +467,7 @@ async def chat(
             file_ids=file_ids,
             stream=request.stream,
             tool_assistant_id=tool_assistant_id,
-            version=version,
+            version=_answering_version(version),
             require_tool_approval=request.require_tool_approval,
             test_draft_specialists=request.test_draft_specialists,
             disabled_mcp_server_ids=request.disabled_mcp_server_ids,
@@ -574,9 +585,11 @@ async def preflight_tokens(
         raise_rate_limited(
             exc.result, "Too many preflight requests. Please retry shortly."
         )
-    except RateLimitServiceUnavailableError:
+    except RateLimitServiceUnavailableError as exc:
         # Fail-open: preflight is best-effort UX, not a security-critical path.
-        logger.warning("Preflight rate limiter unavailable", exc_info=True)
+        log_error(
+            logger, logging.WARNING, "Preflight rate limiter unavailable", error=exc
+        )
 
     session = cast(AsyncSession, container.session())
     async with session.begin():
@@ -1491,9 +1504,11 @@ async def approve_tools(
         raise_rate_limited(
             exc.result, "Too many tool approval submissions. Please retry shortly."
         )
-    except RateLimitServiceUnavailableError:
+    except RateLimitServiceUnavailableError as exc:
         # Fail-open on limiter outages to avoid breaking approval flows.
-        logger.warning("Tool approval rate limiter unavailable", exc_info=True)
+        log_error(
+            logger, logging.WARNING, "Tool approval rate limiter unavailable", error=exc
+        )
 
     approval_manager = get_approval_manager(redis_client=redis_client)
     context_result = await approval_manager.get_approval_context(
