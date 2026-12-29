@@ -39,8 +39,8 @@ from eneo.assistants.delegation import (
     current_assistant_delegation,
 )
 from eneo.assistants.reference_tags import (
-    INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
+    cited_source_ids,
     is_display_only_mime,
 )
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
@@ -493,11 +493,6 @@ def get_references(
     if version == 1:
         return list(info_blobs)
 
-    # Preserve order, remove duplicates
-    info_blob_ids = list(
-        dict.fromkeys(INLINE_REFERENCE_PATTERN.findall(response_string))
-    )
-
     if get_id_func is None:
 
         def _default_get_id_func(blob: object) -> object:
@@ -510,7 +505,7 @@ def get_references(
             (blob for blob in info_blobs if str(get_id_func(blob))[:8] == blob_id), None
         )
 
-    blobs = [_get_blob(blob_id) for blob_id in info_blob_ids]
+    blobs = [_get_blob(blob_id) for blob_id in cited_source_ids(response_string)]
 
     return [blob for blob in blobs if blob is not None]
 

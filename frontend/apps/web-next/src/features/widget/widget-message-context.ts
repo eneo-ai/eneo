@@ -1,4 +1,5 @@
 import type { ConversationMessage } from "@eneo/eneo-js";
+import { INREF_TAG } from "@/lib/chat/inref";
 
 /**
  * The sources an answer can point to and how its inline citations map onto
@@ -29,7 +30,6 @@ type ToolReference = NonNullable<ConversationMessage["mcp_tool_references"]>[num
 const HTTP_URL = /^https?:\/\//i;
 // A passage from Eneo's knowledge tool names its document in the address.
 const KNOWLEDGE_PASSAGE = /^eneo:\/\/info-blob\/([0-9a-f-]{36})(?:#|$)/i;
-const INREF_PATTERN = /<inref id="([0-9a-f]{8})"\/>/g;
 
 /** References that render as text; image references are never cited. */
 function textReferences(refs: ToolReference[]): ToolReference[] {
@@ -41,8 +41,8 @@ function citedReferences(refs: ToolReference[], answer: string): ToolReference[]
   const textRefs = textReferences(refs);
   const seen = new Set<string>();
   const cited: ToolReference[] = [];
-  for (const match of answer.matchAll(INREF_PATTERN)) {
-    const prefix = match[1]!;
+  for (const match of answer.matchAll(INREF_TAG)) {
+    const prefix = match[1]!.toLowerCase();
     if (seen.has(prefix)) continue;
     seen.add(prefix);
     const ref = textRefs.find((candidate) => candidate.id.startsWith(prefix));
@@ -70,11 +70,11 @@ function suppressedCitations(refs: ToolReference[], answer: string): Set<string>
   const allRedundant = new Map<string, boolean>();
   let leadOfDocumentInRun = new Map<string, string>();
   let previousEnd = -1;
-  for (const match of answer.matchAll(INREF_PATTERN)) {
+  for (const match of answer.matchAll(INREF_TAG)) {
     const start = match.index ?? 0;
     const continuesRun = previousEnd > -1 && answer.slice(previousEnd, start).trim() === "";
     if (!continuesRun) leadOfDocumentInRun = new Map<string, string>();
-    const prefix = match[1]!;
+    const prefix = match[1]!.toLowerCase();
     const ref = textRefs.find((candidate) => candidate.id.startsWith(prefix));
     const key = ref ? canonicalDocKey(ref) : null;
     const lead = key !== null ? (leadOfDocumentInRun.get(key) ?? null) : null;

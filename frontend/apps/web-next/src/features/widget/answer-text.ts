@@ -2,9 +2,7 @@ import type { Root, RootContent, PhrasingContent, TableCell } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-
-// With the space before it, so "9–17 <inref/>." reads "9–17."
-const INREF = /\s*<inref\s+id="[^"]+"(?:\s*\/?>|\s*><\/inref>)/g;
+import { stripInrefs } from "@/lib/chat/inref";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -14,7 +12,7 @@ const parser = unified().use(remarkParse).use(remarkGfm);
  * keep their numbers and table cells are read row by row.
  */
 export function answerText(markdown: string): string {
-  const tree = parser.parse(markdown.replace(INREF, "")) as Root;
+  const tree = parser.parse(stripInrefs(markdown)) as Root;
   return blocks(tree.children)
     .split("\n")
     .map((line) => line.trim())

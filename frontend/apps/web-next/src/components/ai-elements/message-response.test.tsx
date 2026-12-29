@@ -222,6 +222,13 @@ describe("MessageResponse", () => {
     );
   });
 
+  it("shows a finished text in full, also after a sign that could begin a tag", () => {
+    const text = "Om a <b gäller taxan.\n\nSista dagen är **31 mars**.";
+    const { container } = renderInApp(<MessageResponse>{text}</MessageResponse>);
+    expect(container.textContent).toContain("Om a <b gäller taxan.");
+    expect(container.textContent).toContain("Sista dagen är 31 mars.");
+  });
+
   it("keeps the inert image loading placeholder until the image URL arrives", () => {
     const { container, rerender } = renderAnswer(vi.fn(), "![Bildtext](");
     expect(container.querySelector('[data-streamdown="image-placeholder"]')).not.toBeNull();
