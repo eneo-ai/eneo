@@ -46,6 +46,9 @@ from eneo.database.tables.ai_models_table import EmbeddingModels
 from eneo.database.tables.assistant_table import Assistants, AssistantSpecialists
 from eneo.database.tables.collections_table import CollectionsTable
 from eneo.database.tables.info_blobs_table import InfoBlobs, InfoBlobVersionState
+from eneo.database.tables.mcp_tool_references_table import (
+    McpToolReference as StoredReference,
+)
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.spaces_table import SpacesCompletionModels
@@ -77,6 +80,7 @@ class QuestionSnapshot:
     id: UUID
     question: str
     answer: str
+    answer_status: str | None
     num_tokens_question: int
     num_tokens_answer: int
     tenant_id: UUID
@@ -133,6 +137,7 @@ async def _get_question_row(question_id: UUID) -> QuestionSnapshot | None:
             id=row.id,
             question=row.question,
             answer=row.answer,
+            answer_status=row.answer_status,
             num_tokens_question=row.num_tokens_question,
             num_tokens_answer=row.num_tokens_answer,
             tenant_id=row.tenant_id,
@@ -240,27 +245,55 @@ async def test_complete_question_with_answer_updates_existing_row(
             completion_model=None,
         )
 
+        image = await container.file_service().save_image_from_bytes(_IMAGE)
+        sources = _tool_call_with_a_source().mcp_tool_references
+        assert sources
         await session_service.complete_question_with_answer(
             question_id=question_id,
+            mcp_tool_references=sources,
             answer="hello back",
             num_tokens_question=5,
             num_tokens_answer=3,
             completion_model=None,
             info_blob_chunks=[],
-            generated_files=None,
+            generated_files=[image],
             logging_details=None,
             tool_calls=None,
         )
 
+    # The generator may start its backup save if cancellation arrived as
+    # the commit was returning. The finished answer must still win.
+    await persist_partial_question_answer(
+        tenant_id=default_user.tenant_id,
+        question_id=question_id,
+        answer="hello",
+        num_tokens_answer=1,
+        generated_files=[image],
+        mcp_tool_references=_tool_call_with_a_source().mcp_tool_references,
+    )
     row = await _get_question_row(question_id)
     assert row is not None
     assert row.question == "hi"
     assert row.answer == "hello back"
+    assert row.answer_status == "complete"
     assert row.num_tokens_question == 5
     assert row.num_tokens_answer == 3
 
-    # Confirm we have ONE row, not a duplicate from a stale INSERT path.
+    async with db_container() as container:
+        saved = await container.question_repo().get_for_tenant(
+            id=question_id, tenant_id=default_user.tenant_id
+        )
+        assert saved is not None
+        assert [file.id for file in saved.generated_files] == [image.id]
+
+    # Only the winning save may attach sources or create a row.
     async with sessionmanager.session() as session, session.begin():
+        stored_ids = await session.scalars(
+            sa.select(StoredReference.id).where(
+                StoredReference.question_id == question_id
+            )
+        )
+        assert list(stored_ids) == [sources[0].id]
         result = await session.execute(
             sa.select(sa.func.count())
             .select_from(Questions)
@@ -321,6 +354,7 @@ async def test_persist_partial_question_answer_writes_via_fresh_session(
     assert row is not None
     assert row.question == "why did it stop?"
     assert row.answer == "partial reply before the user pressed ESC"
+    assert row.answer_status == "incomplete"
     assert row.num_tokens_answer == 9
 
     async with db_container() as container:
@@ -1206,6 +1240,7 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     [message] = read
     assert message["question"] == "Draw the chart."
     assert message["answer"] == (_TEXT.text if text else "")
+    assert message["answer_status"] == ("incomplete" if failure else "complete")
     assert [
         (source["uri"], source["content"], source["meta"])
         for source in message["mcp_tool_references"]

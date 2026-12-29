@@ -3362,6 +3362,9 @@ class AssistantService:
                     _attach_generated_file_ids(tool_calls, generated_file_ids_by_call)
                     await self.session_service.complete_question_with_answer(
                         question_id=question_id,
+                        answer_status="incomplete"
+                        if failure is not None
+                        else "complete",
                         answer=response_string,
                         num_tokens_question=num_tokens_question,
                         num_tokens_answer=num_tokens_answer,

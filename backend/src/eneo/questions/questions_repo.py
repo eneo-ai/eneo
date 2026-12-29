@@ -31,7 +31,12 @@ from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
 from eneo.libs.json_text import escape_null_characters
 from eneo.logging.logging import LoggingDetails
-from eneo.questions.question import ConsultationInfo, Question, QuestionAdd
+from eneo.questions.question import (
+    AnswerStatus,
+    ConsultationInfo,
+    Question,
+    QuestionAdd,
+)
 from eneo.questions.question_file_projection import attach_question_files
 from eneo.sessions.sessions_repo import reportable_session
 from eneo.skills.domain.skill import (
@@ -419,6 +424,7 @@ class QuestionRepository:
         question_id: UUID,
         tenant_id: UUID,
         answer: str,
+        answer_status: AnswerStatus = "complete",
         num_tokens_question: int | None = None,
         num_tokens_answer: int | None = None,
         context_prompt_tokens: int | None = None,
@@ -444,9 +450,9 @@ class QuestionRepository:
         tenant_id is required in the WHERE clause to defend against cross-tenant writes if a
         caller ever supplies a stale question_id.
 
-        Returns whether the question was still there; nothing is stored when it
-        was removed, and the files that the turn made are deleted, unless they
-        are used elsewhere. A log is stored only with its question. `history_revision`
+        Returns whether this write finalized the placeholder. If the question was
+        removed or another save already finished, discard only unreferenced files.
+        A log is stored only with its question. `history_revision`
         is the conversation's revision when the answer's history was read: if
         it changed, a turn the answer was generated from was removed, and the
         log is stored with its request body cleared.
@@ -472,7 +478,10 @@ class QuestionRepository:
             if revision != history_revision:
                 logging_details = LoggingDetails(model_kwargs={})
 
-        update_values: dict[str, Any] = {"answer": answer}
+        update_values: dict[str, Any] = {
+            "answer": answer,
+            "answer_status": answer_status,
+        }
         if num_tokens_question is not None:
             update_values["num_tokens_question"] = num_tokens_question
         if num_tokens_answer is not None:
@@ -505,6 +514,9 @@ class QuestionRepository:
             sa.update(Questions)
             .where(Questions.id == question_id)
             .where(Questions.tenant_id == tenant_id)
+            # A cancellation during commit can start a backup save even
+            # though the original write reached the database.
+            .where(Questions.answer_status.is_(None))
             .values(**escape_null_characters(update_values))
             .returning(Questions.id)
         )
