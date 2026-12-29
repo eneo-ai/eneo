@@ -6,6 +6,7 @@
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import { getEneo } from "$lib/core/Eneo";
+  import { focusAfterRemoval } from "$lib/core/focus/focusAfterRemoval";
   import { getResultTitle } from "$lib/features/apps/getResultTitle";
   import { m } from "$lib/paraglide/messages";
 
@@ -15,7 +16,11 @@
 
   const eneo = getEneo();
 
+  let trigger: HTMLElement | null = null;
+  let removal: ReturnType<typeof focusAfterRemoval> | undefined;
+
   async function deleteResult() {
+    removal = focusAfterRemoval(trigger);
     await eneo.apps.runs.delete(result);
     onResultDeleted?.(result);
   }
@@ -24,7 +29,7 @@
 </script>
 
 <DropdownMenu.Root>
-  <DropdownMenu.Trigger>
+  <DropdownMenu.Trigger bind:ref={trigger}>
     {#snippet child({ props })}
       <Button {...props} variant="ghost" size="icon" aria-label={m.actions()}>
         <IconEllipsis />
@@ -51,4 +56,7 @@
   pendingLabel={m.deleting()}
   errorContext={m.could_not_delete_result()}
   onConfirm={deleteResult}
+  onCloseAutoFocus={(event) => {
+    if (removal?.settle()) event.preventDefault();
+  }}
 />

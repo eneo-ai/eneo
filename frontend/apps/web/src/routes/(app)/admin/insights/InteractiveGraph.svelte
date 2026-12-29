@@ -16,11 +16,15 @@
   let {
     data,
     timeframe,
-    partialDataInfo = null
+    partialDataInfo = null,
+    datasetKey = $bindable(),
+    filter = $bindable()
   }: {
     data: AnalyticsAggregatedData;
     timeframe: { start: string; end: string };
     partialDataInfo: { actualStart: string; requestedDays: number; actualDays: number } | null;
+    datasetKey: "byDate" | "byWeekday" | "byHour";
+    filter: "sessions" | "questions";
   } = $props();
 
   // Detect empty state - no activity in selected period
@@ -28,10 +32,6 @@
 
   // Memoize prepareData - only recomputes when data or timeframe changes
   let datasets = $derived.by(() => prepareData(data, timeframe));
-
-  // Track which dataset view is selected: "byDate" | "byWeekday" | "byHour"
-  let datasetKey = $state<"byDate" | "byWeekday" | "byHour">("byDate");
-  let filter = $state<"sessions" | "questions">("sessions");
 
   // Derive the current dataset from the key
   let dataset = $derived(datasets[datasetKey]);
