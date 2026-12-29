@@ -20,11 +20,12 @@ from eneo.database.tables.completion_model_migration_history_table import (
 from eneo.database.tables.spaces_table import (
     SpacesCompletionModels,
     SpacesTranscriptionModels,
+    SpacesUsers,
 )
 from eneo.database.tables.transcription_model_migration_history_table import (
     TranscriptionModelMigrationHistory,
 )
-from eneo.main.exceptions import ValidationException
+from eneo.main.exceptions import BadRequestException, ValidationException
 from tests.integration.fixtures.locks import settle, waits_for
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -254,6 +255,49 @@ async def test_a_target_that_is_migrated_meanwhile_takes_along_what_it_was_given
         "moved": {"A": "B", "B": "C"},
         "history": [("A", "B", "completed"), ("B", "C", "completed")],
     }
+
+
+@pytest.mark.parametrize("choose_source", [False, True], ids=["rename", "reselect"])
+async def test_an_app_edit_cannot_put_a_migrated_model_back(
+    db_container, models, admin_user, choose_source
+):
+    """The editor sees A before the migration commits. A rename keeps B.
+    An explicit request for A has to pick a different model."""
+    async with db_container() as setup:
+        setup.session().add(
+            SpacesUsers(space_id=models.space_id, user_id=admin_user.id, role="admin")
+        )
+    pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+    async def edit():
+        async with db_container() as editor:
+            pid.set_result(
+                await editor.session().scalar(sa.text("SELECT pg_backend_pid()"))
+            )
+            selection = {models.column: models.a} if choose_source else {}
+            await editor.app_service().update_app(
+                app_id=models.app_id, name="Renamed", **selection
+            )
+
+    racer = None
+    try:
+        async with db_container() as mover:
+            await models.migrate(mover, admin_user, models.a, models.b)
+            racer = asyncio.create_task(edit())
+            await waits_for(mover.session(), racer, pid)
+    finally:
+        if racer is not None:
+            await settle(racer)
+    if choose_source:
+        with pytest.raises(BadRequestException, match="no longer available"):
+            await racer
+    else:
+        await racer
+    async with db_container() as reader:
+        app = await reader.session().get(Apps, models.app_id)
+        assert app.name == ("App" if choose_source else "Renamed")
+        assert getattr(app, models.column) == models.b
+    assert (await models.outcome(db_container))["moved"] == {"A": "B"}
 
 
 async def test_other_work_with_the_models_does_not_wait_for_a_migration(

@@ -410,7 +410,7 @@ class AppService:
         skill_references: list[SkillBindingReference] | None = None,
     ) -> tuple[App, list[ResourcePermission]]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
-        app = space.get_app(app_id=app_id)
+        space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
 
         if not actor.can_edit_apps():
@@ -435,14 +435,31 @@ class AppService:
                 },
             )
 
-        requires_context_validation = (
-            attachment_ids is not None
-            or completion_model_id is not None
-            or prompt_text is not None
-            or skill_references is not None
-        )
-        if requires_context_validation or is_provided(icon_id):
-            app = await self._lock_app(app_id)
+        if completion_model_id is not None and not space.is_completion_model_available(
+            completion_model_id=completion_model_id
+        ):
+            raise BadRequestException(
+                "The completion model is not enabled in the space."
+            )
+        if (
+            transcription_model_id is not None
+            and not space.is_transcription_model_in_space(
+                transcription_model_id=transcription_model_id
+            )
+        ):
+            raise BadRequestException(
+                "The transcription model is not enabled in the space."
+            )
+        if completion_model_id is not None or transcription_model_id is not None:
+            await self.repo.lock_model_choices(
+                tenant_id=self.user.tenant_id,
+                completion_model_id=completion_model_id,
+                transcription_model_id=transcription_model_id,
+            )
+
+        # Saving replaces the whole app, including its model references. Even
+        # a rename must use the current row after a concurrent model migration.
+        app = await self._lock_app(app_id)
         previous_icon_id = app.icon_id
         await self.icon_repo.ensure_attachable(
             previous_icon_id,
@@ -453,34 +470,19 @@ class AppService:
 
         completion_model = None
         if completion_model_id is not None:
-            if not space.is_completion_model_available(
-                completion_model_id=completion_model_id
-            ):
-                raise BadRequestException(
-                    "The completion model is not enabled in the space."
+            completion_model = (
+                await self.completion_model_crud_service.get_completion_model(
+                    completion_model_id
                 )
-
-            else:
-                completion_model = (
-                    await self.completion_model_crud_service.get_completion_model(
-                        completion_model_id
-                    )
-                )
+            )
 
         transcription_model = None
         if transcription_model_id is not None:
-            if not space.is_transcription_model_in_space(
-                transcription_model_id=transcription_model_id
-            ):
-                raise BadRequestException(
-                    "The transcription model is not enabled in the space."
+            transcription_model = (
+                await self.transcription_model_crud_service.get_transcription_model(
+                    model_id=transcription_model_id
                 )
-            else:
-                transcription_model = (
-                    await self.transcription_model_crud_service.get_transcription_model(
-                        model_id=transcription_model_id
-                    )
-                )
+            )
 
         attachments = None
         if attachment_ids is not None:
@@ -683,7 +685,7 @@ class AppService:
         self, app_id: "UUID", publish: bool
     ) -> tuple[App, list[ResourcePermission]]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
-        app = space.get_app(app_id=app_id)
+        space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
 
         if not actor.can_publish_apps():
@@ -697,8 +699,8 @@ class AppService:
                 },
             )
 
+        app = await self._lock_app(app_id)
         if publish:
-            app = await self._lock_app(app_id)
             composition = await self._compose_app_prompt(app)
             await self._validate_configured_context(app=app, composition=composition)
 
