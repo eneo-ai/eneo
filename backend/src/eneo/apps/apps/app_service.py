@@ -361,8 +361,12 @@ class AppService:
         transcription_model: "TranscriptionModel | None" = (
             space.get_latest_transcription_model()
         )
-        if not transcription_model:
-            # Get default from tenant (for both personal and non-personal spaces)
+        if transcription_model is None and not any(
+            model.can_access for model in space.transcription_models
+        ):
+            # Get default from tenant (for both personal and non-personal spaces).
+            # Not for a space whose own model was migrated: an app only runs on a
+            # model of its space, so one has to be enabled there first.
             transcription_model = await self.transcription_model_crud_service.get_default_transcription_model()
 
         if transcription_model is None:

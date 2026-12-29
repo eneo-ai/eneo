@@ -419,6 +419,13 @@ class SpaceService:
                 )
                 for model_id in transcription_model_ids
             ]
+            # A page that was opened before a migration still lists the old model.
+            if any(
+                not model.can_be_chosen
+                and not space.is_transcription_model_in_space(model.id)
+                for model in transcription_models
+            ):
+                raise BadRequestException("The selected model is no longer available.")
 
         mcp_servers: list["MCPServer"] | None = None
         if mcp_server_ids is not None:
