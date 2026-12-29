@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveInrefs } from "@/lib/chat/inref";
 import type { EneoUIMessage, KnowledgeOrigin } from "@/lib/chat/types";
+import CITATION_FORMS from "../../../../../../backend/tests/fixtures/citation_forms.json";
 import { currentStep, deriveActivity } from "./activity";
 import { ActivityTimings } from "./activity-timings";
 
@@ -30,6 +31,18 @@ const tool = (id: string, state: string, extra: Record<string, unknown> = {}) =>
     providerMetadata: { eneo: { server_name: "lou", title: null, purpose: null } },
     ...extra
   }) as Part;
+
+/** The stream opens with it, so an answer without it was opened again. */
+const session: Part = {
+  type: "data-session",
+  data: {
+    session_id: "session-1",
+    completion_model: null,
+    files: [],
+    web_search_references: [],
+    mcp_tool_references: []
+  }
+};
 
 function assistant(parts: Part[], metadata: EneoUIMessage["metadata"] = {}): EneoUIMessage {
   return { id: "a-1", role: "assistant", parts, metadata };
@@ -62,7 +75,7 @@ describe("deriveActivity", () => {
       "answer"
     ]);
     const retrieval = activity.steps[0]!;
-    expect(retrieval).toMatchObject({ kind: "knowledge", hits: 3 });
+    expect(retrieval).toMatchObject({ kind: "knowledge" });
     if (retrieval.kind === "knowledge") {
       expect(retrieval.origins.map((origin) => origin.name)).toEqual([
         "Upphandlingspolicy",
@@ -142,7 +155,13 @@ describe("deriveActivity", () => {
     const answer =
       'Smak<inref id="aaaaaaaa"/>. Rostning<inref id="cccccccc"/>. Espresso<inref id="aaaaaaaa"/>.';
     const live = deriveActivity(
-      assistant([first, unused, third, { type: "text", text: answer, state: "streaming" }]),
+      assistant([
+        session,
+        first,
+        unused,
+        third,
+        { type: "text", text: answer, state: "streaming" }
+      ]),
       { streaming: true }
     );
     const saved = deriveActivity(
@@ -150,6 +169,8 @@ describe("deriveActivity", () => {
     );
 
     expect(live.steps[0]).toMatchObject({ kind: "knowledge", hits: 3 });
+    // Two are saved. How many were found is not known any more.
+    expect(saved.steps[0]).toMatchObject({ kind: "knowledge", hits: null });
     expect(live.sources.map((source) => source.sourceId)).toEqual([
       "aaaaaaaa-1111",
       "cccccccc-3333"
@@ -170,6 +191,21 @@ describe("deriveActivity", () => {
         saved.sources.map((source) => source.sourceId)
       )
     ).toBe("Smak\uE0001\uE001. Rostning\uE0002\uE001. Espresso\uE0001\uE001.");
+  });
+
+  it("does not take the documents an answer cites for all that the search found", () => {
+    // With specialists the search runs while the answer streams: only what is cited is sent.
+    const parts: Part[] = [
+      session,
+      { type: "reasoning", text: "Söker.", state: "done" },
+      { type: "text", text: 'Smak<inref id="aaaaaaaa"/>.', state: "streaming" },
+      doc("aaaaaaaa-1111", "kaffe_tips", { group_id: "group-1" })
+    ];
+    const activity = deriveActivity(assistant(parts), { streaming: true, knowledge });
+
+    expect(activity.steps[0]).toMatchObject({ kind: "knowledge", hits: null });
+    expect(activity.steps[0]).toHaveProperty("origins.0.name", "Upphandlingspolicy");
+    expect(activity.sources.map((source) => source.title)).toEqual(["kaffe_tips"]);
   });
 
   it("keeps distinct MCP excerpts from one document in citation order", () => {
@@ -224,7 +260,7 @@ describe("deriveActivity", () => {
       assistant([
         first,
         second,
-        { type: "text", text: 'Smak<inref id="bbbbbbbb">', state: "streaming" }
+        { type: "text", text: 'Smak<inref id="bbbbbbbb"', state: "streaming" }
       ]),
       { streaming: true }
     );
@@ -232,6 +268,72 @@ describe("deriveActivity", () => {
       "aaaaaaaa-1111",
       "bbbbbbbb-2222"
     ]);
+  });
+
+  it("lists no sources for a finished answer that cites none, as when it is opened again", () => {
+    const retrieved = [
+      doc("aaaaaaaa-1111", "Kaffe", {}),
+      doc("bbbbbbbb-2222", "Te", {}),
+      {
+        type: "data-mcp-tool-references",
+        data: {
+          mcp_tool_references: [
+            {
+              id: "cccccccc-3333-4333-8333-333333333333",
+              uri: "eneo://info-blob/11111111-1111-1111-1111-111111111111#chunk-0",
+              mime_type: "text/plain",
+              content: "Excerpt",
+              meta: { title: "Choklad" },
+              tool_call_id: "knowledge-call"
+            }
+          ]
+        }
+      } as Part
+    ];
+    const greeting: Part = {
+      type: "text",
+      text: "Hej! Vad kan jag hjälpa dig med?",
+      state: "done"
+    };
+
+    const live = deriveActivity(assistant([session, ...retrieved, greeting]));
+    const openedAgain = deriveActivity(assistant([greeting]));
+
+    expect(live.sources).toEqual(openedAgain.sources);
+    // What the search found is still told as a step.
+    expect(live.steps[0]).toMatchObject({ kind: "knowledge", hits: 2 });
+  });
+
+  it.each(CITATION_FORMS)(
+    "lists the source that a finished answer cites as %j, as when it is opened again",
+    (form) => {
+      const cited = doc("bbbbbbbb-2222", "Te", {});
+      const answer: Part = {
+        type: "text",
+        text: `Tre minuter${form.replace("{}", "bbbbbbbb")}.`,
+        state: "done"
+      };
+
+      const live = deriveActivity(
+        assistant([session, doc("aaaaaaaa-1111", "Kaffe", {}), cited, answer])
+      );
+      // The server saves the sources that an answer cites.
+      const openedAgain = deriveActivity(assistant([cited, answer]));
+
+      expect(live.sources.map((source) => source.title)).toEqual(["Te"]);
+      expect(openedAgain.sources).toEqual(live.sources);
+    }
+  );
+
+  it("lists what is saved with an answer that has no citation marks", () => {
+    // Answers from before inline citations were saved with everything they were given.
+    const saved = deriveActivity(
+      assistant([
+        doc("aaaaaaaa-1111", "Kaffe", {}),
+        { type: "text", text: "Koka upp vattnet.", state: "done" }
+      ])
+    );
+    expect(saved.sources.map((source) => source.title)).toEqual(["Kaffe"]);
   });
 
   it("records approvals from persisted calls and the stream's approval parts", () => {

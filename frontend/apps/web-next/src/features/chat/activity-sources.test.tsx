@@ -63,6 +63,32 @@ describe("source list", () => {
     }
   );
 
+  it("keeps a document that is being read open when the answer ends without citing it", async () => {
+    api.GET.mockResolvedValue({
+      data: { text: "Gränsen är 700 000 kr.", original_available: true },
+      response: new Response("{}")
+    });
+    // The download is still being prepared.
+    api.POST.mockReturnValue(new Promise(() => {}));
+    const view = renderInApp(<SourceList messageId="answer-doc" sources={documentSources()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Upphandlingspolicy.pdf" }));
+    const dialog = await screen.findByRole("dialog", { name: "Upphandlingspolicy.pdf" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Ladda ner original" }));
+    await waitFor(() => expect(api.POST).toHaveBeenCalled());
+    const download = api.POST.mock.calls[0]![1].signal as AbortSignal;
+
+    view.rerender(<SourceList messageId="answer-doc" sources={[]} />);
+
+    expect(screen.getByRole("dialog", { name: "Upphandlingspolicy.pdf" })).toBe(dialog);
+    expect(within(dialog).getByText("Gränsen är 700 000 kr.")).toBeTruthy();
+    expect(download.aborted).toBe(false);
+
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Stäng" })[0]!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(download.aborted).toBe(true);
+    expect(screen.queryByRole("button", { name: "Upphandlingspolicy.pdf" })).toBeNull();
+  });
+
   it("links a cited document with a web address to it instead", () => {
     renderInApp(
       <SourceList messageId="answer-doc" sources={documentSources("https://example.com/p")} />

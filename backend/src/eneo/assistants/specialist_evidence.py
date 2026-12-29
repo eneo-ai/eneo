@@ -17,6 +17,7 @@ from eneo.ai_models.completion_models.completion_model import (
 )
 from eneo.assistants.reference_tags import (
     INLINE_REFERENCE_PATTERN,
+    cited_source_ids,
     is_display_only_mime,
     mint_reference_id,
     validate_inline_references,
@@ -209,7 +210,7 @@ def handoff(
     reason: str | None = None,
 ) -> EvidencePage:
     # Put cited IDs first. The model never needs raw URIs or private MCP metadata.
-    cited = set(INLINE_REFERENCE_PATTERN.findall(consultation.answer))
+    cited = cited_source_ids(consultation.answer)
     sources = [
         {"source_id": ref.id.hex[:8], "characters": len(ref.content)}
         for ref in published

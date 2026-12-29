@@ -363,6 +363,38 @@
           }
         },
         {
+          "id": "beta-chat-answers-from-knowledge",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Ask assistants with knowledge in the beta web app",
+            "sv": "Fråga assistenter med kunskap i webbappens beta"
+          },
+          "body": {
+            "en": "In the beta web app, assistants that search their knowledge before every reply now answer you, and list the documents the answer refers to. Until now, each question ended in an error message.",
+            "sv": "I webbappens beta svarar nu assistenter som söker i sin kunskap inför varje svar, och listar de dokument som svaret hänvisar till. Hittills har varje fråga slutat i ett felmeddelande."
+          }
+        },
+        {
+          "id": "chat-copy-without-reference-codes",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Copy an answer without its reference codes",
+            "sv": "Kopiera ett svar utan källhänvisningarnas koder"
+          },
+          "body": {
+            "en": "When you copy an answer, the codes that mark its sources no longer come along.",
+            "sv": "När du kopierar ett svar följer koderna som markerar källorna inte längre med."
+          }
+        },
+        {
           "id": "beta-chat-source-reminder",
           "type": "fixed",
           "area": "chat",
@@ -525,6 +557,20 @@
           "body": {
             "en": "Open a model with reasoning support under Admin › Models and choose Own reasoning levels. Select the levels the model supports. If you leave all boxes unchecked, users see no level picker.",
             "sv": "Öppna en modell med resonemangsstöd under Administratör › Modeller och välj Egna resonemangsnivåer. Markera de nivåer modellen stöder. Om du lämnar alla rutor tomma visas ingen nivåväljare för användarna."
+          }
+        },
+        {
+          "id": "beta-model-limits-keep-what-you-type",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Correct a token limit before the model is created",
+            "sv": "Rätta en tokengräns innan modellen skapas"
+          },
+          "body": {
+            "en": "When you add a model in the beta web app, a token limit that is not a positive whole number now stays in the field, and the field says what you can enter. No model is created until you have corrected it. Before, Eneo could use another number than the one you typed.",
+            "sv": "När du lägger till en modell i webbappens beta står en tokengräns som inte är ett positivt heltal nu kvar i fältet, och fältet säger vad du kan ange. Ingen modell skapas förrän du har rättat den. Tidigare kunde Eneo använda ett annat tal än det du skrev."
           }
         },
         {

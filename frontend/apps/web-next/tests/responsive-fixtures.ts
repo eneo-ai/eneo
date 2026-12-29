@@ -1,8 +1,12 @@
-import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
+import type { Browser, BrowserContextOptions, Page, Route } from "@playwright/test";
 import { STORAGE_STATE } from "../playwright.config";
-import { watchCsp } from "./csp";
+import sv from "../src/lib/i18n/messages/sv.json";
+import { expect, watchCsp } from "./csp";
 import { apiPost, spaceWithWork, uniqueName } from "./helpers";
 import { ROUTES, type Fixtures } from "./responsive-routes";
+
+// Cold routes on the throttled phone can take longer than Playwright's default assertion timeout.
+const ROUTE_TIMEOUT_MS = 15_000;
 
 /**
  * What the screens that need a record are opened with: a shared space with an
@@ -59,10 +63,10 @@ export async function createFixtures(
   // announced) and is gone from the next visit on: on a fresh database it would be in the
   // first run's measurements and not in the second's. Seen and announced here, it never shows.
   await page.goto("/whats-new");
-  await page.waitForSelector("main#main-content", { state: "visible", timeout: 15_000 });
+  await page.waitForSelector("main#main-content", { state: "visible", timeout: ROUTE_TIMEOUT_MS });
   await page.waitForTimeout(1_000);
   await page.goto("/spaces/personal/chat");
-  await page.waitForSelector("main#main-content", { state: "visible", timeout: 15_000 });
+  await page.waitForSelector("main#main-content", { state: "visible", timeout: ROUTE_TIMEOUT_MS });
   await page.waitForTimeout(1_500);
   const userId = await page.evaluate(
     async () => (await (await fetch("/api/v1/users/me/")).json()).id
@@ -149,12 +153,36 @@ export async function walkRoutes(
   return problems;
 }
 
+/** A signed-out visit alone would redirect to login and measure the wrong page. */
+export async function openDeactivatedOrganisation(page: Page) {
+  const session = "/api/v1/auth/session/";
+  const suspended = (route: Route) =>
+    route.fulfill({
+      status: 403,
+      headers: { "Eneo-Session-Generation": "suspended" },
+      json: { message: "Suspended", eneo_error_code: 9025 }
+    });
+  await page.route(session, suspended);
+  try {
+    await page.goto("/deactivated");
+    await expect(
+      page.getByRole("heading", { name: sv.organisation_deactivated, exact: true })
+    ).toBeVisible({ timeout: ROUTE_TIMEOUT_MS });
+  } finally {
+    // The signed-out page is reused for other public routes.
+    await page.unroute(session, suspended);
+  }
+}
+
 /** Opens a route and waits until it shows its content and has stopped loading. */
 export async function openRoute(page: Page, url: string, signedIn: boolean) {
-  await page.goto(url);
+  // The text-spacing fallback reopens the current page with an absolute URL.
+  const path = url.startsWith("/") ? url : new URL(url).pathname;
+  if (path === "/deactivated") await openDeactivatedOrganisation(page);
+  else await page.goto(url);
   await page.waitForSelector(signedIn ? "main#main-content" : "main, h1", {
     state: "visible",
-    timeout: 15_000
+    timeout: ROUTE_TIMEOUT_MS
   });
   await page
     .waitForFunction(() => !document.querySelector('main [aria-busy="true"]'), undefined, {

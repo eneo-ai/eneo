@@ -3,7 +3,7 @@ import { HStack, Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { ExternalLink, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
-import { useId, useRef, useState } from "react";
+import { useId, type RefObject } from "react";
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
 import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { SourceMetadataList, type SourceMetadataEntry } from "@/features/knowledge/source-metadata";
@@ -224,105 +224,92 @@ export function mergeSources(
   return [...docs, ...web, ...mcp];
 }
 
-/**
- * A source's title as a button that shows the MCP resource's snippet (content,
- * section, page range) in an Astryx Dialog.
- */
-export function McpSnippetButton({
-  source,
+/** What an MCP resource returned: its content, section and page range. */
+export function McpSnippetDialog({
+  title,
   snippet,
-  className
+  open,
+  onOpenChange,
+  triggerRef
 }: {
-  source: SourceChip;
+  title: string;
   snippet: McpSnippetSource;
-  className?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  triggerRef: RefObject<HTMLElement | null>;
 }) {
   const t = useTranslations();
   const excerptLabel = snippet.excerptNumber
     ? t("chat_source_excerpt", { number: snippet.excerptNumber })
     : null;
   const externalHref = sanitizeWebHref(snippet.uri);
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-        className={className}
-      >
-        {source.title}
-        {excerptLabel && <span className="sr-only"> {excerptLabel}</span>}
-      </button>
-      <Dialog
-        isOpen={open}
-        onOpenChange={setOpen}
-        triggerRef={triggerRef}
-        width={672}
-        maxHeight="85dvh"
-      >
-        <Layout
-          header={
-            <DialogHeader
-              title={excerptLabel ? `${source.title} · ${excerptLabel}` : source.title}
-              subtitle={t("mcp_resource_snippet_description", { title: source.title })}
-              onOpenChange={setOpen}
-            />
-          }
-          content={
-            <LayoutContent>
-              {(snippet.section || snippet.pageRange) && (
-                <p className="text-ax-text-secondary mb-3 text-sm">
-                  {snippet.section}
-                  {snippet.section && snippet.pageRange ? " · " : null}
-                  {snippet.pageRange
-                    ? t("mcp_resource_page_range", { pageRange: snippet.pageRange })
-                    : null}
-                </p>
+    <Dialog
+      isOpen={open}
+      onOpenChange={onOpenChange}
+      triggerRef={triggerRef}
+      width={672}
+      maxHeight="85dvh"
+    >
+      <Layout
+        header={
+          <DialogHeader
+            title={excerptLabel ? `${title} · ${excerptLabel}` : title}
+            subtitle={t("mcp_resource_snippet_description", { title })}
+            onOpenChange={onOpenChange}
+          />
+        }
+        content={
+          <LayoutContent>
+            {(snippet.section || snippet.pageRange) && (
+              <p className="text-ax-text-secondary mb-3 text-sm">
+                {snippet.section}
+                {snippet.section && snippet.pageRange ? " · " : null}
+                {snippet.pageRange
+                  ? t("mcp_resource_page_range", { pageRange: snippet.pageRange })
+                  : null}
+              </p>
+            )}
+            {snippet.properties && (
+              <div className="mb-3">
+                <SourceMetadataList entries={snippet.properties} />
+              </div>
+            )}
+            {snippet.content ? (
+              // At its default, the full height, the text would leave an empty stretch
+              // to scroll below what is shown above it.
+              <MessageResponse className={cn(ANSWER_TEXT_CLASS, "h-auto")}>
+                {snippet.content}
+              </MessageResponse>
+            ) : (
+              <p className="text-ax-text-secondary text-sm italic">
+                {snippet.excerptNumber
+                  ? t("chat_source_excerpt_unavailable")
+                  : t("mcp_resource_unknown_source")}
+              </p>
+            )}
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter>
+            <HStack gap={2} hAlign="end">
+              {externalHref && (
+                <AxButton
+                  label={t("mcp_resource_open_external")}
+                  variant="secondary"
+                  icon={<ExternalLink aria-hidden="true" className="size-4" />}
+                  href={externalHref}
+                  target="_blank"
+                  rel="noreferrer"
+                />
               )}
-              {snippet.properties && (
-                <div className="mb-3">
-                  <SourceMetadataList entries={snippet.properties} />
-                </div>
-              )}
-              {snippet.content ? (
-                // At its default, the full height, the text would leave an empty stretch
-                // to scroll below what is shown above it.
-                <MessageResponse className={cn(ANSWER_TEXT_CLASS, "h-auto")}>
-                  {snippet.content}
-                </MessageResponse>
-              ) : (
-                <p className="text-ax-text-secondary text-sm italic">
-                  {snippet.excerptNumber
-                    ? t("chat_source_excerpt_unavailable")
-                    : t("mcp_resource_unknown_source")}
-                </p>
-              )}
-            </LayoutContent>
-          }
-          footer={
-            <LayoutFooter>
-              <HStack gap={2} hAlign="end">
-                {externalHref && (
-                  <AxButton
-                    label={t("mcp_resource_open_external")}
-                    variant="secondary"
-                    icon={<ExternalLink aria-hidden="true" className="size-4" />}
-                    href={externalHref}
-                    target="_blank"
-                    rel="noreferrer"
-                  />
-                )}
-                <AxButton label={t("done")} variant="primary" onClick={() => setOpen(false)} />
-              </HStack>
-            </LayoutFooter>
-          }
-        />
-      </Dialog>
-    </>
+              <AxButton label={t("done")} variant="primary" onClick={() => onOpenChange(false)} />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
   );
 }
 
