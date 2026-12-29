@@ -165,6 +165,22 @@
           }
         },
         {
+          "id": "long-documents-read-in-full",
+          "type": "fixed",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Get answers from the whole of a long document",
+            "sv": "Få svar från hela det långa dokumentet"
+          },
+          "body": {
+            "en": "An assistant that decides for itself when to search its knowledge can now read a long document from beginning to end. Parts of the text could be missing before without the assistant noticing, so ask again if an earlier answer seemed incomplete.",
+            "sv": "En assistent som själv avgör när den ska söka i sina kunskapskällor kan nu läsa ett långt dokument från början till slut. Tidigare kunde delar av texten saknas utan att assistenten märkte det, så fråga gärna igen om ett tidigare svar verkade ofullständigt."
+          }
+        },
+        {
           "id": "website-source-browsing",
           "type": "improved",
           "area": "knowledge",
