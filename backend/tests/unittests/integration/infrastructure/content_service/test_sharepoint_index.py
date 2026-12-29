@@ -288,7 +288,7 @@ class TestProcessInfoBlobSizeAccounting:
         ).digest()
         upserted: list = []
 
-        async def publish(info_blob, *, embedding_model):
+        async def publish(info_blob, *, embedding_model, **_kwargs):
             upserted.append(info_blob)
             return updated_blob
 
@@ -340,7 +340,7 @@ class TestProcessInfoBlobSizeAccounting:
 
 
 class TestFileExtraction:
-    """``_extract_file`` keeps its ``(content, skip_reason)`` shape and the
+    """``_extract_file`` returns the text or the skip reason, and the
     delete guard only accepts a completed parse that found nothing."""
 
     ITEM = {
@@ -356,7 +356,7 @@ class TestFileExtraction:
 
         assert await index._extract_file(
             client, "drive-1", "item-1", "Report.PDF", sync_results.initialize_stats()
-        ) == ("Body", None)
+        ) == ExtractionResult.ok("Body")
         client.get_file_extraction_by_id.assert_awaited_once_with(
             drive_id="drive-1", item_id="item-1"
         )
@@ -406,12 +406,12 @@ class TestFileExtraction:
         else:
             client.get_file_extraction_by_id.return_value = outcome
 
-        content, skip_reason = await index._extract_file(
+        extraction = await index._extract_file(
             client, "drive-1", "item-1", "Report.PDF", sync_results.initialize_stats()
         )
 
-        assert (content, skip_reason) == (None, expected_reason)
-        assert (skip_reason in NO_TEXT_REASONS) is positive
+        assert (extraction.text, extraction.skip_reason) == (None, expected_reason)
+        assert (extraction.skip_reason in NO_TEXT_REASONS) is positive
 
     async def test_an_item_without_an_id_is_skipped_before_download(
         self, index, mock_integration_knowledge

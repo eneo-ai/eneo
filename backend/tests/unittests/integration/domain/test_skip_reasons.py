@@ -126,6 +126,18 @@ WRITTEN_TEXTS = [
     ),
     pytest.param(MISSING_ITEM_ID_REASON, "missing_item_id", {}, id="missing-id"),
     pytest.param(
+        reason_text("original_not_kept", {"cause": "quota"}),
+        "original_not_kept",
+        {"cause": "quota"},
+        id="original-quota",
+    ),
+    pytest.param(
+        reason_text("original_not_kept", {"cause": "file_size"}),
+        "original_not_kept",
+        {"cause": "file_size"},
+        id="original-file-size",
+    ),
+    pytest.param(
         set_aside_reason(3, error_reason("HTTP 502 Bad Gateway")),
         "set_aside",
         {"attempts": 3, "detail": "Error: HTTP 502 Bad Gateway"},

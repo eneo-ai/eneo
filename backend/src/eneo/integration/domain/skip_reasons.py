@@ -33,6 +33,7 @@ SkipReasonCode = Literal[
     "missing_item_id",
     "unchanged",
     "set_aside",
+    "original_not_kept",
     "error",
 ]
 SKIP_REASON_CODES: tuple[SkipReasonCode, ...] = get_args(SkipReasonCode)
@@ -41,6 +42,9 @@ SKIP_REASON_CODES: tuple[SkipReasonCode, ...] = get_args(SkipReasonCode)
 ExtractionLimitKind = Literal[
     "text_bytes", "pdf_pages", "resource", "deadline", "output", "other"
 ]
+
+# Why a synced table's original was not stored. The file itself is indexed.
+OriginalNotKeptCause = Literal["file_size", "quota", "storage"]
 
 SkipReasonParams = dict[str, str | int]
 
@@ -76,6 +80,13 @@ _EXTRACTION_LIMIT_TEXT: dict[str, str] = {
     "resource": "document resource limit",
     "deadline": "extraction deadline",
     "output": "text output limit",
+}
+
+
+_ORIGINAL_NOT_KEPT_TEXT: dict[str, str] = {
+    "file_size": "exceeds the knowledge file size limit",
+    "quota": "quota",
+    "storage": "storage unavailable",
 }
 
 
@@ -139,6 +150,9 @@ def reason_text(code: SkipReasonCode, params: Mapping[str, str | int]) -> str:
         return set_aside_reason(
             int(params.get("attempts", 0)), str(params.get("detail", ""))
         )
+    if code == "original_not_kept":
+        cause = str(params.get("cause", ""))
+        return f"Original not kept: {_ORIGINAL_NOT_KEPT_TEXT.get(cause, cause)}"
     return error_reason(str(params.get("detail", "")))
 
 
@@ -200,6 +214,7 @@ _SET_ASIDE = re.compile(
     r"^Set aside after (\d+) failed attempts, tried again later: (.+)$",
     re.S,
 )
+_ORIGINAL_NOT_KEPT = re.compile(r"^Original not kept: (.+)$", re.S)
 _ERROR = re.compile(r"^Error: (.+)$", re.S)
 _HTTP_ERROR = re.compile(r"^HTTP (\d{3})\b\s*(.*)$", re.S)
 _INCOMPLETE_DOWNLOAD = re.compile(r"^Incomplete download\b")
@@ -248,6 +263,8 @@ def classify_skip_reason(
     if match := _SET_ASIDE.match(text):
         attempts = int(match.group(1))
         return "set_aside", {"attempts": attempts, "detail": match.group(2)}, retry
+    if match := _ORIGINAL_NOT_KEPT.match(text):
+        return "original_not_kept", {"cause": _original_cause(match.group(1))}, retry
     if match := _ERROR.match(text):
         return _classify_error(match.group(1)) + (retry,)
     return "error", {"detail": text}, retry
@@ -262,6 +279,13 @@ def _extraction_limit_params(limit: str) -> SkipReasonParams:
         if limit == text:
             return {"limit": kind}
     return {"limit": "other", "detail": limit}
+
+
+def _original_cause(text: str) -> str:
+    for cause, described in _ORIGINAL_NOT_KEPT_TEXT.items():
+        if text == described:
+            return cause
+    return "storage"
 
 
 def _classify_error(detail: str) -> tuple[SkipReasonCode, SkipReasonParams]:

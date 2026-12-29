@@ -59,6 +59,9 @@ from eneo.integration.infrastructure.content_service.parsing import (
 from eneo.integration.infrastructure.content_service.sharepoint_index import (
     SharePointIndex,
 )
+from eneo.integration.infrastructure.content_service.sharepoint_originals import (
+    SharePointOriginals,
+)
 from eneo.integration.infrastructure.content_service.sharepoint_reconciliation import (
     SharePointReconciliation,
 )
@@ -122,6 +125,7 @@ if TYPE_CHECKING:
     from eneo.integration.infrastructure.oauth_token_service import (
         OauthTokenService,
     )
+    from eneo.object_content.content_service import ObjectContentService
     from eneo.users.user import UserInDB
 
 
@@ -208,6 +212,7 @@ class SharePointContentService:
         change_key_service: "OfficeChangeKeyService | None" = None,
         sync_progress_store: SharePointSyncProgressStore | None = None,
         walk_generations: WalkGenerations | None = None,
+        object_content: "ObjectContentService | None" = None,
     ) -> None:
         super().__init__()
         self.org_token_provider = org_token_provider
@@ -221,7 +226,11 @@ class SharePointContentService:
         # progress clears) so the event loop does not GC them before they run.
         self._post_transaction_tasks: set["asyncio.Task[None]"] = set()
         self._index = SharePointIndex(
-            info_blob_service, integration_knowledge_repo, user, change_key_service
+            info_blob_service,
+            integration_knowledge_repo,
+            user,
+            change_key_service,
+            SharePointOriginals(info_blob_service, object_content),
         )
         self._reconciliation = SharePointReconciliation(self._index)
         # The walk cache lives in the ChangeKey Redis, and so does its generation.

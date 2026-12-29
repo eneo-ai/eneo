@@ -157,7 +157,9 @@ class TestParsersRunInTheUploadSandbox:
         limits = FileExtractionLimits(max_output_bytes=123)
         seen: dict[str, object] = {}
 
-        async def fake(path: Path, worker_mimetype, worker_filename, *, limits):
+        async def fake(
+            path, worker_mimetype, worker_filename, *, limits, index_tabular
+        ):
             seen.update(
                 suffix=path.suffix,
                 payload=path.read_bytes(),
@@ -165,6 +167,7 @@ class TestParsersRunInTheUploadSandbox:
                 filename=worker_filename,
                 limits=limits,
             )
+            assert index_tabular is False
             return "Sandboxed text"
 
         with patch(SANDBOX, fake):

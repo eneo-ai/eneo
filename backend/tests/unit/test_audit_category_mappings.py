@@ -160,7 +160,7 @@ class TestCategoryMappings:
             for action, cat in CATEGORY_MAPPINGS.items()
             if cat == "integration_events"
         ]
-        assert len(integration_actions) == 24, (
+        assert len(integration_actions) == 25, (
             f"Expected 24 integration events, got {len(integration_actions)}"
         )
 

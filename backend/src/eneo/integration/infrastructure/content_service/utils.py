@@ -8,7 +8,7 @@ codes are owned by ``eneo.integration.domain.skip_reasons``.
 
 import logging
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from logging import getLogger
 from pathlib import Path
 from typing import Any, Optional
@@ -18,6 +18,7 @@ from eneo.files.extraction_limits import (
     FileExtractionLimits,
     get_file_extraction_limits,
 )
+from eneo.files.tabular_index import delimited_index_text, is_table_index_text
 from eneo.files.text import (
     CorruptFileError,
     EncryptedFileError,
@@ -37,6 +38,9 @@ from eneo.integration.domain.skip_reasons import (
     extraction_limit_reason,
     file_too_large_reason,
     unsupported_type_reason,
+)
+from eneo.integration.infrastructure.content_service.originals import (
+    retain_original_bytes,
 )
 from eneo.integration.infrastructure.content_service.types import SharePointItem
 from eneo.main import process_scratch
@@ -62,6 +66,16 @@ __all__ = [
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class DownloadedOriginal:
+    """The bytes of a file whose original is kept, as they were downloaded."""
+
+    data: bytes
+    content_type: str
+    file_name: str
+    charset: Optional[str] = None
+
+
 @dataclass(frozen=True)
 class ExtractionResult:
     """Outcome of turning downloaded bytes into text.
@@ -75,6 +89,8 @@ class ExtractionResult:
     skip_reason: Optional[str] = None
     failed: bool = False
     content_type: str = ""
+    # The download itself, for the kinds of file whose original is kept.
+    original: Optional[DownloadedOriginal] = None
 
     def __post_init__(self) -> None:
         if (self.text is None) == (self.skip_reason is None):
@@ -83,6 +99,15 @@ class ExtractionResult:
             raise ValueError("ExtractionResult.text must not be empty")
         if self.failed and self.text is not None:
             raise ValueError("A failed ExtractionResult cannot carry text")
+
+    @property
+    def is_table_sample(self) -> bool:
+        """Whether ``text`` is a large table's schema and sample, not its rows."""
+        return (
+            self.original is not None
+            and self.text is not None
+            and is_table_index_text(self.text)
+        )
 
     @property
     def is_no_text(self) -> bool:
@@ -389,7 +414,12 @@ _MIME_BY_KIND: dict[str, str] = {
 
 
 async def _parse_in_sandbox(
-    kind: str, payload: bytes, filename: str, limits: FileExtractionLimits
+    kind: str,
+    payload: bytes,
+    filename: str,
+    limits: FileExtractionLimits,
+    *,
+    index_tabular: bool,
 ) -> str:
     with tempfile.TemporaryDirectory(
         prefix="sharepoint-extract-", dir=process_scratch.directory()
@@ -398,7 +428,11 @@ async def _parse_in_sandbox(
         path = Path(tmp) / f"download{_extension(filename)}"
         path.write_bytes(payload)
         text = await extract_in_process(
-            path, _MIME_BY_KIND[kind], filename, limits=limits
+            path,
+            _MIME_BY_KIND[kind],
+            filename,
+            limits=limits,
+            index_tabular=index_tabular,
         )
     if kind == XLSX_KIND and text.strip() == f"File: {filename}":
         # The upload extractor always leads with the file name; a workbook
@@ -414,11 +448,14 @@ async def extract_sharepoint_content(
     *,
     charset: Optional[str] = None,
     limits: Optional[FileExtractionLimits] = None,
+    index_tabular: bool = False,
 ) -> ExtractionResult:
     """Turn a complete download into text, a skip reason or a failure.
 
     ``charset`` is the one announced by the HTTP response, used for text
-    formats only.
+    formats only. ``index_tabular`` reduces a table over the index budget to
+    its schema and a sample, as an uploaded one is (see
+    :mod:`eneo.files.tabular_index`); only right when its original is kept.
     """
     limits = limits or get_file_extraction_limits()
     mime = _base_mime(content_type)
@@ -442,6 +479,8 @@ async def extract_sharepoint_content(
                 unsupported_type_reason(label), content_type
             )
         text = _decode_text(payload, charset)
+        if index_tabular:
+            text = delimited_index_text(filename, text)
         if len(text.encode("utf-8")) > limits.max_output_bytes:
             return ExtractionResult.skipped(
                 extraction_limit_reason(f"{limits.max_output_bytes} bytes of text"),
@@ -449,7 +488,9 @@ async def extract_sharepoint_content(
             )
     else:
         try:
-            text = await _parse_in_sandbox(kind, payload, filename, limits)
+            text = await _parse_in_sandbox(
+                kind, payload, filename, limits, index_tabular=index_tabular
+            )
         except PdfPageLimitError:
             return ExtractionResult.skipped(
                 extraction_limit_reason(f"{limits.max_pdf_pages} PDF pages"),
@@ -491,6 +532,48 @@ async def extract_sharepoint_content(
         reason = NO_TEXT_LAYER_REASON if kind == PDF_KIND else EMPTY_CONTENT_REASON
         return ExtractionResult.no_text(reason, content_type)
     return ExtractionResult.ok(text, content_type)
+
+
+async def extract_download(
+    payload: bytes,
+    content_type: str,
+    filename: str,
+    *,
+    charset: Optional[str] = None,
+) -> ExtractionResult:
+    """Extract a download, holding on to its bytes when its original is kept.
+
+    A large table then comes back as schema and sample. The index asks for
+    :func:`extract_every_row` when the original could not be stored after all.
+    """
+    result = await extract_sharepoint_content(
+        payload,
+        content_type,
+        filename,
+        charset=charset,
+        index_tabular=retain_original_bytes(filename),
+    )
+    if not retain_original_bytes(filename, content_type):
+        return result
+    return replace(
+        result,
+        original=DownloadedOriginal(
+            data=payload,
+            content_type=content_type,
+            file_name=filename,
+            charset=charset,
+        ),
+    )
+
+
+async def extract_every_row(download: DownloadedOriginal) -> ExtractionResult:
+    """The complete text of a table whose original is not kept."""
+    return await extract_sharepoint_content(
+        download.data,
+        download.content_type,
+        download.file_name,
+        charset=download.charset,
+    )
 
 
 def get_metadata_from_sharepoint_item(item: SharePointItem) -> dict[str, Any]:

@@ -47,6 +47,8 @@ async def _run_extractor(
     filename: str,
     limits: FileExtractionLimits,
     deadline: float,
+    *,
+    index_tabular: bool = False,
 ) -> tuple[int, bytes]:
     """Run one extraction child to its end and return its exit status and text."""
     # Keep numerical libraries from reserving one thread stack per CPU in
@@ -70,6 +72,7 @@ async def _run_extractor(
             str(filepath.resolve()),
             mimetype or "",
             filename,
+            "1" if index_tabular else "0",
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -128,6 +131,7 @@ async def extract_in_process(
     filename: str,
     *,
     limits: FileExtractionLimits | None = None,
+    index_tabular: bool = False,
 ) -> str:
     global _process_slots
     configured = get_file_extraction_limits()
@@ -139,7 +143,7 @@ async def extract_in_process(
         # One deadline covers the document, a second reading included.
         deadline = asyncio.get_running_loop().time() + limits.timeout_seconds
         status, output = await _run_extractor(
-            filepath, mimetype, filename, limits, deadline
+            filepath, mimetype, filename, limits, deadline, index_tabular=index_tabular
         )
         if (
             status in _RESOURCE_LIMIT_EXITS

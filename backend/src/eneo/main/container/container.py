@@ -1704,6 +1704,7 @@ class Container(containers.DeclarativeContainer):
         tenant_sharepoint_app_repo=tenant_sharepoint_app_repo,
         sync_log_repo=sync_log_repo,
         change_key_service=office_change_key_service,
+        object_content=object_content_service,
         org_token_provider=org_token_provider,
         sync_progress_store=sharepoint_sync_progress_store,
     )

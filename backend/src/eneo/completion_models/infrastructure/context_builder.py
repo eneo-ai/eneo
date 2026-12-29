@@ -169,37 +169,51 @@ def _with_generated_image_references(
     file_reference_urls: Optional[dict[UUID, str]],
     revisions: Mapping[UUID, UUID] | None = None,
 ) -> str:
-    """The persisted result plus one reference line per generated file.
+    """The persisted result plus one reference line per file it made available.
 
-    Labels follow the "[Image N ...]" and "[File N ...]" placeholders the
-    result already carries: they appear in the order the files were persisted
-    for this call, so the n-th placeholder names the n-th generated file. A
+    Generated files: labels follow the "[Image N ...]" and "[File N ...]"
+    placeholders the result already carries, in the order the files were
+    persisted for this call, so the n-th placeholder names the n-th file. A
     file a reader has since edited gets a second line naming the current
     version, so a later revision starts from the reader's text.
+    Referenced documents (knowledge originals a tool result linked to) are
+    named by document id, which the result text already states.
     """
     result = model_file_references(tc.result or "", file_reference_urls or {})
-    if not tc.generated_file_ids or not file_reference_urls:
+    if not file_reference_urls:
         return result
-    labels = [
-        f"{kind} {number}" for kind, number in _GENERATED_PLACEHOLDER.findall(result)
-    ]
-
-    def label(position: int) -> str:
-        # Results persisted before documents existed carry image placeholders
-        # only, which the list covers; fall back to the old numbering anyway.
-        return labels[position] if position < len(labels) else f"Image {position + 1}"
-
     lines: list[str] = []
-    for position, file_id in enumerate(tc.generated_file_ids):
-        if file_id not in file_reference_urls:
-            continue
-        lines.append(f"File reference for {label(position)}: {file_handle(file_id)}")
-        current = (revisions or {}).get(file_id)
-        if current is not None and current in file_reference_urls:
-            lines.append(
-                f"User-edited revision of {label(position)} (current version): "
-                f"{file_handle(current)}"
+    if tc.generated_file_ids:
+        labels = [
+            f"{kind} {number}"
+            for kind, number in _GENERATED_PLACEHOLDER.findall(result)
+        ]
+
+        def label(position: int) -> str:
+            # Results persisted before documents existed carry image
+            # placeholders only, which the list covers; fall back to the old
+            # numbering anyway.
+            return (
+                labels[position] if position < len(labels) else f"Image {position + 1}"
             )
+
+        for position, file_id in enumerate(tc.generated_file_ids):
+            if file_id not in file_reference_urls:
+                continue
+            lines.append(
+                f"File reference for {label(position)}: {file_handle(file_id)}"
+            )
+            current = (revisions or {}).get(file_id)
+            if current is not None and current in file_reference_urls:
+                lines.append(
+                    f"User-edited revision of {label(position)} (current version): "
+                    f"{file_handle(current)}"
+                )
+    lines.extend(
+        f"File reference for document {file_id}: {file_handle(file_id)}"
+        for file_id in tc.referenced_file_ids or []
+        if file_id in file_reference_urls
+    )
     if not lines:
         return result
     return "\n".join([result, *lines]) if result else "\n".join(lines)

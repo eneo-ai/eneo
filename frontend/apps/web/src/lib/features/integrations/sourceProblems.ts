@@ -24,7 +24,8 @@ export type FileProblemCategory =
 /** Fixable files can be made searchable by changing them; intentional ones never become knowledge. */
 export type FileProblemSeverity = "fixable" | "intentional";
 
-// Older versions listed unchanged files as skipped; those are no problem.
+// Older versions listed unchanged files as skipped; those are no problem, and
+// neither is an indexed file whose original was not kept.
 const CATEGORY_BY_CODE: Record<SkipReasonCode, FileProblemCategory | null> = {
   no_text_layer: "no_text_layer",
   file_too_large: "too_large",
@@ -41,6 +42,7 @@ const CATEGORY_BY_CODE: Record<SkipReasonCode, FileProblemCategory | null> = {
   error: "transient",
   unsupported_type: "unsupported",
   unchanged: null,
+  original_not_kept: null,
   set_aside: "transient"
 };
 

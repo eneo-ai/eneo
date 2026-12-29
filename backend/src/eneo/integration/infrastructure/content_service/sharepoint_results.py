@@ -459,7 +459,11 @@ def summarize_pass(stats: SyncStats) -> tuple[SyncStats, int]:
 
 def build_summary_stats(stats: SyncStats) -> SyncStats:
     """What the sync status and the sync log keep; its text is user-visible."""
-    skipped_details = stats.get("skipped_details", [])
+    # Notes about indexed files go last: the cap must not hide a skipped one.
+    skipped_details = sorted(
+        stats.get("skipped_details", []),
+        key=lambda detail: detail.get("code") == "original_not_kept",
+    )
     all_changed_details = stats.get("changed_details", [])
     changed_details = all_changed_details[:_MAX_CHANGED_DETAILS]
     changed_total = stats.get("changed_total", len(all_changed_details))

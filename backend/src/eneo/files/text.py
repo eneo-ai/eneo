@@ -17,6 +17,12 @@ from eneo.files.extraction_limits import (
     FileExtractionLimits,
     get_file_extraction_limits,
 )
+from eneo.files.tabular_index import (
+    IndexedSheet,
+    delimited_index_text,
+    fits_index_budget,
+    tabular_sample_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -454,8 +460,30 @@ class TextExtractor:
             logger.error("Unexpected DOCX extraction error (%s)", type(e).__name__)
             raise ExtractionError("DOCX extraction failed") from None
 
+    @classmethod
+    def extract_from_delimited(
+        cls,
+        filepath: Path,
+        filename: str | None = None,
+        *,
+        index_tabular: bool = False,
+    ) -> str:
+        """CSV or TSV as text; ``index_tabular`` samples a table over the index budget.
+
+        The sample is for the search index of a knowledge source whose original
+        is retained for the table tools. A chat attachment keeps every row: its
+        text is all the model has.
+        """
+        display_name = filename or filepath.name
+        text = cls.extract_from_plain_text(filepath)
+        if not index_tabular:
+            return text
+        return delimited_index_text(display_name, text)
+
     @staticmethod
-    def extract_from_xlsx(filepath: Path, filename: str | None = None) -> str:
+    def extract_from_xlsx(
+        filepath: Path, filename: str | None = None, *, index_tabular: bool = False
+    ) -> str:
         import pandas as pd
 
         display_name = filename or filepath.name
@@ -465,6 +493,7 @@ class TextExtractor:
             xls = pd.ExcelFile(filepath, engine="calamine")
             try:
                 parts: list[str] = []
+                sheets: list[IndexedSheet] = []
 
                 # Global file context (helpful for first chunk and direct chat)
                 parts.append(f"File: {display_name}")
@@ -514,12 +543,18 @@ class TextExtractor:
                         ]
                         return f"Sheet: {sheet_name} | " + " | ".join(pairs)
 
-                    # pandas apply/str.cat return types are unknown due to incomplete stubs
-                    raw_sheet_text = df.apply(serialize_row, axis=1).str.cat(sep="\n")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]  # pandas stubs are incomplete
-                    sheet_text: str = str(raw_sheet_text)  # pyright: ignore[reportUnknownArgumentType]  # pandas stubs are incomplete
-                    parts.append(sheet_text)
+                    # pandas apply return types are unknown due to incomplete stubs
+                    raw_lines: Any = df.apply(serialize_row, axis=1)  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
+                    lines = [str(line) for line in raw_lines]
+                    raw_columns: Any = df.columns  # pyright: ignore[reportUnknownMemberType]  # pandas stubs are incomplete
+                    columns = [str(column) for column in raw_columns]
+                    sheets.append(IndexedSheet(sheet_name, columns, lines))
+                    parts.append("\n".join(lines))
 
-                return "\n\n".join(parts)
+                text = "\n\n".join(parts)
+                if not index_tabular or fits_index_budget(text):
+                    return text
+                return tabular_sample_text(display_name, sheets)
             finally:
                 xls.close()  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]  # pandas-stubs miss ExcelFile.close
         except ValueError:
@@ -588,7 +623,15 @@ class TextExtractor:
         filename: str | None = None,
         *,
         limits: FileExtractionLimits | None = None,
+        index_tabular: bool = False,
     ) -> str:
+        """Extract a document's text.
+
+        ``index_tabular`` is for knowledge indexing of a spreadsheet whose
+        original is retained: a table over the index budget is then reduced to
+        schema plus sample (see :mod:`eneo.files.tabular_index`). Chat
+        attachments and other callers get the whole table.
+        """
         mimetype = mimetype or magic.from_file(filepath, mime=True)  # pyright: ignore[reportUnknownMemberType]  # python-magic stubs are incomplete
         self._reject_legacy_format(mimetype)
 
@@ -596,13 +639,15 @@ class TextExtractor:
             case (
                 TextMimeTypes.TXT
                 | TextMimeTypes.MD
-                | TextMimeTypes.TEXT_CSV
-                | TextMimeTypes.APP_CSV
                 | TextMimeTypes.JSON
                 | TextMimeTypes.XML
                 | TextMimeTypes.XML_APP
             ):
                 extracted_text = self.extract_from_plain_text(filepath)
+            case TextMimeTypes.TEXT_CSV | TextMimeTypes.APP_CSV:
+                extracted_text = self.extract_from_delimited(
+                    filepath, filename or filepath.name, index_tabular=index_tabular
+                )
             case TextMimeTypes.PDF:
                 extracted_text = self.extract_from_pdf(filepath, limits=limits)
             case TextMimeTypes.DOCX:
@@ -612,7 +657,9 @@ class TextExtractor:
             case TextMimeTypes.XLSX | TextMimeTypes.XLS:
                 # The workbook's name heads its text, as context for its chunks.
                 extracted_text = self.extract_from_xlsx(
-                    filepath, filename or filepath.name
+                    filepath,
+                    filename or filepath.name,
+                    index_tabular=index_tabular,
                 )
             case _:
                 # Unknown mimetype: only treat as text if it is not binary.
@@ -631,6 +678,7 @@ class TextExtractor:
         filename: str | None = None,
         *,
         limits: FileExtractionLimits | None = None,
+        index_tabular: bool = False,
     ) -> str:
         from eneo.files.bounded_extraction import extract_in_process
 
@@ -638,5 +686,9 @@ class TextExtractor:
         # hint for legacy formats is raised here, before it is spawned.
         self._reject_legacy_format(mimetype)
         return await extract_in_process(
-            filepath, mimetype, filename or filepath.name, limits=limits
+            filepath,
+            mimetype,
+            filename or filepath.name,
+            limits=limits,
+            index_tabular=index_tabular,
         )
