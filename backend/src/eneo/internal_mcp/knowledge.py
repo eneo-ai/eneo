@@ -31,7 +31,10 @@ from eneo.internal_mcp.foundation import (
 )
 from eneo.main.exceptions import NotFoundException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
-from eneo.mcp_servers.infrastructure.client.mcp_client import RESOURCE_TEXT_MAX_BYTES
+from eneo.mcp_servers.domain.resource_limits import (
+    RESOURCE_TEXT_MAX_BYTES,
+    utf8_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -366,9 +369,8 @@ def _document_page_content(
 ) -> list[TextContent | EmbeddedResource]:
     """One page of a document as citable content, with a resume notice.
 
-    The page is self-capped: the proxy's output truncation is destructive
-    (the whole result becomes an error blob), so oversized documents must be
-    sliced here and continued via ``offset``.
+    Eneo's MCP client cuts a longer text at its end, so the page is what fits
+    there. The notice counts from what was sent, not from ``page_cap``.
     """
     total = len(blob.text)
     page = blob.text[offset : offset + page_cap]
@@ -384,13 +386,19 @@ def _document_page_content(
         ]
 
     title = blob.title or "Untitled source"
+    # A longer title is cut: a page without room for text would never move on.
+    header = (
+        f"Title: {utf8_prefix(title, RESOURCE_TEXT_MAX_BYTES // 8)}\n"
+        f"document_id: {blob.id}\n\n"
+    )
+    page = utf8_prefix(page, RESOURCE_TEXT_MAX_BYTES - len(header.encode()))
     content: list[TextContent | EmbeddedResource] = [
         EmbeddedResource(
             type="resource",
             resource=TextResourceContents(
                 uri=AnyUrl(f"eneo://info-blob/{blob.id}"),
                 mimeType="text/plain",
-                text=f"Title: {title}\ndocument_id: {blob.id}\n\n{page}",
+                text=header + page,
                 _meta={
                     "title": title,
                     "info_blob_id": str(blob.id),
