@@ -1,4 +1,4 @@
-import type { App } from "@eneo/eneo-js";
+import { createEneo, type App } from "@eneo/eneo-js";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,9 +11,10 @@ const mocks = vi.hoisted(() => ({
   goto: vi.fn(),
   upload: vi.fn(),
   removeUpload: vi.fn(),
-  warn: vi.fn()
+  warn: vi.fn(),
+  error: vi.fn()
 }));
-vi.mock("$lib/components/toast", () => ({ toast: { warning: mocks.warn, error: vi.fn() } }));
+vi.mock("$lib/components/toast", () => ({ toast: { warning: mocks.warn, error: mocks.error } }));
 vi.mock("$app/navigation", () => ({
   goto: mocks.goto,
   afterNavigate: vi.fn(),
@@ -166,18 +167,8 @@ it.each([
   await expect.element(field()).toHaveValue("Protokoll");
 });
 
-/** Opens an app that takes files and chooses some, whose uploads the test lets arrive. */
+/** Opens an app that takes files and chooses some. */
 function chooseFiles(AppPage: AppPage, count: number) {
-  const uploads: { signal: AbortSignal; arrive: () => void }[] = [];
-  mocks.upload.mockImplementation(({ file, abortController: { signal } }) => {
-    return new Promise((resolve, reject) => {
-      signal.addEventListener("abort", () => reject(new Error("Cancelled")));
-      uploads.push({
-        signal,
-        arrive: () => resolve({ id: file.name, name: file.name, mimetype: file.type })
-      });
-    });
-  });
   opened = app("a1", textFiles);
   const view = open(AppPage);
   const chosen = new DataTransfer();
@@ -186,25 +177,45 @@ function chooseFiles(AppPage: AppPage, count: number) {
   const input = view.container.querySelector<HTMLInputElement>("input[type=file]")!;
   input.files = chosen.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ...view, uploads };
+  return view;
+}
+
+/** Keep the SDK's error handling in the test. Only the network waits. */
+function holdUploads() {
+  const requests: XMLHttpRequest[] = [];
+  vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (this: XMLHttpRequest) {
+    requests.push(this);
+  });
+  const aborted = vi.spyOn(XMLHttpRequest.prototype, "abort");
+  mocks.upload.mockImplementation(createEneo({ baseUrl: "https://eneo.test" }).files.upload);
+  return { requests, aborted };
 }
 
 describe.each([
   ["a space", SpacePage],
   ["the dashboard", DashboardPage]
 ])("files that are still being uploaded in %s", (_, AppPage) => {
+  afterEach(() => void vi.restoreAllMocks());
+
   it("are not left out of a run", async () => {
     mocks.create.mockResolvedValue({ id: "r1" });
-    const { uploads } = chooseFiles(AppPage, 2);
-    await vi.waitFor(() => expect(uploads).toHaveLength(2));
-    uploads[0].arrive();
+    const finish: (() => void)[] = [];
+    mocks.upload.mockImplementation(
+      ({ file }: { file: File }) =>
+        new Promise((resolve) => {
+          finish.push(() => resolve({ id: file.name, name: file.name, mimetype: file.type }));
+        })
+    );
+    chooseFiles(AppPage, 2);
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    finish[0]();
     await expect.element(button(m.submit())).toBeEnabled();
 
     await button(m.submit()).click();
     expect(mocks.warn).toHaveBeenCalledExactlyOnceWith(m.template_uploads_in_progress());
     expect(mocks.create).not.toHaveBeenCalled();
 
-    uploads[1].arrive();
+    finish[1]();
     await button(m.submit()).click();
     const files = [{ id: "1.txt" }, { id: "2.txt" }];
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
@@ -212,19 +223,37 @@ describe.each([
     );
   });
 
-  it("are stopped when the app is left", async () => {
-    const { switchTo, uploads } = chooseFiles(AppPage, 7);
-    // Five at a time: the first has arrived, five are on their way and one waits.
-    await vi.waitFor(() => expect(uploads).toHaveLength(5));
-    uploads[0].arrive();
-    await vi.waitFor(() => expect(uploads).toHaveLength(6));
+  it("can be removed silently while another file can still fail", async () => {
+    const { requests, aborted } = holdUploads();
+    chooseFiles(AppPage, 2);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    const remove = button(m.remove_file({ fileName: "1.txt" }));
+    await remove.click();
+    await expect.element(remove).not.toBeInTheDocument();
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(mocks.error).not.toHaveBeenCalled();
+
+    requests[1].dispatchEvent(new Event("error"));
+    await vi.waitFor(() =>
+      expect(mocks.error).toHaveBeenCalledExactlyOnceWith(
+        m.attachment_upload_failed({ fileName: "2.txt", reason: m.error_connecting_to_server() })
+      )
+    );
+  });
+
+  it("are stopped without an error when the app is left", async () => {
+    const { requests, aborted } = holdUploads();
+    // The first has arrived, five are on their way and one waits.
+    mocks.upload.mockResolvedValueOnce({ id: "1.txt", name: "1.txt", mimetype: "text/plain" });
+    const { switchTo } = chooseFiles(AppPage, 7);
+    await vi.waitFor(() => expect(requests).toHaveLength(5));
 
     await switchTo("a2");
     await expect.element(field()).toBeVisible();
 
-    expect(uploads.slice(1).every(({ signal }) => signal.aborted)).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(uploads).toHaveLength(6);
+    expect(aborted).toHaveBeenCalledTimes(5);
+    expect(requests).toHaveLength(5);
+    expect(mocks.error).not.toHaveBeenCalled();
     expect(mocks.removeUpload).not.toHaveBeenCalled();
   });
 });
