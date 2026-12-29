@@ -989,6 +989,62 @@ async def test_adaptive_budget_direct_path(service: AnalysisService):
     mock_assistant.get_response.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    ("from_date", "to_date", "days"),
+    [
+        pytest.param(
+            "2026-01-01T00:00:00Z",
+            "2026-01-31T00:00:00Z",
+            30,
+            id="until midnight",
+        ),
+        pytest.param(
+            "2026-01-01T00:00:00Z",
+            "2026-01-30T23:59:59.999999Z",
+            30,
+            id="until the moment before midnight",
+        ),
+        pytest.param(
+            "2026-03-01T00:00:00+01:00",
+            "2026-03-31T00:00:00+02:00",
+            30,
+            id="with a day of 23 hours",
+        ),
+        pytest.param(
+            "2026-10-01T00:00:00+02:00",
+            "2026-10-31T00:00:00+01:00",
+            30,
+            id="with a day of 25 hours",
+        ),
+        pytest.param(
+            "2026-01-01T08:00:00Z",
+            "2026-01-01T09:00:00Z",
+            1,
+            id="less than a day",
+        ),
+    ],
+)
+async def test_the_model_is_told_how_many_days_the_period_has(
+    service: AnalysisService, from_date: str, to_date: str, days: int
+):
+    assistant = AsyncMock(space_id=None, user=service.user)
+    service.assistant_service.get_assistant.return_value = (assistant, MagicMock())
+    service.repo.get_assistant_question_texts_since.return_value = [
+        MagicMock(question="Question")
+    ]
+
+    await service.ask_question_on_questions(
+        question="Summarize",
+        stream=False,
+        assistant_id=uuid4(),
+        from_date=datetime.fromisoformat(from_date),
+        to_date=datetime.fromisoformat(to_date),
+    )
+
+    prompt = assistant.get_response.await_args.kwargs["prompt"]
+    assert f"over the last {days} days" in prompt
+
+
 async def test_chunk_partial_failure(service: AnalysisService):
     """When one chunk fails, other chunks' summaries are still returned."""
     call_count = 0

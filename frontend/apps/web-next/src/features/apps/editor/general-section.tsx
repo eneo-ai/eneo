@@ -1,12 +1,12 @@
 import { useTranslations } from "use-intl";
 import { useEffect, useRef } from "react";
-import { IconField } from "@/components/composites/icon-field";
+import { FieldProblem, fieldProblemProps } from "@/components/composites/field-problem";
+import { useEditorField } from "@/features/spaces/resource-editor";
+import { EditorIconField } from "@/features/spaces/editor-icon-field";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosaveField } from "@/components/composites/use-autosave";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { App } from "../apps";
-import { useUpdateApp } from "./use-app";
 
 export function GeneralSection({
   app,
@@ -21,22 +21,22 @@ export function GeneralSection({
   focusName?: boolean;
 }) {
   const t = useTranslations();
-  const update = useUpdateApp(app.id);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const name = useAutosaveField({
+  const name = useEditorField({
     key: "app-name",
     value: app.name,
-    save: (value) => update.mutateAsync({ name: value }),
-    normalize: (value) => value.trim(),
-    validate: (value) => value.length > 0
+    clean: (value) => value.trim(),
+    patch: (name) => ({ name }),
+    problem: (value) => (value.trim() ? undefined : t("editor_name_required"))
   });
-  const description = useAutosaveField({
+  const description = useEditorField({
     key: "app-description",
     value: app.description ?? "",
-    save: (value) => update.mutateAsync({ description: value })
+    patch: (description) => ({ description })
   });
 
+  const nameProblem = name.value.trim() ? null : t("editor_name_required");
   useEffect(() => {
     if (!focusName) return;
     nameRef.current?.focus();
@@ -51,9 +51,9 @@ export function GeneralSection({
           id="app-name"
           value={name.value}
           onChange={(event) => name.setValue(event.target.value)}
-          // An app must keep a name — revert an emptied field on blur.
-          onBlur={() => (name.value.trim() ? name.commit() : name.reset())}
+          {...fieldProblemProps("app-name", nameProblem)}
         />
+        <FieldProblem id="app-name" problem={nameProblem} />
       </SettingsRow>
       <SettingsRow
         title={t("description")}
@@ -65,14 +65,10 @@ export function GeneralSection({
           value={description.value}
           rows={4}
           onChange={(event) => description.setValue(event.target.value)}
-          onBlur={() => description.commit()}
         />
       </SettingsRow>
       <SettingsRow title={t("avatar")} description={t("avatar_description")}>
-        <IconField
-          iconId={app.icon_id}
-          onSave={(iconId) => update.mutateAsync({ icon_id: iconId })}
-        />
+        <EditorIconField iconId={app.icon_id} />
       </SettingsRow>
     </SettingsGroup>
   );

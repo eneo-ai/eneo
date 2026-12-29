@@ -1,6 +1,5 @@
 import { Brain, Eye, Wrench } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { Button as RetryButton } from "@astryxdesign/core/Button";
 import { ModelSelector } from "@/components/ai-elements/model-selector";
 import { useAppContext } from "@/components/providers/app-context";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
@@ -72,7 +71,7 @@ export function AiSection({ assistant, draft }: { assistant: Assistant; draft: A
   const t = useTranslations();
   const { space } = useSpace();
   const { tenant } = useAppContext();
-  const { modelId, kwargs, model, persist, changeModel, changeKwargs } = draft;
+  const { modelId, kwargs, model, changeModel, changeKwargs } = draft;
   const modelsEnforced = isModelsEnforced(assistant.effective_config);
   const availableModels = effectiveAssistantModels(
     space.completion_models,
@@ -107,9 +106,6 @@ export function AiSection({ assistant, draft }: { assistant: Assistant; draft: A
             )}
           </p>
         )}
-        {draft.isError && (
-          <RetryButton label={t("retry")} onClick={() => void persist(modelId, kwargs)} />
-        )}
         {(lockedSummaryModel ?? model) && (
           <ModelSummary
             model={(lockedSummaryModel ?? model)!}
@@ -119,12 +115,12 @@ export function AiSection({ assistant, draft }: { assistant: Assistant; draft: A
         )}
       </SettingsRow>
       <ModelKwargsRows
+        showProblems
         idPrefix="assistant"
         model={model}
         kwargs={kwargs}
         behaviourDescription={t("select_preset_behavior")}
-        onChange={(next, commit) => changeKwargs(next, commit)}
-        onCommit={() => void persist(modelId, kwargs)}
+        onChange={changeKwargs}
       />
     </SettingsGroup>
   );

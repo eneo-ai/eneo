@@ -1,5 +1,7 @@
 "use client";
 
+import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
+
 import { Button } from "@astryxdesign/core/Button";
 import { useTranslations } from "use-intl";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -40,7 +42,7 @@ export function WidgetLiveTest({
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [loading, setLoading] = useState(false);
   // No preview token is minted for a paused widget (the pause is the kill switch).
-  const paused = widget.status === "paused";
+  const paused = isWidgetPaused(widget.status);
   // A start that is still waiting for its token and loader when the editor
   // stops it or leaves the page must not mount anything afterwards: the
   // launcher would land on whatever page the admin navigated to, with the
@@ -129,7 +131,9 @@ export function WidgetLiveTest({
       <h2 id={titleId} className="text-base font-semibold">
         {t("widget_admin_live_test")}
       </h2>
-      <p className="text-ax-text-secondary text-sm">{t("widget_admin_live_test_description")}</p>
+      <p className="text-ax-text-secondary text-sm">
+        {t("widget_admin_live_test_description")} {t("widget_admin_preview_cost")}
+      </p>
       {!release && (
         <p className="bg-ax-warning-muted text-ax-text rounded-lg px-3 py-2 text-sm">
           {t("widget_admin_snippet_not_built")}

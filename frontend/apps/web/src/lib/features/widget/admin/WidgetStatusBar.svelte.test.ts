@@ -1,3 +1,4 @@
+import { accessReview, reviewedWidget } from "./widgetReviewFixture";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { EneoError, type Widget } from "@eneo/eneo-js";
@@ -18,16 +19,7 @@ import WidgetStatusBar from "./WidgetStatusBar.svelte";
 import { WidgetAutosave } from "./widgetAutosave.svelte";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    name: "Chatt",
-    status: "active",
-    revision: 0,
-    activated_at: "2026-09-01T00:00:00Z",
-    allowed_origins: ["https://www.kommun.se"],
-    activation_blockers: [],
-    ...overrides
-  } as unknown as Widget;
+  return reviewedWidget({ id: "w1", name: "Chatt", ...overrides });
 }
 
 function renderBar(autosave: WidgetAutosave, isAdmin = true) {
@@ -35,14 +27,27 @@ function renderBar(autosave: WidgetAutosave, isAdmin = true) {
   render(WidgetStatusBar, {
     autosave,
     isAdmin,
+    canPublish: isAdmin,
     onActivate: noop,
     onPause: noop,
     onArchive: noop,
+    latest: vi.fn(),
     onReload: noop
   });
 }
 
 describe("WidgetStatusBar", () => {
+  test("does not describe automatic access when the organisation requires approval", async () => {
+    renderBar(
+      new WidgetAutosave(
+        widget({ status: "paused", access_review: accessReview([], true) }),
+        vi.fn()
+      )
+    );
+    await expect
+      .element(page.getByRole("button", { name: "widget_admin_resume" }))
+      .toHaveAccessibleDescription("widget_admin_external_tools_note");
+  });
   test.each(["draft", "paused"] as const)("describes %s activation to an admin", async (status) => {
     renderBar(new WidgetAutosave(widget({ status }), vi.fn()));
     const action = status === "paused" ? "widget_admin_resume" : "widget_admin_activate";
@@ -114,9 +119,11 @@ describe("WidgetStatusBar", () => {
     render(WidgetStatusBar, {
       autosave,
       isAdmin: true,
+      canPublish: true,
       onActivate: noop,
-      onPause: vi.fn(async () => autosave.replace(widget({ status: "paused" }))),
+      onPause: vi.fn(async () => autosave.replace(widget({ status: "paused_by_admin" }))),
       onArchive: noop,
+      latest: vi.fn(),
       onReload: noop
     });
     const pause = page.getByRole("button", { name: "widget_admin_pause" }).element() as HTMLElement;
@@ -154,17 +161,25 @@ describe("WidgetStatusBar", () => {
       render(WidgetStatusBar, {
         autosave: new WidgetAutosave(current, vi.fn()),
         isAdmin: true,
+        canPublish: true,
         onArchive: noop,
+        latest: vi.fn(),
         onReload: noop,
         ...handlers
       });
       const pressed = page.getByRole("button", { name: button }).element() as HTMLElement;
       pressed.focus();
       pressed.click();
+      if (handler === "onActivate") {
+        const confirm = page.getByRole("button", { name: "widget_admin_review_confirm" });
+        await expect.element(confirm).toBeVisible();
+        (confirm.element() as HTMLButtonElement).click();
+      }
 
       // Busy, the button is disabled, which drops focus to the page.
       await vi.waitFor(() => expect(handlers[handler]).toHaveBeenCalledTimes(1));
-      await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
+      if (handler === "onPause")
+        await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
       fail(new Error("offline"));
       await vi.waitFor(() => expect(document.activeElement).toBe(pressed));
     }
@@ -185,7 +200,7 @@ describe("WidgetStatusBar", () => {
       { delay: 0 }
     );
     renderBar(autosave);
-    autosave.patch({ privacy: { retention_days: 400 } as Widget["privacy"] });
+    autosave.patch({ privacy: { retention_days: 400 } });
     await autosave.flush();
 
     await expect.element(page.getByText("widget_admin_save_refused")).toBeVisible();

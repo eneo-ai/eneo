@@ -2,35 +2,30 @@ import { History } from "lucide-react";
 import { useTranslations } from "use-intl";
 import { useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosaveField } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
 import { PromptVersionDialog } from "@/features/prompts/prompt-version-dialog";
 import { promptDraftsMatch, type PromptDraft } from "@/features/prompts/prompt-draft";
 import type { App } from "../apps";
-import { useUpdateApp } from "./use-app";
 
 export function InstructionsSection({ app }: { app: App }) {
   const t = useTranslations();
-  const update = useUpdateApp(app.id);
   const [showHistory, setShowHistory] = useState(false);
 
   const savedText = app.prompt?.text ?? "";
   const savedDescription = app.prompt?.description ?? "";
-  const prompt = useAutosaveField<PromptDraft>({
+  const prompt = useEditorField<PromptDraft>({
     key: "app-prompt",
     value: { kind: "server", text: savedText, description: savedDescription },
     equals: promptDraftsMatch,
-    save: (value) =>
-      update.mutateAsync({
-        prompt: {
-          text: value.text,
-          ...(value.kind === "manual" ? {} : { description: value.description })
-        }
-      }),
-    commitDebounceMs: 1500,
-    commitOnVisibilityChange: true
+    patch: (value) => ({
+      prompt: {
+        text: value.text,
+        ...(value.kind === "manual" ? {} : { description: value.description })
+      }
+    })
   });
 
   return (
@@ -55,7 +50,6 @@ export function InstructionsSection({ app }: { app: App }) {
             const text = event.target.value;
             prompt.setValue({ kind: "manual", text });
           }}
-          onBlur={() => prompt.commit()}
         />
       </SettingsRow>
       <PromptVersionDialog
@@ -71,7 +65,6 @@ export function InstructionsSection({ app }: { app: App }) {
             })
           };
           prompt.setValue(value);
-          void prompt.commit(value);
         }}
       />
     </SettingsGroup>

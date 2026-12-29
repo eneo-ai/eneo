@@ -20,7 +20,10 @@ from eneo.database.tables.integration_table import (
 from eneo.database.tables.integration_table import (
     UserIntegration as UserIntegrationDBModel,
 )
+from eneo.database.tables.users_table import Users
 from eneo.integration.domain.entities.integration_knowledge import (
+    SYNC_STATUS_ERROR,
+    SYNC_STATUS_NEVER,
     IntegrationKnowledge,
 )
 from eneo.integration.domain.repositories.integration_knowledge_repo import (
@@ -46,6 +49,7 @@ if TYPE_CHECKING:
     from eneo.embedding_models.domain.embedding_model_repo import (
         EmbeddingModelRepository,
     )
+    from eneo.jobs.task_models import SharePointImport
 
 
 # A sync holds its row until it commits; a rename or delete waits this long.
@@ -57,6 +61,84 @@ def _lock_not_available(error: DBAPIError) -> bool:
     orig = error.orig
     sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
     return sqlstate == _LOCK_NOT_AVAILABLE_SQLSTATE
+
+
+async def fail_unstarted_sharepoint_imports(
+    session: "AsyncSession", imports: Sequence["SharePointImport"], *, error: str
+) -> set["UUID"]:
+    """Return only untouched sources still waiting on another writer."""
+    # The worker already pages jobs. Keep the three binds per source below
+    # asyncpg's parameter limit even for a larger caller or page size.
+    batch_size = 1000
+    waiting: set[UUID] = set()
+    for start in range(0, len(imports), batch_size):
+        waiting.update(
+            await _fail_import_batch(
+                session, imports[start : start + batch_size], error
+            )
+        )
+    return waiting
+
+
+def unstarted_sharepoint_imports(
+    imports: Sequence["SharePointImport"],
+) -> sa.Select[tuple["UUID"]]:
+    """Only these sources can still be started or failed by the first job."""
+    source = IntegrationKnowledgeDBModel
+    connection = UserIntegrationDBModel
+    return (
+        sa.select(source.id)
+        .join(connection, source.user_integration_id == connection.id)
+        .join(Users, Users.tenant_id == source.tenant_id)
+        .join(
+            TenantIntegrationDBModel,
+            connection.tenant_integration_id == TenantIntegrationDBModel.id,
+        )
+        .join(
+            IntegrationDBModel,
+            TenantIntegrationDBModel.integration_id == IntegrationDBModel.id,
+        )
+        .where(
+            IntegrationDBModel.integration_type == "sharepoint",
+            TenantIntegrationDBModel.tenant_id == source.tenant_id,
+            sa.tuple_(source.id, connection.id, Users.id).in_(
+                [
+                    (item.integration_knowledge_id, item.id, item.user_id)
+                    for item in imports
+                ]
+            ),
+            connection.tenant_id == source.tenant_id,
+            sa.or_(
+                connection.auth_type == "tenant_app", connection.user_id == Users.id
+            ),
+            source.last_sync_status == SYNC_STATUS_NEVER,
+            source.last_sync_attempted_at.is_(None),
+            source.last_synced_at.is_(None),
+            source.delta_token.is_(None),
+            source.full_sync_retry_at.is_(None),
+        )
+    )
+
+
+async def _fail_import_batch(
+    session: "AsyncSession", imports: Sequence["SharePointImport"], error: str
+) -> set["UUID"]:
+    """A plain read after the conditional update sees the pre-commit version
+    of a locked row without blocking. A newer outcome or deletion needs no
+    more work. A rollback or rename leaves the original import eligible.
+    """
+    source = IntegrationKnowledgeDBModel
+    pending = unstarted_sharepoint_imports(imports)
+    changed = await session.scalars(
+        sa.update(source)
+        .where(source.id.in_(pending.with_for_update(of=source, skip_locked=True)))
+        .values(last_sync_status=SYNC_STATUS_ERROR, last_sync_error=error)
+        .returning(source.id)
+        .execution_options(synchronize_session=False)
+    )
+    if len(changed.all()) == len(imports):
+        return set()
+    return set(await session.scalars(pending))
 
 
 class IntegrationKnowledgeRepoImpl(

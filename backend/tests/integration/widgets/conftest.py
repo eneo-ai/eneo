@@ -79,20 +79,21 @@ async def active_widget(client, admin_token):
         headers=_auth(admin_token),
     )
     widget = resp.json()
-    await client.patch(
+    configured = await client.patch(
         f"/api/v1/widgets/{widget['id']}/",
         json={
-            "revision": (
-                await client.get(
-                    f"/api/v1/widgets/{widget['id']}/", headers=_auth(admin_token)
-                )
-            ).json()["revision"],
+            "revision": widget["revision"],
             "allowed_origins": ["https://www.kommun.se"],
         },
         headers=_auth(admin_token),
     )
     resp = await client.post(
-        f"/api/v1/widgets/{widget['id']}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget['id']}/activate/",
+        headers=_auth(admin_token),
+        json={
+            "revision": configured.json()["revision"],
+            "access_fingerprint": configured.json()["access_review"]["fingerprint"],
+        },
     )
     assert resp.status_code == 200, resp.text
     return resp.json()

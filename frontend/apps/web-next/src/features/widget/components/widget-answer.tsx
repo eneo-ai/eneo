@@ -1,10 +1,10 @@
+import type { Element } from "hast";
+import { controlMarker } from "@/components/ai-elements/answer-markdown";
 import { useTranslations } from "use-intl";
 import { useMemo, type ComponentProps } from "react";
-import { citationNumber, useCitationRemarkPlugins } from "@/components/ai-elements/citation";
+import { citationNumber, useCitationRehypePlugins } from "@/components/ai-elements/citation";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { trimPartialInref } from "@/lib/chat/inref";
-
-const INREF_TAG = /<inref\s+id="([0-9a-fA-F]{8})"\s*(?:\/>|>\s*<\/inref>)/g;
+import { replaceInrefs, trimPartialInref } from "@/lib/chat/inref";
 
 /**
  * An answer's Markdown with its inline citations: each `<inref>` the
@@ -31,17 +31,16 @@ export function WidgetAnswer({
 }) {
   const t = useTranslations();
   const text = useMemo(() => {
-    const visible = streaming ? trimPartialInref(answer) : answer;
-    return visible.replace(INREF_TAG, (_tag, id: string) => {
+    return replaceInrefs(streaming ? trimPartialInref(answer) : answer, (id) => {
       const index = referenceIndex(id.toLowerCase());
       return index === null ? "" : `${index + 1}`;
     });
   }, [answer, streaming, referenceIndex]);
-  const remarkPlugins = useCitationRemarkPlugins(sourceCount, prefix);
+  const rehypePlugins = useCitationRehypePlugins(sourceCount, prefix);
   const components = useMemo(
     () => ({
-      a: ({ href, children, title }: ComponentProps<"a">) => {
-        const number = citationNumber(href, prefix, sourceCount);
+      a: ({ href, children, title, node }: ComponentProps<"a"> & { node?: Element }) => {
+        const number = citationNumber(controlMarker(node), prefix, sourceCount);
         if (number !== null) {
           return (
             <a
@@ -77,7 +76,7 @@ export function WidgetAnswer({
     <MessageResponse
       className="widget-answer text-ax-text text-sm leading-normal"
       isAnimating={streaming}
-      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
       components={components}
     >
       {text}

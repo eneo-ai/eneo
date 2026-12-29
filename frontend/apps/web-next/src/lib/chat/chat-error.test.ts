@@ -59,6 +59,17 @@ describe("describeChatFailure", () => {
     }
   });
 
+  it("explains how a question to specialists ended", () => {
+    for (const [reason, key] of [
+      ["execution_limit_duration", "chat_answer_failed_execution_limit"],
+      ["execution_limit_model_requests", "chat_answer_failed_execution_limit"],
+      ["assistant_access_changed", "chat_answer_failed_access_changed"]
+    ]) {
+      const ended = new Error("This turn ended early.");
+      expect(describeChatFailure(ended, { code: 422, reason }, t).message).toBe(key);
+    }
+  });
+
   it("asks to wait on a rate-limited question in both languages, as every 429 does", () => {
     const body = {
       code: "rate_limit_exceeded",

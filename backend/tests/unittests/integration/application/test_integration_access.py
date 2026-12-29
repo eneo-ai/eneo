@@ -6,6 +6,7 @@ from uuid import uuid4
 import aiohttp
 import pytest
 
+from eneo.actors.actors.space_actor import SpaceAccessFacts
 from eneo.integration.application.integration_knowledge_service import (
     IntegrationKnowledgeService,
 )
@@ -27,10 +28,12 @@ from eneo.spaces.api.space_models import SpaceGroupMember, SpaceMember, SpaceRol
 from eneo.users.user import UserGroupInDBRead
 
 
-async def test_owner_can_use_personal_connection(integration_access):
+@pytest.mark.parametrize("narrow", [False, True])
+async def test_owner_can_use_personal_connection(integration_access, narrow):
     case = integration_access
     connection = await case.service.get_authorized_integration(
-        case.integration.id, space=case.space
+        case.integration.id,
+        space=SpaceAccessFacts.from_space(case.space) if narrow else case.space,
     )
     assert connection.integration is case.integration
     assert connection.tenant_app is None
@@ -90,7 +93,8 @@ async def test_viewer_cannot_browse_remote_content(integration_access):
         )
 
 
-async def test_group_editor_can_use_organization_connection(integration_access):
+@pytest.mark.parametrize("narrow", [False, True])
+async def test_group_editor_can_use_organization_connection(integration_access, narrow):
     case = integration_access
     case.use_organization_connection()
     group_id = uuid4()
@@ -100,7 +104,8 @@ async def test_group_editor_can_use_organization_connection(integration_access):
         id=group_id, name="Editors", role=SpaceRoleValue.EDITOR
     )
     connection = await case.service.get_authorized_integration(
-        case.integration.id, space=case.space
+        case.integration.id,
+        space=SpaceAccessFacts.from_space(case.space) if narrow else case.space,
     )
     assert connection.integration.id == case.integration.id
     assert connection.tenant_app is case.app
@@ -127,7 +132,10 @@ async def test_personal_connection_is_limited_to_personal_space(
         )
 
 
-async def test_a_former_admin_cannot_use_the_organization_space(integration_access):
+@pytest.mark.parametrize("narrow", [False, True])
+async def test_a_former_admin_cannot_use_the_organization_space(
+    integration_access, narrow
+):
     """Their membership row outlives the admin role, but grants nothing: the
     space is not even shown to exist."""
     case = integration_access
@@ -138,7 +146,8 @@ async def test_a_former_admin_cannot_use_the_organization_space(integration_acce
     )
     with pytest.raises(NotFoundException, match="Space not found"):
         await case.service.get_authorized_integration(
-            case.integration.id, space=case.space
+            case.integration.id,
+            space=SpaceAccessFacts.from_space(case.space) if narrow else case.space,
         )
 
 
@@ -151,13 +160,17 @@ async def test_space_owner_still_needs_integration_permission(integration_access
         )
 
 
-async def test_tenant_app_requires_admin_even_for_space_editor(integration_access):
+@pytest.mark.parametrize("narrow", [False, True])
+async def test_tenant_app_requires_admin_even_for_space_editor(
+    integration_access, narrow
+):
     case = integration_access
     case.use_organization_connection()
     case.user.roles[0].permissions.remove(Permission.ADMIN)
     with pytest.raises(UnauthorizedException, match="Admin permission"):
         await case.service.get_authorized_integration(
-            case.integration.id, space=case.space
+            case.integration.id,
+            space=SpaceAccessFacts.from_space(case.space) if narrow else case.space,
         )
 
 

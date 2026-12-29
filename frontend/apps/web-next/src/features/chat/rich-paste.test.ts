@@ -57,6 +57,89 @@ describe("formatted text pasted into the composer", () => {
     expect(htmlToMarkdown(html)).toBeNull();
   });
 
+  it("leaves code from an editor to the plain-text paste, whatever its theme marks", () => {
+    const line = (html: string) => `<div>${html}</div>`;
+    const word = (text: string, style = "") =>
+      `<span style="color: #abb2bf;${style}">${text}</span>`;
+    const block = (content: string, font = "Menlo, monospace") =>
+      `<div style="color: #abb2bf;background-color: #282c34;font-family: ${font};font-weight: normal;white-space: pre;">${content}</div>`;
+
+    expect(
+      htmlToMarkdown(
+        `<!--StartFragment-->${block(
+          line(word("def", "font-style: italic;") + word(" f(x):")) +
+            "<br>" +
+            line(word("    ") + word("return", "font-weight: bold;") + word(" x"))
+        )}<!--EndFragment-->`
+      )
+    ).toBeNull();
+    // Whitespace and comments can be separate nodes in the very same selection.
+    for (const gap of ["    ", "\t", "<span>    </span>", "<span>&nbsp;&nbsp;</span>"]) {
+      const first = line(word("def", "font-style: italic;") + word(" f(x):"));
+      const last = line(gap + word("return", "font-weight: bold;") + word(" x"));
+      expect(htmlToMarkdown(block(first + "\n<!-- line -->" + last))).toBeNull();
+      expect(htmlToMarkdown(block(first + last))).toBeNull();
+    }
+    // A non-whitespace word without colour is still content, even beside
+    // styled words. Preserve the author's formatting and any links.
+    expect(htmlToMarkdown(block(line(word("Read", "font-weight:bold;") + " this")))).toBe(
+      "**Read** this"
+    );
+    expect(
+      htmlToMarkdown(
+        block(line(word("Read", "font-weight:bold;") + '<a href="https://example.org"> this</a>'))
+      )
+    ).toContain("https://example.org");
+    // Some word processors keep spaces too, on the text and not on one block around it.
+    expect(
+      htmlToMarkdown(
+        '<p><span style="white-space:pre;white-space:pre-wrap;font-weight:700">Viktigt</span></p>'
+      )
+    ).toBe("**Viktigt**");
+    // An editor marks lines and words, never links or lists.
+    expect(htmlToMarkdown(block('Se <a href="https://example.org/policy">policyn</a>'))).toBe(
+      "Se [policyn](https://example.org/policy)"
+    );
+  });
+
+  it("keeps the emphasis of prose in a block that resembles an editor's", () => {
+    const pre = (content: string, font: string) =>
+      `<div style="font-family: ${font}; white-space: pre">${content}</div>`;
+    const bold = '<span style="font-weight: bold">Dela inte</span>';
+
+    for (const html of [
+      pre(`${bold} detta.`, "Arial, monospace"),
+      pre(`<div>${bold} detta.</div>`, "Arial, monospace"),
+      pre(`<div>${bold}<span> detta.</span></div>`, "Arial, monospace"),
+      pre(
+        `<div>${bold.replace("bold", "bold; color: red")}<span style="color: red"> detta.</span></div>`,
+        "Arial"
+      )
+    ]) {
+      expect(htmlToMarkdown(html)).toBe("**Dela inte** detta.");
+    }
+  });
+
+  it("keeps the lines and the indentation of a code block", () => {
+    const code = "```\ndef f(x):\n    return x\n```";
+
+    expect(htmlToMarkdown("<pre>def f(x):\n    return <b>x</b>\n</pre>")).toBe(code);
+    expect(htmlToMarkdown("<pre>def f(x):<br>&#32;&#32;&#32;&#32;return <b>x</b><br></pre>")).toBe(
+      code
+    );
+    expect(htmlToMarkdown("<pre><div>def f(x):</div><div>    return x</div></pre>")).toBe(code);
+  });
+
+  it.each([
+    ["<div>a</div><div></div><div>b</div>", "a\n\nb"],
+    ["<div>a</div><div><br></div><div>b</div>", "a\n\nb"],
+    ["first<div>    <span>second</span></div>third", "first\n    second\nthird"],
+    ["<div>a</div>\n<div>b</div>", "a\nb"],
+    ["<div>a<br></div><div>b</div>", "a\nb"]
+  ])("keeps line boundaries in <pre>%s</pre>", (html, expected) => {
+    expect(htmlToMarkdown(`<pre>${html}</pre>`)).toBe("```\n" + expected + "\n```");
+  });
+
   it("tells copied text from a copied picture", () => {
     const clipboard = (html: string) => ({ getData: () => html });
 

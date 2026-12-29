@@ -193,8 +193,9 @@ describe("WidgetMessage sources", () => {
 
     await summary.click();
 
-    await expect.element(page.getByText("Europe/Stockholm")).toBeVisible();
-    await expect.element(page.getByText("Asia/Tokyo")).toBeVisible();
+    expect(page.getByText("Europe/Stockholm").query()).toBeNull();
+    expect(page.getByText("Asia/Tokyo").query()).toBeNull();
+    await expect.element(page.getByText("Get current time", { exact: true })).toBeVisible();
     await expect.element(page.getByText(/widget_activity_via/)).toHaveTextContent("TimeMCP");
   });
 
@@ -374,7 +375,7 @@ describe("WidgetMessage sources", () => {
       isLoading: true
     });
 
-    await expect.element(page.getByText("Convert time: Asia/Tokyo…")).toBeVisible();
+    await expect.element(page.getByText("Convert time…")).toBeVisible();
     expect(page.getByText("UTC").elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: /internal_tool_steps_count/ }).elements()).toHaveLength(
       0
@@ -408,7 +409,8 @@ describe("WidgetMessage sources", () => {
     });
     await page.getByRole("button", { name: /widget_sources_count_other/ }).click();
     await page.getByRole("button", { name: /Get current time/ }).click();
-    await expect.element(page.getByText("Asia/Tokyo")).toBeVisible();
+    expect(page.getByText("Asia/Tokyo").query()).toBeNull();
+    await expect.element(page.getByText("Get current time", { exact: true })).toBeVisible();
 
     // A lone list item outside a page: the page-level rules (landmarks, h1,
     // list parent) are covered by the chat's axe test; this checks the

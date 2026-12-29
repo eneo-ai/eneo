@@ -15,8 +15,8 @@ from eneo.integration.infrastructure.content_service.types import OAuthResource
 from eneo.main.config import get_settings
 
 if TYPE_CHECKING:
-    from eneo.integration.application.tenant_sharepoint_app_service import (
-        TenantSharePointAppService,
+    from eneo.integration.domain.repositories.tenant_sharepoint_app_repo import (
+        TenantSharePointAppRepository,
     )
 
 logger = getLogger(__name__)
@@ -31,12 +31,9 @@ class SharepointAuthService(BaseOauthService):
         "User.Read",
     ]
 
-    def __init__(
-        self,
-        tenant_sharepoint_app_service: Optional["TenantSharePointAppService"] = None,
-    ) -> None:
+    def __init__(self, tenant_app_repo: "TenantSharePointAppRepository") -> None:
         super().__init__()
-        self.tenant_sharepoint_app_service = tenant_sharepoint_app_service
+        self.tenant_app_repo = tenant_app_repo
         self.default_scopes = self.DEFAULT_SCOPES
 
     async def get_credentials(
@@ -45,15 +42,10 @@ class SharepointAuthService(BaseOauthService):
         """Get SharePoint OAuth credentials from admin panel configuration."""
         settings = get_settings()
 
-        tenant_app = None
-        if tenant_id and self.tenant_sharepoint_app_service:
-            tenant_app = (
-                await self.tenant_sharepoint_app_service.get_active_app_for_tenant(
-                    tenant_id
-                )
-            )
-
-        if not tenant_app:
+        tenant_app = (
+            await self.tenant_app_repo.get_by_tenant(tenant_id) if tenant_id else None
+        )
+        if tenant_app is None or not tenant_app.is_active:
             raise ValueError(
                 "SharePoint OAuth not configured. Please configure a SharePoint app in the admin panel."
             )

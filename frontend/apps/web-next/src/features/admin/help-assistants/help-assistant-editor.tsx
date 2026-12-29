@@ -4,7 +4,7 @@ import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
 import { BackLink } from "@/components/composites/back-link";
 import { PageHeader } from "@/components/composites/page-header";
-import { SaveStatusIndicator, SaveStatusProvider } from "@/components/composites/save-status";
+import { SaveStatusIndicator } from "@/components/composites/save-status";
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api/browser";
 import { AiSection } from "@/features/assistants/editor/ai-section";
@@ -12,7 +12,11 @@ import { useAssistantAiDraft } from "@/features/assistants/editor/use-assistant-
 import { GeneralSection } from "@/features/assistants/editor/general-section";
 import { InstructionsSection } from "@/features/assistants/editor/instructions-section";
 import { SecuritySection } from "@/features/assistants/editor/security-section";
-import { assistantQueryOptions } from "@/features/assistants/editor/use-assistant";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+import {
+  assistantQueryOptions,
+  useUpdateAssistant
+} from "@/features/assistants/editor/use-assistant";
 import { PROMPT_GUIDE_KIND } from "@/features/help-assistants/prompt-guide/helper-runs";
 import type { HelperKind } from "./help-assistants";
 
@@ -26,10 +30,11 @@ import type { HelperKind } from "./help-assistants";
 type Props = { assistantId: string; helperKind: HelperKind };
 
 export function HelpAssistantEditor(props: Props) {
+  const update = useUpdateAssistant(props.assistantId);
   return (
-    <SaveStatusProvider>
+    <ResourceEditor key={props.assistantId} save={update.mutateAsync}>
       <HelpAssistantEditorContent {...props} />
-    </SaveStatusProvider>
+    </ResourceEditor>
   );
 }
 
@@ -39,7 +44,10 @@ function HelpAssistantEditorContent({ assistantId, helperKind }: Props) {
   const ai = useAssistantAiDraft(assistant);
 
   return (
-    <div className="flex w-full max-w-4xl flex-col gap-6">
+    <div
+      data-editor-section="helper"
+      className="flex w-full max-w-4xl flex-col gap-6 [&_*]:scroll-mb-44"
+    >
       <div className="flex flex-col gap-1">
         <BackLink href="/admin/help-assistants">{t("admin_help_assistants_nav_label")}</BackLink>
         <PageHeader title={assistant.name}>
@@ -74,7 +82,7 @@ function HelpAssistantEditorContent({ assistantId, helperKind }: Props) {
       </p>
       <SecuritySection assistant={assistant} />
 
-      <div className="min-h-12" />
+      <EditorSaveBar />
     </div>
   );
 }

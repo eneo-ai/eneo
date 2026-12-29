@@ -4,30 +4,39 @@
 
 import { browser } from "$app/environment";
 import { PAGINATION } from "$lib/core/constants";
-import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
 import { createClassContext } from "$lib/core/helpers/createClassContext";
 import { getEneo } from "$lib/core/Eneo";
-import { CalendarDate } from "@internationalized/date";
+import { periodQuery, type Period } from "$lib/core/helpers/period";
+import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import type { ChatPartner, Conversation, ConversationSparse, Eneo } from "@eneo/eneo-js";
+import { ChosenPeriod } from "./ChosenPeriod.svelte";
+import { PeriodFigures } from "./PeriodFigures.svelte";
 
 type InsightStatistics = Awaited<ReturnType<Eneo["analytics"]["insights"]["statistics"]>>;
 
 class InsightsService {
   #eneo: Eneo;
-  /** General data range for all insight requests */
-  dateRange: { start: CalendarDate | undefined; end: CalendarDate | undefined } = $state()!;
-  /** Stable date range used for requests, guards against transient undefined bindings */
-  #activeDateRange: { start: CalendarDate; end: CalendarDate } = $state()!;
+  /** The period for all insight requests */
+  chosen = new ChosenPeriod(() => {
+    this.#clearConversations();
+    // To be asked again, about the dates that are chosen now.
+    this.draft ||= this.question;
+    this.#clearAnalysis();
+  });
   /** Last chat partner */
   #chatPartner: ChatPartner = $state()!;
   /** Some basic statistics */
-  statistics = $state<InsightStatistics | null>(null);
-  statisticsLoading = $state(false);
-  statisticsError = $state<string | null>(null);
+  statistics: PeriodFigures<InsightStatistics, Period & ChatPartner>;
   // Conversation handling
   conversationFilter = $state("");
-  conversationListError = $state<string | null>(null);
+  /** There is an answer for the period. Without one the list says nothing about it. */
+  conversationsLoaded = $state(false);
+  /** The latest request for conversations failed. Stays while they are loaded again. */
+  conversationsFailed = $state(false);
+  /** What is on its way to the list: a new one, or its next page. An earlier request, whose
+   * answer is left out, does not count. */
+  conversationsLoading = $state<"list" | "more" | null>(null);
   #nextCursor = $state<string | undefined>(undefined);
   /** Conversations to explore */
   conversations: ConversationSparse[] = $state([]);
@@ -35,8 +44,15 @@ class InsightsService {
   hasMoreConversations = $derived(Boolean(this.#nextCursor));
   /** Currently previewed conversation */
   previewedConversation = $state<Conversation | null>(null);
+  /** The one that was chosen last is on its way. */
+  previewLoading = $state(false);
   previewLoadError = $state<string | null>(null);
   // Handling to ask some stuff
+  /** The question that is being written. */
+  draft = $state("");
+  /** A question about the chat partner is being answered. */
+  asking = $state(false);
+  /** The one that was asked last. */
   question = $state("");
   answer = $state("");
   analysisJobId = $state<string | null>(null);
@@ -46,25 +62,19 @@ class InsightsService {
   #previewRequestId = 0;
   #analysisPollRequestId = 0;
   #conversationsRequestId = 0;
-  #statisticsRequestId = 0;
-  #lastStatisticsKey = $state<string | null>(null);
-  #lastConversationsKey = $state<string | null>(null);
-  #statisticsLoaded = $state(false);
-  #conversationsLoaded = $state(false);
+  #lastConversationsKey: string | null = null;
 
   constructor(eneo = getEneo(), chatPartner: () => ChatPartner) {
     this.#eneo = eneo;
 
-    const now = new Date();
-    const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getUTCDate());
-
-    const defaultDateRange = {
-      start: today.subtract({ days: 30 }),
-      end: today
-    };
-
-    this.dateRange = defaultDateRange;
-    this.#activeDateRange = defaultDateRange;
+    this.statistics = new PeriodFigures(
+      () => {
+        const partner = chatPartner();
+        return partner && { ...this.chosen.value, type: partner.type, id: partner.id };
+      },
+      ({ start, end, ...chatPartner }) =>
+        this.#eneo.analytics.insights.statistics({ chatPartner, ...periodQuery({ start, end }) })
+    );
 
     $effect(() => {
       const currentPartner = chatPartner();
@@ -82,300 +92,202 @@ class InsightsService {
         return;
       }
 
-      this.#previewRequestId += 1;
-      this.#analysisPollRequestId += 1;
-      this.#statisticsRequestId += 1;
-      this.#conversationsRequestId += 1;
-      this.previewedConversation = null;
-      this.previewLoadError = null;
-      this.answer = "";
-      this.question = "";
       this.conversationFilter = "";
-      this.conversationListError = null;
-      this.analysisJobId = null;
-      this.analysisJobStatus = null;
-      this.analysisJobError = null;
-      this.statistics = null;
-      this.statisticsLoading = false;
-      this.statisticsError = null;
-      this.#statisticsLoaded = false;
-      this.#conversationsLoaded = false;
-      this.#lastStatisticsKey = null;
-      this.#lastConversationsKey = null;
-      this.#nextCursor = undefined;
-      this.conversations = [];
-      this.totalConversationCount = 0;
+      this.#clearAnalysis();
+      this.#clearConversations();
     });
 
     $effect(() => {
-      const nextStart = this.dateRange.start;
-      const nextEnd = this.dateRange.end;
-
-      if (!nextStart || !nextEnd) {
+      if (!this.chosen.value || !this.#chatPartner?.id) {
         return;
       }
-
-      this.#activeDateRange = {
-        start: nextStart,
-        end: nextEnd
-      };
-    });
-
-    $effect(() => {
-      const start = this.#activeDateRange.start?.toString();
-      const end = this.#activeDateRange.end?.toString();
-      const partnerId = this.#chatPartner?.id;
-
-      if (!partnerId || !start || !end) {
-        return;
-      }
-
-      const range = {
-        start: this.#activeDateRange.start,
-        end: this.#activeDateRange.end
-      };
-
-      this.#updateStatistics(range);
-      this.#updateConversations(range);
+      // It reads and sets state of its own. When a failure set that, the effect ran again, and
+      // asked again, for as long as the server refused.
+      untrack(() => void this.#updateConversations());
     });
   }
 
-  async #updateStatistics(timeframe: {
-    start: CalendarDate | undefined;
-    end: CalendarDate | undefined;
-  }) {
-    // Should only run during effect by default, but let's prevent this being called on the server.
-    if (!browser) return;
-    if (!this.#chatPartner) return;
-
-    if (timeframe.start && timeframe.end) {
-      const statisticsKey = [
-        this.#chatPartner.type,
-        this.#chatPartner.id,
-        timeframe.start.toString(),
-        timeframe.end.toString()
-      ].join("|");
-      if (
-        this.#statisticsLoaded &&
-        this.#lastStatisticsKey === statisticsKey &&
-        !this.statisticsError
-      ) {
-        return;
-      }
-
-      this.#lastStatisticsKey = statisticsKey;
-      const requestId = ++this.#statisticsRequestId;
-      this.statisticsLoading = true;
-      this.statisticsError = null;
-      try {
-        const result = await this.#eneo.analytics.insights.statistics({
-          chatPartner: this.#chatPartner,
-          startDate: timeframe?.start?.toString(),
-          // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-          endDate: timeframe?.end?.add({ days: 1 }).toString()
-        });
-
-        if (requestId !== this.#statisticsRequestId) {
-          return;
-        }
-
-        this.statistics = result;
-        this.#statisticsLoaded = true;
-      } catch (error) {
-        if (requestId !== this.#statisticsRequestId) {
-          return;
-        }
-        this.statisticsError = "failed";
-        this.#lastStatisticsKey = null;
-      } finally {
-        if (requestId === this.#statisticsRequestId) {
-          this.statisticsLoading = false;
-        }
-      }
-    }
+  /** Rows, pagination and preview belong to one partner, period and search. */
+  #clearConversations() {
+    this.#conversationsRequestId += 1;
+    this.#lastConversationsKey = null;
+    this.#nextCursor = undefined;
+    this.conversations = [];
+    this.totalConversationCount = 0;
+    this.conversationsLoaded = false;
+    this.conversationsFailed = false;
+    this.conversationsLoading = null;
+    this.#clearPreview();
   }
 
-  async #updateConversations(
-    timeframe: { start: CalendarDate | undefined; end: CalendarDate | undefined },
-    append = false
-  ) {
-    // Should only run during effect by default, but let's prevent this being called on the server.
-    if (!browser) return;
-
-    if (timeframe.start && timeframe.end) {
-      if (!this.#chatPartner) {
-        return;
-      }
-
-      const conversationsKey = [
-        this.#chatPartner.type,
-        this.#chatPartner.id,
-        timeframe.start.toString(),
-        timeframe.end.toString(),
-        this.conversationFilter.trim()
-      ].join("|");
-
-      if (
-        !append &&
-        this.#conversationsLoaded &&
-        this.#lastConversationsKey === conversationsKey &&
-        !this.conversationListError
-      ) {
-        return;
-      }
-
-      if (!append) {
-        this.#lastConversationsKey = conversationsKey;
-      }
-
-      const requestId = ++this.#conversationsRequestId;
-
-      if (!append) {
-        this.conversationListError = null;
-      }
-
-      try {
-        const conversations = await this.#eneo.analytics.insights.conversations.list({
-          chatPartner: this.#chatPartner,
-          startDate: timeframe?.start?.toString(),
-          // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-          endDate: timeframe?.end?.add({ days: 1 }).toString(),
-          nextCursor: append ? this.#nextCursor : undefined,
-          limit: PAGINATION.PAGE_SIZE,
-          nameFilter: this.conversationFilter || undefined
-        });
-
-        if (requestId !== this.#conversationsRequestId) {
-          return;
-        }
-
-        if (append) {
-          const seen = new SvelteSet(this.conversations.map((conversation) => conversation.id));
-          const merged = [...this.conversations];
-          for (const conversation of conversations.items) {
-            if (!seen.has(conversation.id)) {
-              merged.push(conversation);
-              seen.add(conversation.id);
-            }
-          }
-          this.conversations = merged;
-        } else {
-          this.conversations = conversations.items;
-        }
-
-        this.#nextCursor = conversations.next_cursor ?? undefined;
-        this.totalConversationCount = conversations.total_count;
-        this.#conversationsLoaded = true;
-      } catch (error) {
-        if (requestId !== this.#conversationsRequestId) {
-          return;
-        }
-        this.conversationListError = "failed";
-        if (!append) {
-          this.#lastConversationsKey = null;
-        }
-        if (!append) {
-          this.conversations = [];
-          this.totalConversationCount = 0;
-          this.#nextCursor = undefined;
-        }
-      }
-    }
+  /** The conversation that was opened from the list, also one that is on its way. */
+  #clearPreview() {
+    this.#previewRequestId += 1;
+    this.previewedConversation = null;
+    this.previewLoading = false;
+    this.previewLoadError = null;
   }
 
-  loadMoreConversations = createAsyncState(async () => {
-    if (!this.#nextCursor) {
+  /** The question that was asked, and its answer, also one that is on its way. */
+  #clearAnalysis() {
+    this.#analysisPollRequestId += 1;
+    this.asking = false;
+    this.question = "";
+    this.answer = "";
+    this.analysisJobId = null;
+    this.analysisJobStatus = null;
+    this.analysisJobError = null;
+  }
+
+  async #updateConversations(append = false) {
+    // Should only run during effect by default, but let's prevent this being called on the server.
+    if (!browser || !this.#chatPartner) return;
+
+    const { startDate, endDate } = periodQuery(this.chosen.value);
+    const conversationsKey = [
+      this.#chatPartner.type,
+      this.#chatPartner.id,
+      startDate,
+      endDate,
+      this.conversationFilter.trim()
+    ].join("|");
+
+    if (
+      !append &&
+      this.conversationsLoaded &&
+      this.#lastConversationsKey === conversationsKey &&
+      !this.conversationsFailed
+    ) {
       return;
     }
-    await this.#updateConversations(this.#activeDateRange, true);
-  });
 
-  searchConversations = createAsyncState(async (nameFilter: string) => {
+    if (!append) {
+      this.#lastConversationsKey = conversationsKey;
+    }
+
+    const requestId = ++this.#conversationsRequestId;
+    this.conversationsLoading = append ? "more" : "list";
+
+    try {
+      const conversations = await this.#eneo.analytics.insights.conversations.list({
+        chatPartner: this.#chatPartner,
+        startDate,
+        endDate,
+        nextCursor: append ? this.#nextCursor : undefined,
+        limit: PAGINATION.PAGE_SIZE,
+        nameFilter: this.conversationFilter || undefined
+      });
+
+      if (requestId !== this.#conversationsRequestId) {
+        return;
+      }
+
+      if (append) {
+        const seen = new SvelteSet(this.conversations.map((conversation) => conversation.id));
+        const merged = [...this.conversations];
+        for (const conversation of conversations.items) {
+          if (!seen.has(conversation.id)) {
+            merged.push(conversation);
+            seen.add(conversation.id);
+          }
+        }
+        this.conversations = merged;
+      } else {
+        this.conversations = conversations.items;
+      }
+
+      this.#nextCursor = conversations.next_cursor ?? undefined;
+      this.totalConversationCount = conversations.total_count;
+      this.conversationsLoaded = true;
+      this.conversationsFailed = false;
+    } catch (error) {
+      if (requestId !== this.#conversationsRequestId) {
+        return;
+      }
+      if (!append) {
+        this.#clearConversations();
+      }
+      this.conversationsFailed = true;
+    }
+    this.conversationsLoading = null;
+  }
+
+  async loadMoreConversations() {
+    if (this.hasMoreConversations) await this.#updateConversations(true);
+  }
+
+  /** Asks again for what could not be loaded: the next page, or the list from its start. */
+  retryConversations() {
+    return this.#updateConversations(this.hasMoreConversations);
+  }
+
+  async searchConversations(nameFilter: string) {
     const normalized = nameFilter.trim();
     if (normalized === this.conversationFilter.trim()) {
       return;
     }
     this.conversationFilter = normalized;
-    this.#nextCursor = undefined;
-    this.previewedConversation = null;
-    this.previewLoadError = null;
-    await this.#updateConversations(this.#activeDateRange);
-  });
+    this.#clearConversations();
+    await this.#updateConversations();
+  }
 
-  loadConversationPreview = createAsyncState(async (conversation: { id: string }) => {
+  async loadConversationPreview(conversation: { id: string }) {
     this.previewLoadError = null;
+    this.previewLoading = true;
     const requestId = ++this.#previewRequestId;
-    let loadedConversation;
+    const isCurrent = () => requestId === this.#previewRequestId;
     try {
-      loadedConversation = await this.#eneo.analytics.insights.conversations.get(conversation);
-    } catch (error) {
-      if (requestId === this.#previewRequestId) {
-        this.previewLoadError = "failed";
-      }
-      return;
+      const loaded = await this.#eneo.analytics.insights.conversations.get(conversation);
+      if (isCurrent()) this.previewedConversation = loaded;
+    } catch {
+      if (isCurrent()) this.previewLoadError = "failed";
+    } finally {
+      if (isCurrent()) this.previewLoading = false;
     }
-    if (requestId !== this.#previewRequestId) {
-      return;
-    }
-    this.previewedConversation = loadedConversation;
-  });
+  }
 
-  askQuestion = createAsyncState(async (question: string) => {
-    const requestId = ++this.#analysisPollRequestId;
-    this.answer = "";
+  async askQuestion(question: string) {
+    this.chosen.settle();
+    this.#clearAnalysis();
+    const requestId = this.#analysisPollRequestId;
+    /** Another chat partner or period can be chosen when the answer comes. */
+    const isCurrent = () => requestId === this.#analysisPollRequestId;
+    this.asking = true;
     this.question = question;
-    this.analysisJobId = null;
-    this.analysisJobStatus = null;
-    this.analysisJobError = null;
 
-    let response;
     try {
-      response = await this.#eneo.analytics.insights.ask({
-        startDate: this.#activeDateRange.start?.toString(),
-        // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-        endDate: this.#activeDateRange.end?.add({ days: 1 }).toString(),
+      const response = await this.#eneo.analytics.insights.ask({
+        ...periodQuery(this.chosen.value),
         chatPartner: this.#chatPartner,
         question,
         processingMode: "auto",
         onAnswer: (answer) => {
-          this.answer += answer;
+          if (isCurrent()) this.answer += answer;
         }
       });
-    } catch (error) {
+      if (!isCurrent()) return;
+
+      if (response?.isAsync && response?.jobId) {
+        this.analysisJobId = response.jobId;
+        this.analysisJobStatus = response.status ?? "queued";
+        await this.#pollAnalysisJob(response.jobId, isCurrent);
+      } else {
+        this.analysisJobStatus = response?.status ?? "completed";
+        this.answer = response.answer;
+      }
+    } catch {
+      if (!isCurrent()) return;
       this.analysisJobStatus = "failed";
       this.analysisJobError = "failed";
-      return;
+    } finally {
+      if (isCurrent()) this.asking = false;
     }
+  }
 
-    if (requestId !== this.#analysisPollRequestId) {
-      return;
-    }
-
-    if (response?.isAsync && response?.jobId) {
-      this.analysisJobId = response.jobId;
-      this.analysisJobStatus = response.status ?? "queued";
-      await this.#pollAnalysisJob(response.jobId, requestId);
-      return;
-    }
-
-    this.analysisJobStatus = response?.status ?? "completed";
-    this.answer = response.answer;
-  });
-
-  async #pollAnalysisJob(jobId: string, requestId: number): Promise<void> {
+  async #pollAnalysisJob(jobId: string, isCurrent: () => boolean): Promise<void> {
     for (let attempt = 0; attempt < 120; attempt += 1) {
-      if (requestId !== this.#analysisPollRequestId) {
-        return;
-      }
-
-      let status;
-      try {
-        status = await this.#eneo.analytics.insights.getJobStatus({ jobId });
-      } catch (error) {
-        this.analysisJobStatus = "failed";
-        this.analysisJobError = "failed";
-        return;
-      }
+      const status = await this.#eneo.analytics.insights.getJobStatus({ jobId });
+      if (!isCurrent()) return;
       this.analysisJobStatus = status.status ?? "processing";
 
       if (status.status === "completed") {
@@ -390,6 +302,7 @@ class InsightsService {
       }
 
       await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (!isCurrent()) return;
     }
 
     this.analysisJobStatus = "failed";

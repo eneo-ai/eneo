@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import faulthandler
 import gc
+import logging
 import sys
 import threading
 import traceback
@@ -92,6 +93,15 @@ pytest_plugins = [
     "tests.integration.fixtures.organization_knowledge",  # Organization knowledge fixtures
     "tests.integration.fixtures.integrations",  # Integration fixtures (SharePoint, etc.)
 ]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _package_logs_reach_caplog() -> None:
+    """caplog listens on the root logger, where the "eneo" logger, configured
+    when eneo.main.logging is imported, does not send its lines."""
+    import eneo.main.logging  # noqa: F401
+
+    logging.getLogger("eneo").propagate = True
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -291,25 +301,6 @@ def pytest_terminal_summary(
         terminalreporter.write_line(f"      why: {entry.reason}")
         terminalreporter.write_line(f"      fix: {entry.resolution}")
         terminalreporter.write_line("")
-
-
-def pytest_collection_modifyitems(config, items):
-    """Auto-skip tests with opt-in markers unless explicitly requested via -m."""
-    OPT_IN_MARKERS = {"api_key_matrix"}
-
-    # Check if any opt-in marker was explicitly requested via -m
-    marker_expr = config.getoption("-m", default="")
-    requested = {m for m in OPT_IN_MARKERS if m in marker_expr}
-
-    skip_markers = OPT_IN_MARKERS - requested
-    for item in items:
-        for marker_name in skip_markers:
-            if marker_name in item.keywords:
-                item.add_marker(
-                    pytest.mark.skip(
-                        reason=f"'{marker_name}' tests require explicit -m {marker_name}"
-                    )
-                )
 
 
 @pytest.fixture(scope="session")

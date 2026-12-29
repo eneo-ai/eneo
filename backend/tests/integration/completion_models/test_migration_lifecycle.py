@@ -12,10 +12,16 @@ These tests verify end-to-end that:
 """
 
 from datetime import datetime
+from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from sqlalchemy import delete, select
 
+from eneo.ai_models.migration import base_migration_service
+from eneo.completion_models.application.completion_model_usage_service import (
+    CompletionModelUsageService,
+)
 from eneo.completion_models.infrastructure.model_cleanup_worker import (
     cleanup_orphaned_models,
 )
@@ -27,7 +33,88 @@ from eneo.database.tables.completion_model_migration_history_table import (
 )
 from eneo.database.tables.questions_table import Questions
 from eneo.database.tables.sessions_table import Sessions
+from eneo.events import EventHandler, EventPublisher, ModelMigrationStarted
+from eneo.events.model_events import DomainEvent
 from eneo.main.exceptions import ValidationException
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("all_tenants", [False, True], ids=["one", "all"])
+async def test_sysadmin_migration_is_attributed_to_the_system(
+    client,
+    super_admin_token,
+    admin_user,
+    admin_user_api_key,
+    db_container,
+    completion_model_factory,
+    assistant_factory,
+    monkeypatch,
+    all_tenants,
+):
+    """The person providing tenant context did not request the migration."""
+    started: list[ModelMigrationStarted] = []
+
+    class Subscriber(EventHandler):
+        async def handle(self, event: DomainEvent) -> None:
+            if isinstance(event, ModelMigrationStarted):
+                started.append(event)
+
+    publisher = EventPublisher()
+    publisher.register_handler("ModelMigrationStarted", Subscriber())
+    monkeypatch.setattr(
+        base_migration_service, "get_event_publisher", lambda: publisher
+    )
+    monkeypatch.setattr(
+        CompletionModelUsageService,
+        "recalculate_all_usage_stats",
+        AsyncMock(side_effect=RuntimeError("count failed")),
+    )
+    tenant_id = admin_user.tenant_id
+    async with db_container() as container:
+        session = container.session()
+        source = await completion_model_factory(
+            session, "gpt-3.5-turbo", provider="openai"
+        )
+        target = await completion_model_factory(session, "gpt-4", provider="openai")
+        await assistant_factory(session, "Assistant", source.id)
+        source_id, target_id = source.id, target.id
+        if all_tenants:
+            await container.user_repo().get_or_create_system_user_id_for_tenant(
+                tenant_id
+            )
+
+    path = (
+        f"system/completion-models/{source_id}/migrate-all-tenants"
+        if all_tenants
+        else f"tenants/{tenant_id}/completion-models/{source_id}/migrate"
+    )
+    response = await client.post(
+        f"/api/v1/sysadmin/{path}",
+        headers={"X-API-Key": super_admin_token},
+        json={"to_model_id": str(target_id), "confirm_migration": True},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    if all_tenants:
+        [result] = [
+            row for row in result["results"] if row["tenant_id"] == str(tenant_id)
+        ]
+    # The models have moved, but the operator has to know that the counts are old.
+    assert result["success"] and result["requires_manual_recalculation"], result
+    migration_id = result["migration_id"]
+    history = await client.get(
+        f"/api/v1/completion-models/migration-history/{migration_id}",
+        headers={"X-API-Key": admin_user_api_key.key},
+    )
+    assert history.status_code == 200, history.text
+    async with db_container() as container:
+        system_id = await container.user_repo().get_system_user_id_for_tenant(tenant_id)
+    assert system_id is not None
+    assert history.json()["initiated_by_id"] == str(system_id)
+    assert history.json()["initiated_by_name"] == "System"
+    [event] = [event for event in started if event.migration_id == UUID(migration_id)]
+    assert event.initiated_by == system_id
 
 
 @pytest.mark.integration
@@ -572,6 +659,8 @@ class TestLifecycleCleanup:
 
             assert count == 0
             assert by_id is not None
+            assert by_id.initiated_by_id == admin_user.id
+            assert by_id.initiated_by_name == admin_user.email
             assert by_id.from_model_id is None
             assert by_id.to_model_id == new_model_id
             assert by_id.from_model_name == old_model_name

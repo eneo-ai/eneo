@@ -1,6 +1,8 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import type { EneoClient } from "@/lib/api/browser";
-import { unwrap } from "@/lib/api/errors";
+import { EneoApiError, unwrap } from "@/lib/api/errors";
+import { useTranslations } from "use-intl";
+import { toast } from "@/lib/toast";
 import type { Schema } from "@/lib/api/models";
 
 type TenantIntegration = Schema<"TenantIntegration">;
@@ -13,6 +15,20 @@ export const SHAREPOINT_SUBSCRIPTIONS_KEY = ["admin-sharepoint-subscriptions"];
 
 /** sessionStorage key for a service-account sign-in in flight; the callback page checks it. */
 export const SHAREPOINT_OAUTH_STATE_KEY = "sharepoint_service_account_oauth";
+
+/** A stale edit or confirmation must never be resubmitted against fresh data. */
+export function useSharePointConflict() {
+  const t = useTranslations();
+  const client = useQueryClient();
+  return (error: unknown) => {
+    if (!(error instanceof EneoApiError) || (error.status !== 409 && error.status !== 428))
+      return false;
+    toast.error(t("sharepoint_configuration_changed"));
+    void client.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
+    void client.invalidateQueries({ queryKey: SHAREPOINT_SUBSCRIPTIONS_KEY });
+    return true;
+  };
+}
 
 export function tenantIntegrationsQueryOptions(api: EneoClient) {
   return queryOptions({

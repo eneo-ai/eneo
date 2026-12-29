@@ -91,9 +91,20 @@ class ExportJobRequest(BaseModel):
 
     user_id: Optional[UUID] = Field(None, description="User ID for GDPR export")
     actor_id: Optional[UUID] = Field(None, description="Filter by actor")
-    action: Optional[ActionType] = Field(None, description="Filter by action type")
+    action: Optional[ActionType] = Field(
+        None, description="Filter by single action type (deprecated, use actions)"
+    )
+    actions: Optional[list[ActionType]] = Field(
+        None, description="Filter by multiple action types"
+    )
     from_date: Optional[datetime] = Field(None, description="Filter from date")
     to_date: Optional[datetime] = Field(None, description="Filter to date")
+    search: Optional[str] = Field(
+        None,
+        min_length=3,
+        max_length=100,
+        description="Search entity names in log descriptions (min 3 chars)",
+    )
     format: Literal["csv", "json", "jsonl"] = Field(
         "csv", description="Export format: csv, json, or jsonl"
     )

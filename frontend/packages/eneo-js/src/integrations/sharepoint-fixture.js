@@ -22,6 +22,7 @@ export function createSharePointSetupFixtureConfig(options) {
     id: "00000000-0000-4000-8000-000000000101",
     tenant_id: "00000000-0000-4000-8000-000000000102",
     client_id: clientId,
+    configuration_revision: "11111111-2222-4333-8444-555555555555",
     client_secret_masked: maskSharePointFixtureSecret(secret),
     tenant_domain: tenantDomain,
     is_active: true,

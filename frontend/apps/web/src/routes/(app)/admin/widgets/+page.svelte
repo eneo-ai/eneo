@@ -27,6 +27,7 @@
   import { toastWidgetError } from "$lib/features/widget/admin/errors";
   import { createAsyncState } from "$lib/core/helpers/createAsyncState.svelte";
   import WidgetOverviewList from "$lib/features/widget/admin/WidgetOverviewList.svelte";
+  import WidgetPublicationDialog from "$lib/features/widget/admin/WidgetPublicationDialog.svelte";
   import { MAX_DAILY_TOKEN_BUDGET } from "@eneo/eneo-js/widgets/limits";
   import { urlTab } from "$lib/features/widget/admin/tabState.svelte";
   import { Autosave } from "$lib/features/widget/admin/widgetAutosave.svelte";
@@ -251,6 +252,25 @@
 
   const totals = $derived(data.overview.totals);
   const tab = urlTab(["widgets", "policy", "templates"] as const, "widgets");
+
+  let confirmAccessApproval = $state(false);
+  let activeAtReview = $state<number | null>(null);
+  let accessApprovalSwitch = $state<HTMLElement | null>(null);
+
+  // The page can predate a publication. The count is informational, even at zero.
+  const reviewAccessApproval = createAsyncState(async () => {
+    try {
+      activeAtReview = (await data.eneo.widgets.overview()).totals.active;
+    } catch {
+      activeAtReview = null;
+    }
+    if (tab.value === "policy") confirmAccessApproval = true;
+  });
+
+  function setAccessApproval(required: boolean) {
+    if (!required) patch({ require_access_approval: false });
+    else if (!reviewAccessApproval.isLoading) void reviewAccessApproval();
+  }
 </script>
 
 <svelte:window
@@ -466,8 +486,57 @@
                   <Switch
                     id="policy-allow-external-tools"
                     aria-describedby="policy-allow-external-tools-help"
-                    checked={policy.allow_external_tools ?? true}
+                    checked={policy.allow_external_tools}
                     onCheckedChange={(checked) => patch({ allow_external_tools: checked })}
+                  />
+                </Field.Field>
+                <Field.Field orientation="horizontal" class="md:col-span-3">
+                  <Field.Content>
+                    <Field.Label for="policy-allow-web-search"
+                      >{m.widget_admin_policy_allow_web_search()}</Field.Label
+                    >
+                    <Field.Description id="policy-allow-web-search-help"
+                      >{m.widget_admin_policy_allow_web_search_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="policy-allow-web-search"
+                    aria-describedby="policy-allow-web-search-help"
+                    checked={policy.allow_web_search}
+                    onCheckedChange={(checked) => patch({ allow_web_search: checked })}
+                  />
+                </Field.Field>
+                <Field.Field orientation="horizontal" class="md:col-span-3">
+                  <Field.Content>
+                    <Field.Label for="policy-require-admin-approval"
+                      >{m.widget_admin_policy_require_admin_approval()}</Field.Label
+                    >
+                    <Field.Description id="policy-require-admin-approval-help"
+                      >{m.widget_admin_policy_require_admin_approval_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="policy-require-admin-approval"
+                    aria-describedby="policy-require-admin-approval-help"
+                    checked={policy.require_admin_approval}
+                    onCheckedChange={(checked) => patch({ require_admin_approval: checked })}
+                  />
+                </Field.Field>
+                <Field.Field orientation="horizontal" class="md:col-span-3">
+                  <Field.Content>
+                    <Field.Label for="policy-require-access-approval"
+                      >{m.widget_admin_policy_require_access_approval()}</Field.Label
+                    >
+                    <Field.Description id="policy-require-access-approval-help"
+                      >{m.widget_admin_policy_require_access_approval_description()}</Field.Description
+                    >
+                  </Field.Content>
+                  <Switch
+                    id="policy-require-access-approval"
+                    aria-describedby="policy-require-access-approval-help"
+                    aria-busy={reviewAccessApproval.isLoading}
+                    bind:ref={accessApprovalSwitch}
+                    bind:checked={() => policy.require_access_approval, setAccessApproval}
                   />
                 </Field.Field>
               </Field.Group>
@@ -592,6 +661,36 @@
     </div>
   </Page.Main>
 </Page.Root>
+
+<WidgetPublicationDialog
+  open={confirmAccessApproval}
+  title={m.widget_admin_policy_require_access_approval_confirm_title()}
+  description={m.widget_admin_policy_require_access_approval_confirm_description()}
+  confirmLabel={m.widget_admin_policy_require_access_approval_confirm_action()}
+  loading={false}
+  focusAfterClose={() => accessApprovalSwitch}
+  close={() => (confirmAccessApproval = false)}
+  confirm={() => {
+    confirmAccessApproval = false;
+    patch({ require_access_approval: true });
+  }}
+  destructive
+>
+  <ul class="list-disc space-y-2 pl-5 text-sm">
+    <li>{m.widget_admin_policy_require_access_approval_confirm_retained()}</li>
+    <li>{m.widget_admin_policy_require_access_approval_confirm_how()}</li>
+  </ul>
+  {#if activeAtReview === null}
+    <p class="text-secondary text-sm">
+      {m.widget_admin_policy_require_access_approval_confirm_unavailable()}
+    </p>
+  {:else}
+    <dl class="border-default flex items-baseline justify-between gap-3 border-t pt-3 text-sm">
+      <dt>{m.widget_admin_policy_require_access_approval_confirm_active()}</dt>
+      <dd class="font-semibold tabular-nums">{number.format(activeAtReview)}</dd>
+    </dl>
+  {/if}
+</WidgetPublicationDialog>
 
 <AlertDialog.Root bind:open={deleteOpen}>
   <AlertDialog.Content>

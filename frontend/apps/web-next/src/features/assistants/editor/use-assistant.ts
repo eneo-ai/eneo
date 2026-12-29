@@ -19,12 +19,10 @@ export function assistantQueryOptions(api: EneoClient, assistantId: string) {
  * Partial assistant update (the backend leaves omitted fields unchanged;
  * POST-as-update is RB-5(b)). Refreshes both the assistant and the space.
  */
-export function useUpdateAssistant(assistantId: string, onSuccess?: () => void) {
+export function useUpdateAssistant(assistantId: string) {
   const { routeId } = useSpace();
   const queryClient = useQueryClient();
 
-  // Error/success feedback is owned by the caller's autosave wrapper
-  // (useAutosave), so this mutation only updates the cache.
   return useMutation({
     scope: { id: `assistant:${assistantId}` },
     mutationFn: (body: AssistantUpdate) =>
@@ -35,9 +33,8 @@ export function useUpdateAssistant(assistantId: string, onSuccess?: () => void) 
         })
       ),
     onSuccess: (assistant) => {
-      queryClient.setQueryData(assistantQueryOptions(browserApi, assistantId).queryKey, assistant);
+      queryClient.setQueryData(assistantQueryOptions(browserApi, assistant.id).queryKey, assistant);
       void queryClient.invalidateQueries({ queryKey: ["spaces", routeId] });
-      onSuccess?.();
     }
   });
 }

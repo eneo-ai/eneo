@@ -2,7 +2,7 @@
 
 exports[`assistantRichTextClipboardPayload > preserves the complete clipboard representation of **Answer** <inref id="aaaaaaaa"/> <script>alert(1)</script> [link](javascript:alert(1)) 1`] = `
 {
-  "html": "<p><strong>Answer</strong>   <span title="Blocked URL: undefined" class="text-gray-500">link [blocked]</span></p>",
+  "html": "<p><strong>Answer</strong>  <span title="Blocked URL: undefined" class="text-gray-500">link [blocked]</span></p>",
   "plainText": "Answer  link [blocked]",
 }
 `;
@@ -16,24 +16,12 @@ graph LR
 A --> B
 \`\`\` 1`] = `
 {
-  "html": "
-
-
-
-
-
-
-
-
-
-
-
-
-<table><thead><tr><th>År</th><th align="right">Belopp</th></tr></thead><tbody><tr><td>1</td><td align="right">100</td></tr></tbody></table>
+  "html": "<table><thead><tr><th>År</th><th align="right">Belopp</th></tr></thead><tbody><tr><td>1</td><td align="right">100</td></tr></tbody></table>
 <pre><code class="language-mermaid">graph LR
 A --> B
 </code></pre>",
-  "plainText": "År	Belopp1	100
+  "plainText": "År	Belopp
+1	100
 graph LR
 A --> B",
 }

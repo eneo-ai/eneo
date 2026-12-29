@@ -2,7 +2,7 @@ import type { BrowserContext, CDPSession } from "@playwright/test";
 import { expect, test } from "./csp";
 import { STORAGE_STATE } from "../playwright.config";
 import { createFixtures, openRoute } from "./responsive-fixtures";
-import { ROUTES, type Fixtures } from "./responsive-routes";
+import { PR_PHONE_LAYOUT_ROUTES, ROUTES, type Fixtures } from "./responsive-routes";
 
 /*
  * Cumulative layout shift (Core Web Vitals; WCAG 3.2.x is about change on request, but a page
@@ -47,11 +47,15 @@ test.describe(
       fixtures = await createFixtures(browser, baseURL, "Shift");
     });
 
+    // Assign before the optional filter so a focused run keeps the same CI group.
+    let routeNumber = 0;
     for (const [pattern, entry] of Object.entries(ROUTES)) {
       if ("skip" in entry) continue;
+      const tag = [++routeNumber % 2 === 0 ? "@layout-even" : "@layout-odd"];
+      if (PR_PHONE_LAYOUT_ROUTES.includes(pattern)) tag.push("@pr-phone-layout");
       if (process.env.LAYOUT_ROUTES && !new RegExp(process.env.LAYOUT_ROUTES).test(pattern))
         continue;
-      test(pattern, async ({ browser, baseURL }) => {
+      test(pattern, { tag }, async ({ browser, baseURL }) => {
         test.setTimeout(60_000);
         const signedIn = entry.auth !== "out";
         const context: BrowserContext = await browser.newContext({

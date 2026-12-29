@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { useMutation } from "@tanstack/react-query";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSpace } from "@/features/spaces/testing/space-fixture";
@@ -11,9 +12,6 @@ import type { Assistant } from "./use-assistant";
 const state = vi.hoisted(() => ({ space: null as unknown as Space }));
 const update = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 
-vi.mock("./use-assistant", () => ({
-  useUpdateAssistant: () => useMutation({ mutationFn: (body: unknown) => update(body) })
-}));
 vi.mock("@/features/spaces/use-space", async () => {
   const { useSpaceFromQuery } = await import("@/features/spaces/testing/space-query");
   return { useSpace: () => useSpaceFromQuery(() => state.space) };
@@ -31,7 +29,12 @@ const assistant = { id: "assistant", data_retention_days: 14 } as Assistant;
 
 function show(space: Space) {
   state.space = space;
-  return renderInApp(<SecuritySection assistant={assistant} />);
+  return renderInApp(
+    <ResourceEditor save={update}>
+      <SecuritySection assistant={assistant} />
+      <EditorSaveBar />
+    </ResourceEditor>
+  );
 }
 
 const retention = () => screen.getByRole("textbox", { name: "Gallring av konversationshistorik" });
@@ -43,7 +46,8 @@ describe("assistant retention", () => {
     expect(retention().hasAttribute("disabled")).toBe(false);
     fireEvent.change(retention(), { target: { value: "30" } });
     fireEvent.blur(retention());
-
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({ data_retention_days: 30 }));
   });
 
@@ -71,6 +75,7 @@ describe("assistant retention", () => {
 
     fireEvent.change(retention(), { target: { value: "" } });
     fireEvent.blur(retention());
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({ data_retention_days: null }));
   });
 

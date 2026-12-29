@@ -6,11 +6,22 @@ use these same rules; the orchestrator decides when to persist their result.
 
 from typing import Literal
 
+import aiohttp
+import httpx
+
 from eneo.integration.domain.skip_reasons import SkippedDetail, skipped_by_code
+from eneo.integration.infrastructure.auth_service.org_token_provider import (
+    SharePointAuthUnavailableError,
+    SharePointCredentialsChangedError,
+)
 from eneo.integration.infrastructure.content_service.types import (
     ChangeKind,
     SyncMetadata,
     SyncStats,
+)
+from eneo.libs.clients.throttle_retry import (
+    TRANSIENT_STATUS_CODES,
+    is_transient_transport_error,
 )
 from eneo.observability.error_text import user_visible_error
 
@@ -133,6 +144,34 @@ class DeltaBaselineUnavailable(SyncItemsFailed):
                 "documents are imported and the next sync is a full one"
             ),
         )
+
+
+def retryable_full_sync_failure(failure: BaseException) -> bool:
+    """Only known recoverable outcomes may schedule a whole new pass.
+
+    A missing delta link can be temporary. If the baseline request itself
+    failed, apply the same status rules as a failure while listing the site.
+    """
+    if isinstance(failure, DeltaBaselineUnavailable):
+        if failure.__cause__ is None:
+            return True
+        failure = failure.__cause__
+    if isinstance(failure, SyncAccessDenied):
+        return False
+    if isinstance(
+        failure,
+        (
+            SyncItemsFailed,
+            SharePointCredentialsChangedError,
+            SharePointAuthUnavailableError,
+        ),
+    ):
+        return True
+    if isinstance(failure, aiohttp.ClientResponseError):
+        return failure.status in TRANSIENT_STATUS_CODES
+    if isinstance(failure, httpx.HTTPStatusError):
+        return failure.response.status_code in TRANSIENT_STATUS_CODES
+    return is_transient_transport_error(failure)
 
 
 def failure_summary(failure: Exception) -> SyncStats | None:

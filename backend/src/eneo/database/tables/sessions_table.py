@@ -36,6 +36,7 @@ class Sessions(BasePublic):
         ForeignKey(Widgets.id, ondelete="CASCADE"), nullable=True
     )
     visitor_id: Mapped[Optional[UUID]] = mapped_column(nullable=True)
+    widget_retention_days: Mapped[Optional[int]] = mapped_column(nullable=True)
     name: Mapped[str] = mapped_column()
     feedback_value: Mapped[Optional[int]] = mapped_column()
     feedback_text: Mapped[Optional[str]] = mapped_column()

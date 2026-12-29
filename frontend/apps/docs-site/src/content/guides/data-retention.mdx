@@ -62,10 +62,11 @@ it: the space's time is a default, not a maximum.
 - **Help assistants**, such as the Prompt Guide, sit in the organization space,
   which no screen gives a time. Give the help assistant its own time if its
   chats should be removed.
-- **Web widgets** follow only the widget's own time, held to the organization's
-  widget policy as it stands on the night of each run. A widget set to `0`
-  keeps no conversation after the answer, even when the minimum is higher. The whole conversation
-  goes at once, counted from when it started.
+- **Web widgets** use the shorter of the original retention period and the
+  widget's current period within the organisation's policy.
+  Cleanup removes the entire conversation based on its start time. At `0` days
+  the widget discards new conversations after answering. The policy minimum
+  still applies to older conversations up to their original limit.
 - **The audit log** has one period for the organization, independent of every
   conversation time.
 
@@ -88,7 +89,7 @@ retention setting):
 - **Svelte app:** **Spaces**, the space, **Settings**, **Security & Privacy**,
   **Conversation History Retention**. Switch on **Override policy**, enter the
   days (1 to 2555), **Save changes**.
-- **React app (beta):** **Spaces**, the space, **Settings**, **Security and
+- **React app:** **Spaces**, the space, **Settings**, **Security and
   privacy**, **Conversation History Retention**. Empty means **No limit**. It
   saves when you leave the field.
 - **API:** `PATCH /api/v1/spaces/{space_id}/` with
@@ -101,7 +102,7 @@ or app does not by itself include its retention time):
 - **Svelte app:** the space, **Assistants** (or **Apps**), the row's
   **Actions** menu, **Edit**, **Security & Privacy**, **Conversation History
   Retention**. Switch on **Override policy**, enter the days, **Save changes**.
-- **React app (beta):** the space, **Assistants** (or **Apps**), **Edit**,
+- **React app:** the space, **Assistants** (or **Apps**), **Edit**,
   **Security and privacy**, **Conversation History Retention**. Empty follows
   the space.
 - **API:** `POST /api/v1/assistants/{assistant_id}/` or
@@ -113,14 +114,14 @@ Help assistants: **Admin → Help assistants → Open settings**, the same way.
 **Web widgets:** the range is under **Admin → Web widgets → Policy**
 (**Minimum days**, **Maximum days**, each 0 to 3650; 0 to 365 until a policy
 is saved). A widget's own time is under **Web widget → Open widget settings →
-Rules → Privacy → Retention in days**. `0` keeps no conversation after the
+Rules → Privacy → Retention in days**. `0` discards new conversations after the
 answer. See
 [Embed an Assistant](/guides/embed-widget#conversation-retention).
 
 **The audit log** (1 to 2555 days): in the Svelte app, **Admin → Audit Logs**,
 give the reason for access, then on the **Logs** tab open **Retention Policy**
 and click **Edit**; **Admin → Settings → Retention Policy → Change** in the
-React app (beta); or `PUT /api/v1/audit/retention-policy` with
+React app; or `PUT /api/v1/audit/retention-policy` with
 `{"retention_days": 365}`.
 
 A removal cannot be undone, so check a shorter time before you save it.

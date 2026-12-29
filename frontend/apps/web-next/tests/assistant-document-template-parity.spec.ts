@@ -104,6 +104,10 @@ test("persists the assistant's three document-template modes through the actual 
         new URL(response.url()).pathname === path && response.request().method() === "POST"
     );
     await picker.getByRole("radio", { name, exact: true }).click();
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     const response = await written;
     expect(response.status()).toBe(200);
     expect(response.request().postDataJSON().document_template).toEqual(choice);
@@ -123,6 +127,10 @@ test("persists the assistant's three document-template modes through the actual 
       new URL(response.url()).pathname === path && response.request().method() === "POST"
   );
   await page.getByRole("option", { name: alternative.name, exact: true }).click();
+  await page
+    .getByRole("region", { name: "Osparade ändringar" })
+    .getByRole("button", { name: "Spara", exact: true })
+    .click();
   expect((await selected).status()).toBe(200);
   await page.reload();
   await expect(

@@ -92,7 +92,7 @@ Conversation data (questions and app runs) has its own retention hierarchy, set 
 
 ## Exporting audit logs
 
-Audit logs can be exported from the UI for compliance or incident response.
+Audit logs can be exported from the UI for compliance or incident response. The file holds every entry that matches the filters applied to the list, not only the page of results you see.
 
 - **Formats**: CSV or JSON Lines (`.jsonl`)
 - **Large exports**: handled asynchronously for performance and stability
@@ -210,5 +210,5 @@ Exported files are retained for 24 hours before cleanup.
 - Use async exports for large time ranges.
 
 <Callout type="info">
-  Need developer details, or the plans for external audit sinks? See the [Audit Logging (Technical)](/docs/audit-logging) documentation and its [Roadmap](/docs/audit-logging#roadmap).
+  See [Audit Logging (Technical)](/docs/audit-logging) for details on how Eneo records, stores and exports events.
 </Callout>

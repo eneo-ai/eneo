@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { EneoError } from "@eneo/eneo-js";
   import { onMount } from "svelte";
   import type { Writable } from "svelte/store";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -15,10 +16,14 @@
 
   let {
     openController,
+    revision,
+    onConflict,
     onDeleted,
     simulate = false
   }: {
     openController: Writable<boolean>;
+    revision?: string;
+    onConflict?: () => void;
     onDeleted?: () => void;
     simulate?: boolean;
   } = $props();
@@ -39,6 +44,12 @@
     confirmationText.trim().toUpperCase() === confirmationWord.toUpperCase()
   );
 
+  function handleConflict() {
+    dialogOpen = false;
+    toast.error(m.sharepoint_configuration_changed());
+    onConflict?.();
+  }
+
   async function handleDelete() {
     if (!isConfirmed || isDeleting) return;
     isDeleting = true;
@@ -48,13 +59,24 @@
         await sharePointFixtureDelay();
         toast.success(m.sharepoint_fixture_simulated_deleted());
       } else {
-        await eneo.client.fetch("/api/v1/admin/sharepoint/app", { method: "delete" });
+        if (!revision) {
+          handleConflict();
+          return;
+        }
+        await eneo.client.fetch("/api/v1/admin/sharepoint/app", {
+          method: "delete",
+          params: { query: { expected_revision: revision } }
+        });
         toast.success(m.sharepoint_app_deleted());
       }
       dialogOpen = false;
       onDeleted?.();
     } catch (error) {
-      toastError(error, m.failed_to_delete_sharepoint_app());
+      if (error instanceof EneoError && (error.status === 409 || error.status === 428)) {
+        handleConflict();
+      } else {
+        toastError(error, m.failed_to_delete_sharepoint_app());
+      }
     } finally {
       isDeleting = false;
     }

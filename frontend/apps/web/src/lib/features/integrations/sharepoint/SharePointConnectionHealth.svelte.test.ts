@@ -16,6 +16,7 @@ function app(overrides: Partial<App> = {}): App {
     id: "app-1",
     tenant_id: "t-1",
     client_id: "11111111-2222-3333-4444-55556666abcd",
+    configuration_revision: "11111111-2222-4333-8444-555555555555",
     client_secret_masked: "********wxyz",
     tenant_domain: "sundsvall.onmicrosoft.com",
     is_active: true,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
@@ -17,7 +18,22 @@ afterEach(() => {
   api.POST.mockReset();
   api.DELETE.mockReset();
   toastErrors.mockReset();
+  vi.restoreAllMocks();
 });
+
+function Files({
+  onSave,
+  ...props
+}: React.ComponentProps<typeof ResourceAttachmentsSection> & {
+  onSave: (files: unknown) => Promise<unknown>;
+}) {
+  return (
+    <ResourceEditor save={(changes) => onSave(changes.attachments)}>
+      <ResourceAttachmentsSection {...props} />
+      <EditorSaveBar />
+    </ResourceEditor>
+  );
+}
 
 const first = {
   id: "first",
@@ -39,10 +55,10 @@ const attachmentMode = {
   selectedModel: { id: "model", supports_tool_calling: true }
 };
 
-it("changes an attachment reading mode through the existing save and rolls back a failed save for retry", async () => {
+it("retains a failed change to a reading mode for explicit retry", async () => {
   const save = vi.fn().mockRejectedValueOnce(new Error("save failed")).mockResolvedValue({});
   renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first]}
       allowedAttachments={restrictions}
       description="Files"
@@ -54,15 +70,13 @@ it("changes an attachment reading mode through the existing save and rolls back 
   fireEvent.click(screen.getByRole("button", { name: "Ändra hur First.txt används" }));
   const inline = screen.getByRole("radio", { name: "Läs in inför varje svar" });
   fireEvent.click(inline);
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("radio", { name: "Öppna vid behov" }) as HTMLInputElement).checked
-    ).toBe(true)
-  );
-  fireEvent.click(inline);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await screen.findByText("Kunde inte spara ändringarna");
+  expect(screen.getByText("Läses in inför varje svar")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(save).toHaveBeenLastCalledWith([{ id: "first", inline_text: true }]);
-  expect(screen.getByText("Läses in inför varje svar")).toBeTruthy();
 });
 
 it.each([true, false])(
@@ -80,7 +94,7 @@ it.each([true, false])(
       response: new Response("{}")
     });
     const { container } = renderInApp(
-      <ResourceAttachmentsSection
+      <Files
         attachments={[]}
         allowedAttachments={{
           accepted_file_types: [{ mimetype: "text/plain", size_limit: 1000, extensions: [".txt"] }],
@@ -101,6 +115,7 @@ it.each([true, false])(
     fireEvent.change(container.querySelector('input[type="file"]')!, {
       target: { files: [new File(["test"], "new.txt", { type: "text/plain" })] }
     });
+    fireEvent.click(await screen.findByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith([
         assistant ? { id: "uploaded", inline_text: false } : { id: "uploaded" }
@@ -109,9 +124,47 @@ it.each([true, false])(
   }
 );
 
+it("blocks save during upload and only cleans up newly uploaded files on discard", async () => {
+  const save = vi.fn();
+  const upload = Promise.withResolvers<unknown>();
+  api.POST.mockReturnValueOnce(upload.promise);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { container } = renderInApp(
+    <Files
+      attachments={[first, second]}
+      allowedAttachments={{
+        ...restrictions,
+        accepted_file_types: [{ mimetype: "text/plain", extensions: [".txt"], size_limit: 1000 }]
+      }}
+      description="Files"
+      onSave={save}
+    />
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ta bort Second.txt" }));
+  const saveButton = screen.getByRole("button", { name: "Spara" });
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["test"], "new.txt", { type: "text/plain" })] }
+  });
+  fireEvent.click(saveButton);
+  await act(async () =>
+    upload.resolve({
+      data: { id: "new", name: "new.txt", mimetype: "text/plain", size: 4 },
+      response: new Response("{}")
+    })
+  );
+  expect(screen.getByText("new.txt")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Kassera" }));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.queryByText("new.txt")).toBeNull();
+  expect(screen.getByText("Second.txt")).toBeTruthy();
+  expect(api.DELETE).toHaveBeenCalledExactlyOnceWith("/api/v1/files/{id}/", {
+    params: { path: { id: "new" } }
+  });
+});
+
 it("formats compact token counts in the UI language", () => {
   renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[{ ...first, token_count: 1200 }]}
       allowedAttachments={restrictions}
       description="Files"
@@ -124,7 +177,7 @@ it("formats compact token counts in the UI language", () => {
 it("preserves an existing on-demand read mode when another attachment is removed", async () => {
   const save = vi.fn().mockResolvedValue({});
   renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first, second]}
       allowedAttachments={restrictions}
       description="Files"
@@ -132,6 +185,8 @@ it("preserves an existing on-demand read mode when another attachment is removed
     />
   );
   fireEvent.click(screen.getByRole("button", { name: "Ta bort Second.txt" }));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith([{ id: "first", inline_text: false }]));
 });
 
@@ -139,13 +194,12 @@ it("adopts a read mode changed in the other frontend before the next save", asyn
   const save = vi.fn().mockResolvedValue({});
   const props = { allowedAttachments: restrictions, description: "Files", onSave: save };
   const view = renderInApp(
-    <ResourceAttachmentsSection
-      {...props}
-      attachments={[{ ...first, inline_text: true }, second]}
-    />
+    <Files {...props} attachments={[{ ...first, inline_text: true }, second]} />
   );
-  view.rerender(<ResourceAttachmentsSection {...props} attachments={[first, second]} />);
+  view.rerender(<Files {...props} attachments={[first, second]} />);
   fireEvent.click(screen.getByRole("button", { name: "Ta bort Second.txt" }));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith([{ id: "first", inline_text: false }]));
 });
 
@@ -179,7 +233,7 @@ it.each([
   "explains the effective inline fallback and unavailable on-demand mode: %s",
   async (_name, file, mode, reason) => {
     const { container } = renderInApp(
-      <ResourceAttachmentsSection
+      <Files
         attachments={[{ ...file, inline_text: true }]}
         allowedAttachments={restrictions}
         description="Files"
@@ -197,24 +251,10 @@ it.each([
   }
 );
 
-it("keeps the confirmed mode after rapid opposite changes and deferred save failures", async () => {
-  let rejectFirst!: (error: Error) => void;
-  let rejectSecond!: (error: Error) => void;
-  const save = vi
-    .fn()
-    .mockReturnValueOnce(
-      new Promise((_, reject) => {
-        rejectFirst = reject;
-      })
-    )
-    .mockReturnValueOnce(
-      new Promise((_, reject) => {
-        rejectSecond = reject;
-      })
-    )
-    .mockResolvedValue({});
+it("drops rapid opposite changes without a request", async () => {
+  const save = vi.fn();
   renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first]}
       allowedAttachments={restrictions}
       description="Files"
@@ -225,17 +265,16 @@ it("keeps the confirmed mode after rapid opposite changes and deferred save fail
   fireEvent.click(screen.getByRole("button", { name: "Ändra hur First.txt används" }));
   fireEvent.click(screen.getByRole("radio", { name: "Läs in inför varje svar" }));
   fireEvent.click(screen.getByRole("radio", { name: "Öppna vid behov" }));
-  await act(async () => rejectFirst(new Error("first failed")));
-  if (save.mock.calls.length > 1) await act(async () => rejectSecond(new Error("second failed")));
   await waitFor(() =>
     expect(
       (screen.getByRole("radio", { name: "Öppna vid behov" }) as HTMLInputElement).checked
     ).toBe(true)
   );
-  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Spara" })).toBeNull();
 });
 
-it("blocks add, remove and drop during a mode save, then retries from the confirmed files", async () => {
+it("blocks add, remove and drop during a mode save, then retries with the pending files", async () => {
   let fail!: (error: Error) => void;
   const save = vi
     .fn()
@@ -250,7 +289,7 @@ it("blocks add, remove and drop during a mode save, then retries from the confir
     response: new Response("{}")
   });
   const { container } = renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first]}
       allowedAttachments={{
         ...restrictions,
@@ -263,6 +302,7 @@ it("blocks add, remove and drop during a mode save, then retries from the confir
   );
   fireEvent.click(screen.getByRole("button", { name: "Ändra hur First.txt används" }));
   fireEvent.click(screen.getByRole("radio", { name: "Läs in inför varje svar" }));
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   fireEvent.click(screen.getByRole("button", { name: "Ta bort First.txt" }));
   const input = container.querySelector('input[type="file"]')!;
   const file = new File(["test"], "new.txt", { type: "text/plain" });
@@ -275,9 +315,11 @@ it("blocks add, remove and drop during a mode save, then retries from the confir
   expect(screen.getByText("First.txt")).toBeTruthy();
   await act(async () => fail(new Error("save failed")));
   fireEvent.change(input, { target: { files: [file] } });
+  await screen.findByText("new.txt");
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(save).toHaveBeenLastCalledWith([
-    { id: "first", inline_text: false },
+    { id: "first", inline_text: true },
     { id: "new", inline_text: false }
   ]);
 });
@@ -291,7 +333,7 @@ it("keeps existing files unchanged while a native upload is pending", async () =
   );
   const save = vi.fn().mockResolvedValue({});
   const { container } = renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first]}
       allowedAttachments={{
         ...restrictions,
@@ -318,6 +360,7 @@ it("keeps existing files unchanged while a native upload is pending", async () =
       response: new Response("{}")
     })
   );
+  fireEvent.click(await screen.findByRole("button", { name: "Spara" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith([
       { id: "first", inline_text: false },
@@ -329,7 +372,7 @@ it("keeps existing files unchanged while a native upload is pending", async () =
 it("names the file whose upload failed, since the server's message does not", async () => {
   api.POST.mockRejectedValue(new Error("The file is corrupted or malformed"));
   const { container } = renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first]}
       allowedAttachments={{
         ...restrictions,
@@ -358,7 +401,7 @@ it("names the second file when the first uploads and the second fails", async ()
   }).mockRejectedValueOnce(new Error("The file is corrupted or malformed"));
   api.DELETE.mockResolvedValue({ response: new Response(null, { status: 204 }) });
   const { container } = renderInApp(
-    <ResourceAttachmentsSection
+    <Files
       attachments={[first]}
       allowedAttachments={{
         ...restrictions,
@@ -388,12 +431,12 @@ it("names the second file when the first uploads and the second fails", async ()
 it("says 'drop files here' for a mouse and 'attach files from your device' for a touch screen", () => {
   const props = { attachments: [], allowedAttachments: restrictions, description: "Files" };
   setViewport(DESKTOP_VIEWPORT);
-  const view = renderInApp(<ResourceAttachmentsSection {...props} onSave={vi.fn()} />);
+  const view = renderInApp(<Files {...props} onSave={vi.fn()} />);
   expect(screen.getByText("Släpp filer här")).toBeTruthy();
   view.unmount();
 
   setViewport(PHONE_VIEWPORT);
-  renderInApp(<ResourceAttachmentsSection {...props} onSave={vi.fn()} />);
+  renderInApp(<Files {...props} onSave={vi.fn()} />);
   expect(screen.getByText("Bifoga filer från din enhet")).toBeTruthy();
   expect(screen.queryByText("Släpp filer här")).toBeNull();
 });

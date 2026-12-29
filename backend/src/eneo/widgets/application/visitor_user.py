@@ -26,7 +26,7 @@ def build_visitor_user(
     The organisation's widget policy also applies to previews.
     """
     assert widget.id is not None
-    allowed = WidgetPolicy.from_tenant(tenant.widget_policy).allow_external_tools
+    policy = WidgetPolicy.from_tenant(tenant.widget_policy)
     role = RoleInDB(
         id=widget.id,
         tenant_id=widget.tenant_id,
@@ -48,9 +48,10 @@ def build_visitor_user(
             target_id=widget.target_id,
             token_generation=widget.token_generation,
             preview=preview,
-            never_persist=widget.privacy.never_persists,
-            allow_external_tools=allowed,
-            allow_specialists=widget.can_consult_specialists(preview=preview),
+            retention_days=policy.conversation_retention_days(widget),
+            allow_external_tools=policy.allow_external_tools,
+            allow_web_search=policy.allow_web_search,
+            access=policy.access_scope(widget.approved_access),
         ),
         roles=[role],
         used_tokens=0,

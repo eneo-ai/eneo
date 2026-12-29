@@ -25,8 +25,9 @@ def _solve(challenge: dict) -> str:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_public_config_only_for_active_widgets(
-    client, admin_token, active_widget
+    client, admin_token, active_widget, monkeypatch
 ):
+    monkeypatch.setattr(get_settings(), "widget_visitor_token_grace_seconds", 60)
     public_id = active_widget["public_id"]
 
     resp = await client.get(f"/api/v1/widgets/{public_id}/config/")
@@ -37,6 +38,7 @@ async def test_public_config_only_for_active_widgets(
     assert "allowed_origins" not in body
     assert body["frame_ancestors"] == ["https://www.kommun.se"]
     assert body["single_turn"] is False
+    assert body["token_grace_seconds"] == 60
     assert resp.headers["cache-control"] == "no-store"
     etag = resp.headers["etag"]
 
@@ -44,6 +46,14 @@ async def test_public_config_only_for_active_widgets(
         f"/api/v1/widgets/{public_id}/config/", headers={"If-None-Match": etag}
     )
     assert resp.status_code == 304
+
+    monkeypatch.setattr(get_settings(), "widget_visitor_token_grace_seconds", 0)
+    resp = await client.get(
+        f"/api/v1/widgets/{public_id}/config/", headers={"If-None-Match": etag}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["token_grace_seconds"] == 0
+    assert resp.headers["etag"] != etag
 
     resp = await client.get(f"/api/v1/widgets/wgt_{'x' * 22}/config/")
     assert resp.status_code == 404

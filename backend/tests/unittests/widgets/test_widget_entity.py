@@ -17,6 +17,7 @@ from eneo.widgets.domain.widget import (
     is_public_id,
     normalize_allowed_origins,
 )
+from eneo.widgets.domain.widget_access import WidgetGrant
 
 
 def _widget(**overrides) -> Widget:
@@ -127,24 +128,24 @@ def test_activation_blockers_cover_origins_disclosure_and_target():
     assert widget.activation_blockers(target_published=True) == []
 
 
-def test_blockers_introduced_count_only_settings_the_edit_changed():
+def test_pause_preserves_bindings_and_archive_releases_them_without_changing_appearance():
     widget = _widget()
-    widget.allowed_origins = ["https://www.kommun.se"]
-    before = widget.model_copy(deep=True)
-    widget.apply_update({"texts": {**widget.texts.model_dump(), "subtitle": ""}})
-    assert widget.blockers_introduced_since(before) == ["subtitle_empty"]
-
-    # Left standing, the empty subtitle does not hold up an unrelated edit,
-    # even one that sends the texts group whole.
-    before = widget.model_copy(deep=True)
-    widget.apply_update(
-        {"name": "Ny", "texts": {**widget.texts.model_dump(), "title": "Hej"}}
+    template_id = uuid4()
+    grant = WidgetGrant(
+        assistant_id=widget.target_id, kind="collection", resource_id=uuid4()
     )
-    assert widget.blockers_introduced_since(before) == []
+    widget.template_id = template_id
+    widget.approved_access = [grant]
+    widget.activate(by=uuid4())
+    appearance = widget.theme.model_copy()
+    widget.pause(by_admin=False)
+    assert widget.template_id == template_id
+    assert widget.approved_access == [grant]
 
-    before = widget.model_copy(deep=True)
-    widget.apply_update({"allowed_origins": []})
-    assert widget.blockers_introduced_since(before) == ["allowed_origins_empty"]
+    widget.archive()
+    assert widget.template_id is None
+    assert widget.approved_access is None
+    assert widget.theme == appearance
 
 
 def test_status_transitions_and_token_generation():
@@ -153,7 +154,7 @@ def test_status_transitions_and_token_generation():
     assert widget.status == WidgetStatus.DRAFT
 
     with pytest.raises(BadRequestException):
-        widget.pause()
+        widget.pause(by_admin=False)
 
     widget.activate(by=by)
     assert widget.status == WidgetStatus.ACTIVE
@@ -164,7 +165,7 @@ def test_status_transitions_and_token_generation():
     with pytest.raises(BadRequestException):
         widget.activate(by=by)
 
-    widget.pause()
+    widget.pause(by_admin=False)
     assert widget.status == WidgetStatus.PAUSED
     assert widget.paused_at is not None
     assert widget.token_generation == 1
@@ -289,7 +290,7 @@ def test_persona_is_editable_without_touching_visitor_tokens():
         )
 
 
-def test_a_wildcard_over_a_top_level_domain_is_refused_when_saved_but_read_back():
+def test_a_top_level_wildcard_is_rejected_at_every_entry_point():
     widget = Widget.create(
         tenant_id=uuid4(), space_id=uuid4(), target_id=uuid4(), name="w"
     )
@@ -300,30 +301,10 @@ def test_a_wildcard_over_a_top_level_domain_is_refused_when_saved_but_read_back(
     widget.apply_update({"allowed_origins": ["https://*.kommun.se"]})
     assert widget.allowed_origins == ["https://*.kommun.se"]
 
-    # The stored row of an older save: shown, flagged, never served.
-    widget.allowed_origins = ["https://*.se", "https://www.kommun.se"]
-    assert widget.configuration_blockers() == ["allowed_origin_too_broad"]
-    assert widget.activation_blockers(target_published=True) == [
-        "allowed_origin_too_broad"
-    ]
-    fixed = widget.model_copy(deep=True)
-    fixed.apply_update({"allowed_origins": ["https://www.kommun.se"]})
-    assert fixed.blockers_introduced_since(widget) == []
-    assert widget.blockers_introduced_since(fixed) == ["allowed_origin_too_broad"]
-
-
-def test_package_scope_follows_preview_and_ordinary_activation():
-    widget = _widget()
-    assert widget.can_consult_specialists(preview=True)
-    assert not widget.can_consult_specialists(preview=False)
-    assert not widget.show_specialist_answers
-    widget.activate(by=uuid4())
-    assert widget.can_consult_specialists(preview=False)
-    widget.specialists_enabled = (
-        False  # The migration default for an existing active row.
-    )
-    assert not widget.can_consult_specialists(preview=True)
-    widget.pause()
-    assert not widget.can_consult_specialists(preview=True)
-    widget.activate(by=uuid4())
-    assert widget.can_consult_specialists(preview=False)
+    with pytest.raises(ValidationError, match="two labels"):
+        Widget.model_validate(
+            {**widget.model_dump(), "allowed_origins": ["https://*.se"]}
+        )
+    with pytest.raises(ValidationError, match="two labels"):
+        widget.allowed_origins = ["https://*.se"]
+    assert widget.allowed_origins == ["https://*.kommun.se"]

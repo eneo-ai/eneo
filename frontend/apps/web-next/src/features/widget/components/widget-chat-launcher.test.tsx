@@ -42,8 +42,10 @@ function config(persona: WidgetPublicConfig["persona"]): WidgetPublicConfig {
     bot_protection: "none",
     max_question_chars: 1000,
     token_generation: 1,
+    token_grace_seconds: 900,
     show_sources: true,
     show_tool_activity: true,
+    show_specialist_answers: false,
     collects_feedback_text: true,
     single_turn: false,
     frame_ancestors: []

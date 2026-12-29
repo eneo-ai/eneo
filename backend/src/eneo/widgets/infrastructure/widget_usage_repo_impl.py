@@ -4,7 +4,7 @@
 
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from typing import Any, Mapping, Optional, cast
 from uuid import UUID
 
@@ -26,6 +26,9 @@ from eneo.database.tables.widgets_table import Widgets
 class WidgetUsageDay:
     day: date
     questions: int
+    preview_questions: int
+    preview_tokens: int
+    reserved_tokens: int
     input_tokens: int
     output_tokens: int
     blocked_budget: int
@@ -37,9 +40,9 @@ class WidgetUsageDay:
 @dataclass(frozen=True)
 class RetentionTarget:
     widget_id: UUID
-    retention_days: int
-    # The raw ``tenants.widget_policy`` document.
-    tenant_policy: Optional[Mapping[str, Any]]
+    # Validate settings per widget so one bad row cannot stop the nightly job.
+    privacy: Mapping[str, object]
+    tenant_policy: Optional[Mapping[str, object]]
 
 
 class WidgetUsageRepoImpl:
@@ -95,6 +98,7 @@ class WidgetUsageRepoImpl:
         input_tokens: int,
         output_tokens: int,
         released: bool = False,
+        preview: bool = False,
     ) -> None:
         receipt = await self.session.scalar(
             sa.select(WidgetBudgetReservations)
@@ -110,6 +114,14 @@ class WidgetUsageRepoImpl:
             .values(
                 reserved_tokens=usage.reserved_tokens - receipt.tokens,
                 questions=usage.questions + (0 if released else 1),
+                preview_questions=usage.preview_questions
+                + int(preview and not released),
+                preview_tokens=usage.preview_tokens
+                + (
+                    max(0, input_tokens) + max(0, output_tokens)
+                    if preview and not released
+                    else 0
+                ),
                 input_tokens=usage.input_tokens + max(0, input_tokens),
                 output_tokens=usage.output_tokens + max(0, output_tokens),
             )
@@ -188,6 +200,9 @@ class WidgetUsageRepoImpl:
             WidgetUsageDay(
                 day=row.day,
                 questions=row.questions,
+                preview_questions=row.preview_questions,
+                preview_tokens=row.preview_tokens,
+                reserved_tokens=row.reserved_tokens,
                 input_tokens=row.input_tokens,
                 output_tokens=row.output_tokens,
                 blocked_budget=row.blocked_budget,
@@ -198,14 +213,26 @@ class WidgetUsageRepoImpl:
             for row in rows.scalars()
         ]
 
-    async def delete_sessions_before(self, widget_id: UUID, cutoff: datetime) -> int:
+    async def delete_expired_sessions(
+        self, widget_id: UUID, retention_days: int
+    ) -> int:
         """Widget sessions never own generated files (AssistantService drops
         tool-generated images for visitors), so a plain delete cascades
         questions and references."""
+        now = sa.func.now()
+        # A later policy or settings change may shorten an existing session's
+        # lifetime, but must never extend the original retention limit.
         result = await self.session.execute(
-            sa.delete(Sessions).where(
-                Sessions.widget_id == widget_id, Sessions.created_at < cutoff
+            sa.delete(Sessions)
+            .where(
+                Sessions.widget_id == widget_id,
+                sa.or_(
+                    Sessions.created_at < now - timedelta(days=retention_days),
+                    Sessions.created_at
+                    < now - Sessions.widget_retention_days * timedelta(days=1),
+                ),
             )
+            .execution_options(synchronize_session=False)
         )
         return int(cast("CursorResult[Any]", result).rowcount or 0)
 
@@ -232,7 +259,7 @@ class WidgetUsageRepoImpl:
         rows = await self.session.execute(
             sa.select(
                 Widgets.id,
-                Widgets.privacy["retention_days"].as_integer(),
+                Widgets.privacy,
                 Tenants.widget_policy,
             )
             .join(Tenants, Tenants.id == Widgets.tenant_id)
@@ -241,12 +268,8 @@ class WidgetUsageRepoImpl:
         return [
             RetentionTarget(
                 widget_id=widget_id,
-                retention_days=int(retention) if retention is not None else 30,
+                privacy=privacy,
                 tenant_policy=policy,
             )
-            for widget_id, retention, policy in rows.all()
+            for widget_id, privacy, policy in rows.all()
         ]
-
-    @staticmethod
-    def cutoff_for(retention_days: int, now: datetime | None = None) -> datetime:
-        return (now or datetime.now(timezone.utc)) - timedelta(days=retention_days)

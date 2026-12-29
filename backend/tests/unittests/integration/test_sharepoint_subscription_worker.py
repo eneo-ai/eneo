@@ -17,11 +17,11 @@ from eneo.integration.domain.entities.sharepoint_subscription import (
 from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
 )
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.integration.infrastructure.sharepoint_subscription_worker import (
-    SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES,
-    SHAREPOINT_SYNC_TASKS,
     cleanup_orphaned_subscriptions,
-    fail_stale_sharepoint_sync_jobs,
     get_token_for_subscription,
     record_failed_attempt,
     renew_expiring_subscriptions,
@@ -64,7 +64,9 @@ def mock_container():
     # Mock services
     container.oauth_token_service = MagicMock(return_value=AsyncMock())
     container.tenant_app_auth_service = MagicMock(return_value=AsyncMock())
-    container.service_account_auth_service = MagicMock(return_value=AsyncMock())
+    container.service_account_auth_service = MagicMock(
+        return_value=AsyncMock(spec=ServiceAccountAuthService)
+    )
     container.sharepoint_subscription_service = MagicMock(return_value=AsyncMock())
     container.org_token_provider = MagicMock(
         side_effect=lambda: OrgTokenProvider(
@@ -200,8 +202,8 @@ class TestGetTokenForSubscription:
             tenant_app, force_refresh=False
         )
         tenant_app.update_refresh_token.assert_called_once_with("new-refresh-token")
-        mock_container.tenant_sharepoint_app_repo().update.assert_called_once_with(
-            tenant_app
+        mock_container.tenant_sharepoint_app_repo().record_auth_outcome.assert_awaited_once_with(
+            tenant_app, rotated=True
         )
 
     @pytest.mark.asyncio
@@ -794,59 +796,6 @@ class TestRenewExpiringSubscriptions:
         assert result["failed"] == 1
         assert events.index("refresh_token") < events.index("begin_nested")
         assert events.index("begin_nested") < events.index("renew_subscription")
-
-
-class TestFailStaleSharePointSyncJobs:
-    """Tests for the stuck-job sweeper cron."""
-
-    @pytest.mark.asyncio
-    async def test_marks_stale_jobs_failed(self, mock_container):
-        failed_ids = [uuid4(), uuid4()]
-        job_repo = AsyncMock()
-        job_repo.mark_stale_jobs_failed = AsyncMock(return_value=failed_ids)
-        mock_container.job_repo = MagicMock(return_value=job_repo)
-
-        with patch(
-            "eneo.integration.infrastructure.sharepoint_subscription_worker.worker._create_container",
-            new_callable=AsyncMock,
-            return_value=mock_container,
-        ):
-            with patch(
-                "eneo.worker.worker.sessionmanager.session",
-                return_value=mock_session_context(),
-            ):
-                result = await fail_stale_sharepoint_sync_jobs({})
-
-        assert result["failed_stale_jobs"] == 2
-        call = job_repo.mark_stale_jobs_failed.await_args
-        assert call.kwargs["tasks"] == SHAREPOINT_SYNC_TASKS
-        # stale_before must be in the past by roughly the configured timeout
-        stale_before = call.kwargs["stale_before"]
-        delta_minutes = (datetime.now(timezone.utc) - stale_before).total_seconds() / 60
-        assert (
-            SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES - 5
-            <= delta_minutes
-            <= SHAREPOINT_SYNC_STALE_TIMEOUT_MINUTES + 5
-        )
-
-    @pytest.mark.asyncio
-    async def test_returns_zero_when_no_stale_jobs(self, mock_container):
-        job_repo = AsyncMock()
-        job_repo.mark_stale_jobs_failed = AsyncMock(return_value=[])
-        mock_container.job_repo = MagicMock(return_value=job_repo)
-
-        with patch(
-            "eneo.integration.infrastructure.sharepoint_subscription_worker.worker._create_container",
-            new_callable=AsyncMock,
-            return_value=mock_container,
-        ):
-            with patch(
-                "eneo.worker.worker.sessionmanager.session",
-                return_value=mock_session_context(),
-            ):
-                result = await fail_stale_sharepoint_sync_jobs({})
-
-        assert result["failed_stale_jobs"] == 0
 
 
 class TestRecordFailedAttempt:

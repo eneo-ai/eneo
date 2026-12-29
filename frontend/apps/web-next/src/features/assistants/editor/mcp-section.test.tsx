@@ -87,9 +87,9 @@ it.each([true, false])(
 
     renderInApp(<McpSection assistant={assistant} />, { queryClient });
 
-    expect(
-      Boolean(screen.queryByText(/sparas automatiskt och gäller från besökarens nästa fråga/))
-    ).toBe(active);
+    expect(Boolean(screen.queryByText(/När du sparar gäller ändringarna av MCP-servrar/))).toBe(
+      active
+    );
     expect(Boolean(screen.queryByText(/även när assistenten används som specialist/))).toBe(active);
     expect(Boolean(screen.queryByText(/Om assistenten används i en aktiv widget/))).toBe(!active);
   }

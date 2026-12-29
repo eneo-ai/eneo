@@ -13,20 +13,17 @@ export { appQueryOptions };
  * Partial app update (PATCH /api/v1/apps/{id}/ leaves omitted fields
  * unchanged). Refreshes both the app and the space list.
  */
-export function useUpdateApp(appId: string, onSuccess?: () => void) {
+export function useUpdateApp(appId: string) {
   const { routeId } = useSpace();
   const queryClient = useQueryClient();
 
-  // Feedback is owned by the caller's autosave wrapper (useAutosave); this
-  // mutation only refreshes the cache.
   return useMutation({
     scope: { id: `app:${appId}` },
     mutationFn: (body: AppUpdate) =>
       unwrap(browserApi.PATCH("/api/v1/apps/{id}/", { params: { path: { id: appId } }, body })),
     onSuccess: (app) => {
-      queryClient.setQueryData(appQueryOptions(browserApi, appId).queryKey, app);
+      queryClient.setQueryData(appQueryOptions(browserApi, app.id).queryKey, app);
       void queryClient.invalidateQueries({ queryKey: ["spaces", routeId] });
-      onSuccess?.();
     }
   });
 }

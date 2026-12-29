@@ -95,6 +95,25 @@ def test_a_removal_late_in_a_round_restarts_the_earlier_tasks() -> None:
     assert readback.add_round([run(HISTORY), run(SESSIONS)]) is True
 
 
+@pytest.mark.parametrize("removal_first", [True, False])
+def test_only_a_pass_started_after_another_tasks_removal_counts(
+    removal_first: bool,
+) -> None:
+    readback = RetentionReadback([HISTORY, SESSIONS])
+    cursor = at(1)
+    history = run(outcome=PARTIAL, app_runs=begun(cursor))
+    removal = run(SESSIONS, disposed=1)
+    # Reports follow commit order. A resumed pass cannot cover rows it read
+    # before the removal, even when both tasks ran in the same round.
+    assert not readback.add_round(
+        [removal, history] if removal_first else [history, removal]
+    )
+    complete = readback.add_round([run(app_runs=resumed(cursor)), run(SESSIONS)])
+    assert complete is removal_first
+    if not complete:
+        assert readback.add_round([run(), run(SESSIONS)])
+
+
 def test_a_pass_resumed_from_the_restored_cursor_does_not_count() -> None:
     readback = RetentionReadback([HISTORY])
 
@@ -161,6 +180,42 @@ def test_a_round_in_which_nothing_moves_fails() -> None:
                 )
             ]
         )
+
+
+@pytest.mark.parametrize("history_first", [True, False])
+def test_repeating_an_independent_task_does_not_starve_history(
+    history_first: bool,
+) -> None:
+    readback = RetentionReadback([HISTORY, SESSIONS])
+    first, second = at(1), at(2)
+
+    def add(history: RetentionRunReport) -> bool:
+        sessions = run(SESSIONS)
+        return readback.add_round(
+            [history, sessions] if history_first else [sessions, history]
+        )
+
+    assert not add(run(outcome=PARTIAL, questions=begun(first), app_runs=NOT_REACHED))
+    assert not add(
+        run(outcome=PARTIAL, questions=resumed(first), app_runs=begun(second))
+    )
+    # History spends this round on a new questions pass. Only sessions finishes
+    # a repeated pass, and its budget cannot keep history from reaching app_runs.
+    assert not add(run(outcome=PARTIAL, questions=begun(first), app_runs=NOT_REACHED))
+    assert add(run(questions=resumed(first), app_runs=resumed(second)))
+
+
+def test_unrelated_progress_cannot_hide_a_stalled_task() -> None:
+    readback = RetentionReadback([HISTORY, SESSIONS])
+    stalled = run(outcome=PARTIAL, questions=NOT_REACHED, app_runs=NOT_REACHED)
+    with pytest.raises(RetentionReadbackFailed) as failure:
+        readback.add_round(
+            [stalled, run(SESSIONS, outcome=PARTIAL, sessions=begun(at(1)))]
+        )
+    assert failure.value.reasons == (
+        f"{HISTORY}.questions: no progress",
+        f"{HISTORY}.app_runs: no progress",
+    )
 
 
 def test_a_step_starved_by_a_repeating_finished_step_fails() -> None:

@@ -493,6 +493,20 @@ class UsersRepository:
             counts=state_counts,  # Include counts for both states
         )
 
+    async def get_oldest_user_in_tenant(self, tenant_id: UUID) -> UserInDB | None:
+        """Person context for the user-bound model repository during migration.
+
+        The operator's migration is attributed separately to the system account.
+        """
+        query = (
+            sa.select(Users)
+            .where(Users.tenant_id == tenant_id)
+            .where(Users.is_system_user.is_(False))
+            .order_by(Users.created_at, Users.id)
+            .limit(1)
+        )
+        return await self._get_model_from_query(query)
+
     async def list_users_by_tenant_id(self, tenant_id: UUID) -> list[UserInDB]:
         query = sa.select(Users).where(
             Users.deleted_at.is_(None),

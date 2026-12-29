@@ -2,13 +2,17 @@ import { Callout } from "nextra/components";
 
 # Architecture
 
-Eneo is a modular monolith: one FastAPI backend, one SvelteKit frontend, one
-background worker that runs the same backend image, PostgreSQL with pgvector,
-and Redis. The bundled tool runtime runs Eneo-maintained compute and file tools
+FastAPI serves the React app and API from one backend image. A background
+worker uses the same image. Eneo uses PostgreSQL with pgvector and Redis.
+The Svelte app remains available for existing installations and rollback
+during the transition. The bundled tool runtime runs Eneo-maintained compute and file tools
 in a separate container. Docker Compose supplies the reference deployment;
 Traefik fronts the application, while the runtime stays on the private network.
 
 ## High-Level Overview
+
+The diagram shows the Svelte deployment. In the default React setup, Traefik
+routes the web app and API to FastAPI. See [routing options](/guides/deployment#choose-web-app).
 
 <div className="bg-white dark:bg-white p-4 rounded-lg border border-gray-200 dark:border-gray-700 my-8">
 
@@ -19,7 +23,8 @@ Traefik fronts the application, while the runtime stays on the private network.
 | Component     | Technology                                             | Reference deployment                       |
 | ------------- | ------------------------------------------------------ | ------------------------------------------ |
 | Reverse proxy | Traefik v3 with Let's Encrypt                          | `traefik` container, ports 80/443          |
-| Frontend      | SvelteKit 2, Svelte 5, TypeScript, Tailwind CSS 4      | `ghcr.io/eneo-ai/eneo-frontend`, port 3000 |
+| Frontend      | React, Vite, TypeScript, Astryx | Served by the backend on port 8000 |
+| Maintenance frontend | SvelteKit 2, Svelte 5, TypeScript, Tailwind CSS 4      | `ghcr.io/eneo-ai/eneo-frontend`, port 3000 |
 | Backend API   | FastAPI on Python 3.11, SQLAlchemy 2 (async), Pydantic 2 | `ghcr.io/eneo-ai/eneo-backend`, port 8000  |
 | Worker        | ARQ (Redis-backed async task queue)                    | Same backend image, `RUN_AS_WORKER=true`   |
 | Database      | PostgreSQL 16 with pgvector                            | `pgvector/pgvector:pg16`                   |
@@ -52,7 +57,13 @@ and deployment, see [MCP Servers](/guides/mcp-servers#interactive-tool-views).
 
 ## Core Components
 
-### Frontend (SvelteKit)
+### Frontend
+
+Implement new features in `apps/web-next`. The React SPA uses TanStack
+Router and Query. Vite builds static files, FastAPI handles sessions and
+sign-in, and Astryx supplies UI components.
+
+### SvelteKit maintenance [#frontend-sveltekit]
 
 **Technology stack:**
 
@@ -80,7 +91,8 @@ and deployment, see [MCP Servers](/guides/mcp-servers#interactive-tool-views).
 ```
 frontend/
 ├── apps/
-│   ├── web/                     # SvelteKit application
+│   ├── web-next/                # React application
+│   ├── web/                     # SvelteKit maintenance
 │   │   └── src/
 │   │       ├── routes/
 │   │       │   ├── (app)/       # spaces, assistants, admin, dashboard, account
@@ -490,31 +502,22 @@ so no login session lives in Redis.
 
 - TLS termination with automatic Let's Encrypt certificates (HTTP challenge)
 - HTTP to HTTPS redirect
-- Routing by path: the backend receives `/api`, `/scim`, `/docs`,
-  `/openapi.json`, and `/version`; everything else goes to the frontend
-
-**Configuration** (from `docs/deployment/docker-compose.yml`):
-
-```yaml
-backend:
-  labels:
-    - "traefik.http.routers.eneo-backend-secure.rule=Host(`your-domain.com`) && (PathPrefix(`/api`) || PathPrefix(`/scim`) || PathPrefix(`/docs`) || PathPrefix(`/openapi.json`) || PathPrefix(`/version`))"
-    - "traefik.http.routers.eneo-backend-secure.tls.certresolver=letsencrypt"
-    - "traefik.http.services.eneo-backend-svc.loadbalancer.server.port=8000"
-    - "traefik.http.routers.eneo-backend-secure.priority=10"
-
-frontend:
-  labels:
-    - "traefik.http.routers.eneo-frontend-secure.rule=Host(`your-domain.com`)"
-    - "traefik.http.services.eneo-frontend-svc.loadbalancer.server.port=3000"
-    - "traefik.http.routers.eneo-frontend-secure.priority=1"
-```
+- Routing the web app and API to FastAPI on new installations. Existing
+  deployments can keep Svelte on the main host or switch back to it. See
+  the [routing instructions](/guides/deployment#choose-web-app) for priorities
+  and callbacks.
 
 ---
 
 ## Data Flow
 
 ### User Authentication Flow
+
+The React app signs in through FastAPI, which sets an HTTP-only browser
+session cookie. See [the deployment guide](/guides/deployment#choose-web-app)
+for callback registration when moving between apps.
+
+Svelte uses a separate login flow through its Node server.
 
 ```
 Browser ──POST /login (SvelteKit form action)──▶ Frontend server
@@ -710,6 +713,12 @@ correlating a user report with server logs.
 ---
 
 ## Technology Decisions
+
+### Why React and Vite?
+
+FastAPI serves the static app and manages browser sessions, so the React
+deployment can use the same service for pages and API requests. Astryx
+provides the component library for new frontend work.
 
 ### Why SvelteKit?
 

@@ -35,9 +35,11 @@
   } = $props();
 </script>
 
+<!-- NOTE: no `role="group"`, which upstream has. Around a radio button or checkbox
+  inside a Field.Label it keeps Chrome from reading the label's text, which leaves
+  the control without a name. -->
 <div
   bind:this={ref}
-  role="group"
   data-slot="field"
   data-orientation={orientation}
   class={cn(fieldVariants({ orientation }), className)}

@@ -24,6 +24,7 @@ import { toastApiError } from "@/lib/api/toast";
 import { toast } from "@/lib/toast";
 import {
   SHAREPOINT_APP_KEY,
+  useSharePointConflict,
   SHAREPOINT_SUBSCRIPTIONS_KEY,
   TENANT_INTEGRATIONS_KEY
 } from "./integrations";
@@ -38,39 +39,57 @@ export function SharePointAppDeleteDialog({
   open,
   onOpenChange,
   onDeleted,
+  revision,
   simulate = false
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   simulate?: boolean;
+  revision?: string;
   /** After the app is gone, before the dialog closes. */
   onDeleted?: () => void;
 }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
+  const handleConflict = useSharePointConflict();
   const [confirm, setConfirm] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const confirmRef = useRef<HTMLInputElement>(null);
 
   const remove = useMutation({
-    mutationFn: () => unwrap(browserApi.DELETE("/api/v1/admin/sharepoint/app")),
+    mutationFn: (expectedRevision: string) =>
+      unwrap(
+        browserApi.DELETE("/api/v1/admin/sharepoint/app", {
+          params: { query: { expected_revision: expectedRevision } }
+        })
+      ),
     onSuccess: () => {
       toast.success(t("sharepoint_app_deleted_successfully"));
       for (const key of [SHAREPOINT_APP_KEY, SHAREPOINT_SUBSCRIPTIONS_KEY, TENANT_INTEGRATIONS_KEY])
         void queryClient.invalidateQueries({ queryKey: key });
-      setConfirm("");
-      setSubmitted(false);
       onDeleted?.();
-      onOpenChange(false);
+      changeOpen(false);
     },
-    onError: (error) => toastApiError(error, t)
+    onError: (error) => {
+      if (handleConflict(error)) changeOpen(false);
+      else toastApiError(error, t);
+    }
   });
 
   const confirmed = confirm.trim().toUpperCase() === CONFIRM_WORD;
   const problem =
     submitted && !confirmed ? t("form_problem_confirm_mismatch", { value: CONFIRM_WORD }) : null;
 
+  function changeOpen(next: boolean) {
+    if (!next) {
+      setConfirm("");
+      setSubmitted(false);
+    }
+    onOpenChange(next);
+  }
+
   function deleteApp() {
+    if (remove.isPending) return;
     if (!confirmed) {
       revealProblems(() => setSubmitted(true), confirmRef.current);
       return;
@@ -81,11 +100,11 @@ export function SharePointAppDeleteDialog({
       onOpenChange(false);
       return;
     }
-    remove.mutate();
+    if (revision) remove.mutate(revision);
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("delete_sharepoint_app")}</DialogTitle>
@@ -125,7 +144,7 @@ export function SharePointAppDeleteDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => changeOpen(false)}>
             {t("cancel")}
           </Button>
           {/* Never disabled: busy, it keeps focus and a second press is ignored. */}

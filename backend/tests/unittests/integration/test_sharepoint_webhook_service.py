@@ -140,6 +140,8 @@ def mock_knowledge_db():
     knowledge.folder_path = None
     knowledge.selected_item_type = "site_root"
     knowledge.delta_token = None
+    knowledge.full_sync_retry_at = None
+    knowledge.last_sync_status = "never"
     knowledge.name = "Test SharePoint Integration"
     return knowledge
 
@@ -974,6 +976,8 @@ async def test_onedrive_queued_job_contains_drive_id(
     knowledge.folder_path = None
     knowledge.selected_item_type = "site_root"
     knowledge.delta_token = None
+    knowledge.full_sync_retry_at = None
+    knowledge.last_sync_status = "never"
     knowledge.name = "OneDrive Integration"
 
     user_integration = MagicMock()

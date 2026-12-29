@@ -25,7 +25,7 @@
   import AdminCrawlerSchedulerHealth from "./AdminCrawlerSchedulerHealth.svelte";
   import AdminCrawlerScheduleTable from "./AdminCrawlerScheduleTable.svelte";
   import { intervalLabel, type ScheduleSort } from "./scheduleFormat";
-  import CrawlLoadError from "$lib/features/knowledge/CrawlLoadError.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import { crawlRunState, crawlRunStateLabel } from "$lib/features/knowledge/crawlRunState";
   import { m } from "$lib/paraglide/messages";
   import { getLocale } from "$lib/paraglide/runtime";
@@ -273,6 +273,10 @@
   });
 </script>
 
+<svelte:head>
+  <title>Eneo.ai – {m.admin()} – {m.admin_crawler_title()}</title>
+</svelte:head>
+
 <Page.Root>
   <Page.Header>
     <Page.Title title={m.admin_crawler_title()} />
@@ -510,7 +514,7 @@
               </form>
 
               {#if loadFailed}
-                <CrawlLoadError
+                <LoadError
                   message={overview && !rowsStale
                     ? m.admin_crawler_refresh_error()
                     : m.admin_crawler_error()}
@@ -536,6 +540,16 @@
                       detailsOpen = true;
                     }}
                   />
+                {:else if view !== "schedule" && overview && !rowsStale && overview.items.length === 0}
+                  <p class="py-12 text-center text-sm">
+                    {search || status !== "all"
+                      ? m.admin_crawler_empty_filtered()
+                      : view === "active"
+                        ? m.admin_crawler_empty_active()
+                        : view === "all"
+                          ? m.admin_crawler_empty_all()
+                          : m.admin_crawler_empty_recent()}
+                  </p>
                 {:else if view !== "schedule" && overview && !rowsStale}
                   <Table.Root class="min-w-[960px]">
                     <Table.Caption class="sr-only"
@@ -593,18 +607,6 @@
                           </Table.Cell>
                           <Table.Cell class="text-xs">{date(item.last_indexed_at)}</Table.Cell>
                         </Table.Row>
-                      {:else}
-                        <Table.Row
-                          ><Table.Cell colspan={6} class="py-12 text-center">
-                            {search || status !== "all"
-                              ? m.admin_crawler_empty_filtered()
-                              : view === "active"
-                                ? m.admin_crawler_empty_active()
-                                : view === "all"
-                                  ? m.admin_crawler_empty_all()
-                                  : m.admin_crawler_empty_recent()}
-                          </Table.Cell></Table.Row
-                        >
                       {/each}
                     </Table.Body>
                   </Table.Root>

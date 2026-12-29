@@ -1,23 +1,35 @@
+import type { Element, ElementContent, Root } from "hast";
 import { useTranslations } from "use-intl";
-import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from "react";
+import {
+  answerControl,
+  controlMarker,
+  linkAnswerText
+} from "@/components/ai-elements/answer-markdown";
 import { citationComponents } from "@/components/ai-elements/citation";
 import type { GeneratedDocument } from "./side-panel/document-versions";
 
 /**
- * Document names in an answer. A remark plugin turns every mention of a
+ * Document names in an answer. A rehype plugin turns every mention of a
  * document the conversation holds ("se Projektplan") into a `#eneo-doc-N`
- * link node, N indexing the names it was given, and the `a` component
+ * control marker, N indexing the names it was given, and the `a` component
  * override renders exactly those as buttons that open the document in the
  * side panel. Every other link falls through to the citation link, which
  * handles `#…-cite-N` chips and plain links.
  */
 
-type MdNode = { type: string; value?: string; url?: string; children?: MdNode[] };
-
 const DOC_LINK = /^#eneo-doc-(\d{1,3})$/;
 
-function splitNames(value: string, names: string[]): MdNode[] {
-  const out: MdNode[] = [];
+function splitNames(value: string, names: string[]): ElementContent[] | undefined {
+  const out: ElementContent[] = [];
   let rest = value;
   while (rest) {
     let best: { index: number; at: number } | null = null;
@@ -32,40 +44,19 @@ function splitNames(value: string, names: string[]): MdNode[] {
     if (!best) break;
     const name = names[best.index]!;
     if (best.at > 0) out.push({ type: "text", value: rest.slice(0, best.at) });
-    out.push({
-      type: "link",
-      url: `#eneo-doc-${best.index}`,
-      children: [{ type: "text", value: name }]
-    });
+    out.push(answerControl(`#eneo-doc-${best.index}`, name));
     rest = rest.slice(best.at + name.length);
   }
-  if (out.length === 0) return [{ type: "text", value }];
+  if (out.length === 0) return;
   if (rest) out.push({ type: "text", value: rest });
   return out;
 }
 
-function transform(node: MdNode, names: string[]) {
-  if (!node.children) return;
-  const next: MdNode[] = [];
-  for (const child of node.children) {
-    if (child.type === "text" && child.value) {
-      next.push(...splitNames(child.value, names));
-    } else {
-      // Code and existing links keep their text as it is.
-      if (child.type !== "code" && child.type !== "inlineCode" && child.type !== "link") {
-        transform(child, names);
-      }
-      next.push(child);
-    }
-  }
-  node.children = next;
-}
-
 type DocumentNamesOptions = { names: string[] };
 
-function documentNamesRemark({ names }: DocumentNamesOptions) {
-  return (tree: MdNode) => {
-    if (names.length > 0) transform(tree, names);
+function documentNamesRehype({ names }: DocumentNamesOptions) {
+  return (tree: Root) => {
+    if (names.length > 0) linkAnswerText(tree, (value) => splitNames(value, names));
   };
 }
 
@@ -81,45 +72,91 @@ export function documentNames(documents: readonly GeneratedDocument[]): string[]
   return [...names].sort((a, b) => b.length - a.length);
 }
 
-type DocumentNamesPlugin = [typeof documentNamesRemark, DocumentNamesOptions];
+type DocumentNamesPlugin = [typeof documentNamesRehype, DocumentNamesOptions];
 
-/** The remark plugin list that links document names, stable while the names are. */
-export function useDocumentNameRemarkPlugins(names: string[]): DocumentNamesPlugin[] {
+/** The rehype plugin list that links document names, stable while the names are. */
+export function useDocumentNameRehypePlugins(names: string[]): DocumentNamesPlugin[] {
   const key = names.join("\u0000");
   // Streamdown caches processors by plugin name and serialized options, so
   // the same names give the same processor.
   return useMemo(
-    () => (names.length > 0 ? [[documentNamesRemark, { names }]] : []),
+    () => (names.length > 0 ? [[documentNamesRehype, { names }]] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are compared by content
     [key]
   );
 }
 
-type DocumentLinksValue = {
+const FRAGMENT_PREFIX = "user-content-";
+const NO_TARGETS: ReadonlySet<string> = new Set();
+
+// Streamdown resolves fragments inside one Markdown tree. Text parts around
+// tools have separate trees, so share only the sanitized ids rendered by the
+// direct answer bodies. A streamed block may commit after its parent.
+export function useAnswerFragments(enabled: boolean) {
+  const [targets, setTargets] = useState(NO_TARGETS);
+  const answerRef = useCallback((root: HTMLDivElement | null) => {
+    if (!root) return;
+    const refresh = () => {
+      const elements = root.querySelectorAll<HTMLElement>(
+        `:scope > .eneo-answer [id^="${FRAGMENT_PREFIX}"]`
+      );
+      const next = new Set(Array.from(elements, (element) => element.id));
+      setTargets((current) =>
+        current.size === next.size && [...next].every((id) => current.has(id)) ? current : next
+      );
+    };
+    refresh();
+    const observer = new MutationObserver(refresh);
+    observer.observe(root, { subtree: true, childList: true, attributeFilter: ["id"] });
+    return () => observer.disconnect();
+  }, []);
+  return {
+    answerRef: enabled ? answerRef : undefined,
+    fragmentTargets: enabled ? targets : NO_TARGETS
+  };
+}
+
+function answerHref(href: string | undefined, targets: ReadonlySet<string>) {
+  if (!targets.size || !href?.startsWith("#") || href.length === 1) return href;
+  const fragment = href.slice(1);
+  try {
+    const id = decodeURIComponent(fragment);
+    if (!id.startsWith(FRAGMENT_PREFIX) && targets.has(FRAGMENT_PREFIX + id)) {
+      return "#" + FRAGMENT_PREFIX + fragment;
+    }
+  } catch {
+    // Preserve malformed escapes exactly as they passed URL sanitization.
+  }
+  return href;
+}
+
+type AnswerLinksValue = {
+  fragmentTargets: ReadonlySet<string>;
   names: string[];
   /** The document a name stands for: the newest version of that name. */
   fileFor: (name: string) => GeneratedDocument | undefined;
   onOpen: (file: GeneratedDocument, trigger: HTMLElement) => void;
 };
 
-const DocumentLinksContext = createContext<DocumentLinksValue | null>(null);
+const AnswerLinksContext = createContext<AnswerLinksValue | null>(null);
 
-export function DocumentLinksProvider({
+export function AnswerLinksProvider({
   value,
   children
 }: {
-  value: DocumentLinksValue;
+  value: AnswerLinksValue;
   children: ReactNode;
 }) {
-  return <DocumentLinksContext.Provider value={value}>{children}</DocumentLinksContext.Provider>;
+  return <AnswerLinksContext.Provider value={value}>{children}</AnswerLinksContext.Provider>;
 }
 
 const CitationLink = citationComponents.a;
 
-function AnswerLink(props: ComponentProps<"a"> & { node?: unknown }) {
+function AnswerLink(props: ComponentProps<"a"> & { node?: Element }) {
   const t = useTranslations();
-  const links = useContext(DocumentLinksContext);
-  const match = typeof props.href === "string" ? DOC_LINK.exec(props.href) : null;
+  const links = useContext(AnswerLinksContext);
+  const marker = controlMarker(props.node);
+  const match = marker ? DOC_LINK.exec(marker) : null;
   const name = match && links ? links.names[Number(match[1])] : undefined;
   const file = name ? links?.fileFor(name) : undefined;
   if (file && links) {
@@ -135,7 +172,9 @@ function AnswerLink(props: ComponentProps<"a"> & { node?: unknown }) {
     );
   }
   if (match) return <>{props.children}</>;
-  return <CitationLink {...props} />;
+  return (
+    <CitationLink {...props} href={answerHref(props.href, links?.fragmentTargets ?? NO_TARGETS)} />
+  );
 }
 
 /** Pass to <MessageResponse components={answerLinkComponents}>: document names and citations as controls. */

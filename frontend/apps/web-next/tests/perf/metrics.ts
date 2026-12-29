@@ -11,7 +11,7 @@ export type Metrics = Record<string, Record<string, Summary>>;
 /** An Event Timing entry as the page records it. */
 export type EventEntry = { interactionId: number; startTime: number; duration: number };
 
-/** RUNS from the environment: a positive integer, default 30 (the baseline's sample count). */
+/** RUNS from the environment: a positive integer, default 30. */
 export function parseRuns(value: string | undefined) {
   const runs = Number(value ?? 30);
   if (!Number.isInteger(runs) || runs < 1) {

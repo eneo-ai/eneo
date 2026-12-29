@@ -32,6 +32,7 @@ from eneo.widgets.domain.widget import (
     WidgetTexts,
     WidgetTheme,
 )
+from eneo.widgets.domain.widget_access import WidgetGrant
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 from eneo.widgets.domain.widget_repo import WidgetExposurePath
 
@@ -48,18 +49,20 @@ def to_entity(row: Widgets) -> Widget:
         token_generation=row.token_generation,
         revision=row.revision,
         name=row.name,
-        texts=WidgetTexts.model_validate(row.texts or {}),
-        theme=WidgetTheme.model_validate(row.theme or {}),
-        persona=WidgetPersona.model_validate(row.persona or {}),
-        limits=WidgetLimits.model_validate(row.limits or {}),
-        privacy=WidgetPrivacy.model_validate(row.privacy or {}),
+        texts=WidgetTexts.model_validate(row.texts),
+        theme=WidgetTheme.model_validate(row.theme),
+        persona=WidgetPersona.model_validate(row.persona),
+        limits=WidgetLimits.model_validate(row.limits),
+        privacy=WidgetPrivacy.model_validate(row.privacy),
         language=WidgetLanguage(row.language),
-        allowed_origins=list(row.allowed_origins or []),
+        allowed_origins=list(row.allowed_origins),
         bot_protection=BotProtection(row.bot_protection),
         show_sources=row.show_sources,
         show_tool_activity=row.show_tool_activity,
         show_specialist_answers=row.show_specialist_answers,
-        specialists_enabled=row.specialists_enabled,
+        approved_access=[WidgetGrant.model_validate(raw) for raw in row.approved_access]
+        if row.approved_access is not None
+        else None,
         template_id=row.template_id,
         created_by_user_id=row.created_by_user_id,
         activated_by_user_id=row.activated_by_user_id,
@@ -91,7 +94,11 @@ def _to_values(widget: Widget) -> dict[str, Any]:
         "show_sources": widget.show_sources,
         "show_tool_activity": widget.show_tool_activity,
         "show_specialist_answers": widget.show_specialist_answers,
-        "specialists_enabled": widget.specialists_enabled,
+        "approved_access": [
+            grant.model_dump(mode="json") for grant in widget.approved_access
+        ]
+        if widget.approved_access is not None
+        else None,
         "template_id": widget.template_id,
         "created_by_user_id": widget.created_by_user_id,
         "activated_by_user_id": widget.activated_by_user_id,
@@ -177,7 +184,11 @@ class WidgetRepoImpl:
         self, tenant_id: UUID, condition: sa.ColumnElement[bool]
     ) -> list[WidgetExposurePath]:
         roots = (
-            sa.select(Widgets.space_id, Widgets.target_id, Widgets.specialists_enabled)
+            sa.select(
+                Widgets.space_id,
+                Widgets.target_id,
+                Widgets.approved_access,
+            )
             .where(
                 Widgets.tenant_id == tenant_id,
                 Widgets.target_type == WidgetTargetType.ASSISTANT.value,
@@ -189,24 +200,22 @@ class WidgetRepoImpl:
         root_columns = (
             roots.c.space_id,
             roots.c.target_id,
-            roots.c.specialists_enabled,
+            roots.c.approved_access,
         )
         direct = sa.select(*root_columns, roots.c.target_id.label("assistant_id"))
-        children = (
-            sa.select(*root_columns, AssistantSpecialists.specialist_id)
-            .join_from(
-                roots,
-                AssistantSpecialists,
-                roots.c.target_id == AssistantSpecialists.assistant_id,
-            )
-            .where(roots.c.specialists_enabled)
+        children = sa.select(
+            *root_columns, AssistantSpecialists.specialist_id
+        ).join_from(
+            roots,
+            AssistantSpecialists,
+            roots.c.target_id == AssistantSpecialists.assistant_id,
         )
         paths = direct.union_all(children).subquery()
         rows = await self.session.execute(
             sa.select(
                 paths.c.space_id,
                 paths.c.target_id,
-                paths.c.specialists_enabled,
+                paths.c.approved_access,
                 Assistants.id,
                 Assistants.published,
             )
@@ -214,8 +223,14 @@ class WidgetRepoImpl:
             .where(Assistants.space_id == paths.c.space_id, condition)
         )
         return [
-            WidgetExposurePath(space_id, root, enabled, member, published)
-            for space_id, root, enabled, member, published in rows
+            WidgetExposurePath(
+                space_id,
+                root,
+                member,
+                published,
+                tuple(WidgetGrant.model_validate(raw) for raw in grants or ()),
+            )
+            for space_id, root, grants, member, published in rows
         ]
 
     async def collection_exposure_paths(
@@ -285,31 +300,37 @@ class WidgetRepoImpl:
         )
         return [to_entity(row) for row in rows]
 
-    async def list_by_template(
-        self, template_id: UUID, *, include_archived: bool = False
-    ) -> list[Widget]:
+    async def list_by_template(self, template_id: UUID) -> list[Widget]:
         """The followers, locked for the rest of the transaction: a template
         publication writes onto them and must not race a concurrent editor.
         Archived widgets are frozen history and follow nothing."""
-        stmt = sa.select(Widgets).where(Widgets.template_id == template_id)
-        if not include_archived:
-            stmt = stmt.where(Widgets.status != WidgetStatus.ARCHIVED.value)
+        stmt = sa.select(Widgets).where(
+            Widgets.template_id == template_id,
+            Widgets.status != WidgetStatus.ARCHIVED.value,
+        )
         rows = await self.session.scalars(
-            stmt.order_by(Widgets.created_at.asc()).with_for_update()
+            stmt.order_by(Widgets.created_at.asc(), Widgets.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return [to_entity(row) for row in rows]
 
-    async def count_by_template(self, tenant_id: UUID) -> dict[UUID, int]:
-        rows = await self.session.execute(
-            sa.select(Widgets.template_id, sa.func.count())
-            .where(
-                Widgets.tenant_id == tenant_id,
-                Widgets.template_id.is_not(None),
-                Widgets.status != WidgetStatus.ARCHIVED.value,
-            )
-            .group_by(Widgets.template_id)
+    async def follower_ids_by_template(
+        self, tenant_id: UUID, template_id: UUID | None = None
+    ) -> dict[UUID, list[UUID]]:
+        """Read only the IDs needed for the publication review, without locking."""
+        stmt = sa.select(Widgets.template_id, Widgets.id).where(
+            Widgets.tenant_id == tenant_id,
+            Widgets.template_id.is_not(None),
+            Widgets.status != WidgetStatus.ARCHIVED.value,
         )
-        return {template_id: int(count) for template_id, count in rows.all()}
+        if template_id is not None:
+            stmt = stmt.where(Widgets.template_id == template_id)
+        followers: dict[UUID, list[UUID]] = {}
+        for linked_id, widget_id in await self.session.execute(stmt):
+            assert linked_id is not None
+            followers.setdefault(linked_id, []).append(widget_id)
+        return followers
 
     async def is_target_published(self, widget: Widget) -> bool:
         """Whether the assistant behind the widget is still published in its

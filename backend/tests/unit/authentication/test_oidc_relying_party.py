@@ -205,14 +205,6 @@ async def test_a_provider_that_ignores_pkce_still_signs_in(monkeypatch):
         pytest.param(
             FakeOidcProvider(token_claims={"iat": NOW + 600}), id="future-iat"
         ),
-        pytest.param(
-            FakeOidcProvider(token_claims={"auth_time": NOW + 600}),
-            id="future-auth-time",
-        ),
-        pytest.param(FakeOidcProvider(token_claims={"acr": 2}), id="acr-not-text"),
-        pytest.param(
-            FakeOidcProvider(token_claims={"amr": "pwd"}), id="amr-not-a-list"
-        ),
         pytest.param(FakeOidcProvider(token_claims={"sub": DROP}), id="missing-sub"),
     ],
 )
@@ -254,6 +246,24 @@ async def test_an_id_token_without_an_optional_claim_signs_in(monkeypatch, claim
     assert login.signed_in_user(await login.sign_in())
     (id_token,) = provider.id_tokens
     assert claim not in jwt.decode(id_token, options={"verify_signature": False})
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        pytest.param({"acr": 2}, id="acr-not-text"),
+        pytest.param({"amr": "pwd"}, id="amr-not-a-list"),
+        pytest.param({"amr": [1]}, id="amr-not-texts"),
+        pytest.param({"auth_time": str(NOW)}, id="auth-time-as-text"),
+        pytest.param({"auth_time": NOW + 86_400}, id="future-auth-time"),
+        pytest.param({"auth_time": float("nan")}, id="auth-time-not-a-number"),
+    ],
+)
+async def test_an_unused_claim_in_an_unexpected_form_signs_in(monkeypatch, claims):
+    provider = FakeOidcProvider(token_claims=claims)
+    login = Login(monkeypatch, provider, existing_email="user@example.com")
+
+    assert login.signed_in_user(await login.sign_in())
 
 
 class TestIssuerParameter:
@@ -382,8 +392,21 @@ class TestIssuerBoundAtInitiate:
         assert login.audit.logged_events == []
 
 
-async def test_the_verified_authentication_carries_the_provider_facts(monkeypatch):
-    provider = FakeOidcProvider(token_claims={"acr": "level-2", "amr": ["pwd", "otp"]})
+@pytest.mark.parametrize(
+    ("token_claims", "facts"),
+    [
+        (
+            {"acr": "level-2", "amr": ["pwd", "otp"], "auth_time": NOW - 60},
+            ("level-2", ("pwd", "otp"), NOW - 60),
+        ),
+        ({"acr": 2, "amr": "pwd", "auth_time": NOW + 86_400}, (None, None, None)),
+    ],
+    ids=["usable", "unusable"],
+)
+async def test_the_verified_authentication_carries_the_provider_facts(
+    monkeypatch, token_claims, facts
+):
+    provider = FakeOidcProvider(token_claims=token_claims)
     install(monkeypatch, provider)
     profile = await load_profile(
         provider.federation_config(), discovery_ttl_seconds=3600
@@ -416,8 +439,7 @@ async def test_the_verified_authentication_carries_the_provider_facts(monkeypatc
         provider.client_id,
         "subject-0001",
     )
-    assert (verified.acr, verified.amr) == ("level-2", ("pwd", "otp"))
-    assert verified.auth_time == provider.session_auth_time
+    assert (verified.acr, verified.amr, verified.auth_time) == facts
     assert verified.identity().email == "user@example.com"
 
 

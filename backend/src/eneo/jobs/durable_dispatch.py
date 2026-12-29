@@ -26,6 +26,7 @@ _QUEUED_SQL = sa.literal_column("'queued'", type_=sa.String())
 _DURABLE_TASKS_SQL = (
     sa.literal_column("'upload_info_blob'", type_=sa.String()),
     sa.literal_column("'transcription'", type_=sa.String()),
+    sa.literal_column("'pull_sharepoint_content'", type_=sa.String()),
 )
 Enqueue = Callable[[Task, UUID, TaskParams], Awaitable[ArqJob | None]]
 
@@ -68,21 +69,33 @@ async def redispatch_stale_jobs(
     attempted_at = now or datetime.now(timezone.utc)
     statement = stale_dispatch_statement(attempted_at)
     jobs = list((await session.scalars(statement)).all())
-    for job in jobs:
-        job.dispatch_attempted_at = attempted_at
-    await session.flush()
+    if jobs:
+        # Redelivery does not mean a worker started. Preserve the SharePoint
+        # reaper's deadline even during a prolonged queue outage.
+        await session.execute(
+            sa.update(Jobs)
+            .where(Jobs.id.in_([job.id for job in jobs]))
+            .values(
+                dispatch_attempted_at=attempted_at,
+                updated_at=sa.case(
+                    (Jobs.task == Task.PULL_SHAREPOINT_CONTENT, Jobs.updated_at),
+                    else_=sa.func.now(),
+                ),
+            )
+            .execution_options(synchronize_session=False)
+        )
 
     enqueued = 0
     failed: list[UUID] = []
     for job in jobs:
         try:
-            envelope = validate_dispatch_envelope(job.dispatch_envelope)
             task = Task(job.task)
-            if envelope.task != task:
-                raise ValueError("task does not match the persisted job")
-            if envelope.params.user_id != job.user_id:
-                raise ValueError("user does not match the persisted job")
+            envelope = validate_dispatch_envelope(
+                job.dispatch_envelope, task=task, user_id=job.user_id
+            )
         except (ValidationError, ValueError) as exc:
+            if job.task == Task.PULL_SHAREPOINT_CONTENT:
+                job.dispatch_envelope = None
             job.status = Status.FAILED.value
             job.finished_at = attempted_at
             job.result_location = None

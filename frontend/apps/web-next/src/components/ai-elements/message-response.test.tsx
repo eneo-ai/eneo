@@ -9,7 +9,7 @@ import {
   CitationSourcesProvider,
   citationComponents,
   citationNumber,
-  remarkCitations
+  rehypeCitations
 } from "./citation";
 import { answerHeadingLevel } from "./markdown-components";
 import { katexStore } from "./math";
@@ -51,10 +51,10 @@ function Answer({
   onOpenSource: (index: number, trigger: HTMLElement) => void;
 }) {
   // Memoized like the chat does, so blocks are not re-parsed every render.
-  const remarkPlugins = useMemo(() => [remarkCitations(SOURCES.length, "msg-1")], []);
+  const rehypePlugins = useMemo(() => [rehypeCitations(SOURCES.length, "msg-1")], []);
   return (
     <CitationSourcesProvider value={SOURCES} prefix="msg-1" onOpenSource={onOpenSource}>
-      <MessageResponse remarkPlugins={remarkPlugins} components={citationComponents}>
+      <MessageResponse rehypePlugins={rehypePlugins} components={citationComponents}>
         {resolveInrefs(text, SOURCE_IDS)}
       </MessageResponse>
     </CitationSourcesProvider>
@@ -69,7 +69,7 @@ function renderAnswer(
 }
 
 describe("MessageResponse", () => {
-  // Regression: passing remarkPlugins replaced Streamdown's defaults (GFM), so
+  // Regression: passing rehypePlugins replaced Streamdown's defaults (GFM), so
   // tables rendered as raw `| a | b |` text.
   it("renders GFM tables as real tables while citations still resolve", () => {
     const { container } = renderAnswer();
@@ -180,6 +180,14 @@ describe("MessageResponse", () => {
     expect(container.querySelector("a[href], img[src]")).toBeNull();
   });
 
+  it("isolates answer IDs from the page and keeps links to those headings working", () => {
+    renderAnswer(vi.fn(), '<h3 id="main-content">Avsnitt</h3>\n\n[Hoppa](#main-content)');
+    const heading = screen.getByRole("heading", { name: "Avsnitt" });
+    expect(heading.id).toBeTruthy();
+    expect(heading.id).not.toBe("main-content");
+    expect(screen.getByRole("link", { name: "Hoppa" }).getAttribute("href")).toBe(`#${heading.id}`);
+  });
+
   it("keeps safe links, relative citations and image URLs usable", () => {
     renderAnswer(
       vi.fn(),
@@ -212,6 +220,13 @@ describe("MessageResponse", () => {
     expect(screen.getByRole("link", { name: "Källtext" }).getAttribute("href")).toBe(
       "https://example.com/"
     );
+  });
+
+  it("shows a finished text in full, also after a sign that could begin a tag", () => {
+    const text = "Om a <b gäller taxan.\n\nSista dagen är **31 mars**.";
+    const { container } = renderInApp(<MessageResponse>{text}</MessageResponse>);
+    expect(container.textContent).toContain("Om a <b gäller taxan.");
+    expect(container.textContent).toContain("Sista dagen är 31 mars.");
   });
 
   it("keeps the inert image loading placeholder until the image URL arrives", () => {

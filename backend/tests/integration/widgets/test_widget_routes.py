@@ -106,7 +106,9 @@ async def test_widget_lifecycle(client, admin_token, space_with_assistant):
 
     # Draft cannot be activated while blockers remain.
     resp = await client.post(
-        f"/api/v1/widgets/{widget_id}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 400, resp.text
     assert "allowed_origins_empty" in resp.text
@@ -148,7 +150,9 @@ async def test_widget_lifecycle(client, admin_token, space_with_assistant):
     await _publish(client, admin_token, assistant_id)
 
     resp = await client.post(
-        f"/api/v1/widgets/{widget_id}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "active"
@@ -158,7 +162,7 @@ async def test_widget_lifecycle(client, admin_token, space_with_assistant):
         f"/api/v1/widgets/{widget_id}/pause/", headers=_auth(admin_token)
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["status"] == "paused"
+    assert resp.json()["status"] == "paused_by_admin"
     assert resp.json()["token_generation"] == 2
 
     resp = await client.post(
@@ -260,9 +264,99 @@ async def test_widget_permissions(
     )
     widget_id = resp.json()["id"]
     resp = await client.post(
-        f"/api/v1/widgets/{widget_id}/activate/", headers=_auth(regular_user_token)
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=_auth(regular_user_token),
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code in (403, 404), resp.text
+
+
+async def _add_widget_editor(client, admin_token, widget_editor, active_widget):
+    member = await client.post(
+        f"/api/v1/spaces/{active_widget['space_id']}/members/",
+        json={"id": str(widget_editor.id), "role": "editor"},
+        headers=_auth(admin_token),
+    )
+    assert member.status_code in (200, 201), member.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_admin_can_lock_an_editor_pause_without_republishing(
+    client, admin_token, widget_editor, active_widget
+):
+    await _add_widget_editor(client, admin_token, widget_editor, active_widget)
+    admin = _auth(admin_token)
+    editor = _auth(widget_editor.token)
+    widget_id = active_widget["id"]
+    path = f"/api/v1/widgets/{widget_id}/"
+    paused = (await client.post(path + "pause/", headers=editor)).json()
+    assert paused["status"] == "paused"
+    assert (await client.post(path + "pause/", headers=editor)).status_code == 400
+    review = await _reviewed_activation(client, widget_editor.token, widget_id)
+
+    response = await client.post(path + "pause/", headers=admin)
+    assert response.status_code == 200, response.text
+    locked = response.json()
+    assert locked["status"] == "paused_by_admin"
+    assert locked["paused_at"] == paused["paused_at"]
+    assert locked["token_generation"] == paused["token_generation"]
+    assert locked["revision"] > paused["revision"]
+    assert (await client.post(path + "pause/", headers=editor)).status_code == 400
+    assert (await client.post(path + "pause/", headers=admin)).status_code == 400
+
+    # Even a pending activation cannot override the administrator's decision.
+    assert (
+        await client.post(path + "activate/", headers=editor, json=review)
+    ).status_code == 403
+    assert (
+        await client.post(path + "activate/", headers=admin, json=review)
+    ).status_code == 409
+    current = await _reviewed_activation(client, admin_token, widget_id)
+    assert (
+        await client.post(path + "activate/", headers=editor, json=current)
+    ).status_code == 403
+    resumed = await client.post(path + "activate/", headers=admin, json=current)
+    assert resumed.json()["status"] == "active"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_only_admins_resume_an_admin_pause_even_after_policy_relaxation(
+    client, admin_token, widget_editor, active_widget
+):
+    await _add_widget_editor(client, admin_token, widget_editor, active_widget)
+    admin = _auth(admin_token)
+    editor = _auth(widget_editor.token)
+    widget_id = active_widget["id"]
+    path = f"/api/v1/widgets/{widget_id}/"
+
+    async def activate(token):
+        return await client.post(
+            path + "activate/",
+            headers=_auth(token),
+            json=await _reviewed_activation(client, token, widget_id),
+        )
+
+    paused = await client.post(path + "pause/", headers=editor)
+    assert paused.json()["status"] == "paused"
+    assert (await activate(widget_editor.token)).status_code == 200
+    policy_path = "/api/v1/admin/widget-policy/"
+    for required in (True, False):
+        policy = await client.patch(
+            policy_path, headers=admin, json={"require_admin_approval": required}
+        )
+        assert policy.json()["require_admin_approval"] is required
+        if required:
+            paused = await client.post(path + "pause/", headers=admin)
+            assert paused.json()["status"] == "paused_by_admin"
+        assert (await activate(widget_editor.token)).status_code == 403
+    assert (await client.get(path, headers=editor)).json()[
+        "status"
+    ] == "paused_by_admin"
+    assert (await activate(admin_token)).status_code == 200
+    assert (await client.post(path + "pause/", headers=editor)).status_code == 200
+    assert (await activate(widget_editor.token)).status_code == 200
 
 
 @pytest.mark.integration
@@ -271,6 +365,8 @@ async def test_widget_policy_endpoints(client, admin_token, regular_user_token):
     resp = await client.get("/api/v1/admin/widget-policy/", headers=_auth(admin_token))
     assert resp.status_code == 200, resp.text
     assert resp.json()["max_daily_token_budget"] == 2_000_000
+    assert resp.json()["require_admin_approval"] is False
+    assert resp.json()["require_access_approval"] is False
 
     resp = await client.patch(
         "/api/v1/admin/widget-policy/",
@@ -319,16 +415,30 @@ async def test_widget_editors_read_the_policy_but_cannot_change_it(
         "min_retention_days": 0,
         "max_retention_days": 120,
         "allow_external_tools": True,
+        "allow_web_search": True,
+        "require_admin_approval": False,
+        "require_access_approval": False,
     }
 
     resp = await client.patch(
         "/api/v1/admin/widget-policy/",
-        json={"max_daily_token_budget": 5_000_000},
+        json={"max_daily_token_budget": 5_000_000, "require_admin_approval": True},
         headers=_auth(widget_editor_token),
     )
     assert resp.status_code == 403, resp.text
     resp = await client.get("/api/v1/admin/widget-policy/", headers=_auth(admin_token))
     assert resp.json()["max_daily_token_budget"] == 300_000
+    assert resp.json()["require_admin_approval"] is False
+
+
+async def _reviewed_activation(client, token, widget_id):
+    response = await client.get(f"/api/v1/widgets/{widget_id}/", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    widget = response.json()
+    return {
+        "revision": widget["revision"],
+        "access_fingerprint": widget["access_review"]["fingerprint"],
+    }
 
 
 async def _revision(client, token, widget_id) -> int:
@@ -366,7 +476,9 @@ async def test_rule_errors_carry_their_codes(client, admin_token, space_with_ass
     assert detail["message"]
 
     resp = await client.post(
-        f"/api/v1/widgets/{widget_id}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 400, resp.text
     detail = resp.json()["detail"]
@@ -411,6 +523,7 @@ async def test_an_active_widget_keeps_its_disclosure_and_origins(
     assert resp.status_code == 200, resp.text
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template_id}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -496,6 +609,7 @@ async def test_widget_templates(
 
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": template["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -511,6 +625,7 @@ async def test_widget_templates(
     }
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": published["publication_fingerprint"]},
         headers=_auth(regular_user_token),
     )
     assert resp.status_code == 403
@@ -550,7 +665,8 @@ async def test_widget_templates(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["has_unpublished_changes"] is True
-    assert resp.json()["linked_widgets"] == 1
+    draft = resp.json()
+    assert draft["linked_widgets"] == 1
     # The release pickers show is the one widgets get, not the edited draft.
     assert resp.json()["published"]["theme"]["primary_color"] == "#123456"
     resp = await client.get(
@@ -558,9 +674,29 @@ async def test_widget_templates(
     )
     assert resp.json()["theme"]["primary_color"] == "#123456"
 
+    # A missing or stale review must never update a follower or release.
+    publish_path = f"/api/v1/admin/widget-templates/{template['id']}/publish/"
+    assert (
+        await client.post(publish_path, headers=_auth(admin_token))
+    ).status_code == 422
+    stale = await client.post(
+        publish_path,
+        headers=_auth(admin_token),
+        json={"publication_fingerprint": published["publication_fingerprint"]},
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "template_publication_conflict"
+    current = await client.get(
+        f"/api/v1/admin/widget-templates/{template['id']}/", headers=_auth(admin_token)
+    )
+    assert current.json()["publication_fingerprint"] == draft["publication_fingerprint"]
+    assert current.json()["published"] == published["published"]
+    assert await revision(widget["id"]) == widget["revision"]
+
     # Publishing writes the locked groups onto the follower in the same request.
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": draft["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -667,6 +803,7 @@ async def test_null_fields_are_refused_on_a_template_linked_widget(
     template_id = resp.json()["id"]
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template_id}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -725,7 +862,9 @@ async def test_widget_overview(
         headers=_auth(admin_token),
     )
     resp = await client.post(
-        f"/api/v1/widgets/{created[0]['id']}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{created[0]['id']}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, created[0]["id"]),
     )
     assert resp.status_code == 200, resp.text
 
@@ -815,6 +954,65 @@ async def _patch(client, token, widget, **changes):
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_activation_rejects_an_unreviewed_revision(
+    client, admin_token, active_widget
+):
+    path = f"/api/v1/widgets/{active_widget['id']}/"
+    headers = _auth(admin_token)
+    paused = (await client.post(path + "pause/", headers=headers)).json()
+    edited = await _patch(
+        client, admin_token, paused, allowed_origins=["https://new.example.org"]
+    )
+    assert edited.status_code == 200
+    missing = await client.post(path + "activate/", headers=headers)
+    assert missing.status_code == 422
+    missing_review = await client.post(
+        path + "activate/",
+        headers=headers,
+        json={"revision": edited.json()["revision"]},
+    )
+    assert missing_review.status_code == 422
+    review = await _reviewed_activation(client, admin_token, active_widget["id"])
+    for stale in (
+        {**review, "revision": paused["revision"]},
+        {**review, "access_fingerprint": active_widget["access_review"]["fingerprint"]},
+    ):
+        rejected = await client.post(path + "activate/", headers=headers, json=stale)
+        assert rejected.status_code == 409, rejected.text
+        assert (await client.get(path, headers=headers)).json()[
+            "status"
+        ] == "paused_by_admin"
+    reviewed = await client.post(path + "activate/", headers=headers, json=review)
+    assert reviewed.status_code == 200
+    assert reviewed.json()["allowed_origins"] == ["https://new.example.org"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("minimum", "maximum", "expected"), [(0, 0, 0), (60, 120, 60)])
+async def test_new_widgets_start_inside_the_policy(
+    client, admin_token, space_with_assistant, minimum, maximum, expected
+):
+    space_id, assistant_id = space_with_assistant
+    await _publish(client, admin_token, assistant_id)
+    response = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        headers=_auth(admin_token),
+        json={
+            "max_daily_token_budget": 50000,
+            "min_retention_days": minimum,
+            "max_retention_days": maximum,
+        },
+    )
+    assert response.status_code == 200
+    widget = await _create_widget(client, admin_token, space_id, assistant_id)
+    assert widget["privacy"]["retention_days"] == expected
+    assert widget["limits"]["daily_token_budget"] == 50000
+    assert widget["activation_blockers"] == ["allowed_origins_empty"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_persona_avatar_is_the_callers_upload_and_lives_while_shown(
     client, admin_token, widget_editor_token, space_with_assistant
 ):
@@ -895,6 +1093,7 @@ async def test_a_templated_persona_keeps_its_icon_for_every_follower(
     assert resp.status_code == 200, resp.text
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template['id']}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -940,7 +1139,9 @@ async def test_a_templated_persona_keeps_its_icon_for_every_follower(
     assert resp.status_code == 200, resp.text
     await _publish(client, admin_token, assistant_id)
     resp = await client.post(
-        f"/api/v1/widgets/{second['id']}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{second['id']}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, second["id"]),
     )
     assert resp.status_code == 200, resp.text
     resp = await client.get(f"/api/v1/widgets/{second['public_id']}/config/")
@@ -988,7 +1189,9 @@ async def test_a_preview_token_is_minted_for_drafts_and_active_widgets_only(
     assert resp.status_code == 200, resp.text
     await _publish(client, admin_token, assistant_id)
     resp = await client.post(
-        f"/api/v1/widgets/{widget_id}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
     resp = await client.post(
@@ -1086,7 +1289,9 @@ async def test_editor_tool_change_records_the_active_widget_in_the_assistant_aud
     server = await _attach_external_server(db_container, space_id, assistant_id)
     widget = await _draft_for(client, admin_token, space_id, assistant_id)
     resp = await client.post(
-        f"/api/v1/widgets/{widget['id']}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget['id']}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, widget["id"]),
     )
     assert resp.status_code == 200, resp.text
     resp = await client.post(
@@ -1179,6 +1384,12 @@ async def test_a_wildcard_over_a_top_level_domain_is_refused(
 async def test_an_editor_changes_governed_settings_only_while_the_widget_is_paused(
     client, admin_token, widget_editor, space_with_assistant
 ):
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        json={"require_admin_approval": True},
+        headers=_auth(admin_token),
+    )
+    assert policy.status_code == 200, policy.text
     space_id, assistant_id = space_with_assistant
     resp = await client.post(
         f"/api/v1/spaces/{space_id}/members/",
@@ -1211,7 +1422,9 @@ async def test_an_editor_changes_governed_settings_only_while_the_widget_is_paus
     assert resp.status_code == 200, resp.text
     await _publish(client, admin_token, assistant_id)
     resp = await client.post(
-        f"/api/v1/widgets/{widget_id}/activate/", headers=_auth(admin_token)
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=_auth(admin_token),
+        json=await _reviewed_activation(client, admin_token, widget_id),
     )
     assert resp.status_code == 200, resp.text
 
@@ -1248,6 +1461,12 @@ async def test_an_editor_changes_governed_settings_only_while_the_widget_is_paus
 async def test_an_editor_switches_a_live_widgets_template_only_while_it_is_paused(
     client, admin_token, widget_editor, space_with_assistant
 ):
+    policy = await client.patch(
+        "/api/v1/admin/widget-policy/",
+        json={"require_admin_approval": True},
+        headers=_auth(admin_token),
+    )
+    assert policy.status_code == 200, policy.text
     space_id, assistant_id = space_with_assistant
     resp = await client.post(
         f"/api/v1/spaces/{space_id}/members/",
@@ -1273,7 +1492,9 @@ async def test_an_editor_switches_a_live_widgets_template_only_while_it_is_pause
         )
         assert resp.status_code == 200, resp.text
         resp = await client.post(
-            f"/api/v1/admin/widget-templates/{template_id}/publish/", headers=admin
+            f"/api/v1/admin/widget-templates/{template_id}/publish/",
+            json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
+            headers=admin,
         )
         assert resp.status_code == 200, resp.text
         return template_id
@@ -1309,7 +1530,11 @@ async def test_an_editor_switches_a_live_widgets_template_only_while_it_is_pause
     )
     assert resp.status_code == 200, resp.text
     await _publish(client, admin_token, assistant_id)
-    resp = await client.post(f"/api/v1/widgets/{widget_id}/activate/", headers=admin)
+    resp = await client.post(
+        f"/api/v1/widgets/{widget_id}/activate/",
+        headers=admin,
+        json=await _reviewed_activation(client, admin_token, widget_id),
+    )
     assert resp.status_code == 200, resp.text
 
     # Live, leaving the template would drop its lock on the legal texts.

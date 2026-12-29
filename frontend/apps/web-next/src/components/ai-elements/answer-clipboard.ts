@@ -1,4 +1,4 @@
-import type { Root } from "hast";
+import type { Nodes, Root } from "hast";
 import { toText } from "hast-util-to-text";
 import rehypeStringify from "rehype-stringify";
 import remarkParse from "remark-parse";
@@ -24,9 +24,12 @@ export function renderAnswerForClipboard(markdown: string): {
   html: () => Promise<string>;
 } {
   const tree = clipboardParser.runSync(clipboardParser.parse(markdown), markdown) as Root;
+  dropTableLayoutSpace(tree);
+  const textTree = structuredClone(tree);
+  addTableLineBreaks(textTree);
   return {
     // Read before formulas are typeset, so a plain-text paste holds each once.
-    plainText: toText(tree).trim(),
+    plainText: toText(textTree).trim(),
     html: async () => {
       const finish = unified()
         .use(await mathmlSteps(tree))
@@ -34,6 +37,43 @@ export function renderAnswerForClipboard(markdown: string): {
       return finish.stringify(finish.runSync(structuredClone(tree)) as Root);
     }
   };
+}
+
+const TABLE_PARTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+
+/**
+ * Removes the line breaks between a table's rows and cells. A browser ignores
+ * them, but `toText` writes each as a space, which would put one before every
+ * cell but the first in a pasted table.
+ */
+function dropTableLayoutSpace(node: Nodes): void {
+  if (!("children" in node)) return;
+  if (node.type === "element" && TABLE_PARTS.has(node.tagName)) {
+    node.children = node.children.filter(
+      (child) => child.type !== "text" || child.value.trim() !== ""
+    );
+  }
+  node.children.forEach(dropTableLayoutSpace);
+}
+
+const ROW_GROUPS = new Set(["thead", "tbody", "tfoot"]);
+
+/**
+ * Starts each group of table rows on a new line, for `toText` only: it breaks
+ * the line between rows of the same group but not between groups, and does not
+ * count a table as a block. Without this the header runs into the first row,
+ * and a caption (bare content once sanitized) into the header.
+ */
+function addTableLineBreaks(node: Nodes): void {
+  if (!("children" in node)) return;
+  node.children.forEach(addTableLineBreaks);
+  if (node.type !== "element" || node.tagName !== "table") return;
+  node.tagName = "div";
+  node.children = node.children.flatMap((part, index) =>
+    index > 0 && part.type === "element" && ROW_GROUPS.has(part.tagName)
+      ? [{ type: "element", tagName: "br", properties: {}, children: [] }, part]
+      : [part]
+  );
 }
 
 /**

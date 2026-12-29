@@ -5,7 +5,7 @@ import { SpaceProvider } from "@/features/spaces/use-space";
 import { browserApi } from "@/lib/api/browser";
 import { readFresh } from "@/lib/api/query";
 import { DEFAULT_LANDING } from "@/lib/auth/safe-next";
-import { spaceTitle } from "@/lib/route-head";
+import { spaceTitle, unavailableTitle } from "@/lib/route-head";
 import { notFoundOn404, requirePermission } from "@/lib/route-helpers";
 
 export const Route = createFileRoute("/_app/spaces/$spaceId")({
@@ -21,7 +21,7 @@ export const Route = createFileRoute("/_app/spaces/$spaceId")({
     handler: ({ context, params }) =>
       notFoundOn404(readFresh(context.queryClient, spaceQueryOptions(browserApi, params.spaceId)))
   },
-  head: ({ matches, match }) => spaceTitle(matches, match.context.t),
+  head: ({ matches, match }) => spaceTitle(matches, match.context.t, unavailableTitle(match)),
   component: SpaceLayout
 });
 

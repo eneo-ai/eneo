@@ -191,7 +191,8 @@ function getIntegrationFailureMessage(error: EneoError): string | undefined {
  * Resolution order:
  * 1. Eneo backend error with a mapped error code → localized i18n message
  * 2. Eneo backend error without mapping → backend's readable message (English fallback)
- * 3. Other errors → `fallback`, or the generic "Something went wrong"
+ * 3. Other errors → `fallback`, or that the server could not be reached, or the generic
+ *    "Something went wrong"
  *
  * Pass `fallback` when the call site knows what failed — "The Skill could not be
  * deleted" beats "Something went wrong" for a network error or a thrown string.
@@ -214,6 +215,7 @@ export function getErrorMessage(error: unknown, fallback?: string): string {
     if (readable) {
       return readable;
     }
+    if (error.stage === "CONNECTION") return fallback ?? m.error_connecting_to_server();
   }
   return fallback ?? m.request_failed();
 }

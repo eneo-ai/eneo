@@ -1,4 +1,5 @@
 import type { RouterContext } from "@/router";
+import { isForbidden } from "./api/errors";
 import type { Schema } from "./api/models";
 
 /**
@@ -39,6 +40,22 @@ export function spaceTitle(matches: readonly TitleMatch[], t: RouterContext["t"]
   const space = matches.find((match) => match.routeId === "/_app/spaces/$spaceId")?.loaderData as
     SpaceNameData | undefined;
   return title(page, space && spaceName(space, t));
+}
+
+/**
+ * The page title of a route that could not be shown and has no name of its own
+ * to fall back on: the heading of the page shown instead. Undefined for a route
+ * that loaded.
+ */
+export function unavailableTitle(match: {
+  status: string;
+  error?: unknown;
+  context: Pick<RouterContext, "t">;
+}): string | undefined {
+  const { t } = match.context;
+  if (match.status === "notFound") return t("page_not_found");
+  if (match.status !== "error") return undefined;
+  return t(isForbidden(match.error) ? "shell_no_access_title" : "something_went_wrong");
 }
 
 /** A resource's own name, or its translated page name when loading failed. */

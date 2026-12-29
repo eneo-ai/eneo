@@ -1,4 +1,3 @@
-import logging
 from datetime import datetime
 from typing import Annotated, Literal, Optional
 from uuid import UUID
@@ -19,8 +18,6 @@ from eneo.token_usage.presentation.token_usage_models import (
     UserTokenUsageSummary,
     UserTokenUsageSummaryDetail,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -155,19 +152,13 @@ async def get_user_summary(
     If no dates are provided, returns summary for the last 30 days.
     Note: If no time is provided in datetime parameters, time components default to 00:00:00.
     """
-    try:
-        token_usage_service = container.token_usage_service()
+    token_usage_service = container.token_usage_service()
 
-        user_summary = await token_usage_service.get_single_user_summary(
-            user_id=user_id, start_date=start_date, end_date=end_date
-        )
+    user_summary = await token_usage_service.get_single_user_summary(
+        user_id=user_id, start_date=start_date, end_date=end_date
+    )
 
-        return UserTokenUsageSummaryDetail.from_domain(user_summary)
-    except Exception as e:
-        logger.error(
-            f"Error getting user summary for {user_id}: {str(e)}", exc_info=True
-        )
-        raise
+    return UserTokenUsageSummaryDetail.from_domain(user_summary)
 
 
 @router.get(

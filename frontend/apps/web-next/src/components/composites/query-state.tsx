@@ -70,7 +70,7 @@ export type ListErrorProps = {
  * refetch. Use ListError directly for a failed save or other mutation.
  *
  * @example
- * {saveError != null && <ListError error={saveError} title={t("skills_bindings_save_error")} />}
+ * {saveError != null && <ListError error={saveError} title={t("save_failed")} />}
  *
  * @example
  * {blockingError(query) ? (

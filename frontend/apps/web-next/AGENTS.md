@@ -4,24 +4,14 @@ Rules for humans and AI agents working in `frontend/apps/web-next`. The repo
 root [AGENTS.md](../../../AGENTS.md) still applies (documentation and release
 changes).
 
-This app is the optional React/Vite beta with Astryx. SvelteKit remains the
-primary frontend and the default for frontend development; work here must be
-explicitly intended for the beta. See
+This is the primary frontend. Implement all new frontend work here following
 [the frontend development policy](../../../AGENTS.md#frontend-development).
-The UI rules below apply to web-next.
 
-## Vite migration
+## Architecture
 
-On `feat/web-next-vite` and its slice branches, the target is a Vite SPA with
-TanStack Router and Query; FastAPI is the only server. Build framework-neutral
-React in `src/features`, `src/components` and `src/lib`, with routes in
-`src/routes`. Do not reintroduce `src/app` or a frontend auth server. SvelteKit in `apps/web` is the production behaviour reference and
-must not be changed by migration slices.
-
-Follow the migration epic `eneo-web-next-vite-ded5` in Beads from the
-`flows-core` workspace. Land reviewed slices by fast-forward on
-`feat/web-next-vite`; never modify `develop` or merge, approve, close or enable
-auto-merge on a pull request.
+This is a React/Vite SPA with TanStack Router and Query. FastAPI is the only
+server. Keep React in `src/features`, `src/components` and `src/lib`, with routes
+in `src/routes`. Do not reintroduce `src/app` or a frontend auth server.
 
 ## In short
 
@@ -179,6 +169,14 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     unless it is told `presentation="popover"` (the sheet takes no keyboard
     preset, draws no `hasEntriesOnFocus` and reports changes only at its
     Save): use the wrappers in `@/components/astryx/`.
+  - NumberInput saves the nearest bound of a number outside `min` and `max`,
+    so a mistyped limit became another number than the one typed: the wrapper
+    in `@/components/astryx/number-input` keeps it in the field, unsaved, and
+    says what it takes (`outOfRange="reject"`, from our patch). So does
+    "128,000" in a whole-number field, which is 128 in Swedish. `value` is
+    still the last committed number then, so a form holds its save on
+    `onEntryErrorChange`. The wheel does not step the number: it also scrolls
+    the page.
   - A `Collapsible` jumps open and shut unless it is given a
     `useAnimatedLayout` handle: the wrapper in `@/components/astryx/collapsible`
     takes the one the page panel provides (`AnimatedLayoutScope`). The chat
@@ -279,8 +277,9 @@ open), so the index has no bar of its own and names itself with a heading.
   `@astryxdesign/cli`. bun installs only releases at least 7 days old
   (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
   `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
-  makes CommandPalette mark the highlighted option as selected, and gives
-  the layers' slide-rule `<style>` the page's CSP nonce. After an upgrade bun silently skips
+  makes CommandPalette mark the highlighted option as selected, gives
+  the layers' slide-rule `<style>` the page's CSP nonce, and gives NumberInput
+  `outOfRange`. After an upgrade bun silently skips
   the stale patch and the guard tests in `src/components/astryx/` fail:
   recreate it with `bun patch @astryxdesign/core` (keep the diff free of bun's
   `.bun-tag-*` file), or drop a part Astryx has fixed.
@@ -663,24 +662,11 @@ build served by FastAPI. Never loosen the policy.
 
 - use-intl, locales `sv` (default) and `en`. `switchLocale` writes the `eneo_locale` preference cookie and reloads the document so React, router titles and boot data change language together. `AppIntlProvider` owns the Vite app's viewer time zone. Calendar dates and backend day aggregates keep their own semantics.
   No hardcoded UI text (`eneo/no-hardcoded-text`).
-- `src/lib/i18n/messages/{sv,en}.json` are generated; never edit them.
-  `bun run i18n:convert` builds them from the SvelteKit app's catalogs
-  (`apps/web/messages`) with `src/lib/i18n/extra/{sv,en}.json` merged over
-  them, so web-next reuses apps/web's translations and `extra/` holds every
-  string web-next owns.
-- New or changed web-next text goes in `extra/sv.json` and `extra/en.json`
-  (same keys in both; natural Swedish; append a block with your feature's
-  prefix), then run `bun run i18n:convert`. To reword an apps/web string for
-  web-next, add its key to `extra/`. Reuse existing keys when they fit.
-- `bun run lint` (`scripts/check-i18n.mjs`) fails when `messages/*` is not
-  what the converter writes, when `sv` and `en` have different keys, or when a
-  literal `t("key")` is missing.
-- So a change to apps/web's catalogs (e.g. merging `develop`) fails lint until
-  someone runs the converter. That's on purpose: the check can't tell an
-  apps/web change from a hand edit. Review the converter's diff: apps/web's new
-  wording replaces ours unless the key is in `extra/`, and keys apps/web
-  deleted are dropped. Lint lists those first ("It would drop these"): move the
-  ones web-next still uses to `extra/` before you run it.
+- Edit `src/lib/i18n/messages/{sv,en}.json` directly. Keep matching keys in
+  both languages, use natural Swedish and reuse existing keys when they fit.
+  Add new keys with the feature prefix. Use flat keys and ICU strings.
+- `bun run lint` checks for duplicates, locale parity and missing literal
+  `t("key")` lookups. Cover dynamic keys in focused tests.
 - Astryx's own strings (aria labels, pagination, …) come from its Swedish
   catalog through the provider; don't translate them yourself.
 
@@ -823,9 +809,10 @@ and with the text size at 130 %.
   app has mounted.
   Successful authenticated API fixtures use `sessionResponseHeaders(route)`
   from `tests/helpers.ts` to preserve the requesting document's session.
-  Local runs and CI use the complete suite against FastAPI. `E2E_BASE_URL` is
-  required; copy the asset map from the running backend image before testing.
-  Follow `frontend/TESTING.md` for the isolated stack. Vite development does not
+  The merge queue runs the complete suite against FastAPI. Develop PRs can run
+  a smaller sample. See `frontend/TESTING.md` for selection and the isolated stack.
+  Set `E2E_BASE_URL` and copy the asset map from the running backend image.
+  Vite development does not
   satisfy the suite's production CSP and built-asset contracts.
 - Check new UI in light and dark mode, with the keyboard, and at phone width
   (the full manual protocol is in ACCESSIBILITY.md).

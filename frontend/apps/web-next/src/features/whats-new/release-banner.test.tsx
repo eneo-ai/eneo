@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { latestRelease, visibleEntries } from "@eneo/whats-new";
+import type { Release } from "@eneo/whats-new";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toast } from "@/lib/toast";
@@ -16,26 +16,32 @@ const put = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/browser", () => ({ browserApi: { PUT: put, DELETE: vi.fn() } }));
 // The tour itself needs the real pages; here it reports them as unavailable.
 vi.mock("./tour", () => ({ runTour: vi.fn(() => Promise.resolve("unavailable")) }));
-// The tour button exists only for a release with a `showMe` entry; whether the
-// catalog's latest release has one changes from release to release, so the
-// test guarantees one instead of depending on the current notes.
+// The published release needs a date for the account-age check and a tour for the button.
+const latest: Release = {
+  version: "2.3.0",
+  date: "2026-10-29",
+  entries: [
+    {
+      id: "chat",
+      type: "new",
+      area: "chat",
+      title: { en: "Chat", sv: "Chatt" },
+      body: { en: "Body", sv: "Text" },
+      showMe: { href: "/whats-new", anchor: "whats-new" }
+    },
+    {
+      id: "spaces",
+      type: "improved",
+      area: "spaces",
+      title: { en: "Spaces", sv: "Ytor" },
+      body: { en: "Body", sv: "Text" }
+    }
+  ]
+};
 vi.mock("@eneo/whats-new", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@eneo/whats-new")>();
-  const release = actual.latestRelease()!;
-  const tourEntry = actual.visibleEntries(release, () => false)[0]!;
-  const withTour = {
-    ...release,
-    entries: release.entries.map((entry) =>
-      entry === tourEntry
-        ? { ...entry, showMe: { href: "/whats-new", anchor: "whats-new" } }
-        : entry
-    )
-  };
-  return { ...actual, latestRelease: () => withTour };
+  return { ...actual, releasesForVersion: () => [latest] };
 });
-
-const latest = latestRelease()!;
-const count = visibleEntries(latest, () => false).length;
 
 afterEach(() => {
   cleanup();
@@ -81,8 +87,8 @@ describe("WhatsNewBanner", () => {
   it("tells about the release once, without blocking the page", async () => {
     const { container } = renderBanner();
 
-    expect(banner()?.textContent).toContain(`${count} nyheter sedan du var här senast.`);
-    expect(screen.getByRole("link", { name: `Alla ${count} nyheter` }).getAttribute("href")).toBe(
+    expect(banner()?.textContent).toContain("2 nyheter sedan du var här senast.");
+    expect(screen.getByRole("link", { name: "Alla 2 nyheter" }).getAttribute("href")).toBe(
       "/whats-new"
     );
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -164,8 +170,7 @@ describe("WhatsNewBanner", () => {
   });
 
   it("records the release without telling an account created after it", async () => {
-    expect(latest.date).toBeDefined();
-    renderBanner(null, null, testAppContext({ user: { created_at: "2999-01-01T00:00:00Z" } }));
+    renderBanner(null, null, testAppContext({ user: { created_at: "2026-10-30T00:00:00Z" } }));
 
     expect(banner()).toBeNull();
     await waitFor(() =>

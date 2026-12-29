@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { reviewedWidget } from "./org/fixtures";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
@@ -11,23 +12,15 @@ import { WidgetPreview } from "./widget-preview";
 
 const PREVIEW_TOKEN_PATH = "/api/v1/widgets/{id}/preview-token/";
 const WITHHELD =
-  "Organisationens widgetpolicy blockerar externa MCP-verktyg för besökare och i förhandsvisningen.";
+  "Organisationen blockerar assistentens externa MCP-verktyg i widgeten. Webbsökning styrs separat.";
 
 function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "w1",
-    public_id: "wgt_aaaaaaaaaaaaaaaaaaaaaa",
-    status: "draft",
+  return reviewedWidget({
     token_generation: 1,
-    revision: 3,
     language: "sv",
-    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
-    activation_blockers: [],
-    external_tools: [],
-
     updated_at: "2026-09-21T10:00:00Z",
     ...overrides
-  } as unknown as Widget;
+  });
 }
 
 /** Every mint stays pending until the test answers it. */
@@ -111,14 +104,7 @@ describe("WidgetPreview", () => {
     { case: "allowed tools", overrides: {}, note: false }
   ])("says whether it runs without $case", ({ overrides, note }) => {
     mintOnRequest();
-    renderInApp(
-      <WidgetPreview
-        widget={widget({
-          external_tools: [{ id: "m1", name: "Ärenden", tools: [{ id: "t1", name: "Sök" }] }],
-          ...overrides
-        } as Partial<Widget>)}
-      />
-    );
+    renderInApp(<WidgetPreview widget={widget(overrides)} />);
     expect(screen.queryByText(WITHHELD) !== null).toBe(note);
   });
 });

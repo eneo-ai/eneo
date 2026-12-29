@@ -126,6 +126,20 @@ describe.each(fixtures)("$name", (fixture) => {
 });
 
 describe("request body", () => {
+  it("sends an empty question with the uploaded file ids for a file-only message", async () => {
+    const fixture = fixtures.find((item) => item.name === "plain-text")!;
+    fetchMock.mockResolvedValueOnce(sseResponse(toSseBody(fixture.events)));
+    const { chat } = createHarness();
+    const files = [{ id: "file-1" }];
+    await chat.sendMessage({ text: "" }, { body: { assistant_id: "assistant-1", files } });
+
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toMatchObject({
+      question: "",
+      files,
+      stream: true
+    });
+  });
+
   it("sends the ConversationBody (latest question only, stream: true)", async () => {
     await settle(fixtures.find((fixture) => fixture.name === "plain-text")!);
 
@@ -253,8 +267,11 @@ describe("cancelled mid-stream", () => {
     });
 
     await harness.chat.stop();
+    // Pin the SDK's timing here. ChatView itself watches status to enable Send.
+    const statusAfterStop = harness.chat.status;
     await pending;
 
+    expect(statusAfterStop).toBe("ready");
     expect(harness.chat.status).toBe("ready");
     expect(harness.chat.error).toBeUndefined();
     expect(harness.finish()).toMatchObject({ isAbort: true, isError: false });

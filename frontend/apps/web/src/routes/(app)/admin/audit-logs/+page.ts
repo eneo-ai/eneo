@@ -1,42 +1,47 @@
+import type { components } from "@eneo/eneo-js";
+
 // Disable SSR to ensure authentication cookies work reliably during browser refreshes
 // This forces the load function to run in the browser where credentials: 'include' is effective
 export const ssr = false;
 
+type ActionType = components["schemas"]["ActionType"];
+
+function actionNames(value: string | null): string[] {
+  const names = value?.split(",").map((name) => name.trim()) ?? [];
+  return [...new Set(names.filter(Boolean))];
+}
+
 export const load = async (event) => {
   const { eneo } = await event.parent();
 
+  const params = event.url.searchParams;
+  const page = parseInt(params.get("page") || "1");
+  const page_size = parseInt(params.get("page_size") || "100");
+  // Older addresses name a single `action`.
+  const older = actionNames(params.get("action")).filter((name) => name !== "all");
+  const actions = [actionNames(params.get("actions")), older].find((names) => names.length > 0);
+  // The page exports with these as well, so the file holds what the list shows.
+  const filters = {
+    from_date: params.get("from_date") || undefined,
+    to_date: params.get("to_date") || undefined,
+    actions: actions as ActionType[] | undefined,
+    actor_id: params.get("actor_id") || undefined,
+    search: params.get("search") || undefined
+  };
+
+  // Fetched in parallel with the list. It needs no access session, so its failure
+  // says nothing about whether one is missing.
+  const retention = eneo.audit.getRetentionPolicy().catch((err: unknown) => {
+    console.error("Failed to fetch retention policy:", err);
+    return null;
+  });
+
   try {
-    // Read filter parameters from URL (aligned with backend API)
-    const page = parseInt(event.url.searchParams.get("page") || "1");
-    const page_size = parseInt(event.url.searchParams.get("page_size") || "100");
-    const from_date = event.url.searchParams.get("from_date") || undefined;
-    const to_date = event.url.searchParams.get("to_date") || undefined;
-    const action = event.url.searchParams.get("action") || undefined;
-    const actions = event.url.searchParams.get("actions") || undefined; // Multi-select support
-    const actor_id = event.url.searchParams.get("actor_id") || undefined;
-    const search = event.url.searchParams.get("search") || undefined;
-
-    // Parse actions string to array if present
-    const actionsArray = actions ? actions.split(",") : undefined;
-
-    // Fetch audit logs and retention policy in parallel
     // Session cookie (if present) is automatically sent with request
-    const [response, retentionPolicy] = await Promise.all([
-      eneo.audit.list({
-        page,
-        page_size,
-        from_date,
-        to_date,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        action: action !== "all" ? (action as any) : undefined, // Legacy single-action support
-        actions: actionsArray, // Multi-action support
-        actor_id,
-        search
-      }),
-      eneo.audit.getRetentionPolicy()
-    ]);
+    const response = await eneo.audit.list({ page, page_size, ...filters });
 
     return {
+      filters,
       logs: response.logs || [],
       total_count: response.total_count || 0,
       page: response.page || 1,
@@ -44,7 +49,7 @@ export const load = async (event) => {
       total_pages: response.total_pages || 0,
       hasSession: true, // Successfully loaded logs = valid session
       error: null,
-      retentionPolicy
+      retentionPolicy: await retention
     };
   } catch (error: unknown) {
     // Check if error is 401 (no session/justification required)
@@ -56,23 +61,18 @@ export const load = async (event) => {
       console.error("Failed to load audit logs:", error);
     }
 
-    // Fetch retention policy separately (doesn't require session)
-    let retentionPolicy = null;
-    try {
-      retentionPolicy = await eneo.audit.getRetentionPolicy();
-    } catch (err) {
-      console.error("Failed to fetch retention policy:", err);
-    }
-
     return {
+      filters,
       logs: [],
       total_count: 0,
       page: 1,
       page_size: 100,
       total_pages: 0,
-      hasSession: false, // No valid session
+      // Only a missing session is answered by giving a reason. After any other
+      // failure the toolbar stays, so a filter the server refuses can be changed.
+      hasSession: !needsJustification,
       error: needsJustification ? null : "Failed to load audit logs. Please try again.",
-      retentionPolicy
+      retentionPolicy: await retention
     };
   }
 };

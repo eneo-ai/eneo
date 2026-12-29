@@ -70,22 +70,38 @@ const policy: WidgetPolicy = {
   min_retention_days: 0,
   max_retention_days: 365,
   allow_bot_protection_none: false,
-  allow_external_tools: true
+  allow_external_tools: true,
+  allow_web_search: true,
+  require_admin_approval: false,
+  require_access_approval: false
 };
+
+const emptyTotals = { widgets: 0, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 };
 
 function renderPage(
   update: (patch: Partial<WidgetPolicy>) => Promise<WidgetPolicy>,
-  totals = { widgets: 0, active: 0, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 },
-  create: () => Promise<unknown> = vi.fn(),
-  templates: { items?: unknown[]; update?: (args: unknown) => Promise<unknown> } = {}
+  {
+    totals = emptyTotals,
+    create = vi.fn(),
+    templates = {},
+    saved = policy,
+    overview = async () => ({ totals, items: [] })
+  }: {
+    totals?: typeof emptyTotals;
+    create?: () => Promise<unknown>;
+    templates?: { items?: unknown[]; update?: (args: unknown) => Promise<unknown> };
+    saved?: WidgetPolicy;
+    overview?: () => Promise<{ totals: typeof emptyTotals }>;
+  } = {}
 ) {
   return render(WidgetsAdminPage, {
     data: {
-      policy,
+      policy: saved,
       templates: templates.items ?? [],
       overview: { totals, items: [] },
       eneo: {
         widgets: {
+          overview,
           policy: { update },
           templates: { create, update: templates.update ?? vi.fn(), delete: vi.fn() },
           pause: vi.fn(),
@@ -97,6 +113,110 @@ function renderPage(
 }
 
 describe("widget policy page", () => {
+  test.each([
+    ["allow_web_search", false],
+    ["require_admin_approval", true]
+  ] as const)("saves %s independently", async (key, value) => {
+    const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));
+    renderPage(update);
+    const toggle = page.getByRole("switch", { name: "widget_admin_policy_" + key });
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ [key]: value }), {
+      timeout: 3000
+    });
+  });
+
+  const live = { widgets: 4, active: 3, questions_30d: 0, tokens_30d: 0, blocked_30d: 0 };
+
+  test("asks with a fresh count even when the page loaded with zero active widgets", async () => {
+    const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));
+    renderPage(update, { overview: async () => ({ totals: live }) });
+    const toggle = page.getByRole("switch", {
+      name: "widget_admin_policy_require_access_approval"
+    });
+    const dialog = page.getByRole("alertdialog");
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await expect
+      .element(dialog)
+      .toHaveAccessibleDescription(
+        "widget_admin_policy_require_access_approval_confirm_description"
+      );
+    await expect
+      .element(dialog.getByRole("list"))
+      .toHaveTextContent("widget_admin_policy_require_access_approval_confirm_retained");
+    await expect
+      .element(dialog.getByRole("list"))
+      .toHaveTextContent("widget_admin_policy_require_access_approval_confirm_how");
+    await expect.element(dialog.getByRole("definition")).toHaveTextContent("3");
+    await expect.element(toggle).not.toBeChecked();
+
+    await dialog.getByRole("button", { name: "cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).not.toBeChecked();
+    expect(update).not.toHaveBeenCalled();
+
+    await userEvent.keyboard(" ");
+    await dialog
+      .getByRole("button", { name: "widget_admin_policy_require_access_approval_confirm_action" })
+      .click();
+    await vi.waitFor(
+      () => expect(update).toHaveBeenCalledExactlyOnceWith({ require_access_approval: true }),
+      { timeout: 3000 }
+    );
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).toBeChecked();
+  });
+
+  test.each([0, null])("still asks when the refreshed count is %s", async (active) => {
+    const update = vi.fn();
+    renderPage(update, {
+      totals: live,
+      overview: async () => {
+        if (active === null) throw new Error("Overview unavailable");
+        return { totals: emptyTotals };
+      }
+    });
+    const toggle = page.getByRole("switch", {
+      name: "widget_admin_policy_require_access_approval"
+    });
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    const dialog = page.getByRole("alertdialog");
+    if (active === null) {
+      await expect
+        .element(dialog)
+        .toHaveTextContent("widget_admin_policy_require_access_approval_confirm_unavailable");
+      await expect.element(dialog.getByRole("definition")).not.toBeInTheDocument();
+    } else {
+      await expect.element(dialog.getByRole("definition")).toHaveTextContent("0");
+    }
+    await userEvent.keyboard("{Escape}");
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).not.toBeChecked();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test("turning resource approval off restores access, so it never asks", async () => {
+    const update = vi.fn(async (patch: Partial<WidgetPolicy>) => ({ ...policy, ...patch }));
+    renderPage(update, { totals: live, saved: { ...policy, require_access_approval: true } });
+    const toggle = page.getByRole("switch", {
+      name: "widget_admin_policy_require_access_approval"
+    });
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(
+      () => expect(update).toHaveBeenCalledExactlyOnceWith({ require_access_approval: false }),
+      { timeout: 3000 }
+    );
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
   test("keeps an edit made during a slow save and saves it afterwards", async () => {
     let resolveFirst!: (value: WidgetPolicy) => void;
     const update = vi
@@ -180,13 +300,7 @@ describe("widget policy page", () => {
 
 describe("widget overview totals", () => {
   test("one active widget is counted in the singular", async () => {
-    renderPage(vi.fn(), {
-      widgets: 3,
-      active: 1,
-      questions_30d: 0,
-      tokens_30d: 0,
-      blocked_30d: 0
-    });
+    renderPage(vi.fn(), { totals: { ...emptyTotals, widgets: 3, active: 1 } });
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain("widget_admin_stat_active_one")
     );
@@ -284,7 +398,7 @@ describe("widget templates", () => {
       updated_at: "2026-11-05T08:00:00Z"
     };
     const create = vi.fn(async () => created);
-    renderPage(vi.fn(), undefined, create);
+    renderPage(vi.fn(), { create });
 
     // A policy edit the page cannot save makes the leave guard ask; here the
     // navigation is a stub, which is what a declined leave looks like.
@@ -337,9 +451,11 @@ describe("widget templates default", () => {
       .mockImplementation(async ({ template, update: patch }) =>
         tpl(template.id, template.id === "t1" ? "Alfa" : "Beta", patch.is_default)
       );
-    renderPage(vi.fn(), undefined, vi.fn(), {
-      items: [tpl("t1", "Alfa"), tpl("t2", "Beta")],
-      update: update as (args: unknown) => Promise<unknown>
+    renderPage(vi.fn(), {
+      templates: {
+        items: [tpl("t1", "Alfa"), tpl("t2", "Beta")],
+        update: update as (args: unknown) => Promise<unknown>
+      }
     });
     (page.getByRole("tab", { name: /widget_admin_templates/ }).element() as HTMLElement).click();
     await expect.element(page.getByRole("list", { name: "widget_admin_templates" })).toBeVisible();

@@ -5,7 +5,7 @@
 
 import hashlib
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Optional
 from uuid import UUID, uuid4
 
 import jwt
@@ -57,20 +57,19 @@ class VisitorTokenService:
             else self.settings.widget_visitor_token_ttl_seconds
         )
         now = datetime.now(timezone.utc)
-        payload: dict[str, Any] = {
+        payload = {
             "token_use": TOKEN_USE,
             "aud": widget_audience(widget.id),
             "sub": str(visitor_id),
             "wid": str(widget.id),
             "tid": str(widget.tenant_id),
             "gen": widget.token_generation,
+            "preview": preview,
             # Two seconds of skew so a token is never "not yet valid".
             "iat": int((now - timedelta(seconds=2)).timestamp()),
             "exp": int((now + timedelta(seconds=ttl)).timestamp()),
             "jti": uuid4().hex,
         }
-        if preview:
-            payload["preview"] = True
         token = jwt.encode(
             payload, visitor_token_key(self.settings), algorithm=ALGORITHM
         )
@@ -91,38 +90,47 @@ class VisitorTokenService:
                 key=visitor_token_key(self.settings),
                 audience=widget_audience(widget.id),
                 algorithms=[ALGORITHM],
-                options={"verify_exp": False, "require": ["exp", "iat", "sub"]},
+                options={
+                    "verify_exp": False,
+                    "require": ["exp", "iat", "sub", "gen", "jti", "preview"],
+                },
             )
-        except jwt.PyJWTError as exc:
+        except (jwt.PyJWTError, TypeError, OverflowError) as exc:
             raise VisitorTokenInvalidError() from exc
 
         if (
             claims.get("token_use") != TOKEN_USE
             or claims.get("wid") != str(widget.id)
             or claims.get("tid") != str(widget.tenant_id)
+            or not isinstance(claims["sub"], str)
+            or not isinstance(claims["jti"], str)
+            or not claims["jti"]
+            or type(claims["gen"]) is not int
+            or type(claims["iat"]) is not int
+            or type(claims["exp"]) is not int
+            or not isinstance(claims["preview"], bool)
         ):
             raise VisitorTokenInvalidError()
 
-        now = datetime.now(timezone.utc)
-        expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)
-        if expires_at + timedelta(seconds=grace_seconds) < now:
-            raise VisitorTokenInvalidError("Visitor token has expired.")
-
         try:
-            generation = int(claims.get("gen", -1))
-            visitor_id = UUID(str(claims["sub"]))
-        except (TypeError, ValueError) as exc:
+            visitor_id = UUID(claims["sub"])
+            issued_at = datetime.fromtimestamp(claims["iat"], tz=timezone.utc)
+            expires_at = datetime.fromtimestamp(claims["exp"], tz=timezone.utc)
+            deadline = expires_at + timedelta(seconds=grace_seconds)
+        except (ValueError, OverflowError, OSError) as exc:
             raise VisitorTokenInvalidError() from exc
-        if generation != widget.token_generation:
+        if deadline <= datetime.now(timezone.utc):
+            raise VisitorTokenInvalidError("Visitor token has expired.")
+        if claims["gen"] != widget.token_generation:
             raise VisitorTokenStaleError()
 
         return VisitorClaims(
             widget_id=widget.id,
             tenant_id=widget.tenant_id,
             visitor_id=visitor_id,
-            generation=generation,
-            issued_at=datetime.fromtimestamp(int(claims["iat"]), tz=timezone.utc),
+            generation=widget.token_generation,
+            issued_at=issued_at,
             expires_at=expires_at,
-            jti=str(claims.get("jti", "")),
-            preview=claims.get("preview") is True,
+            jti=claims["jti"],
+            preview=claims["preview"],
         )

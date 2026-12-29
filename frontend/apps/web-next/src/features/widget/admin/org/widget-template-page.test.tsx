@@ -134,11 +134,49 @@ describe("WidgetTemplatePage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Publicera" }));
     await waitFor(() =>
       expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/widget-templates/{id}/publish/", {
-        params: { path: { id: "t1" } }
+        params: { path: { id: "t1" } },
+        body: { publication_fingerprint: "reviewed" }
       })
     );
     expect(await screen.findByText(/^Publicerad /)).toBeTruthy();
     expect(queryClient.getQueryState(followers)?.isInvalidated).toBe(true);
+  });
+
+  it("refreshes the draft and asks again after the set of linked widgets changed", async () => {
+    showPage(template({ has_unpublished_changes: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Publicera" }));
+    const first = await screen.findByRole("dialog", { name: "Publicera till 3 widgetar?" });
+    api.POST.mockResolvedValueOnce({
+      error: { detail: { code: "template_publication_conflict" } },
+      response: new Response("{}", { status: 409 })
+    });
+    api.GET.mockImplementationOnce(() =>
+      ok(
+        template({
+          name: "Ändrad mall",
+          linked_widgets: 2,
+          publication_fingerprint: "latest",
+          has_unpublished_changes: true
+        })
+      )
+    );
+    const publish = within(first).getByRole("button", { name: "Publicera" });
+    fireEvent.click(publish);
+    fireEvent.click(publish);
+    await screen.findByText(/Mallen eller de anslutna widgetarna har ändrats/);
+    await screen.findByRole("heading", { level: 1, name: "Ändrad mall" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.POST).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Publicera" }));
+    const second = await screen.findByRole("dialog", { name: "Publicera till 2 widgetar?" });
+    fireEvent.click(within(second).getByRole("button", { name: "Publicera" }));
+    await waitFor(() =>
+      expect(api.POST).toHaveBeenLastCalledWith("/api/v1/admin/widget-templates/{id}/publish/", {
+        params: { path: { id: "t1" } },
+        body: { publication_fingerprint: "latest" }
+      })
+    );
+    await screen.findByText(/^Publicerad /);
   });
 
   it("the publish dialog says when the followers do not change at all", async () => {
@@ -203,6 +241,19 @@ describe("WidgetTemplatePage", () => {
     expect(await screen.findByText("Opublicerade ändringar")).toBeTruthy();
   });
 
+  it("Escape dismisses the publication review without publishing", async () => {
+    showPage(template({ has_unpublished_changes: true }));
+    const open = await screen.findByRole("button", { name: "Publicera" });
+    open.focus();
+    fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog", { name: "Publicera till 3 widgetar?" });
+    const target = within(dialog).getByRole("button", { name: "Publicera" });
+    target.focus();
+    fireEvent.keyDown(target, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.POST).not.toHaveBeenCalled();
+  });
+
   it("a template nobody follows publishes without a question", async () => {
     const queryClient = testQueryClient();
     const overviewKey = ["admin", "widgets", "overview"];
@@ -217,11 +268,13 @@ describe("WidgetTemplatePage", () => {
       queryClient
     );
     expect(await screen.findByText("Inte publicerad")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Publicera" }));
-    await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
+    const publish = screen.getByRole("button", { name: "Publicera" });
+    fireEvent.click(publish);
+    fireEvent.click(publish);
     expect(screen.queryByRole("dialog")).toBeNull();
     // Followers' blockers may have changed with what the release wrote.
     await waitFor(() => expect(queryClient.getQueryState(overviewKey)?.isInvalidated).toBe(true));
+    expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
   it("a blank name is flagged and never sent", async () => {

@@ -29,6 +29,9 @@ from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
     SharePointCredentialsInvalidError,
 )
+from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
+)
 from eneo.integration.infrastructure.detached_tasks import pending_detached_tasks
 from eneo.integration.infrastructure.sharepoint_subscription_service import (
     SharePointSubscriptionService,
@@ -904,7 +907,7 @@ class TestRemoveKnowledge:
         tenant_sharepoint_app_repo = AsyncMock()
         tenant_sharepoint_app_repo.one.return_value = tenant_app_service_account
 
-        service_account_auth_service = AsyncMock()
+        service_account_auth_service = AsyncMock(spec=ServiceAccountAuthService)
         service_account_auth_service.refresh_access_token.return_value = {
             "access_token": "service-account-token",
             "refresh_token": "new-refresh-token",
@@ -948,8 +951,8 @@ class TestRemoveKnowledge:
         tenant_app_service_account.update_refresh_token.assert_called_once_with(
             "new-refresh-token"
         )
-        tenant_sharepoint_app_repo.update.assert_called_once_with(
-            tenant_app_service_account
+        tenant_sharepoint_app_repo.record_auth_outcome.assert_awaited_once_with(
+            tenant_app_service_account, rotated=True
         )
 
 
@@ -1117,11 +1120,11 @@ class TestCreateSpaceIntegrationKnowledge:
         oauth_token_repo.one.assert_called_once_with(
             user_integration_id=user_integration_user_oauth.id
         )
-        # Verify job was queued with token_id
-        job_service.queue_job.assert_called_once()
-        call_kwargs = job_service.queue_job.call_args
-        assert call_kwargs.kwargs["task_params"].token_id == oauth_token.id
-        assert call_kwargs.kwargs["task_params"].tenant_app_id is None
+        assert job_service.queue_job.call_args.kwargs["task_params"].model_dump() == {
+            "id": user_integration_user_oauth.id,
+            "user_id": TEST_USER.id,
+            "integration_knowledge_id": created_knowledge.id,
+        }
 
     async def test_create_knowledge_tenant_app_uses_tenant_app_auth(
         self,
@@ -1197,14 +1200,11 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_app_auth_service.get_access_token.assert_called_once_with(
             tenant_app_client_credentials, force_refresh=False
         )
-        # Verify job was queued with tenant_app_id
-        job_service.queue_job.assert_called_once()
-        call_kwargs = job_service.queue_job.call_args
-        assert call_kwargs.kwargs["task_params"].token_id is None
-        assert (
-            call_kwargs.kwargs["task_params"].tenant_app_id
-            == tenant_app_client_credentials.id
-        )
+        assert job_service.queue_job.call_args.kwargs["task_params"].model_dump() == {
+            "id": user_integration_tenant_app.id,
+            "user_id": TEST_USER.id,
+            "integration_knowledge_id": created_knowledge.id,
+        }
 
     async def test_create_knowledge_service_account_uses_service_account_auth(
         self,
@@ -1235,7 +1235,7 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_sharepoint_app_repo = AsyncMock()
         tenant_sharepoint_app_repo.one.return_value = tenant_app_service_account
 
-        service_account_auth_service = AsyncMock()
+        service_account_auth_service = AsyncMock(spec=ServiceAccountAuthService)
         service_account_auth_service.refresh_access_token.return_value = {
             "access_token": "service-account-token",
             "refresh_token": "new-refresh-token",
@@ -1286,8 +1286,8 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_app_service_account.update_refresh_token.assert_called_once_with(
             "new-refresh-token"
         )
-        tenant_sharepoint_app_repo.update.assert_called_once_with(
-            tenant_app_service_account
+        tenant_sharepoint_app_repo.record_auth_outcome.assert_awaited_once_with(
+            tenant_app_service_account, rotated=True
         )
 
     async def test_create_knowledge_tenant_app_requires_admin_permission(
@@ -2530,4 +2530,4 @@ class TestOrgTokenProviderWiring:
 
     def test_container_wires_the_token_provider(self):
         assert "org_token_provider" in Container.integration_knowledge_service.kwargs
-        assert "encryption_service" in Container.org_token_provider.kwargs
+        assert "encryption_service" in Container.tenant_sharepoint_app_mapper.kwargs

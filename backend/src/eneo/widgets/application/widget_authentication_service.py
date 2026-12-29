@@ -16,7 +16,7 @@ from eneo.widgets.domain.exceptions import (
     WidgetNotActiveError,
     WidgetPublicError,
 )
-from eneo.widgets.domain.visitor import WidgetVisitorContext
+from eneo.widgets.domain.visitor import WidgetVisitorScope
 from eneo.widgets.domain.widget import Widget, WidgetStatus, is_public_id
 from eneo.widgets.domain.widget_repo import WidgetRepo
 
@@ -84,7 +84,7 @@ class WidgetAuthenticationService:
         return user
 
     async def revalidate_execution_scope(
-        self, scope: WidgetVisitorContext, *, assistant_id: UUID
+        self, scope: WidgetVisitorScope, *, assistant_id: UUID
     ) -> "UserInDB":
         """Resolve the live authority for a visitor's model or internal tool call.
 
@@ -99,18 +99,22 @@ class WidgetAuthenticationService:
             widget.tenant_id != scope.tenant_id
             or widget.space_id != scope.space_id
             or widget.target_id != scope.target_id
-            or (
-                assistant_id != widget.target_id
-                and not (
-                    widget.can_consult_specialists(preview=scope.preview)
-                    and await self.widget_repo.is_published_specialist(
-                        widget, assistant_id
-                    )
-                )
-            )
         ):
             raise VisitorTokenInvalidError("Internal tool scope does not match widget.")
         if widget.token_generation != scope.token_generation:
             raise VisitorTokenStaleError()
         await self._require_available(widget, preview=scope.preview)
-        return await self.resolve_user(widget, scope.visitor_id, preview=scope.preview)
+        if (
+            assistant_id != widget.target_id
+            and not await self.widget_repo.is_published_specialist(widget, assistant_id)
+        ):
+            raise VisitorTokenInvalidError("Specialist is unavailable.")
+        user = await self.resolve_user(widget, scope.visitor_id, preview=scope.preview)
+        if assistant_id != widget.target_id and (
+            user.active_widget is None
+            or not user.active_widget.access.permits(
+                assistant_id, "specialist", assistant_id
+            )
+        ):
+            raise VisitorTokenInvalidError("Specialist is unavailable.")
+        return user

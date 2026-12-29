@@ -356,6 +356,7 @@ async def test_every_caller_gets_what_the_space_aggregate_gave(
                     for check in (
                         "can_read_space",
                         "can_read_integrations",
+                        "can_create_integrations",
                         "can_edit_integrations",
                         "can_delete_integrations",
                     ):

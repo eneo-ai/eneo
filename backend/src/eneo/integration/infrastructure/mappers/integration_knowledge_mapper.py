@@ -41,6 +41,8 @@ class IntegrationKnowledgeMapper(
             "site_id": entity.site_id,
             "sharepoint_subscription_id": entity.sharepoint_subscription_id,
             "delta_token": entity.delta_token,
+            "full_sync_retry_at": entity.full_sync_retry_at,
+            "full_sync_retry_count": entity.full_sync_retry_count,
             "folder_id": entity.folder_id,
             "folder_path": entity.folder_path,
             "selected_item_type": entity.selected_item_type,

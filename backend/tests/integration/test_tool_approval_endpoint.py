@@ -36,13 +36,6 @@ async def _create_app(client, bearer_token: str, space_id: str) -> str:
         json={"name": f"approval-app-{uuid4().hex[:8]}"},
         headers={"Authorization": f"Bearer {bearer_token}"},
     )
-    if (
-        response.status_code == 400
-        and "No transcription model available" in response.text
-    ):
-        pytest.skip(
-            "App creation requires a transcription model in this test environment."
-        )
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -212,6 +205,7 @@ async def test_app_scoped_key_blocked_from_approve_tools(
     redis_client,
     default_user,
     default_user_token,
+    apps_enabled,
 ):
     space_id = await _create_space(client, default_user_token)
     assistant_id = await _create_assistant(client, default_user_token, space_id)

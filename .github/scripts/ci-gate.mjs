@@ -10,7 +10,7 @@ export function evaluateCi(expected, needs) {
     throw new Error("CI scope and job results must be objects");
   }
   const errors = [];
-  for (const job of ["changes", "security"]) {
+  for (const job of ["changes", "security", "dependencies"]) {
     if (expected[job] !== true) errors.push(`${job} must always be required`);
   }
   for (const job of new Set([...Object.keys(expected), ...Object.keys(needs)])) {

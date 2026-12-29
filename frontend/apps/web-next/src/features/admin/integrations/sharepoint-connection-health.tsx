@@ -16,6 +16,7 @@ import { useFocusRescue } from "@/lib/focus-rescue";
 import { cn } from "@/lib/utils";
 import {
   SHAREPOINT_APP_KEY,
+  useSharePointConflict,
   type SharePointApp,
   sharepointSubscriptionsQueryOptions
 } from "./integrations";
@@ -178,17 +179,21 @@ export function MicrosoftErrorDetails({ message }: { message: string }) {
   );
 }
 
-export function useServiceAccountReauthentication() {
+export function useServiceAccountReauthentication(revision: string, onConflict?: () => void) {
+  const handleConflict = useSharePointConflict();
   const t = useTranslations();
   return useMutation({
     mutationFn: () =>
       unwrap(
         browserApi.POST("/api/v1/admin/sharepoint/service-account/auth/reauth", {
-          body: { redirect_uri: integrationCallbackUrl() }
+          body: { redirect_uri: integrationCallbackUrl(), expected_revision: revision }
         })
       ),
     onSuccess: (start) => followServiceAccountSignIn(start, t),
-    onError: (error) => toastSignInError(error, t)
+    onError: (error) => {
+      if (handleConflict(error)) onConflict?.();
+      else toastSignInError(error, t);
+    }
   });
 }
 
@@ -199,7 +204,7 @@ function SignInCheck({ config, onEdit }: { config: SharePointApp; onEdit: () => 
   const errorAt = useClientTimeText(config.last_auth_error_at, "date_time");
   const successAt = useClientTimeText(config.last_auth_success_at, "date_time");
 
-  const reauth = useServiceAccountReauthentication();
+  const reauth = useServiceAccountReauthentication(config.configuration_revision);
   // Stays busy after success: the browser is on its way to Microsoft.
   const redirecting = reauth.isPending || reauth.isSuccess;
 

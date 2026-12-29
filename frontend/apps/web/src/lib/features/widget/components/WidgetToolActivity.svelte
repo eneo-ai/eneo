@@ -27,7 +27,7 @@
       ? `${labels} · ${m.internal_tool_steps_count({ count: steps.length })}`
       : labels;
   });
-  const expandable = $derived(steps.length > 1 || steps.some((step) => step.detail));
+  const expandable = $derived(steps.length > 1);
   let open = $state(false);
 </script>
 
@@ -37,7 +37,7 @@
     <div class="flex items-start gap-2">
       <div class="shrink-0 pt-[5px]" aria-hidden="true"><TypingIndicator /></div>
       <span class="min-w-0 break-words" aria-live="polite">
-        {latest.label}{latest.detail ? `: ${latest.detail}` : ""}…
+        {latest.label}…
       </span>
     </div>
   {:else if expandable}
@@ -59,17 +59,12 @@
         {#each groups as group, groupIndex (groupIndex)}
           <li class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <span class="text-primary">{group.label}</span>
-            {#each group.steps as step, stepIndex (step.toolCallId ?? stepIndex)}
-              {#if step.detail}
-                <span
-                  class={`border-default rounded-md border px-1.5 text-[11px] leading-5 ${
-                    step.status === "failed" || step.status === "denied"
-                      ? "text-negative-default line-through"
-                      : ""
-                  }`}>{step.detail}</span
-                >
-              {/if}
-            {/each}
+            {#if group.steps.length > 1}
+              <span>{m.internal_tool_steps_count({ count: group.steps.length })}</span>
+            {/if}
+            {#if group.steps.some((step) => step.status === "failed" || step.status === "denied")}
+              <span class="text-negative-default">{m.widget_activity_failed()}</span>
+            {/if}
           </li>
         {/each}
         {#if servers.length > 0}

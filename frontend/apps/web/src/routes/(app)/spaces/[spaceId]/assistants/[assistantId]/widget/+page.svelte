@@ -10,6 +10,7 @@
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager.js";
   import TemplatePicker from "$lib/features/widget/admin/TemplatePicker.svelte";
   import WidgetEditor from "$lib/features/widget/admin/WidgetEditor.svelte";
+  import { resolve } from "$app/paths";
   import { m } from "$lib/paraglide/messages";
   import { onDestroy, tick, untrack } from "svelte";
   import type { PageData } from "./$types";
@@ -41,17 +42,33 @@
   let archivedNote = $state<HTMLElement | null>(null);
   // A route visit owns its pending actions, including when history returns
   // to the same assistant after visiting another one.
-  let owner = $state.raw({ assistantId: untrack(() => data.assistant.id) });
+  let owner = $state.raw(untrack(routeOwner));
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
   });
 
+  // An unavailable direct link and the create page both have no loaded widget.
+  function routeOwner() {
+    return {
+      assistantId: data.assistant.id,
+      widgetId: data.widget?.id,
+      selected: data.selectedWidgetId
+    };
+  }
+
+  function matchesRoute(candidate: typeof owner) {
+    return (
+      candidate.assistantId === data.assistant.id &&
+      candidate.widgetId === data.widget?.id &&
+      candidate.selected === data.selectedWidgetId
+    );
+  }
+
   $effect.pre(() => {
-    const assistantId = data.assistant.id;
-    if (assistantId === owner.assistantId) return;
+    if (matchesRoute(owner)) return;
     untrack(() => {
-      owner = { assistantId };
+      owner = routeOwner();
       widget = data.widget;
       name = data.assistant.name;
       templateId = templates.find((t) => t.is_default)?.id ?? "";
@@ -60,13 +77,15 @@
   });
 
   function isCurrent(candidate: typeof owner) {
-    return !destroyed && candidate === owner && candidate.assistantId === data.assistant.id;
+    return !destroyed && candidate === owner && matchesRoute(candidate);
   }
 
   const onReloaded = $derived.by(() => {
     const current = owner;
     return (saved: Widget) => {
-      if (isCurrent(current) && saved.id === widget?.id) widget = saved;
+      if (!isCurrent(current) || saved.id !== widget?.id) return;
+      if (saved.status === "archived") void onArchived();
+      else widget = saved;
     };
   });
 
@@ -120,7 +139,35 @@
 
   <Page.Main>
     <div class="mx-auto flex w-full max-w-[1400px] flex-col gap-6 p-4">
-      {#if widget}
+      {#if data.choices?.length}
+        <Card.Root class="mx-auto w-full max-w-3xl">
+          <Card.Header
+            ><Card.Title><h2>{m.widget_admin_choose_widget()}</h2></Card.Title></Card.Header
+          >
+          <Card.Content>
+            <ul class="flex flex-col gap-2">
+              {#each data.choices as choice (choice.id)}
+                <li>
+                  <a
+                    class="text-accent-default inline-block py-2 underline"
+                    href={resolve(
+                      `/spaces/${$currentSpace.routeId}/assistants/${data.assistant.id}/widget?widget=${choice.id}`
+                    )}
+                  >
+                    {choice.name} · {choice.status === "active"
+                      ? m.widget_admin_status_active()
+                      : choice.status === "paused_by_admin"
+                        ? m.widget_admin_status_paused_by_admin()
+                        : choice.status === "paused"
+                          ? m.widget_admin_status_paused()
+                          : m.widget_admin_status_draft()} · {choice.public_id}
+                  </a>
+                </li>
+              {/each}
+            </ul>
+          </Card.Content>
+        </Card.Root>
+      {:else if widget}
         {#key widget}
           <WidgetEditor
             {widget}
@@ -144,61 +191,70 @@
             {m.widget_admin_archived_note()}
           </p>
         {/if}
-        <Card.Root class="mx-auto w-full max-w-3xl">
-          <Card.Header>
-            <Card.Title
-              ><h2>
-                {unsupportedSpace ? m.widget_admin_title() : m.widget_admin_create_title()}
-              </h2></Card.Title
-            >
-            <Card.Description
-              >{unsupportedSpace ?? m.widget_admin_create_description()}</Card.Description
-            >
-          </Card.Header>
-          {#if !unsupportedSpace}
-            <Card.Content>
-              <form
-                class="flex flex-col gap-6"
-                onsubmit={(event) => {
-                  event.preventDefault();
-                  void create();
-                }}
+        {#if data.selectedWidgetId !== null && data.selectedWidgetId !== undefined}
+          <a
+            class="text-accent-default mx-auto inline-block py-2 underline"
+            href={resolve(
+              `/spaces/${$currentSpace.routeId}/assistants/${data.assistant.id}/widget`
+            )}>{archived ? m.widget_admin_title() : m.widget_admin_widget_missing()}</a
+          >
+        {:else}
+          <Card.Root class="mx-auto w-full max-w-3xl">
+            <Card.Header>
+              <Card.Title
+                ><h2>
+                  {unsupportedSpace ? m.widget_admin_title() : m.widget_admin_create_title()}
+                </h2></Card.Title
               >
-                <Field.Field>
-                  <Field.Label for="widget-create-name">{m.name()}</Field.Label>
-                  <Input
-                    id="widget-create-name"
-                    maxlength={100}
-                    required
-                    bind:value={name}
-                    aria-describedby="widget-create-name-help"
-                  />
-                  <Field.Description id="widget-create-name-help"
-                    >{m.widget_admin_name_description()}</Field.Description
-                  >
-                </Field.Field>
-                {#if templates.length > 0}
+              <Card.Description
+                >{unsupportedSpace ?? m.widget_admin_create_description()}</Card.Description
+              >
+            </Card.Header>
+            {#if !unsupportedSpace}
+              <Card.Content>
+                <form
+                  class="flex flex-col gap-6"
+                  onsubmit={(event) => {
+                    event.preventDefault();
+                    void create();
+                  }}
+                >
                   <Field.Field>
-                    <Field.Title>{m.widget_admin_template()}</Field.Title>
-                    <Field.Description>{m.widget_admin_template_create_help()}</Field.Description>
-                    <TemplatePicker
-                      {templates}
-                      bind:value={templateId}
-                      includeNone
-                      legend={m.widget_admin_template()}
-                      id="widget-create-template"
+                    <Field.Label for="widget-create-name">{m.name()}</Field.Label>
+                    <Input
+                      id="widget-create-name"
+                      maxlength={100}
+                      required
+                      bind:value={name}
+                      aria-describedby="widget-create-name-help"
                     />
+                    <Field.Description id="widget-create-name-help"
+                      >{m.widget_admin_name_description()}</Field.Description
+                    >
                   </Field.Field>
-                {/if}
-                <div>
-                  <Button type="submit" disabled={create.isLoading}
-                    >{m.widget_admin_create()}</Button
-                  >
-                </div>
-              </form>
-            </Card.Content>
-          {/if}
-        </Card.Root>
+                  {#if templates.length > 0}
+                    <Field.Field>
+                      <Field.Title>{m.widget_admin_template()}</Field.Title>
+                      <Field.Description>{m.widget_admin_template_create_help()}</Field.Description>
+                      <TemplatePicker
+                        {templates}
+                        bind:value={templateId}
+                        includeNone
+                        legend={m.widget_admin_template()}
+                        id="widget-create-template"
+                      />
+                    </Field.Field>
+                  {/if}
+                  <div>
+                    <Button type="submit" disabled={create.isLoading}
+                      >{m.widget_admin_create()}</Button
+                    >
+                  </div>
+                </form>
+              </Card.Content>
+            {/if}
+          </Card.Root>
+        {/if}
       {/if}
     </div>
   </Page.Main>

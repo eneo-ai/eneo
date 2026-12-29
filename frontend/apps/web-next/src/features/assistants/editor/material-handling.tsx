@@ -1,9 +1,8 @@
-import { Button } from "@astryxdesign/core/Button";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { useTranslations } from "use-intl";
-import { useAutosaveField } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { useAppContext } from "@/components/providers/app-context";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import type { Assistant } from "./use-assistant";
 
 export function MaterialHandling({
   assistant,
@@ -14,17 +13,15 @@ export function MaterialHandling({
 }) {
   const t = useTranslations();
   const { settings } = useAppContext();
-  const knowledgeUpdate = useUpdateAssistant(assistant.id);
-  const uploadsUpdate = useUpdateAssistant(assistant.id);
-  const knowledge = useAutosaveField({
+  const knowledge = useEditorField({
     key: "material-knowledge",
     value: assistant.knowledge_mode,
-    save: (knowledge_mode) => knowledgeUpdate.mutateAsync({ knowledge_mode })
+    patch: (knowledge_mode) => ({ knowledge_mode })
   });
-  const uploads = useAutosaveField({
+  const uploads = useEditorField({
     key: "material-uploads",
     value: assistant.inline_file_text,
-    save: (inline_file_text) => uploadsUpdate.mutateAsync({ inline_file_text })
+    patch: (inline_file_text) => ({ inline_file_text })
   });
   return (
     <div className="flex flex-col gap-6">
@@ -36,7 +33,6 @@ export function MaterialHandling({
           onChange={(value) => {
             const next = value === "tool" ? "tool" : "inject";
             knowledge.setValue(next);
-            void knowledge.commit(next);
           }}
         >
           <RadioListItem value="tool" label={t("material_when_needed")} />
@@ -44,13 +40,6 @@ export function MaterialHandling({
         </RadioList>
         {knowledge.value === "tool" && !modelSupportsTools && (
           <p className="text-warning text-sm">{t("material_knowledge_model_fallback")}</p>
-        )}
-        {knowledge.dirty && knowledgeUpdate.isError && (
-          <Button
-            label={t("retry")}
-            className="self-start"
-            onClick={() => void knowledge.commit()}
-          />
         )}
       </div>
       <div id="material-uploads" className="flex flex-col gap-2">
@@ -62,7 +51,6 @@ export function MaterialHandling({
             onChange={(value) => {
               const next = value === "inline";
               uploads.setValue(next);
-              void uploads.commit(next);
             }}
           >
             <RadioListItem value="lookup" label={t("material_open_when_needed")} />
@@ -82,9 +70,6 @@ export function MaterialHandling({
                 : "material_file_references_unavailable"
             )}
           </p>
-        )}
-        {uploads.dirty && uploadsUpdate.isError && (
-          <Button label={t("retry")} className="self-start" onClick={() => void uploads.commit()} />
         )}
       </div>
     </div>

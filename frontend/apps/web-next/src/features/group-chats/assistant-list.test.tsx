@@ -99,12 +99,12 @@ describe("group chat responsibility descriptions", () => {
     const dialog = await screen.findByRole("dialog", { name: "Upphandling" });
     const field = within(dialog).getByRole("textbox", { name: /Beskrivning/ });
     fireEvent.change(field, { target: { value: "" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tillämpa" }));
     expect(change).not.toHaveBeenCalled();
     expect(within(dialog).getByText(/En beskrivning krävs för denna assistent/)).toBeTruthy();
     expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "Nytt ansvar" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tillämpa" }));
     expect(change).toHaveBeenCalledExactlyOnceWith([
       expect.objectContaining({ user_description: "Nytt ansvar" })
     ]);
@@ -122,7 +122,7 @@ describe("group chat responsibility descriptions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Redigera" }));
     const dialog = await screen.findByRole("dialog", { name: "Ekonomi" });
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "   " } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tillämpa" }));
     expect(change).toHaveBeenCalledExactlyOnceWith([
       expect.objectContaining({ user_description: null })
     ]);

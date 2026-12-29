@@ -90,7 +90,7 @@ What Eneo expects from any OIDC provider on the generic sign-in (`/api/v1/auth/i
 - The ID token's signature against the provider's JWKS, using only the allowed algorithms (never `none` or a symmetric algorithm)
 - `iss` equals the issuer the sign-in started with. If the provider's issuer changes during a sign-in, that sign-in ends with `400` (`oidc_transaction_invalid`) before the code is sent anywhere. When the provider's discovery said at the start that it sends the `iss` parameter on its redirect ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), that parameter must be present and equal too; otherwise it may be missing, but one that is sent must be equal
 - `aud` contains Eneo's client ID; `azp`, when present, equals it, and it is required when `aud` names several clients
-- `exp`, `iat` and `sub` are present, the token has not expired, and `iat` and `auth_time` are not in the future (`oidc_clock_leeway_seconds`, default 120 seconds, allows for clock skew)
+- `exp`, `iat` and `sub` are present, the token has not expired, and `iat` is not in the future (`oidc_clock_leeway_seconds`, default 120 seconds, allows for clock skew)
 - `nonce` equals the one Eneo sent for this sign-in
 
 A response that fails any check ends the sign-in with `401` (`oidc_response_not_verified`); nothing falls back to a weaker check.
@@ -192,7 +192,7 @@ See [Single-Tenant Setup](/guides/oidc-federation/single-tenant#configure-backen
 
 With the settings stored in Eneo (`FEDERATION_ENABLED=true`), the backend ignores these variables. Register the same discovery URL, client ID, secret and allowed domains through the [sysadmin API](/guides/oidc-federation/single-tenant#configure-via-api) instead. The allowed domains below are then the stored list, which administrators [change in Eneo](/guides/oidc-federation/single-tenant#change-the-settings-in-eneo).
 
-**3. Remove both `ZITADEL_*` variables from the frontend and restart it.** While they are set, the login page still sends people to the Zitadel sign-in, even when the OIDC settings are in place.
+**3. Remove both `ZITADEL_*` variables from the frontend and recreate it with `up -d`.** While they are set, the login page still sends people to the Zitadel sign-in, even when the OIDC settings are in place.
 
 The Zitadel sign-in sent Zitadel's ID token to the backend, which accepted it in resource-server mode (`OIDC_RESOURCE_SERVER_ENABLED`, `OIDC_ACCEPTED_ISSUER`, `OIDC_ACCEPTED_AUDIENCE`). After the move, Eneo issues its own token at sign-in. Keep resource-server mode only for other clients that call the API with Zitadel tokens.
 
@@ -204,7 +204,7 @@ The Zitadel sign-in sent Zitadel's ID token to the backend, which accepted it in
 
 The organisation field `zitadel_org_id` in the sysadmin tenant API is not used by any sign-in and is removed in the next release.
 
-**How to check.** Remove the `ZITADEL_*` variables, restart the frontend and sign in. The login page sends you to Zitadel, and after signing in you land in Eneo. The frontend log no longer has the Zitadel warning.
+**How to check.** Remove the `ZITADEL_*` variables, recreate the frontend with `up -d` and sign in. The login page sends you to Zitadel, and after signing in you land in Eneo. The frontend log no longer has the Zitadel warning.
 
 ---
 

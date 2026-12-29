@@ -103,8 +103,10 @@ class AuditLogRepository(ABC):
         tenant_id: UUID,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
         batch_size: int = 20000,
     ) -> AsyncIterator[AuditLogRawRow]:
         """Stream audit logs as raw dicts for export."""
@@ -128,8 +130,10 @@ class AuditLogRepository(ABC):
         tenant_id: UUID,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
     ) -> int:
         """Count logs matching filters for export progress."""
         pass

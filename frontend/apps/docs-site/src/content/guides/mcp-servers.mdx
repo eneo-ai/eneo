@@ -156,8 +156,10 @@ tool calls.
 
 Web widget visitors are anonymous. When an assistant is published as a web
 widget, its MCP servers receive the visitors' tool calls without any `X-Eneo-*`
-headers, and no call waits for an approval. Check that each server's tools are
-acceptable for anyone on the public site before the widget is activated; see
+headers. The widget policy can block the assistant's external tools, control
+web search separately and require approval of new resources at activation.
+Individual calls run without an approval prompt. Review each tool for public
+use before activating the widget. See
 [What visitors can reach](/guides/embed-widget#what-visitors-can-reach).
 
 <Callout type="warning">

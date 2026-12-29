@@ -5,6 +5,7 @@
   site (Publicera). The live preview sits beside the first two tabs.
 -->
 <script lang="ts">
+  import { canPublishWidget } from "@eneo/eneo-js/widgets/publication";
   import type { Assistant, Eneo, Widget, WidgetPolicy, WidgetTemplate } from "@eneo/eneo-js";
   import { page } from "$app/state";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
@@ -26,7 +27,7 @@
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import { untrack } from "svelte";
   import { blockerLabel } from "./blockers";
-  import { getCapability } from "$lib/features/mcp/capabilities";
+  import WidgetAccessReview from "./WidgetAccessReview.svelte";
   import { urlTab } from "./tabState.svelte";
   import type { LoaderRelease } from "@eneo/eneo-js/widgets/snippet";
   import { isGroupLocked, lockedTextFields } from "@eneo/eneo-js/widgets/template-locks";
@@ -117,7 +118,7 @@
   const lifecycle = (action: (params: { id: string }) => Promise<Widget>) => async () => {
     const id = widget.id;
     await autosave.exclusive(() => action({ id }));
-    if (autosave.widget.activation_blockers?.includes("package_not_checked")) {
+    if (autosave.widget.activation_blockers.includes("package_not_checked")) {
       // The stop is already saved. Refresh readiness independently, preserving
       // both the paused state and outstanding edits if this read fails.
       await autosave.exclusive(() => eneo.widgets.get({ id }).catch(() => null));
@@ -223,18 +224,11 @@
     en: m.widget_admin_language_en()
   });
 
-  const blockers = $derived(current.activation_blockers ?? []);
-  const visitorServers = $derived(current.external_tools ?? []);
-  const externalToolsAllowed = $derived(!blockers.includes("external_tools_not_allowed"));
-  const reachableServers = $derived(externalToolsAllowed ? visitorServers : []);
+  const blockers = $derived(current.activation_blockers);
   // The template's locks hold only while the widget follows it, so on an
   // active widget detaching is an admin's call (the API refuses editors too).
-  const detachLocked = $derived(current.status === "active" && !isAdmin);
-  const visitorCapabilities = $derived(
-    (current.visitor_capabilities ?? []).map(
-      (purpose) => getCapability(purpose)?.label() ?? purpose
-    )
-  );
+  const canPublish = $derived(canPublishWidget(current.status, policy, isAdmin));
+  const detachLocked = $derived(current.status === "active" && !canPublish);
   const showPreview = $derived(tab.value === "content" || tab.value === "appearance");
 </script>
 
@@ -248,13 +242,23 @@
   <WidgetStatusBar
     {autosave}
     {isAdmin}
+    {canPublish}
     onReload={async () => {
       const completed = onReloaded;
       const saved = await eneo.widgets.get({ id: widget.id });
       autosave.reload(saved);
       completed(saved);
     }}
-    onActivate={lifecycle(eneo.widgets.activate)}
+    latest={() => eneo.widgets.get({ id: widget.id })}
+    onActivate={(reviewed) =>
+      autosave.exclusive(async () => {
+        if (autosave.unsaved || !reviewed.access_review) return null;
+        return eneo.widgets.activate({
+          id: reviewed.id,
+          revision: reviewed.revision,
+          access_fingerprint: reviewed.access_review.fingerprint
+        });
+      })}
     onPause={lifecycle(eneo.widgets.pause)}
     onArchive={async () => {
       const completed = onArchived;
@@ -284,7 +288,7 @@
         <Rocket aria-hidden="true" />
         {m.widget_admin_tab_publish()}
         {#if blockers.length > 0}
-          <Badge variant="destructive" class="ml-1"
+          <Badge variant="outline" class="bg-negative-dimmer text-primary ml-1"
             ><span aria-hidden="true">{blockers.length}</span><span class="sr-only"
               >{blockers.length === 1
                 ? m.widget_admin_tab_issues_one()
@@ -334,7 +338,7 @@
                   <Field.Label for="widget-language">{m.widget_admin_language()}</Field.Label>
                   <Select.Root
                     type="single"
-                    value={current.language ?? "auto"}
+                    value={current.language}
                     disabled={languageLocked}
                     onValueChange={(value) =>
                       autosave.patch({ language: value as NonNullable<Widget["language"]> })}
@@ -346,9 +350,7 @@
                         ? "widget-language-help widget-language-lock"
                         : "widget-language-help"}
                     >
-                      <span data-slot="select-value"
-                        >{languageLabels[current.language ?? "auto"]}</span
-                      >
+                      <span data-slot="select-value">{languageLabels[current.language]}</span>
                     </Select.Trigger>
                     <Select.Content>
                       {#each Object.entries(languageLabels) as [value, label] (value)}
@@ -375,7 +377,7 @@
                   <Switch
                     id="widget-show-sources"
                     aria-describedby="widget-show-sources-help"
-                    checked={current.show_sources ?? true}
+                    checked={current.show_sources}
                     onCheckedChange={(checked) => autosave.patch({ show_sources: checked })}
                   />
                 </Field.Field>
@@ -391,7 +393,7 @@
                   <Switch
                     id="widget-show-tool-activity"
                     aria-describedby="widget-show-tool-activity-help"
-                    checked={current.show_tool_activity ?? true}
+                    checked={current.show_tool_activity}
                     onCheckedChange={(checked) => autosave.patch({ show_tool_activity: checked })}
                   />
                 </Field.Field>
@@ -407,7 +409,7 @@
                   <Switch
                     id="widget-show-specialist-answers"
                     aria-describedby="widget-show-specialist-answers-help"
-                    checked={current.show_specialist_answers ?? false}
+                    checked={current.show_specialist_answers}
                     onCheckedChange={(checked) =>
                       autosave.patch({ show_specialist_answers: checked })}
                   />
@@ -452,7 +454,7 @@
                 <Field.Error id="widget-persona-error">{autosave.refusals["persona"]}</Field.Error>
               {/if}
               <WidgetPersonaFields
-                persona={current.persona ?? {}}
+                persona={current.persona}
                 title={current.texts.title}
                 assistantIconId={assistant.icon_id ?? null}
                 locked={personaLocked}
@@ -485,7 +487,7 @@
                     <!-- eslint-disable svelte/no-navigation-without-resolve -- localized href built from a typed route segment -->
                     <Button
                       variant="link"
-                      class="h-auto px-0"
+                      class="text-accent-stronger h-auto px-0 whitespace-normal"
                       href={localizeHref(`/admin/widgets/templates/${link.id}`)}
                     >
                       {m.widget_admin_template_open()}
@@ -566,22 +568,27 @@
         </Tabs.Content>
 
         <Tabs.Content value="rules">
-          <WidgetRulesFields {autosave} {policy} {isAdmin} />
+          <WidgetRulesFields {autosave} {policy} {canPublish} />
         </Tabs.Content>
 
         <Tabs.Content value="publish" class="flex flex-col gap-6">
           <Card.Root>
             <Card.Header>
               <Card.Title><h2>{m.widget_admin_publish_checklist()}</h2></Card.Title>
-              <Card.Description>
-                {assistant.published
-                  ? m.widget_admin_publish_checklist_description()
-                  : m.widget_admin_assistant_unpublished_description()}
-              </Card.Description>
+              {#if !assistant.published}
+                <Card.Description
+                  >{m.widget_admin_assistant_unpublished_description()}</Card.Description
+                >
+              {:else if blockers.length > 0}
+                <Card.Description>{m.widget_admin_publish_checklist_description()}</Card.Description
+                >
+              {/if}
             </Card.Header>
             <Card.Content>
-              {#if blockers.length === 0}
-                <p class="text-positive-default text-sm">
+              {#if autosave.unsaved && current.status !== "active"}
+                <p class="text-secondary text-sm">{m.widget_admin_finish_edits()}</p>
+              {:else if blockers.length === 0}
+                <p class="text-positive-stronger text-sm">
                   {current.status === "active"
                     ? m.widget_admin_publish_live()
                     : m.widget_admin_publish_ready()}
@@ -598,32 +605,18 @@
                   {m.widget_admin_visitor_access()}
                 </h3>
                 <p class="text-secondary text-sm">{m.widget_admin_visitor_access_description()}</p>
-                <ul class="mt-1 list-disc pl-5 text-sm">
-                  <li>{m.widget_admin_visitor_access_knowledge()}</li>
-                  {#if !externalToolsAllowed}
-                    <li class="text-secondary">{m.widget_admin_visitor_access_not_allowed()}</li>
-                  {/if}
-                  {#each reachableServers as server (server.id)}
-                    <li>
-                      {m.widget_admin_visitor_access_server_tools({
-                        name: server.name,
-                        tools: server.tools.map((tool) => tool.name).join(", ")
-                      })}
-                    </li>
-                  {/each}
-                  {#each visitorCapabilities as capability (capability)}
-                    <li>{m.widget_admin_visitor_access_capability({ name: capability })}</li>
-                  {/each}
-                  {#if reachableServers.length + visitorCapabilities.length > 0 && !(current.show_tool_activity ?? true)}
-                    <li class="text-secondary">{m.widget_admin_visitor_access_hidden()}</li>
-                  {/if}
-                </ul>
-                <p class="text-secondary text-sm">
-                  {current.status === "active" && !current.specialists_enabled
-                    ? m.widget_specialists_legacy_activation()
-                    : m.widget_admin_visitor_access_specialists()}
-                </p>
-                <p class="text-secondary text-sm">{m.widget_admin_visitor_access_never()}</p>
+                <WidgetAccessReview widget={current} heading="h4" />
+                <details class="text-secondary mt-2 text-sm">
+                  <summary class="cursor-pointer py-1 font-medium pointer-coarse:min-h-11"
+                    >{m.widget_admin_visitor_access_never()}</summary
+                  >
+                  <ul class="list-disc space-y-1 pl-5">
+                    <li>{m.widget_admin_never_images()}</li>
+                    <li>{m.widget_admin_never_files()}</li>
+                    <li>{m.widget_admin_never_outputs()}</li>
+                    <li>{m.widget_admin_never_providers()}</li>
+                  </ul>
+                </details>
               </section>
             </Card.Content>
           </Card.Root>

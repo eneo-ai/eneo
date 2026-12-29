@@ -1,11 +1,9 @@
 import { useTranslations } from "use-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosave } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { Input } from "@/components/ui/input";
 import type { App, InputFieldType } from "../apps";
 import { InputTypeSelect } from "./input-type-select";
-import { useUpdateApp } from "./use-app";
 
 type EditableField = { type: InputFieldType; description: string };
 
@@ -15,54 +13,26 @@ type EditableField = { type: InputFieldType; description: string };
  */
 export function InputSection({ app }: { app: App }) {
   const t = useTranslations();
-  const update = useUpdateApp(app.id);
-  const autosave = useAutosave("input");
 
-  const saved: EditableField[] = useMemo(
-    () =>
-      app.input_fields.map((field) => ({
-        type: field.type,
-        description: field.description ?? ""
-      })),
-    [app.input_fields]
-  );
-  const [fields, setFields] = useState<EditableField[]>(saved);
+  const { value: fields, setValue } = useEditorField<EditableField[]>({
+    key: "input",
+    value: app.input_fields.map(({ type, description }) => ({
+      type,
+      description: description ?? ""
+    })),
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    patch: (next) => ({
+      input_fields: next.map(({ type, description }) => ({
+        type,
+        description: description || null
+      }))
+    })
+  });
 
-  // Adopt server changes (our own save landing) unless the user diverged.
-  const savedKey = JSON.stringify(saved);
-  const savedRef = useRef(savedKey);
-  useEffect(() => {
-    if (savedRef.current === savedKey) return;
-    const previous = savedRef.current;
-    savedRef.current = savedKey;
-    setFields((current) => (JSON.stringify(current) === previous ? saved : current));
-  }, [savedKey, saved]);
-
-  const fieldsKey = (items: EditableField[]) => JSON.stringify(items);
-
-  const persist = (next: EditableField[], previous: EditableField[] = fields) => {
-    const attemptedKey = fieldsKey(next);
-    return autosave(() =>
-      update.mutateAsync({
-        input_fields: next.map((field) => ({
-          type: field.type,
-          description: field.description || null
-        }))
-      })
-    ).then((result) => {
-      if (result !== undefined) return result;
-      setFields((current) => (fieldsKey(current) === attemptedKey ? previous : current));
-      return undefined;
-    });
-  };
-
-  function patchField(index: number, patch: Partial<EditableField>, save = true) {
-    const previous = fields;
-    const next = fields.map((field, position) =>
-      position === index ? { ...field, ...patch } : field
+  function patchField(index: number, patch: Partial<EditableField>) {
+    setValue(
+      fields.map((field, position) => (position === index ? { ...field, ...patch } : field))
     );
-    setFields(next);
-    if (save) void persist(next, previous);
   }
 
   return (
@@ -77,8 +47,7 @@ export function InputSection({ app }: { app: App }) {
             <Input
               id={`app-input-${index}-description`}
               value={field.description}
-              onChange={(event) => patchField(index, { description: event.target.value }, false)}
-              onBlur={() => void persist(fields)}
+              onChange={(event) => patchField(index, { description: event.target.value })}
             />
           </SettingsRow>
           <SettingsRow

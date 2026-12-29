@@ -12,11 +12,6 @@ export function retryAfterSeconds(error: unknown): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-/** A conversation the visitor cannot see: gone, or never theirs. */
-export function isSessionError(error: unknown): boolean {
-  return widgetErrorCode(error) === "session_not_owned";
-}
-
 /** Longest wait the composer is willing to sit out before asking again. */
 export const MAX_COOLDOWN_SECONDS = 600;
 

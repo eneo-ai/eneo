@@ -177,8 +177,10 @@ class AuditExportService:
         user_id: Optional[UUID] = None,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
         batch_size: Optional[int] = None,
     ) -> AsyncIterator[AuditLogRawRow]:
         """Get appropriate log stream based on user_id vs actor_id filtering.
@@ -191,9 +193,11 @@ class AuditExportService:
             tenant_id: Tenant ID for multi-tenancy isolation
             user_id: GDPR export filter (user as actor OR target entity)
             actor_id: Filter by actor (ignored if user_id is set)
-            action: Filter by action type (ignored if user_id is set)
+            action: Filter by single action type (ignored if user_id is set)
+            actions: Filter by several action types (ignored if user_id is set)
             from_date: Filter from date
             to_date: Filter to date
+            search: Filter by text in the description (ignored if user_id is set)
             batch_size: Optional batch size for cursor yielding
 
         Returns:
@@ -219,15 +223,19 @@ class AuditExportService:
                 tenant_id=tenant_id,
                 actor_id=actor_id,
                 action=action,
+                actions=actions,
                 from_date=from_date,
                 to_date=to_date,
+                search=search,
             )
         return self.repository.stream_logs_raw(
             tenant_id=tenant_id,
             actor_id=actor_id,
             action=action,
+            actions=actions,
             from_date=from_date,
             to_date=to_date,
+            search=search,
             batch_size=batch_size,
         )
 
@@ -237,8 +245,10 @@ class AuditExportService:
         user_id: Optional[UUID] = None,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
     ) -> int:
         """Get total count for the appropriate filter type.
 
@@ -248,9 +258,11 @@ class AuditExportService:
             tenant_id: Tenant ID for multi-tenancy isolation
             user_id: GDPR export filter (user as actor OR target entity)
             actor_id: Filter by actor (ignored if user_id is set)
-            action: Filter by action type (ignored if user_id is set)
+            action: Filter by single action type (ignored if user_id is set)
+            actions: Filter by several action types (ignored if user_id is set)
             from_date: Filter from date
             to_date: Filter to date
+            search: Filter by text in the description (ignored if user_id is set)
 
         Returns:
             Total count of matching records
@@ -266,8 +278,10 @@ class AuditExportService:
             tenant_id=tenant_id,
             actor_id=actor_id,
             action=action,
+            actions=actions,
             from_date=from_date,
             to_date=to_date,
+            search=search,
         )
 
     def _raw_dict_to_csv_row(self, log_dict: AuditLogRawRow) -> list[str]:
@@ -602,8 +616,10 @@ class AuditExportService:
         user_id: Optional[UUID] = None,
         actor_id: Optional[UUID] = None,
         action: Optional[ActionType] = None,
+        actions: Optional[list[ActionType]] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search: Optional[str] = None,
         max_records: Optional[int] = None,
     ) -> int:
         """
@@ -620,9 +636,11 @@ class AuditExportService:
             cancellation_check: Async callback() returning True if job should cancel
             user_id: GDPR export filter (user as actor OR target)
             actor_id: Filter by actor
-            action: Filter by action type
+            action: Filter by single action type
+            actions: Filter by several action types
             from_date: Filter from date
             to_date: Filter to date
+            search: Filter by text in the description
             max_records: Maximum records to export (None for unlimited)
 
         Returns:
@@ -663,8 +681,10 @@ class AuditExportService:
             user_id=user_id,
             actor_id=actor_id,
             action=action,
+            actions=actions,
             from_date=from_date,
             to_date=to_date,
+            search=search,
         )
 
         # Apply max_records limit to total
@@ -696,8 +716,10 @@ class AuditExportService:
                     user_id=user_id,
                     actor_id=actor_id,
                     action=action,
+                    actions=actions,
                     from_date=from_date,
                     to_date=to_date,
+                    search=search,
                     batch_size=batch_size,
                 )
 

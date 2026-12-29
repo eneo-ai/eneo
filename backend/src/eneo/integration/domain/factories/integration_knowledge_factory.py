@@ -62,6 +62,8 @@ class IntegrationKnowledgeFactory:
             ),
             sharepoint_subscription=sharepoint_subscription,
             delta_token=getattr(record, "delta_token", None),
+            full_sync_retry_at=record.full_sync_retry_at,
+            full_sync_retry_count=record.full_sync_retry_count,
             folder_id=getattr(record, "folder_id", None),
             folder_path=getattr(record, "folder_path", None),
             selected_item_type=getattr(record, "selected_item_type", None),

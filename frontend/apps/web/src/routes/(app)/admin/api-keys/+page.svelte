@@ -884,6 +884,9 @@
                     <span>{selectedUser.email ?? selectedUser.username ?? selectedUser.id}</span>
                     <button
                       type="button"
+                      aria-label={m.audit_remove_filter({
+                        filter: selectedUser.email ?? selectedUser.username ?? selectedUser.id
+                      })}
                       onclick={clearUserFilter}
                       class="hover:bg-accent-default/20 rounded p-0.5"
                     >

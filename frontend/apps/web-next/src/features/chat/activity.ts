@@ -3,7 +3,12 @@ import type { Schema } from "@/lib/api/models";
 import { citedSourceIndices } from "@/lib/chat/inref";
 import { asString, hostOf } from "@/lib/chat/metadata";
 import type { EneoUIMessage, KnowledgeOrigin, StatedContext } from "@/lib/chat/types";
-import { mcpReferencesFromParts, mergeSources, type SourceChip } from "./message-parts";
+import {
+  mcpReferencesFromParts,
+  mergeSources,
+  sessionDataFromParts,
+  type SourceChip
+} from "./message-parts";
 import { eneoToolMetadata, isSkillCall, type AttachedFile } from "./tool-presentation";
 
 /**
@@ -29,9 +34,13 @@ export type ActivityStep =
       kind: "knowledge";
       key: string;
       status: StepStatus;
-      /** Number of retrieved documents. */
-      hits: number;
-      /** The collections/websites the hits came from (only those we can name). */
+      /**
+       * Number of retrieved documents. Null when only the cited ones are known:
+       * for an answer that was opened again, and for one whose assistant
+       * searches while it answers, as with specialists.
+       */
+      hits: number | null;
+      /** The knowledge the hits came from (only what we can name). */
       origins: KnowledgeOrigin[];
     }
   | {
@@ -64,7 +73,7 @@ export type ToolCall = {
 };
 
 export type ActivitySource = SourceChip & {
-  /** Where the source lives: collection/website name or web host. */
+  /** Where the source lives: the knowledge's name or the web host. */
   origin: string | null;
   /** The pages it was cited from, when the reference says ("4, 9"). */
   pageRange: string | null;
@@ -183,12 +192,26 @@ function toolApproval(
   return decisions.get(part.toolCallId) ?? null;
 }
 
-function sourceDocumentOrigin(part: Extract<Part, { type: "source-document" }>): {
-  groupId: string | null;
-  websiteId: string | null;
-} {
+/** The partner's knowledge by the id its documents carry. */
+function originsByDocumentId(knowledge: KnowledgeOrigin[]): Map<string, KnowledgeOrigin> {
+  return new Map(
+    knowledge.flatMap((origin) => (origin.itemIds ?? [origin.id]).map((id) => [id, origin]))
+  );
+}
+
+/** The knowledge a document was found in, or null when the partner no longer has it. */
+function sourceDocumentOrigin(
+  part: Extract<Part, { type: "source-document" }>,
+  byId: Map<string, KnowledgeOrigin>
+): KnowledgeOrigin | null {
   const eneo = eneoMetadata(part.providerMetadata);
-  return { groupId: asString(eneo.group_id), websiteId: asString(eneo.website_id) };
+  const id = eneo.group_id ?? eneo.website_id ?? eneo.integration_knowledge_id;
+  return byId.get(asString(id) ?? "") ?? null;
+}
+
+/** Whether the answer came with this visit's stream; otherwise it was opened again. */
+function isStreamed(parts: Part[]): boolean {
+  return sessionDataFromParts(parts) !== null;
 }
 
 function knowledgeStep(
@@ -199,20 +222,17 @@ function knowledgeStep(
     (part): part is Extract<Part, { type: "source-document" }> => part.type === "source-document"
   );
   if (documents.length === 0) return null;
-  const byId = new Map(knowledge.map((origin) => [origin.id, origin]));
+  const byId = originsByDocumentId(knowledge);
   const origins: KnowledgeOrigin[] = [];
-  const seen = new Set<string>();
   for (const document of documents) {
-    const { groupId, websiteId } = sourceDocumentOrigin(document);
-    for (const id of [groupId, websiteId]) {
-      const origin = id ? byId.get(id) : undefined;
-      if (origin && !seen.has(origin.id)) {
-        seen.add(origin.id);
-        origins.push(origin);
-      }
-    }
+    const origin = sourceDocumentOrigin(document, byId);
+    if (origin && !origins.includes(origin)) origins.push(origin);
   }
-  return { kind: "knowledge", key: "knowledge", status: "done", hits: documents.length, origins };
+  // What a search before the answer found is sent before the answer's first text.
+  const answer = parts.findIndex((part) => part.type === "text");
+  const found = documents.filter((part) => answer === -1 || parts.indexOf(part) < answer);
+  const hits = isStreamed(parts) && found.length > 0 ? found.length : null;
+  return { kind: "knowledge", key: "knowledge", status: "done", hits, origins };
 }
 
 /** From a live answer's session data, else what was saved with the answer. */
@@ -249,7 +269,8 @@ export function modelName(message: EneoUIMessage): string | null {
 function activitySources(
   message: EneoUIMessage,
   knowledge: KnowledgeOrigin[],
-  answerText: string
+  answerText: string,
+  streaming: boolean
 ): ActivitySource[] {
   const mcpReferences = mcpReferencesFromParts(message.parts, message.metadata?.mcpToolReferences);
   const chips = mergeSources(message.parts, message.metadata?.webSearchReferences, mcpReferences);
@@ -258,23 +279,25 @@ function activitySources(
     chips.map((chip) => chip.sourceId)
   );
   // The stream includes every retrieved source; history stores only cited ones.
-  // Number both views by first citation, while still showing retrievals when
-  // the answer has no resolved citations yet.
-  const visibleChips = citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : chips;
-  const byId = new Map(knowledge.map((origin) => [origin.id, origin.name]));
+  // Number both views by first citation. An answer that is being written shows
+  // what was retrieved until it cites something. Once it is finished, a
+  // retrieved source that it never cites is not one of its sources.
+  const uncited = streaming || !isStreamed(message.parts) ? chips : [];
+  const visibleChips =
+    citedIndices.length > 0 ? citedIndices.map((index) => chips[index]!) : uncited;
+  const byId = originsByDocumentId(knowledge);
   const documents = new Map(
     message.parts
       .filter(
         (part): part is Extract<Part, { type: "source-document" }> =>
           part.type === "source-document"
       )
-      .map((part) => [part.sourceId, sourceDocumentOrigin(part)])
+      .map((part) => [part.sourceId, sourceDocumentOrigin(part, byId)?.name])
   );
   return visibleChips.map((chip) => {
-    const document = documents.get(chip.sourceId);
-    const knowledgeName = document
-      ? (byId.get(document.groupId ?? "") ?? byId.get(document.websiteId ?? "") ?? null)
-      : null;
+    // A file imported on its own gives the knowledge its name: say where it is instead.
+    const name = documents.get(chip.sourceId);
+    const knowledgeName = name === chip.title ? null : name;
     // A section is already part of an MCP source's title.
     const snippet = chip.mcpSnippet;
     return {
@@ -407,7 +430,7 @@ export function deriveActivity(
     }
   }
 
-  const sources = activitySources(message, knowledge, text);
+  const sources = activitySources(message, knowledge, text, streaming);
   const files = [
     ...knownFiles,
     ...conversationFiles([message]).filter((file) => !knownFiles.some((k) => k.id === file.id))

@@ -4,7 +4,7 @@
 
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Optional
 from uuid import UUID
 
@@ -23,20 +23,9 @@ from eneo.widgets.infrastructure.widget_repo_impl import to_entity
 @dataclass(frozen=True)
 class WidgetOverviewRow:
     widget: Widget
-    id: UUID
-    public_id: str
-    name: str
-    status: str
-    space_id: UUID
     space_name: Optional[str]
-    target_id: UUID
     assistant_name: Optional[str]
-    allowed_origins: list[str]
-    daily_token_budget: int
     budget_used_today: int
-    activated_at: Optional[datetime]
-    paused_at: Optional[datetime]
-    updated_at: datetime
     questions_7d: int
     questions_30d: int
     input_tokens_30d: int
@@ -118,25 +107,12 @@ class WidgetOverviewRepoImpl:
         rows = await self.session.execute(stmt)
         result: list[WidgetOverviewRow] = []
         for row in rows:
-            widget: Widgets = row[0]
-            entity = to_entity(widget)
             result.append(
                 WidgetOverviewRow(
-                    widget=entity,
-                    id=widget.id,
-                    public_id=widget.public_id,
-                    name=widget.name,
-                    status=widget.status,
-                    space_id=widget.space_id,
+                    widget=to_entity(row[0]),
                     space_name=row.space_name,
-                    target_id=widget.target_id,
                     assistant_name=row.assistant_name,
-                    allowed_origins=list(widget.allowed_origins or []),
-                    daily_token_budget=entity.limits.daily_token_budget,
                     budget_used_today=int(row.budget_used_today or 0),
-                    activated_at=widget.activated_at,
-                    paused_at=widget.paused_at,
-                    updated_at=widget.updated_at,
                     questions_7d=int(row.questions_7d or 0),
                     questions_30d=int(row.questions_30d or 0),
                     input_tokens_30d=int(row.input_tokens_30d or 0),

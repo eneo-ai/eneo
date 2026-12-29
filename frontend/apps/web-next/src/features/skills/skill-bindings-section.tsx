@@ -4,11 +4,10 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { ArrowDown, ArrowUp, Plus, RefreshCw, Unlink } from "lucide-react";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { LeaveConfirmation } from "@/components/composites/leave-confirmation";
+import { useMemo, useRef, useState } from "react";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { SettingsGroup } from "@/components/composites/settings-rows";
-import { useSetSaveStatus } from "@/components/composites/save-status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,7 +62,6 @@ type ResourceProps = {
   resource: "assistant" | "app";
   resourceId: string;
   canEdit: boolean;
-  save: (bindings: Binding[]) => Promise<unknown>;
 };
 
 type EditorProps = {
@@ -73,7 +71,6 @@ type EditorProps = {
   organizationSpace: boolean;
   canEdit: boolean;
   canCreate: boolean;
-  save?: (bindings: Binding[]) => Promise<unknown>;
   bindings?: Binding[];
   summaries?: BindingSummary[];
   onChange?: (bindings: Binding[]) => void;
@@ -87,7 +84,6 @@ type PreviewState = { target: ReviewTarget } & (
   | { status: "ready"; preview: Preview }
   | { status: "error"; error: unknown }
 );
-type DraftSnapshot = { source: unknown; baseline: Binding[]; draft: Binding[] };
 
 function runtimeMessage(
   runtime: Schema<"AssistantSkillRuntimeSummary"> | null | undefined,
@@ -136,7 +132,6 @@ export function SkillBindingsEditor({
   organizationSpace,
   canEdit,
   canCreate,
-  save,
   bindings,
   summaries: controlledSummaries,
   onChange,
@@ -144,7 +139,6 @@ export function SkillBindingsEditor({
 }: EditorProps) {
   const t = useTranslations();
   const queryClient = useQueryClient();
-  const setSaveStatus = useSetSaveStatus();
   const key = [resource, resourceId, "skills"] as const;
   const configuration = useQuery({
     queryKey: key,
@@ -176,16 +170,21 @@ export function SkillBindingsEditor({
     () => bindingsFromSummaries(configuration.data?.bindings ?? []),
     [configuration.data]
   );
-  const [editing, setEditing] = useState<DraftSnapshot | null>(null);
-  const editingDirty =
-    editing !== null && JSON.stringify(editing.draft) !== JSON.stringify(editing.baseline);
-  const activeEdit = editing !== null && (editing.source === configuration.data || editingDirty);
-  const baseline = activeEdit ? editing.baseline : loaded;
-  const draft =
-    resource === "personal_chat" ? (bindings ?? []) : activeEdit ? editing.draft : loaded;
-  const dirty = resource !== "personal_chat" && JSON.stringify(draft) !== JSON.stringify(baseline);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<unknown>(null);
+  const [submitted, setSubmitted] = useState<{
+    source: typeof configuration.data;
+    bindings: Binding[];
+  } | null>(null);
+  const field = useEditorField({
+    key: "skills",
+    value: submitted && submitted.source === configuration.data ? submitted.bindings : loaded,
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    patch: (next) => ({ skill_bindings: resource === "app" ? appBindingPayload(next) : next }),
+    onSaved: (next) => {
+      setSubmitted({ source: configuration.data, bindings: next });
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
+  });
+  const draft = resource === "personal_chat" ? (bindings ?? []) : field.value;
   const [announcement, setAnnouncement] = useState("");
   const [showPicker, setShowPicker] = useState(false);
   const [searchInput, setSearchInput] = useState("");
@@ -193,13 +192,11 @@ export function SkillBindingsEditor({
   const [review, setReview] = useState<PreviewState | null>(null);
   const preview = review?.status === "ready" ? review.preview : null;
   const previewError = review?.status === "error" ? review.error : null;
-  const saveStatusId = useId();
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const rescue = useFocusRescue();
   const [createOpen, setCreateOpen] = useState(false);
   const [createDirty, setCreateDirty] = useState(false);
-  const saveButton = useRef<HTMLButtonElement>(null);
   const [revisionMetadata, setRevisionMetadata] = useState<Preview[]>([]);
 
   function setDraft(next: Binding[] | ((current: Binding[]) => Binding[])) {
@@ -209,36 +206,8 @@ export function SkillBindingsEditor({
       onChange?.(typeof next === "function" ? next(bindings ?? []) : next);
       return;
     }
-    setEditing((current) => {
-      const currentDirty =
-        current !== null && JSON.stringify(current.draft) !== JSON.stringify(current.baseline);
-      const active = current !== null && (current.source === configuration.data || currentDirty);
-      const currentBaseline = active ? current.baseline : loaded;
-      const currentDraft = active ? current.draft : loaded;
-      return {
-        source: configuration.data,
-        baseline: currentBaseline,
-        draft: typeof next === "function" ? next(currentDraft) : next
-      };
-    });
+    field.setValue(typeof next === "function" ? next(draft) : next);
   }
-
-  useEffect(() => {
-    if (!setSaveStatus) return;
-    setSaveStatus(
-      "skills",
-      resource === "personal_chat"
-        ? null
-        : saving
-          ? "saving"
-          : saveError != null
-            ? "error"
-            : dirty
-              ? "dirty"
-              : null
-    );
-    return () => setSaveStatus("skills", null);
-  }, [dirty, resource, saveError, saving, setSaveStatus]);
 
   const search = useDebouncedValue(searchInput.trim());
 
@@ -304,7 +273,7 @@ export function SkillBindingsEditor({
           revision: String(preview.revisionNumber)
         })
       );
-      rescue(() => saveButton.current ?? addButton.current);
+      rescue(() => addButton.current);
     } else {
       setDraft((value) => appendBinding(value, preview, resource !== "app"));
       setAnnouncement(t("skills_added_to_draft_announcement", { name: preview.displayName }));
@@ -313,35 +282,6 @@ export function SkillBindingsEditor({
     }
     setRevisionMetadata((value) => [...value.filter((item) => item.id !== preview.id), preview]);
     setReview(null);
-  }
-
-  // Keep the focused action mounted when a save or discard clears the draft.
-  async function saveDraft() {
-    if (saving || !save || !canEdit || !dirty) return;
-    setSaving(true);
-    setSaveError(null);
-    const submitted = draft.map((binding) => ({ ...binding }));
-    try {
-      await save(resource === "app" ? appBindingPayload(submitted) : submitted);
-      setEditing((current) => ({
-        source: configuration.data,
-        baseline: submitted,
-        draft: current?.draft ?? submitted
-      }));
-      setAnnouncement(t("skills_bindings_saved"));
-      void queryClient.invalidateQueries({ queryKey: key });
-    } catch (cause) {
-      setSaveError(cause);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function discardDraft() {
-    if (!dirty || saving) return;
-    setAnnouncement(t("form_changes_discarded"));
-    setEditing(null);
-    setSaveError(null);
   }
 
   async function createSkill(value: Schema<"SkillCreateRequest">) {
@@ -712,42 +652,9 @@ export function SkillBindingsEditor({
           <LoadMore query={catalogue} label={t("load_more")} />
         </div>
       )}
-      {resource !== "personal_chat" && (
-        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <Button
-            ref={saveButton}
-            disabled={!canEdit}
-            variant={dirty ? "default" : "secondary"}
-            className="aria-disabled:hover:bg-secondary aria-disabled:cursor-default"
-            aria-disabled={!dirty || undefined}
-            aria-describedby={!dirty ? saveStatusId : undefined}
-            aria-busy={saving || undefined}
-            onClick={() => void saveDraft()}
-          >
-            {saving ? t("saving") : t("skills_bindings_save")}
-          </Button>
-          <Button
-            variant="ghost"
-            className="aria-disabled:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
-            aria-disabled={!dirty || saving || undefined}
-            onClick={discardDraft}
-          >
-            {t("discard_changes")}
-          </Button>
-          <span id={saveStatusId} className={dirty ? "text-muted-foreground text-sm" : "sr-only"}>
-            {t(dirty ? "skills_form_unsaved_status" : "form_nothing_to_save")}
-          </span>
-        </div>
-      )}
-      {resource !== "personal_chat" && saveError != null && (
-        <ListError error={saveError} title={t("skills_bindings_save_error")} />
-      )}
       <p role="status" className={announcement ? "text-sm" : "sr-only"}>
         {announcement}
       </p>
-      {resource !== "personal_chat" && (
-        <LeaveConfirmation active={dirty && !(createOpen && createDirty)} pathnameOnly />
-      )}
       <Dialog
         open={review !== null}
         onOpenChange={(open) => {

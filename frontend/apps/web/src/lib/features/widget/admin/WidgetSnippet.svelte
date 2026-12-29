@@ -53,7 +53,7 @@
     rel="noreferrer"
     variant="link"
     size="sm"
-    class="h-auto w-fit px-0"
+    class="text-accent-stronger h-auto w-fit max-w-full px-0 text-left whitespace-normal underline"
   >
     {m.widget_admin_snippet_guide()}
     <ExternalLink data-icon="inline-end" aria-hidden="true" />

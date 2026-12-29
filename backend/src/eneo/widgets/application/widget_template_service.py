@@ -14,13 +14,13 @@ from eneo.main.exceptions import BadRequestException, NotFoundException
 from eneo.roles.permissions import Permission, validate_permission
 from eneo.users.user import UserInDB
 from eneo.widgets.domain.exceptions import (
+    WidgetTemplateConflictError,
     WidgetTemplateInUseError,
     WidgetTemplateLocksUnenforceableError,
 )
 from eneo.widgets.domain.widget import (
     Widget,
     WidgetLanguage,
-    WidgetStatus,
     validation_messages,
 )
 from eneo.widgets.domain.widget_repo import WidgetRepo
@@ -72,10 +72,13 @@ class WidgetTemplateService:
         self._require_reader()
         return await self.repo.list_by_tenant(self.user.tenant_id)
 
-    async def linked_widget_counts(self) -> dict[UUID, int]:
-        """How many widgets follow each of the organisation's templates."""
+    async def linked_widget_ids(
+        self, template_id: UUID | None = None
+    ) -> dict[UUID, list[UUID]]:
         self._require_reader()
-        return await self.widget_repo.count_by_template(self.user.tenant_id)
+        return await self.widget_repo.follower_ids_by_template(
+            self.user.tenant_id, template_id
+        )
 
     async def get_template(self, template_id: UUID) -> WidgetTemplate:
         self._require_reader()
@@ -139,11 +142,21 @@ class WidgetTemplateService:
         )
         return template
 
-    async def publish_template(self, template_id: UUID) -> TemplatePublishResult:
+    async def publish_template(
+        self, template_id: UUID, *, publication_fingerprint: str
+    ) -> TemplatePublishResult:
         validate_permission(self.user, Permission.ADMIN)
         # The template lock comes before the followers' (taken while syncing)
         # and before any widget that links meanwhile.
         template = await self._owned(template_id, for_update=True)
+        # Compare and sync the same locked set. Even swapping two followers
+        # without changing the count requires a new publication decision.
+        followers = await self.widget_repo.list_by_template(template_id)
+        current = template.publication_fingerprint(
+            widget.id for widget in followers if widget.id is not None
+        )
+        if publication_fingerprint != current:
+            raise WidgetTemplateConflictError()
         self._assert_locks_enforceable(template)
         previous_locks: set[TemplateLockGroup] = (
             set(template.published.locked_groups) if template.published else set()
@@ -157,7 +170,9 @@ class WidgetTemplateService:
         # New locks with unchanged values still change what the editor may
         # touch; bump the followers so open editors reload and see them.
         locks_changed = set(template.published.locked_groups) != previous_locks
-        synced, replaced = await self._sync_followers(template, force=locks_changed)
+        synced, replaced = await self._sync_followers(
+            template, followers, force=locks_changed
+        )
         if (
             previous_avatar is not None
             and previous_avatar != template.published.persona.avatar_icon_id
@@ -179,7 +194,7 @@ class WidgetTemplateService:
             raise WidgetTemplateLocksUnenforceableError(violations)
 
     async def _sync_followers(
-        self, template: WidgetTemplate, *, force: bool = False
+        self, template: WidgetTemplate, followers: list[Widget], *, force: bool
     ) -> tuple[list[Widget], set[UUID]]:
         """Write the release onto the followers; returns them and the avatars
         the release took off them, for the caller to release together."""
@@ -187,10 +202,7 @@ class WidgetTemplateService:
         release = template.published
         synced: list[Widget] = []
         replaced: set[UUID] = set()
-        for widget in await self.widget_repo.list_by_template(template.id):
-            # Archived widgets are frozen history; nothing follows them.
-            if widget.status == WidgetStatus.ARCHIVED:
-                continue
+        for widget in followers:
             previous_avatar = widget.persona.avatar_icon_id
             if release.project_onto(widget, release.locked_groups) or force:
                 synced.append(await self.widget_repo.update(widget))
@@ -205,8 +217,6 @@ class WidgetTemplateService:
         validate_permission(self.user, Permission.ADMIN)
         template = await self._owned(template_id, for_update=True)
         assert template.id is not None
-        # Archived widgets never block deletion; the foreign key clears
-        # their link when the template goes, so only the audit log records it.
         linked = len(await self.widget_repo.list_by_template(template.id))
         if linked:
             raise WidgetTemplateInUseError(linked)

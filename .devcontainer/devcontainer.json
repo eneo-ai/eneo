@@ -6,8 +6,8 @@
 	"service": "eneo",
 	"workspaceFolder": "/workspace",
 	"forwardPorts": [
-		3000, // Frontend
-		3101, // React beta (apps/web-next, Vite)
+		3000, // Svelte maintenance
+		3101, // React (apps/web-next, Vite)
 		8123
 	],
 	"features": {

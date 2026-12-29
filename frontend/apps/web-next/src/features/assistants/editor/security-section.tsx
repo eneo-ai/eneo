@@ -2,11 +2,11 @@ import { useId, useState } from "react";
 import { useTranslations } from "use-intl";
 import { FieldProblem, fieldProblemProps } from "@/components/composites/field-problem";
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
-import { useAutosaveField } from "@/components/composites/use-autosave";
+import { useEditorField } from "@/features/spaces/resource-editor";
 import { Input } from "@/components/ui/input";
 import { parseRetentionDays } from "@/features/spaces/retention-days";
 import { useSpace } from "@/features/spaces/use-space";
-import { useUpdateAssistant, type Assistant } from "./use-assistant";
+import type { Assistant } from "./use-assistant";
 
 /**
  * Conversation retention; empty inherits the space policy. In a shared or
@@ -16,17 +16,20 @@ import { useUpdateAssistant, type Assistant } from "./use-assistant";
 export function SecuritySection({ assistant }: { assistant: Assistant }) {
   const t = useTranslations();
   const { space, can } = useSpace();
-  const update = useUpdateAssistant(assistant.id);
   const readOnlyHintId = useId();
   const canEditRetention = space.personal || can("edit", "space");
   const [daysVisited, setDaysVisited] = useState(false);
 
-  const days = useAutosaveField({
+  const days = useEditorField({
     key: "assistant-retention-days",
     value: assistant.data_retention_days?.toString() ?? "",
-    save: (value) => update.mutateAsync({ data_retention_days: parseRetentionDays(value) }),
-    // Empty inherits the space policy.
-    validate: (value) => parseRetentionDays(value) !== undefined
+    patch: (value) => ({ data_retention_days: parseRetentionDays(value) }),
+    problem: (value) =>
+      !canEditRetention
+        ? t("conversation_retention_space_admin_only")
+        : parseRetentionDays(value) === undefined
+          ? t("conversation_retention_invalid")
+          : undefined
   });
   const daysProblem =
     daysVisited && parseRetentionDays(days.value) === undefined
@@ -55,7 +58,6 @@ export function SecuritySection({ assistant }: { assistant: Assistant }) {
             onChange={(event) => days.setValue(event.target.value)}
             onBlur={() => {
               setDaysVisited(true);
-              void days.commit();
             }}
             disabled={!canEditRetention}
             {...fieldProblemProps(

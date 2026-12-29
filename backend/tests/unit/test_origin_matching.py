@@ -1,7 +1,6 @@
 import pytest
 
 from eneo.allowed_origins.origin_matching import (
-    is_too_broad_wildcard,
     normalize_origin_pattern,
     origin_matches_pattern,
 )
@@ -215,10 +214,6 @@ def test_ipv6_hosts_compare_in_one_form_on_both_sides():
 def test_a_wildcard_needs_at_least_two_labels_after_it(pattern):
     with pytest.raises(ValueError, match="two labels"):
         normalize_origin_pattern(pattern)
-    # A pattern saved before the rule still reads, so it can be shown and fixed.
-    stored = normalize_origin_pattern(pattern, allow_too_broad=True)
-    assert stored == pattern.lower()
-    assert is_too_broad_wildcard(stored)
 
 
 @pytest.mark.parametrize(
@@ -232,7 +227,6 @@ def test_a_wildcard_needs_at_least_two_labels_after_it(pattern):
 )
 def test_two_labels_after_the_wildcard_are_enough(pattern):
     assert normalize_origin_pattern(pattern) == pattern
-    assert not is_too_broad_wildcard(pattern)
 
 
 @pytest.mark.parametrize(

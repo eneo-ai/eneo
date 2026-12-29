@@ -12,6 +12,7 @@ import asyncio
 import base64
 import binascii
 import json
+import logging
 import re
 import time
 from collections.abc import Iterable, Mapping
@@ -57,6 +58,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     MCPServer,
     MCPServerTool,
     generated_filename,
+    is_callable_tool,
     is_capability_purpose,
 )
 from eneo.mcp_servers.domain.model_tool_identity import ModelToolIdentity
@@ -75,6 +77,7 @@ from eneo.mcp_servers.infrastructure.proxy.document_text import (
     document_text_key,
     rendered_format,
 )
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.document_templates.domain import DocumentTemplateReference
@@ -374,34 +377,13 @@ class MCPProxySession:
         )
         return prefixed_name
 
-    @staticmethod
-    def _is_db_tool_enabled(tool: MCPServerTool) -> bool:
-        """Whether a DB-stored tool definition is exposed to the model.
-
-        Admins disable tools per server; we also hide brand-new tools that have
-        not been synced with active values yet. Shared by the initial build and
-        the live refresh so an admin-disabled tool is never re-exposed when a
-        server's tool list is re-listed.
-        """
-        if not tool.is_enabled:
-            return False
-        if tool.removed_from_remote:
-            return False
-        if (
-            tool.requires_approval
-            and tool.description is None
-            and tool.input_schema is None
-        ):
-            return False
-        return True
-
     def _is_offered(self, tool: Any) -> bool:
         """Whether an enabled tool is offered to this session's caller.
 
         A server may keep a tool for its views only, or for the model only
         (MCP Apps ``_meta.ui.visibility``); the other caller never gets it.
         """
-        if not self._is_db_tool_enabled(tool):
+        if not is_callable_tool(tool):
             return False
         meta = getattr(tool, "meta", None)
         return is_app_visible(meta) if self._for_view else is_model_visible(meta)
@@ -469,15 +451,11 @@ class MCPProxySession:
 
         server_prefix = self._sanitize_name(server.name.lower())
         after: set[str] = set()
+        left_out = 0
         for live_tool in live_tools:
             db_tool = approved_tools.get(live_tool["name"])
             if db_tool is None:
-                logger.warning(
-                    "[MCPProxy] Ignoring unapproved live tool '%s/%s'; "
-                    "sync and approve it before exposure",
-                    server.name,
-                    live_tool["name"],
-                )
+                left_out += 1
                 continue
             prefixed = self._register_tool(
                 server=server,
@@ -490,6 +468,15 @@ class MCPProxySession:
             if prefixed is not None:
                 after.add(prefixed)
 
+        if left_out:
+            # Not their names: after a call, a server can name a tool after what
+            # the call found.
+            logger.warning(
+                "[MCPProxy] %d live tool(s) from '%s' are not offered in this "
+                "session: not approved, turned off or not meant for this caller",
+                left_out,
+                server.name,
+            )
         return before != after
 
     async def _discover_identity_scoped_tools(
@@ -507,10 +494,12 @@ class MCPProxySession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(
-                "[MCPProxy] Failed identity-scoped tool discovery for '%s': %s",
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed identity-scoped tool discovery for '%s'",
                 server.name,
-                exc,
+                error=exc,
             )
             return []
 
@@ -573,10 +562,12 @@ class MCPProxySession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(
-                "[MCPProxy] Failed to stage live catalog from '%s': %s",
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed to stage live catalog from '%s'",
                 server.name,
-                exc,
+                error=exc,
             )
             return False
         if staged:
@@ -692,10 +683,12 @@ class MCPProxySession:
             try:
                 live_tools = await client.list_tools()
             except Exception as exc:
-                logger.warning(
-                    "[MCPProxy] Failed to refresh tools for '%s': %s",
+                log_error(
+                    logger,
+                    logging.WARNING,
+                    "[MCPProxy] Failed to refresh tools for '%s'",
                     server.name,
-                    exc,
+                    error=exc,
                 )
                 continue
             if self._rebuild_server_tools(server, live_tools):
@@ -1594,7 +1587,14 @@ class MCPProxySession:
         try:
             client = await self._get_or_create_client(server)
         except Exception as exc:
-            logger.warning(f"[MCPProxy] Failed to connect to '{server.name}': {exc}")
+            # The client has logged the reason a connection failed.
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed to connect to '%s'",
+                server.name,
+                error=exc,
+            )
             self._mark_server_failed(server.id)
             if isinstance(exc, MCPInsecureCredentialTransportError):
                 self._insecure_transport_server_ids.add(server.id)
@@ -1720,8 +1720,14 @@ class MCPProxySession:
                 return await self.call_tool(tool_name, arguments)
             except ExecutionLimitReached:
                 raise
-            except Exception:
-                logger.error(f"[MCPProxy] Tool {tool_name} failed")
+            except Exception as exc:
+                log_error(
+                    logger,
+                    logging.ERROR,
+                    "[MCPProxy] Tool %s failed",
+                    tool_name,
+                    error=exc,
+                )
                 failed: dict[str, Any] = {
                     "content": [{"type": "text", "text": "Error executing tool."}],
                     "is_error": True,
@@ -1793,11 +1799,13 @@ class MCPProxySession:
                 content_hash=db_tool.ui_resource_sha256,
             )
         except Exception as exc:
-            logger.warning(
-                "[MCPProxy] Failed to look up app view %s of '%s': %s",
+            log_error(
+                logger,
+                logging.WARNING,
+                "[MCPProxy] Failed to look up app view %s of '%s'",
                 uri,
                 server.name,
-                exc,
+                error=exc,
             )
             return None
 
@@ -1831,8 +1839,12 @@ class MCPProxySession:
         )
         for server_id, result in zip(clients, results):
             if isinstance(result, BaseException):
-                logger.warning(
-                    f"[MCPProxy] Error disconnecting from {server_id}: {result}"
+                log_error(
+                    logger,
+                    logging.WARNING,
+                    "[MCPProxy] Error disconnecting from %s",
+                    server_id,
+                    error=result,
                 )
         logger.debug(
             f"[MCPProxy] Session closed, {len(clients)} connection(s) cleaned up"

@@ -18,13 +18,16 @@ from eneo.main.exceptions import (
     ErrorCodes,
     FileTooLargeException,
     TenantQuotaExceededException,
+    UniqueUserException,
     UserQuotaExceededException,
 )
+from eneo.main.logging import OTELJSONFormatter
 from eneo.server.exception_handlers import (
     add_exception_handlers,
     is_active_display_name_violation,
 )
 from eneo.users.user import PasswordChangeRequest
+from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 
 
 @pytest.fixture
@@ -307,6 +310,64 @@ def test_original_not_found_has_stable_public_contract():
     assert response.json()["message"] == (
         "The exact original is not available for this file."
     )
+
+
+def test_an_unexpected_error_is_logged_under_the_id_the_person_is_given():
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    @app.get("/broken")
+    async def broken():
+        raise chained_error()
+
+    with emitted() as records:
+        response = TestClient(app, raise_server_exceptions=False).get("/broken")
+
+    [record] = logged_errors(records)
+    assert record.levelno == logging.ERROR
+    assert (record.error_id, record.method, record.path) == (
+        response.json()["error_id"],
+        "GET",
+        "/broken",
+    )
+
+
+def test_a_refusal_is_logged_by_its_kind_and_not_its_message():
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    @app.post("/users")
+    async def create_user():
+        raise UniqueUserException(f"Email '{SENTINEL}' is already registered")
+
+    with emitted() as records:
+        response = TestClient(app).post("/users")
+
+    assert SENTINEL in response.json()["message"]
+    logged_errors(records)
+    assert (logging.WARNING, "POST /users → 400: UniqueUserException") in [
+        (record.levelno, record.getMessage()) for record in records
+    ]
+
+
+def test_mapped_server_error_does_not_log_the_message_or_details():
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    class Unavailable(EncryptionNotConfiguredException):
+        details = {"diagnostic": SENTINEL}
+
+    @app.get("/unavailable")
+    async def unavailable():
+        raise Unavailable(SENTINEL) from chained_error()
+
+    with emitted() as records:
+        response = TestClient(app).get("/unavailable")
+
+    assert response.status_code == 503
+    [record] = logged_errors(records, "Unavailable")
+    assert SENTINEL not in OTELJSONFormatter().format(record)
+    assert record.levelno == logging.ERROR
 
 
 def test_encryption_not_configured_returns_actionable_503_and_logs_it(caplog):

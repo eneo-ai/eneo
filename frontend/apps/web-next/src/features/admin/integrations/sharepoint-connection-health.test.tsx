@@ -34,6 +34,7 @@ function app(overrides: Partial<App> = {}): App {
     id: "app-1",
     tenant_id: "tenant-1",
     client_id: "11111111-2222-3333-4444-55556666abcd",
+    configuration_revision: "11111111-2222-4333-8444-555555555555",
     client_secret_masked: "********wxyz",
     tenant_domain: "sundsvall.onmicrosoft.com",
     is_active: true,
@@ -195,7 +196,10 @@ describe("SharePointConnectionHealth", () => {
       )
     );
     expect(api.POST).toHaveBeenCalledWith("/api/v1/admin/sharepoint/service-account/auth/reauth", {
-      body: { redirect_uri: `${window.location.origin}/integrations/callback/token/` }
+      body: {
+        expected_revision: "11111111-2222-4333-8444-555555555555",
+        redirect_uri: `${window.location.origin}/integrations/callback/token/`
+      }
     });
     expect(onEdit).not.toHaveBeenCalled();
   });

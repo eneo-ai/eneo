@@ -113,7 +113,6 @@ export function OrganizationSkillPublication({
             }
         )
     });
-    await refresh();
   }
 
   const reviewed = action?.kind === "publish" ? action.reviewed : null;
@@ -197,10 +196,8 @@ export function OrganizationSkillPublication({
       setRunning(null);
       if (action.kind === "publish" && updates.length > 0)
         await beginRollout(action.revisionId, scope, reviewed ?? null);
-      else {
-        setRollout(null);
-        await refresh();
-      }
+      else setRollout(null);
+      await refresh();
     } catch (cause) {
       setError(cause);
       setRunning(null);
@@ -247,6 +244,9 @@ export function OrganizationSkillPublication({
     } finally {
       setRunning(null);
     }
+    // Not while busy: an interrupted rollout already offers its restart button,
+    // and a press during a slow reload would be ignored.
+    await refresh();
   }
 
   const status = skill.publication_state;

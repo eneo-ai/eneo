@@ -1,3 +1,4 @@
+import type { Widget } from "@eneo/eneo-js";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import http from "node:http";
@@ -18,8 +19,6 @@ const HOST_ORIGIN = `http://127.0.0.1:${HOST_PORT}`;
 const DENIED_ORIGIN = `http://127.0.0.1:${DENIED_PORT}`;
 // Another origin on the app's own site, as when www.kommun.se frames eneo.kommun.se.
 const SAME_SITE_ORIGIN = `http://localhost:${HOST_PORT}`;
-
-type Widget = { id: string; public_id: string; status: string; revision: number };
 
 /**
  * Every WCAG 2.0–2.2 A and AA violation on the host page and inside the
@@ -72,26 +71,26 @@ async function createActiveWidget(
   await expectOk(created, "create widget");
   const widget = (await created.json()) as Widget;
 
-  await expectOk(
-    await backendFetch(page, request, `/api/v1/widgets/${widget.id}/`, {
-      method: "PATCH",
-      data: {
-        revision: widget.revision,
-        allowed_origins: [HOST_ORIGIN],
-        bot_protection: "altcha",
-        texts: {
-          title: "Fråga kommunen",
-          welcome: "Hej! Vad kan jag hjälpa dig med?",
-          subtitle: "Du chattar med en AI-assistent. Svaren kan innehålla fel."
-        },
-        ...settings
-      }
-    }),
-    "configure widget"
-  );
+  const configured = await backendFetch(page, request, `/api/v1/widgets/${widget.id}/`, {
+    method: "PATCH",
+    data: {
+      revision: widget.revision,
+      allowed_origins: [HOST_ORIGIN],
+      bot_protection: "altcha",
+      texts: {
+        title: "Fråga kommunen",
+        welcome: "Hej! Vad kan jag hjälpa dig med?",
+        subtitle: "Du chattar med en AI-assistent. Svaren kan innehålla fel."
+      },
+      ...settings
+    }
+  });
+  await expectOk(configured, "configure widget");
+  const reviewed: Widget = await configured.json();
 
   const response = await backendFetch(page, request, `/api/v1/widgets/${widget.id}/activate/`, {
-    method: "POST"
+    method: "POST",
+    data: { revision: reviewed.revision, access_fingerprint: reviewed.access_review?.fingerprint }
   });
   await expectOk(response, "activate widget");
   const active = (await response.json()) as Widget;

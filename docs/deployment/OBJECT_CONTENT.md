@@ -174,7 +174,13 @@ adapter; save it as `eneo-object-content-policy.json`:
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:ListBucketVersions"
+      ],
       "Resource": ["arn:aws:s3:::eneo-object-content"]
     },
     {
@@ -191,6 +197,11 @@ adapter; save it as `eneo-object-content-policy.json`:
   ]
 }
 ```
+
+The three version-read actions belong on the bucket, not on the objects: Eneo
+reads them to confirm that a deleted file leaves no old version behind, and
+refuses to start against a bucket it cannot read them from. A bucket with
+versioning or Object Lock turned on is refused for the same reason.
 
 MinIO uses IAM-compatible `arn:aws:s3` resource syntax in local policy files.
 Those identifiers do not connect Eneo or MinIO to an Amazon service. If you

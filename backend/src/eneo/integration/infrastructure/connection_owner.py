@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from eneo.database.tables.users_table import Users
 from eneo.users.user import UserState
 
-_STATES_THAT_CAN_SIGN_IN = (UserState.ACTIVE.value, UserState.INVITED.value)
+SIGN_IN_STATES = (UserState.ACTIVE.value, UserState.INVITED.value)
 
 
 def owner_can_sign_in() -> sa.ColumnElement[bool]:
@@ -20,5 +20,5 @@ def owner_can_sign_in() -> sa.ColumnElement[bool]:
     connection's ``user_id`` (an outer join leaves no owner, which is false)."""
     return sa.and_(
         Users.deleted_at.is_(None),
-        Users.state.in_(_STATES_THAT_CAN_SIGN_IN),
+        Users.state.in_(SIGN_IN_STATES),
     )

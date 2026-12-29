@@ -46,7 +46,7 @@ class FakeRedis:
     async def delete(self, *keys):
         return sum(1 for key in keys if self.store.pop(key, None) is not None)
 
-    async def close(self):
+    async def aclose(self):
         self.closed = True
 
 

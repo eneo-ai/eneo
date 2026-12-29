@@ -55,8 +55,7 @@ export function modelKwargFieldId(
  * chosen model supports, as two settings rows: the Svelte SelectBehaviourV2
  * and SelectModelSpecificSettings. Presets set the temperature, so they are
  * disabled (and read "Standard") for a model without temperature support,
- * with a note saying why. `onChange` reports each edit; `commit` is false
- * while a number is being typed, and `onCommit` runs when that field is left.
+ * with a note saying why. `onChange` reports each edit.
  * With `showProblems`, a typed number outside its range (or a fraction where a
  * whole number is needed) says so at its field (`firstInvalidNumericKwarg`
  * finds the first). The caller strips what the model does not support when it
@@ -68,16 +67,14 @@ export function ModelKwargsRows({
   kwargs,
   behaviourDescription,
   showProblems = false,
-  onChange,
-  onCommit
+  onChange
 }: {
   idPrefix: string;
   model: ModelWithKwargs | null;
   kwargs: ModelKwargs;
   behaviourDescription: string;
   showProblems?: boolean;
-  onChange: (next: ModelKwargs, commit: boolean) => void;
-  onCommit?: () => void;
+  onChange: (next: ModelKwargs) => void;
 }) {
   const t = useTranslations();
   const presetsSupported = supportsBehaviorPresets(model);
@@ -114,9 +111,9 @@ export function ModelKwargsRows({
   function selectBehaviour(next: ModelBehaviour) {
     const preset = kwargsForBehaviour(next);
     if (preset) {
-      onChange({ ...kwargs, temperature: preset.temperature }, true);
+      onChange({ ...kwargs, temperature: preset.temperature });
     } else if (behaviourFromKwargs(kwargs) !== "custom") {
-      onChange({ ...kwargs, temperature: 1 }, true);
+      onChange({ ...kwargs, temperature: 1 });
     }
   }
 
@@ -144,9 +141,8 @@ export function ModelKwargsRows({
               // Emptied, a setting goes back to the model's default; the custom
               // temperature stays custom (0), as it did before it moved here.
               const next = typed === "" && name !== "temperature" ? null : Number(typed);
-              onChange({ ...kwargs, [name]: next }, false);
+              onChange({ ...kwargs, [name]: next });
             }}
-            onBlur={onCommit}
             {...fieldProblemProps(id, problem, `${id}-help`)}
           />
         </div>
@@ -215,7 +211,7 @@ export function ModelKwargsRows({
                     <Select
                       value={(kwargs[name] as string | null | undefined) ?? "__default"}
                       onValueChange={(value) =>
-                        onChange({ ...kwargs, [name]: value === "__default" ? null : value }, true)
+                        onChange({ ...kwargs, [name]: value === "__default" ? null : value })
                       }
                     >
                       <SelectTrigger id={id} className="w-44" aria-describedby={`${id}-help`}>

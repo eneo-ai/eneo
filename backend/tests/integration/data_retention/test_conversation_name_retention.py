@@ -166,6 +166,14 @@ async def _revision(session: AsyncSession, identifier: UUID) -> int:
     ).scalar_one()
 
 
+async def _changed_at(session: AsyncSession, identifier: UUID) -> datetime:
+    return (
+        await session.execute(
+            sa.select(Sessions.updated_at).where(Sessions.id == identifier)
+        )
+    ).scalar_one()
+
+
 async def _audit_text(session: AsyncSession) -> str:
     rows = (await session.scalars(sa.select(AuditLog))).all()
     return "\n".join(f"{row.description} {row.log_metadata}" for row in rows)
@@ -611,6 +619,64 @@ async def test_writing_a_name_or_feedback_text_starts_its_time_again(
         "New feedback",
     )
     assert await _texts(retention_session, voted) == (voted_name, -1, None)
+
+
+async def test_only_a_persons_change_moves_when_a_conversation_changed(
+    retention_session: AsyncSession, test_tenant, admin_user, completion_model_factory
+):
+    """Mutants: the nightly run stamps a conversation when it clears its name
+    or removes an old question, so history lists it under the day of the run;
+    renaming a conversation no longer stamps it."""
+    model_id = (await completion_model_factory(retention_session, "gpt-4")).id
+    space = await _space(retention_session, tenant_id=test_tenant.id)
+    assistant = await _assistant(
+        retention_session,
+        model_id,
+        space=space,
+        user_id=admin_user.id,
+        days=30,
+    )
+    kept, _, _ = await _conversation(
+        retention_session,
+        user_id=admin_user.id,
+        assistant_id=assistant.id,
+        created_days_ago=60,
+        named_days_ago=60,
+    )
+    renamed, _, _ = await _conversation(
+        retention_session,
+        user_id=admin_user.id,
+        assistant_id=assistant.id,
+        created_days_ago=10,
+        named_days_ago=10,
+    )
+    for days in (60, 5):
+        retention_session.add(
+            Questions(
+                question="Question",
+                answer="Answer",
+                num_tokens_question=1,
+                num_tokens_answer=1,
+                tenant_id=test_tenant.id,
+                assistant_id=assistant.id,
+                session_id=kept,
+                created_at=_ago(days),
+                updated_at=_ago(days),
+            )
+        )
+    await retention_session.flush()
+    before = await _changed_at(retention_session, kept)
+    revision = await _revision(retention_session, kept)
+    earlier = await _changed_at(retention_session, renamed)
+
+    await run_registered_retention(retention_session)
+    repository = SessionRepository(retention_session, include_user_uploads=False)
+    await repository.update(SessionUpdate(id=renamed, name="New name"))
+
+    assert await _revision(retention_session, kept) > revision
+    assert (await _texts(retention_session, kept))[0] == ""
+    assert await _changed_at(retention_session, kept) == before
+    assert await _changed_at(retention_session, renamed) > earlier
 
 
 async def test_a_title_made_late_from_the_turns_goes_with_their_oldest_question(

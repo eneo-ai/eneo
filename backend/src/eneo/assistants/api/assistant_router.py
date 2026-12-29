@@ -13,7 +13,13 @@ from eneo.assistants.api.assistant_models import (
     AssistantPublic,
     AssistantUpdatePublic,
     AssistantWidgetStatus,
+    SpecialistInstructions,
 )
+from eneo.assistants.delegation import (
+    CONSULTATION_INSTRUCTION,
+    SOURCE_READING_INSTRUCTION,
+)
+from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
 
 # Audit logging - module level imports for consistency
 from eneo.audit.application.audit_metadata import AuditMetadata
@@ -46,6 +52,7 @@ from eneo.main.models import (
     PaginatedResponse,
     is_provided,
 )
+from eneo.observability.error_log import log_error
 from eneo.prompts.api.prompt_models import PromptSparse
 from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
@@ -262,6 +269,26 @@ async def _assistant_response(
         effective_config=effective_config,
         is_help_assistant=is_help_assistant,
         help_specialist_ids=help_specialist_ids,
+    )
+
+
+@router.get(
+    "/specialist-instructions/",
+    response_model=SpecialistInstructions,
+    description="Read Eneo's fixed specialist instructions. Requires a user session.",
+    dependencies=[Depends(get_container(with_user=True))],
+    responses=responses.get_responses([403]),
+)
+@endpoint_access(
+    authentication=Authentication.SESSION,
+    authorization=Authorization.AUTHENTICATED,
+    reason="All signed-in users can inspect the same fixed text without assistant or chat data.",
+)
+async def get_specialist_instructions() -> SpecialistInstructions:
+    return SpecialistInstructions(
+        consultation=CONSULTATION_INSTRUCTION,
+        source_reading=SOURCE_READING_INSTRUCTION,
+        specialist=SPECIALIST_INSTRUCTION,
     )
 
 
@@ -1433,10 +1460,13 @@ async def publish_assistant(
                 target_type=ApiKeyNotificationTargetType.ASSISTANT,
                 target_id=id,
             )
-        except Exception:
-            logger.exception(
+        except Exception as error:
+            log_error(
+                logger,
+                logging.ERROR,
                 "Failed to auto-follow API key expiry notifications for published assistant %s",
                 id,
+                error=error,
             )
 
     return assembler.from_assistant_to_model(

@@ -374,6 +374,23 @@ class MCPServerTool(Entity):
         self.requires_approval = False
 
 
+def is_callable_tool(tool: MCPServerTool) -> bool:
+    """An enabled tool with a live definition, before applying caller visibility.
+
+    A changed definition can await approval while its previous one remains
+    active. Newly discovered tools have no active description or schema.
+    """
+    return (
+        tool.is_enabled
+        and not tool.removed_from_remote
+        and not (
+            tool.requires_approval
+            and tool.description is None
+            and tool.input_schema is None
+        )
+    )
+
+
 class MCPServer(Entity):
     """Domain entity for MCP server (tenant-scoped, HTTP-only)."""
 

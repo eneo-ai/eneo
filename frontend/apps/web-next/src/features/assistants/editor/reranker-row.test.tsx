@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -7,19 +9,8 @@ import type { Assistant } from "./use-assistant";
 
 const update = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 const api = vi.hoisted(() => ({ GET: vi.fn() }));
-const autosaveKeys = vi.hoisted(() => new Set<string>());
-vi.mock("./use-assistant", () => ({
-  useUpdateAssistant: () => useMutation({ mutationFn: (body: unknown) => update(body) })
-}));
 vi.mock("@/features/spaces/use-space", () => ({ useSpace: () => ({ space: { id: "space-1" } }) }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
-// The autosave contract: a failed save resolves to undefined.
-vi.mock("@/components/composites/use-autosave", () => ({
-  useAutosave: (key: string) => {
-    autosaveKeys.add(key);
-    return (operation: () => Promise<unknown>) => operation().catch(() => undefined);
-  }
-}));
 vi.mock("use-intl", () => ({ useTranslations: () => (key: string) => key }));
 
 import { RerankerRow } from "./reranker-row";
@@ -46,7 +37,10 @@ function show(rerankModelId: string | null, rerankModels: unknown[]) {
   api.GET.mockResolvedValue({ data: models, response: new Response("{}") });
   render(
     <QueryClientProvider client={client}>
-      <RerankerRow assistant={{ id: "assistant", rerank_model_id: rerankModelId } as Assistant} />
+      <ResourceEditor save={update}>
+        <RerankerRow assistant={{ id: "assistant", rerank_model_id: rerankModelId } as Assistant} />
+        <EditorSaveBar />
+      </ResourceEditor>
     </QueryClientProvider>
   );
 }
@@ -72,6 +66,8 @@ describe("result ranking", () => {
     ]);
 
     fireEvent.click(screen.getByRole("option", { name: "Reranker a" }));
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({ rerank_model_id: "a" }));
   });
 
@@ -79,10 +75,12 @@ describe("result ranking", () => {
     show("a", [rerankModel("a")]);
     expect(open().textContent).toContain("Reranker a");
     fireEvent.click(await screen.findByRole("option", { name: "material_reranker_none" }));
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({ rerank_model_id: null }));
   });
 
-  it("returns to the saved model when quick changes fail to save", async () => {
+  it("keeps the last choice after a rejected save", async () => {
     const rejects: Array<() => void> = [];
     update.mockImplementation(
       () => new Promise((_, reject) => rejects.push(() => reject(new Error("down"))))
@@ -92,19 +90,14 @@ describe("result ranking", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Reranker b" }));
     open();
     fireEvent.click(await screen.findByRole("option", { name: "Reranker c" }));
-    await waitFor(() => expect(rejects).toHaveLength(2));
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+    await waitFor(() => expect(rejects).toHaveLength(1));
 
     await act(async () => rejects.forEach((reject) => reject()));
     expect(screen.getByRole("combobox", { name: "material_reranker" }).textContent).toContain(
-      "Reranker a"
+      "Reranker c"
     );
-  });
-
-  it("reports its saves under its own key, apart from the knowledge pickers", () => {
-    show(null, [rerankModel("a")]);
-    expect(autosaveKeys).toContain("reranker");
-    expect(autosaveKeys).not.toContain("knowledge");
-    expect(document.getElementById("reranker")).toBeTruthy();
   });
 
   it("is not shown without selectable models or a saved choice", () => {
@@ -116,7 +109,10 @@ describe("result ranking", () => {
     api.GET.mockReturnValue(new Promise(() => {}));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <RerankerRow assistant={{ id: "assistant", rerank_model_id: "a" } as Assistant} />
+        <ResourceEditor save={update}>
+          <RerankerRow assistant={{ id: "assistant", rerank_model_id: "a" } as Assistant} />
+          <EditorSaveBar />
+        </ResourceEditor>
       </QueryClientProvider>
     );
     expect(screen.queryByText("material_reranker_unavailable")).toBeNull();

@@ -1,15 +1,18 @@
 """Registration refuses a credentialed MCP server on a plain-http address."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
+from eneo.mcp_servers.application import mcp_server_service as service_module
 from eneo.mcp_servers.application.mcp_server_service import (
     MCPServerCredentialTransportError,
     MCPServerService,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
+from eneo.mcp_servers.infrastructure.client.mcp_client import MCPClientError
+from tests.log_capture import SENTINEL, emitted, logged_errors
 
 
 def _service(stored: MCPServer | None = None) -> MCPServerService:
@@ -89,3 +92,32 @@ async def test_update_refuses_a_final_state_that_sends_a_credential_over_http(
         await service.update_mcp_server(stored.id, **change)
 
     service.repo.update.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error", [MCPClientError(f"refused {SENTINEL}"), RuntimeError(SENTINEL)]
+)
+@pytest.mark.parametrize(
+    "connect",
+    [
+        MCPServerService._test_connection_and_discover_tools,
+        MCPServerService.discover_and_sync_tools,
+    ],
+)
+async def test_a_failed_connection_is_logged_without_the_address(connect, error):
+    """An address can carry a key in its query, and an HTTP error quotes it."""
+    server = MCPServer(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        name="Server",
+        http_url=f"https://mcp.example.org/mcp?key={SENTINEL}",
+        http_auth_type="none",
+    )
+
+    with (
+        patch.object(service_module, "MCPClient", side_effect=error),
+        emitted() as records,
+    ):
+        await connect(_service(), server)
+
+    assert logged_errors(records, chain=type(error).__name__)

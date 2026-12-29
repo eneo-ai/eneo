@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import Link from "@/lib/link";
 import { useTranslations } from "use-intl";
-import { SaveStatusProvider } from "@/components/composites/save-status";
+import { ResourceEditor, EditorSaveBar, useEditorChanges } from "@/features/spaces/resource-editor";
 import {
   SectionedSettings,
   type SettingsSection
@@ -41,18 +41,21 @@ import { PublishingSection } from "./publishing-section";
 import { SecuritySection } from "./security-section";
 import { useUpdateApp } from "./use-app";
 
-/**
- * App settings, saved per section (web-next pattern). The editor owns the
- * surface (see AssistantEditor); "Klar" leads to the app's run page. Opened
- * right after "Skapa app", it focuses the (default) name and announces the
- * creation.
- */
 export function AppEditor({ appId }: { appId: string }) {
+  const update = useUpdateApp(appId);
+  return (
+    <ResourceEditor key={appId} save={update.mutateAsync}>
+      <AppEditorContent appId={appId} />
+    </ResourceEditor>
+  );
+}
+
+function AppEditorContent({ appId }: { appId: string }) {
   const t = useTranslations();
   const { routeId } = useSpace();
   const canAttachSkills = useCanAttachSkills();
   const { data: app } = useSuspenseQuery(appQueryOptions(browserApi, appId));
-  const update = useUpdateApp(appId);
+  const changes = useEditorChanges();
   const created = useJustCreated("app", appId);
   useCreatedAnnouncement(created, t("app_created_announcement"));
   const summary = editorSummaries(t);
@@ -66,7 +69,7 @@ export function AppEditor({ appId }: { appId: string }) {
       label: t("general"),
       icon: SlidersHorizontal,
       group: content,
-      summary: summary.description(app.description),
+      summary: summary.description(changes.description ?? app.description),
       node: <GeneralSection app={app} focusName={created} />
     },
     {
@@ -81,7 +84,7 @@ export function AppEditor({ appId }: { appId: string }) {
       label: t("instructions"),
       icon: MessageSquare,
       group: content,
-      summary: summary.instructions(app.prompt?.text),
+      summary: summary.instructions(changes.prompt?.text ?? app.prompt?.text),
       node: <InstructionsSection app={app} />
     },
     ...(canAttachSkills
@@ -96,7 +99,6 @@ export function AppEditor({ appId }: { appId: string }) {
                 resource="app"
                 resourceId={app.id}
                 canEdit={app.permissions?.includes("edit") ?? false}
-                save={(bindings) => update.mutateAsync({ skill_bindings: bindings })}
               />
             )
           }
@@ -107,7 +109,7 @@ export function AppEditor({ appId }: { appId: string }) {
       label: t("attachments"),
       icon: Paperclip,
       group: content,
-      summary: summary.files(app.attachments.length),
+      summary: summary.files(changes.attachments?.length ?? app.attachments.length),
       node: <AttachmentsSection app={app} />
     },
     {
@@ -123,7 +125,9 @@ export function AppEditor({ appId }: { appId: string }) {
       label: t("security_and_privacy"),
       icon: ShieldCheck,
       group: access,
-      summary: summary.retention(app.data_retention_days),
+      summary: summary.retention(
+        "data_retention_days" in changes ? changes.data_retention_days : app.data_retention_days
+      ),
       node: <SecuritySection app={app} />
     },
     ...((app.permissions ?? []).includes("edit")
@@ -172,13 +176,12 @@ export function AppEditor({ appId }: { appId: string }) {
   });
 
   return (
-    <SaveStatusProvider>
-      <SectionedSettings
-        navigationLabel={t("editor_sections_label")}
-        sections={sections}
-        phone={phone}
-        header={<EditorHeader section="apps" name={app.name} actions={done} />}
-      />
-    </SaveStatusProvider>
+    <SectionedSettings
+      footer={<EditorSaveBar />}
+      navigationLabel={t("editor_sections_label")}
+      sections={sections}
+      phone={phone}
+      header={<EditorHeader section="apps" name={app.name} actions={done} />}
+    />
   );
 }

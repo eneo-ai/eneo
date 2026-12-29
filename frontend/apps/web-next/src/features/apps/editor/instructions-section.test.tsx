@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useMutation } from "@tanstack/react-query";
+import { ResourceEditor, EditorSaveBar } from "@/features/spaces/resource-editor";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, assert, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
@@ -10,17 +10,13 @@ const api = vi.hoisted(() => ({ GET: vi.fn() }));
 const update = vi.hoisted(() => vi.fn<(body: unknown) => Promise<unknown>>().mockResolvedValue({}));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
-vi.mock("./use-app", () => ({
-  useUpdateApp: () =>
-    useMutation({ scope: { id: "app:app" }, mutationFn: (body: unknown) => update(body) })
-}));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   update.mockReset().mockResolvedValue({});
 });
 it.each([false, true])(
-  "restores provenance through app autosave even for identical text: %s",
+  "restores provenance on explicit save even for identical text: %s",
   async (identical) => {
     const old = {
       id: "old",
@@ -35,14 +31,17 @@ it.each([false, true])(
       response: new Response("{}")
     }));
     renderInApp(
-      <InstructionsSection
-        app={
-          {
-            id: "app",
-            prompt: { text: identical ? "App restored body" : "Current app body" }
-          } as unknown as App
-        }
-      />
+      <ResourceEditor save={update}>
+        <InstructionsSection
+          app={
+            {
+              id: "app",
+              prompt: { text: identical ? "App restored body" : "Current app body" }
+            } as unknown as App
+          }
+        />
+        <EditorSaveBar />
+      </ResourceEditor>
     );
     fireEvent.click(screen.getByRole("button", { name: "Visa prompthistorik" }));
     fireEvent.click(await screen.findByRole("button", { name: /Historical app marker/ }));
@@ -50,6 +49,8 @@ it.each([false, true])(
     fireEvent.click(
       screen.getByRole("button", { name: /Återställ denna version|Använd denna version/ })
     );
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         prompt: {
@@ -63,14 +64,17 @@ it.each([false, true])(
 
 it("deduplicates untouched text and omits description from ordinary app edits", async () => {
   renderInApp(
-    <InstructionsSection
-      app={
-        {
-          id: "app",
-          prompt: { text: "Current app body", description: "Saved marker" }
-        } as unknown as App
-      }
-    />
+    <ResourceEditor save={update}>
+      <InstructionsSection
+        app={
+          {
+            id: "app",
+            prompt: { text: "Current app body", description: "Saved marker" }
+          } as unknown as App
+        }
+      />
+      <EditorSaveBar />
+    </ResourceEditor>
   );
   const field = screen.getByRole("textbox", { name: "Prompt" });
   await act(async () => {
@@ -85,38 +89,9 @@ it("deduplicates untouched text and omits description from ordinary app edits", 
   expect(update).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: "Manual app body" } });
   fireEvent.blur(field);
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(update).toHaveBeenCalledWith({ prompt: { text: "Manual app body" } }));
-});
-
-it("does not restore old provenance when manual A returns while save B is held", async () => {
-  let release!: () => void;
-  const held = new Promise<unknown>((resolve) => {
-    release = () => resolve({});
-  });
-  update.mockImplementationOnce(() => held).mockResolvedValue({});
-  renderInApp(
-    <InstructionsSection
-      app={
-        {
-          id: "app",
-          prompt: { text: "Original A", description: "Restored original marker" }
-        } as unknown as App
-      }
-    />
-  );
-  const field = screen.getByRole("textbox", { name: "Prompt" });
-  fireEvent.change(field, { target: { value: "Manual B" } });
-  fireEvent.blur(field);
-  await waitFor(() => expect(update).toHaveBeenCalledWith({ prompt: { text: "Manual B" } }));
-  try {
-    fireEvent.change(field, { target: { value: "Original A" } });
-    fireEvent.blur(field);
-    release();
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-    expect(update).toHaveBeenNthCalledWith(2, { prompt: { text: "Original A" } });
-  } finally {
-    release();
-  }
 });
 
 it("keeps same-text restore intent through a held manual save and adopts server metadata", async () => {
@@ -140,7 +115,12 @@ it("keeps same-text restore intent through a held manual save and adopts server 
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const view = renderInApp(<InstructionsSection app={app} />);
+  const view = renderInApp(
+    <ResourceEditor save={update}>
+      <InstructionsSection app={app} />
+      <EditorSaveBar />
+    </ResourceEditor>
+  );
   update.mockImplementation(async (body) => {
     const prompt = (body as AppUpdate).prompt!;
     if (!prompt.description) await held;
@@ -148,12 +128,19 @@ it("keeps same-text restore intent through a held manual save and adopts server 
       ...app,
       prompt: { ...app.prompt!, text: prompt.text, description: prompt.description ?? "" }
     };
-    view.rerender(<InstructionsSection app={app} />);
+    view.rerender(
+      <ResourceEditor save={update}>
+        <InstructionsSection app={app} />
+        <EditorSaveBar />
+      </ResourceEditor>
+    );
     return app;
   });
   const field = screen.getByRole("textbox", { name: "Prompt" });
   fireEvent.change(field, { target: { value: "Manual B" } });
   fireEvent.blur(field);
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
   await waitFor(() => expect(update).toHaveBeenCalledWith({ prompt: { text: "Manual B" } }));
   try {
     fireEvent.click(screen.getByRole("button", { name: "Visa prompthistorik" }));
@@ -168,6 +155,7 @@ it("keeps same-text restore intent through a held manual save and adopts server 
     await act(async () => {
       release();
     });
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(update).toHaveBeenNthCalledWith(2, {
         prompt: { text: "Manual B", description: expect.stringMatching(/^Återställd prompt från /) }
@@ -179,7 +167,12 @@ it("keeps same-text restore intent through a held manual save and adopts server 
       await restored.value;
     });
     app = { ...app, prompt: { ...app.prompt!, description: "External metadata" } };
-    view.rerender(<InstructionsSection app={app} />);
+    view.rerender(
+      <ResourceEditor save={update}>
+        <InstructionsSection app={app} />
+        <EditorSaveBar />
+      </ResourceEditor>
+    );
     fireEvent.blur(field);
     fireEvent.change(field, { target: { value: "Uncommitted edit" } });
     fireEvent.change(field, { target: { value: "Manual B" } });
@@ -195,6 +188,7 @@ it("keeps same-text restore intent through a held manual save and adopts server 
       ).toBeNull()
     );
     fireEvent.click(screen.getByRole("button", { name: "Återställ denna version" }));
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
     await waitFor(() =>
       expect(update).toHaveBeenNthCalledWith(3, {
         prompt: { text: "Manual B", description: expect.stringMatching(/^Återställd prompt från /) }

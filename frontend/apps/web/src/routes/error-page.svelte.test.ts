@@ -2,6 +2,7 @@ import { page } from "@vitest/browser/context";
 import { render } from "vitest-browser-svelte";
 import { writable } from "svelte/store";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { expectNoAxeViolations } from "$lib/test/axe";
 import "../app.css";
 
 type PageStoreValue = { error: App.Error | null; url: URL };
@@ -88,6 +89,41 @@ describe("error page", () => {
     expect(retry.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   });
 
+  test.each([403, 404])(
+    "offers the way home, not advice about an outage, for a refused or missing page (%s)",
+    async (status) => {
+      showError({ status, message: "Space not available", code: 0 });
+
+      await expect.element(page.getByRole("link", { name: "home" })).toHaveAttribute("href", "/");
+      expect(page.getByText("were_experiencing_difficulties").elements()).toHaveLength(0);
+      expect(page.getByRole("button", { name: "delete_cookies" }).elements()).toHaveLength(0);
+    }
+  );
+
+  test("lets a person whose account is inactive sign out, since no page will open", async () => {
+    showError({ status: 403, message: "User is inactive", code: 9019 });
+
+    const signOut = page.getByRole("button", { name: "logout" });
+    await expect.element(signOut).toBeVisible();
+    expect(signOut.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    const form = (signOut.element() as HTMLButtonElement).form;
+    expect(form?.method).toBe("post");
+    expect(form?.getAttribute("action")).toBe("/logout?/logout");
+    expect(page.getByRole("link", { name: "home" }).elements()).toHaveLength(0);
+    await expectNoAxeViolations();
+  });
+
+  test.each(["light", "dark"])("has readable contrast in the %s theme", async (theme) => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      showError({ status: 500, message: "Upstream server error", code: 0, traceId: TRACE_ID });
+      await expect.element(page.getByRole("button", { name: "delete_cookies" })).toBeVisible();
+      await expectNoAxeViolations();
+    } finally {
+      delete document.documentElement.dataset.theme;
+    }
+  });
+
   test("prefers the localized message for a known backend error code", async () => {
     // 9033 is MODEL_NOT_AVAILABLE; the backend sends English, the app has a
     // translation, and the toasts already use it.
@@ -96,6 +132,21 @@ describe("error page", () => {
     await expect
       .element(page.getByRole("heading", { level: 1 }))
       .toHaveTextContent("error_status_message:400,eneo_error_9033");
+  });
+
+  test("says that something went wrong when the answer had no message for a person", async () => {
+    showError({ status: 502, message: "", code: 0 });
+
+    await expect
+      .element(page.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("error_status_message:502,request_failed");
+  });
+
+  test("has no status to show when the server did not answer", async () => {
+    showError({ status: 0, message: "", code: 0 });
+
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect.element(heading).toHaveTextContent(/^error_connecting_to_server$/);
   });
 
   test("shows the trace id and copies it for a support report", async () => {

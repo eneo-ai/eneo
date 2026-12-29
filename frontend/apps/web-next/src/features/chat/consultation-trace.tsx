@@ -5,7 +5,7 @@ import { useTranslations } from "use-intl";
 import {
   CitationSourcesProvider,
   citationComponents,
-  useCitationRemarkPlugins
+  useCitationRehypePlugins
 } from "@/components/ai-elements/citation";
 import { ANSWER_TEXT_CLASS, MessageResponse } from "@/components/ai-elements/message";
 import { resolveInrefs } from "@/lib/chat/inref";
@@ -72,7 +72,7 @@ function ConsultationDetails({
     { id: step.id, role: "assistant", parts, metadata: { mcpToolReferences: references } },
     { streaming: streaming && inProgress(step.status) }
   );
-  const plugins = useCitationRemarkPlugins(activity.sources.length, sourcePrefix);
+  const plugins = useCitationRehypePlugins(activity.sources.length, sourcePrefix);
   const sources = activity.sources.map((source) => source.sourceId);
 
   return (
@@ -110,7 +110,7 @@ function ConsultationDetails({
             <MessageResponse
               className={ANSWER_TEXT_CLASS}
               components={citationComponents}
-              remarkPlugins={plugins}
+              rehypePlugins={plugins}
             >
               {resolveInrefs(step.answer, sources)}
             </MessageResponse>

@@ -1,20 +1,31 @@
 "use client";
 
+import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
+
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Pause, Play } from "lucide-react";
-import { AlertDialog } from "@/components/astryx/alert-dialog";
+import { ArrowRight, LockKeyhole, Pause, Play } from "lucide-react";
+import { externalToolServers } from "@eneo/eneo-js/widgets/access-review";
+import { WidgetAccessReview } from "../widget-access-review";
+import { WidgetActivation } from "../widget-activation";
+import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import Link from "@/lib/link";
 import { browserApi } from "@/lib/api/browser";
 import { useLocale, useTranslations } from "use-intl";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
 import { blockerLabel } from "../blockers";
 import { toastWidgetError } from "../errors";
 import { spaceWidgetsQueryOptions, widgetApi } from "../queries";
-import { WIDGET_OVERVIEW_KEY, type WidgetOverview, type WidgetOverviewItem } from "./queries";
+import {
+  widgetOverviewQueryOptions,
+  WIDGET_OVERVIEW_KEY,
+  type WidgetOverview,
+  type WidgetOverviewItem
+} from "./queries";
 
 /**
  * The organisation's widgets at a glance, one card each: where it lives,
@@ -26,33 +37,38 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   const t = useTranslations();
   const locale = useLocale();
   const queryClient = useQueryClient();
-  const onlyActiveId = useId();
-  const specialistNoticeId = useId();
+  const activeFilter = useRef<HTMLInputElement>(null);
+  const rescueFocus = useFocusRescue();
+  const activationNoticeId = useId();
   const intlLocale = locale === "sv" ? "sv-SE" : "en-US";
   const number = new Intl.NumberFormat(intlLocale);
   const day = new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short" });
 
-  // Pausing a live widget is the kill switch, so it asks first; resuming and
-  // activating are safe to do straight away. The list is reloaded afterwards.
+  // Keep the reviewed item stable even when the overview refreshes.
+  const [review, setReview] = useState<WidgetOverviewItem | null>(null);
   const [toPause, setToPause] = useState<WidgetOverviewItem | null>(null);
+  const lockingPause = toPause?.status === "paused";
   const [busyId, setBusyId] = useState<string | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
 
-  async function run(item: WidgetOverviewItem, action: "pause" | "activate") {
+  async function refresh(item: WidgetOverviewItem) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: WIDGET_OVERVIEW_KEY }),
+      queryClient.invalidateQueries({
+        queryKey: spaceWidgetsQueryOptions(browserApi, item.space_id).queryKey
+      })
+    ]);
+  }
+  async function pause(item: WidgetOverviewItem) {
     if (busyId) return;
     setBusyId(item.id);
     try {
-      if (action === "pause") await widgetApi.pause(item.id);
-      else await widgetApi.activate(item.id);
+      await widgetApi.pause(item.id);
       setToPause(null);
-      // The editor reads the space's widgets from a cache of its own; the
-      // lifecycle change bumped the revision a stale copy would send back.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: WIDGET_OVERVIEW_KEY }),
-        queryClient.invalidateQueries({
-          queryKey: spaceWidgetsQueryOptions(browserApi, item.space_id).queryKey
-        })
-      ]);
+      await refresh(item);
+      rescueFocus(() =>
+        onlyActive ? activeFilter.current : document.getElementById(`widget-title-${item.id}`)
+      );
     } catch (error) {
       toastWidgetError(error, t);
     } finally {
@@ -67,16 +83,17 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
   const statusLabel = (item: WidgetOverviewItem) =>
     item.status === "active"
       ? t("widget_admin_status_active")
-      : item.status === "paused"
-        ? t("widget_admin_status_paused")
-        : item.status === "archived"
-          ? t("widget_admin_status_archived")
-          : t("widget_admin_status_draft");
+      : item.status === "paused_by_admin"
+        ? t("widget_admin_status_paused_by_admin")
+        : isWidgetPaused(item.status)
+          ? t("widget_admin_status_paused")
+          : item.status === "archived"
+            ? t("widget_admin_status_archived")
+            : t("widget_admin_status_draft");
   const widgetHref = (item: WidgetOverviewItem) =>
-    `/spaces/${item.space_id}/assistants/${item.target_id}/widget`;
-  const externalTools = (item: WidgetOverviewItem) => item.external_tools ?? [];
+    `/spaces/${item.space_id}/assistants/${item.target_id}/widget?widget=${item.id}`;
   const blockedReason = (item: WidgetOverviewItem) => {
-    const reasons = (item.activation_blockers ?? []).map((code) => blockerLabel(code, t));
+    const reasons = item.activation_blockers.map((code) => blockerLabel(code, t));
     return reasons.join(", ");
   };
   const budgetPercent = (item: WidgetOverviewItem) =>
@@ -92,7 +109,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
     <div className="flex flex-col gap-4">
       <div className="flex justify-end">
         <Switch
-          id={onlyActiveId}
+          ref={activeFilter}
           label={t("widget_admin_overview_only_active")}
           value={onlyActive}
           labelPosition="start"
@@ -100,32 +117,43 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         />
       </div>
 
-      {items.some((item) => item.status === "draft" || item.status === "paused") && (
-        <p id={specialistNoticeId} className="text-ax-text-secondary text-sm">
-          {t("widget_admin_visitor_access_specialists")}
+      {items.some((item) => item.status === "draft" || isWidgetPaused(item.status)) && (
+        <p id={activationNoticeId} className="text-ax-text-secondary text-sm">
+          {items.some((item) => item.access_review?.approval_required)
+            ? t("widget_admin_external_tools_note")
+            : t("widget_admin_visitor_access_specialists")}
         </p>
       )}
       <ul className="grid gap-4 xl:grid-cols-2" aria-label={t("widget_admin_overview_caption")}>
         {items.map((item) => {
           const reason = blockedReason(item);
+          const servers = item.status === "archived" ? [] : externalToolServers(item.access_review);
           const percent = budgetPercent(item);
           return (
             <li key={item.id}>
               <article className="bg-ax-card border-ax-border flex h-full flex-col gap-4 rounded-xl border p-4">
                 <div className="border-ax-border flex flex-wrap items-start justify-between gap-2 border-b pb-3">
                   <div className="min-w-0">
-                    <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
-                      <Link
-                        className="inline-flex min-h-6 min-w-6 items-center underline-offset-2 hover:underline pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-                        href={widgetHref(item)}
-                      >
-                        {item.name}
-                      </Link>
+                    <h2
+                      id={`widget-title-${item.id}`}
+                      tabIndex={-1}
+                      className="flex flex-wrap items-center gap-2 text-base font-semibold"
+                    >
+                      {item.status === "archived" ? (
+                        item.name
+                      ) : (
+                        <Link
+                          className="inline-flex min-h-6 min-w-6 items-center underline-offset-2 hover:underline pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                          href={widgetHref(item)}
+                        >
+                          {item.name}
+                        </Link>
+                      )}
                       <Badge
                         variant={
                           item.status === "active"
                             ? "success"
-                            : item.status === "paused"
+                            : isWidgetPaused(item.status)
                               ? "warning"
                               : "neutral"
                         }
@@ -141,14 +169,16 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                           })}
                     </p>
                   </div>
-                  <Link
-                    className="text-ax-accent inline-flex min-h-6 min-w-6 items-center gap-1 text-sm underline-offset-2 hover:underline pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-                    href={widgetHref(item)}
-                    aria-label={t("widget_admin_overview_open", { name: item.name })}
-                  >
-                    {t("widget_admin_open")}
-                    <ArrowRight className="size-4" aria-hidden="true" />
-                  </Link>
+                  {item.status !== "archived" && (
+                    <Link
+                      className="text-ax-accent inline-flex min-h-6 min-w-6 items-center gap-1 text-sm underline-offset-2 hover:underline pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                      href={widgetHref(item)}
+                      aria-label={t("widget_admin_overview_open", { name: item.name })}
+                    >
+                      {t("widget_admin_open")}
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  )}
                 </div>
 
                 {item.status === "active" && reason && (
@@ -157,15 +187,28 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                     {t("widget_admin_overview_active_issues", { reasons: reason })}
                   </p>
                 )}
-                {externalTools(item).length > 0 && (
-                  // The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call.
-                  <p className="text-ax-text-secondary text-sm">
-                    {t("widget_admin_overview_external_tools", {
-                      servers: externalTools(item).join(", ")
-                    })}
-                  </p>
-                )}
+                {item.status !== "archived" && (
+                  <>
+                    {servers.length > 0 && (
+                      // The widget's reach beyond Eneo: what an anonymous visitor can make the assistant call.
+                      <p className="text-ax-text-secondary text-sm">
+                        {t("widget_admin_overview_external_tools", {
+                          servers: servers.join(", ")
+                        })}
+                      </p>
+                    )}
 
+                    <details>
+                      <summary className="focus-visible:outline-ring cursor-pointer py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11">
+                        {t("widget_admin_review_access")}
+                      </summary>
+                      <p className="text-ax-text-secondary mb-2 text-sm">
+                        {t("widget_admin_visitor_access_description")}
+                      </p>
+                      <WidgetAccessReview widget={item} />
+                    </details>
+                  </>
+                )}
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
                   <div>
                     <dt className="text-ax-text-secondary text-xs">
@@ -218,7 +261,7 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                   label={t("widget_admin_overview_budget_today")}
                   value={percent}
                   max={100}
-                  variant={percent >= 90 ? "error" : "accent"}
+                  variant={!item.budget_allows_question || percent >= 90 ? "error" : "accent"}
                   hasValueLabel
                   formatValueLabel={() =>
                     item.status === "active"
@@ -231,7 +274,11 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                         })
                   }
                 />
-
+                {item.status === "active" && !item.budget_allows_question && (
+                  <p className="text-ax-text text-sm font-medium">
+                    {t("widget_admin_overview_budget_stopped")}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-ax-text-secondary text-xs">
                     {t("widget_admin_overview_last_activity")}:{" "}
@@ -243,8 +290,16 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                     <div
                       role="group"
                       aria-label={t("widget_admin_overview_actions", { name: item.name })}
-                      className="flex flex-col items-end gap-1"
+                      className="flex flex-wrap items-center justify-end gap-2"
                     >
+                      {item.status === "paused" && (
+                        <Button
+                          size="sm"
+                          label={t("widget_admin_lock_pause")}
+                          icon={<LockKeyhole aria-hidden="true" className="size-4" />}
+                          onClick={() => setToPause(item)}
+                        />
+                      )}
                       {item.status === "active" ? (
                         <Button
                           size="sm"
@@ -257,20 +312,20 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
                           <Button
                             size="sm"
                             label={
-                              item.status === "paused"
+                              isWidgetPaused(item.status)
                                 ? t("widget_admin_resume")
                                 : t("widget_admin_activate")
                             }
                             icon={<Play aria-hidden="true" className="size-4" />}
                             isDisabled={reason !== ""}
-                            aria-describedby={reason ? undefined : specialistNoticeId}
+                            aria-describedby={reason ? undefined : activationNoticeId}
                             tooltip={reason || undefined}
                             isLoading={busyId === item.id}
                             isInterruptible
-                            clickAction={() => run(item, "activate")}
+                            onClick={() => setReview(item)}
                           />
                           {reason && (
-                            <p className="text-ax-orange text-xs">
+                            <p className="text-ax-orange w-full text-xs">
                               {t("widget_admin_overview_blocked", { reasons: reason })}
                             </p>
                           )}
@@ -285,19 +340,45 @@ export function WidgetOverviewList({ overview }: { overview: WidgetOverview }) {
         })}
       </ul>
 
-      <AlertDialog
-        isOpen={toPause !== null}
+      {review && (
+        <WidgetActivation
+          widget={review}
+          close={() => setReview(null)}
+          latest={async () => {
+            // A tenant administrator may have no access to the editor's space.
+            const current = await queryClient.query({
+              ...widgetOverviewQueryOptions(browserApi),
+              staleTime: 0
+            });
+            return current.items.find((item) => item.id === review.id) ?? null;
+          }}
+          reload={() => refresh(review)}
+          confirm={async () => {
+            if (!review.access_review) return;
+            await widgetApi.activate(review.id, review.revision, review.access_review.fingerprint);
+            await refresh(review);
+          }}
+        />
+      )}
+      <ConfirmDialogControlled
+        open={toPause !== null}
         onOpenChange={(open) => {
           if (!open && !busyId) setToPause(null);
         }}
-        title={t("widget_admin_overview_pause_title", { name: toPause?.name ?? "" })}
-        description={t("widget_admin_overview_pause_description")}
-        actionLabel={t("widget_admin_pause")}
-        cancelLabel={t("cancel")}
-        actionVariant="destructive"
-        isActionLoading={busyId !== null}
-        onAction={() => {
-          if (toPause) void run(toPause, "pause");
+        title={
+          lockingPause
+            ? t("widget_admin_overview_lock_pause_title", { name: toPause.name })
+            : t("widget_admin_overview_pause_title", { name: toPause?.name ?? "" })
+        }
+        description={
+          lockingPause
+            ? t("widget_admin_overview_lock_pause_description")
+            : t("widget_admin_overview_pause_description")
+        }
+        confirmLabel={lockingPause ? t("widget_admin_lock_pause") : t("widget_admin_pause")}
+        pending={busyId !== null}
+        onConfirm={() => {
+          if (toPause) void pause(toPause);
         }}
       />
     </div>

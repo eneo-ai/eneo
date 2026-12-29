@@ -14,12 +14,14 @@ transport failures (a reset connection, a timeout, a cut-off body).
 """
 
 import asyncio
+import ssl
 from collections.abc import Awaitable, Callable, Collection, Iterator
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TypeVar
 
 import aiohttp
+import httpx
 from tenacity import (
     AsyncRetrying,
     RetryCallState,
@@ -72,9 +74,13 @@ def is_transient_transport_error(exc: BaseException) -> bool:
     Seen through explicit wrapping (``raise ... from``). TLS and certificate
     failures are not transient and are never retried.
     """
+    transient = False
     for cause in _explicit_causes(exc):
+        # HTTPX wraps TLS errors in ConnectError. A network wrapper alone
+        # cannot establish that the request is safe to retry.
         if isinstance(
-            cause, (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch)
+            cause,
+            (ssl.SSLError, aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch),
         ):
             return False
         if isinstance(
@@ -82,11 +88,14 @@ def is_transient_transport_error(exc: BaseException) -> bool:
             (
                 aiohttp.ClientConnectionError,
                 aiohttp.ClientPayloadError,
+                httpx.TimeoutException,
+                httpx.NetworkError,
+                httpx.RemoteProtocolError,
                 asyncio.TimeoutError,
             ),
         ):
-            return True
-    return False
+            transient = True
+    return transient
 
 
 def parse_retry_after(value: str | None) -> float | None:

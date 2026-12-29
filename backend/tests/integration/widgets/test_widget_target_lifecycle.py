@@ -134,6 +134,7 @@ async def test_deleting_an_assistant_archives_its_widgets_and_frees_their_templa
     template_id = resp.json()["id"]
     resp = await client.post(
         f"/api/v1/admin/widget-templates/{template_id}/publish/",
+        json={"publication_fingerprint": resp.json()["publication_fingerprint"]},
         headers=_auth(admin_token),
     )
     assert resp.status_code == 200, resp.text
@@ -174,6 +175,7 @@ async def test_deleting_an_assistant_archives_its_widgets_and_frees_their_templa
 
     archived = await _widget(client, admin_token, widget_id)
     assert archived["status"] == "archived"
+    assert archived["template"] is None
     assert archived["token_generation"] > active_widget["token_generation"]
     resp = await client.get(f"/api/v1/widgets/{active_widget['public_id']}/config/")
     assert resp.status_code == 404

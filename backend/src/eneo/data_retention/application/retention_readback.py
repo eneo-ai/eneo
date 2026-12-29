@@ -13,10 +13,9 @@ end as succeeded or partial, an error, or blocked work. A blocked reason the
 task declares as not due (any longer, or yet) does not.
 
 Every round runs against the time the readback started, with traffic and
-workers stopped, so nothing falls due under it and every pass ends, and a
-round without progress fails: no removal, no unfinished step moved, and either
-nothing moved at all or a finished step ran another whole pass meanwhile
-(the budget then never reaches the steps after it).
+workers stopped. Each task spends its own budget. In a round without removals,
+each task with open steps must advance a cursor or finish a still-needed pass.
+Finishing a previously covered pass again can starve the steps that follow it.
 """
 
 from __future__ import annotations
@@ -48,53 +47,54 @@ class _StepPasses:
 class RetentionReadback:
     def __init__(self, required: Iterable[str]) -> None:
         self._required = tuple(required)
-        self._steps: dict[str, tuple[str, ...]] = {}
         self._passes: dict[tuple[str, str], _StepPasses] = {}
         self._runs = 0
         self._last_removal = 0
 
     def add_round(self, reports: Sequence[RetentionRunReport]) -> bool:
-        """Take one round of reports; True once retention is complete."""
+        """Take reports in serial execution order, so later runs see earlier removals."""
         reasons = self._failures(reports)
         if reasons:
             raise RetentionReadbackFailed(reasons)
-        covered_before = {key for key in self._passes if self._covered(key)}
-        removed = advanced = moved = repeated = False
+        last_removal = self._last_removal
+        progressed: set[str] = set()
         for report in reports:
             self._runs += 1
             if any(report.disposed.values()):
                 self._last_removal = self._runs
-                removed = True
-            self._steps[report.task] = tuple(report.steps)
             for step, done in report.steps.items():
                 if done is None:
                     continue
-                passes = self._passes.setdefault((report.task, step), _StepPasses())
+                key = (report.task, step)
+                if (done.finished and not self._covered(key)) or (
+                    not done.finished and done.ended_at != done.started_at
+                ):
+                    progressed.add(report.task)
+
+                passes = self._passes.setdefault(key, _StepPasses())
                 if done.started_at is None:
                     passes.begun = self._runs
                 if done.finished:
                     passes.finished_from, passes.begun = passes.begun, None
-                if not done.finished and done.ended_at == done.started_at:
-                    continue
-                if (report.task, step) in covered_before:
-                    moved = True
-                    repeated = repeated or done.finished
-                else:
-                    advanced = True
 
+        # A removal can invalidate passes in any task, even one that ran earlier.
+        if self._last_removal != last_removal:
+            return False
         open_steps = [
-            f"{task}.{step}"
-            for task in self._required
-            for step in self._steps.get(task, ())
-            if not self._covered((task, step))
+            (report.task, step)
+            for report in reports
+            if report.task in self._required
+            for step in report.steps
+            if not self._covered((report.task, step))
         ]
-        if not open_steps:
-            return True
-        if not removed and not advanced and (repeated or not moved):
-            raise RetentionReadbackFailed(
-                [f"{step}: no progress" for step in open_steps]
-            )
-        return False
+        stalled = [
+            f"{task}.{step}: no progress"
+            for task, step in open_steps
+            if task not in progressed
+        ]
+        if stalled:
+            raise RetentionReadbackFailed(stalled)
+        return not open_steps
 
     def _covered(self, key: tuple[str, str]) -> bool:
         passes = self._passes.get(key)

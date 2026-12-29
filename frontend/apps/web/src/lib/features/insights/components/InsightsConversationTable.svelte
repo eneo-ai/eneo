@@ -8,9 +8,11 @@
   import { getInsightsService } from "../InsightsService.svelte";
   import { toStore } from "svelte/store";
   import InsightsConversationPrimaryCell from "./InsightsConversationPrimaryCell.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import { m } from "$lib/paraglide/messages";
 
   const insights = getInsightsService();
+  const loading = $derived(insights.conversationsLoading !== null);
   const table = Table.createWithStore(
     toStore(() => insights.conversations),
     999999,
@@ -70,11 +72,14 @@
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
+    // The first value is not typed: the field is empty when the list opens, also after a search.
+    let delay = 0;
     const unsubscribe = filterValue.subscribe((value: string) => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         insights.searchConversations(value);
-      }, 250);
+      }, delay);
+      delay = 250;
     });
 
     return () => {
@@ -84,26 +89,42 @@
   });
 </script>
 
+{#snippet failure()}
+  <LoadError
+    message={m.insights_conversations_load_failed()}
+    {loading}
+    onretry={() => insights.retryConversations()}
+  />
+{/snippet}
+
 <!-- The row of the conversation shown beside the list is tinted -->
 <div
   class="border-stronger bg-primary [&_tr:has([aria-pressed=true])]:bg-accent-dimmer relative z-10 row-span-1 overflow-y-auto rounded-md border shadow-md"
   style="content-visibility: auto;"
-  aria-busy={insights.loadMoreConversations.isLoading || insights.searchConversations.isLoading}
+  aria-busy={loading}
 >
+  {#if insights.conversationsFailed && !insights.conversationsLoaded}
+    <div class="p-4">{@render failure()}</div>
+  {/if}
   <Table.Root
     {viewModel}
     resourceName={m.resource_questions()}
     displayAs="list"
     fitted
     actionPadding="tight"
-    emptyMessage={m.no_questions_found_timeframe()}
+    loaded={insights.conversationsLoaded}
+    emptyMessage={insights.conversationsLoaded
+      ? m.no_questions_found_timeframe()
+      : loading
+        ? m.loading()
+        : ""}
   ></Table.Root>
 
   <div class="text-secondary flex-col pt-8 pb-12">
     <div class="flex flex-col items-center justify-center gap-2">
-      {#if insights.conversationListError}
-        <p class="text-red-700" role="alert">{m.error_connecting_to_server()}</p>
-      {:else if insights.searchConversations.isLoading}
+      {#if insights.conversationsFailed && insights.conversationsLoaded}
+        {@render failure()}
+      {:else if insights.conversationsLoaded && insights.conversationsLoading === "list"}
         <p role="status" aria-live="polite">{m.loading_ellipsis()}</p>
       {:else if insights.hasMoreConversations}
         <Button
@@ -111,10 +132,9 @@
           class="border-accent-default text-accent-default"
           onclick={() => insights.loadMoreConversations()}
           aria-label={m.load_more_conversations()}
-          disabled={insights.loadMoreConversations.isLoading ||
-            insights.searchConversations.isLoading}
+          disabled={loading}
         >
-          {#if insights.loadMoreConversations.isLoading}
+          {#if loading}
             {m.loading()}
           {:else}
             {m.load_more_conversations()}

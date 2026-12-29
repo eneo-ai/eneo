@@ -58,37 +58,14 @@ const icons = vi.hoisted(() => ({
 }));
 vi.mock("$lib/core/Eneo", () => ({ getEneo: () => ({ icons }) }));
 
+import { accessReview, reviewedWidget as widget } from "./widgetReviewFixture";
 import WidgetEditor from "./WidgetEditor.svelte";
-
-function widget(overrides: Partial<Widget> = {}): Widget {
-  return {
-    id: "11111111-1111-4111-8111-111111111111",
-    public_id: "wgt_test",
-    name: "Kontaktchatt",
-    status: "active",
-    activated_at: "2026-09-01T00:00:00Z",
-    revision: 0,
-    token_generation: 1,
-    language: "sv",
-    texts: { title: "", welcome: "", suggested_questions: [], subtitle: "AI" },
-    theme: { primary_color: "#1F4E79", radius: 12, color_scheme: "auto" },
-    persona: { name: "", avatar_icon_id: null, avatar_in_launcher: false },
-    limits: { daily_token_budget: 4000, max_question_chars: 2000 },
-    privacy: { retention_days: 30 },
-    allowed_origins: ["https://www.kommun.se"],
-    bot_protection: "altcha",
-    show_sources: true,
-    show_tool_activity: true,
-    activation_blockers: [],
-    updated_at: "2026-09-21T10:00:00Z",
-    ...overrides
-  } as unknown as Widget;
-}
 
 function renderEditor(
   current: Widget,
   assistant: Partial<Assistant> = {},
-  widgets: Record<string, unknown> = {}
+  widgets: Record<string, unknown> = {},
+  editor?: { requireAdmin: boolean }
 ) {
   const update = vi.fn(async ({ update: patch }: { update: Partial<Widget> }) => ({
     ...current,
@@ -113,8 +90,19 @@ function renderEditor(
       ...assistant
     } as unknown as Assistant,
     eneo,
-    isAdmin: true,
-    policy: null,
+    isAdmin: !editor,
+    policy: editor
+      ? {
+          require_admin_approval: editor.requireAdmin,
+          require_access_approval: false,
+          allow_external_tools: true,
+          allow_web_search: true,
+          max_daily_token_budget: 500000,
+          allow_bot_protection_none: false,
+          min_retention_days: 0,
+          max_retention_days: 365
+        }
+      : null,
     release: null
   });
   return { update, usage };
@@ -134,6 +122,172 @@ function leavingAsks(): boolean {
 }
 
 describe("WidgetEditor", () => {
+  test.each([
+    ["draft", false, true],
+    ["draft", true, false],
+    ["paused", false, true],
+    ["paused", true, false],
+    ["paused_by_admin", false, false]
+  ] as const)(
+    "editor publishing %s with admin requirement %s",
+    async (status, requireAdmin, enabled) => {
+      const previewToken = vi.fn(() => new Promise(() => {}));
+      renderEditor(widget({ status }), {}, { previewToken }, { requireAdmin });
+      const button = page.getByRole("button", {
+        name: status === "draft" ? "widget_admin_activate" : "widget_admin_resume"
+      });
+      expect(page.getByRole("button", { name: "widget_admin_archive" }).query()).toBeNull();
+      if (enabled) {
+        await userEvent.click(button);
+        await expect
+          .element(page.getByRole("button", { name: "widget_admin_review_confirm" }))
+          .toBeVisible();
+      } else {
+        await expect.element(button).toHaveAttribute("aria-disabled", "true");
+        if (status === "paused_by_admin") {
+          await expect.element(page.getByText("widget_admin_status_paused_by_admin")).toBeVisible();
+          expect(previewToken).not.toHaveBeenCalled();
+        }
+      }
+    }
+  );
+
+  test.each([false, true])("live rules follow the admin requirement %s", async (requireAdmin) => {
+    renderEditor(widget({ status: "active" }), {}, {}, { requireAdmin });
+    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_rules/ }));
+    const origins = page.getByLabelText("widget_admin_allowed_origins", { exact: true });
+    if (requireAdmin) await expect.element(origins).toBeDisabled();
+    else await expect.element(origins).toBeEnabled();
+  });
+
+  test("a valid edit blocks resuming until the new version is saved and reviewed", async () => {
+    const current = widget({ status: "paused", revision: 5 });
+    const origin = "https://ny.kommun.se";
+    const saved = {
+      ...current,
+      revision: 6,
+      allowed_origins: [origin],
+      access_review: { ...accessReview(), allowed_origins: [origin], fingerprint: "new" }
+    };
+    let complete!: (saved: Widget) => void;
+    const update = vi.fn(
+      () =>
+        new Promise<Widget>((resolve) => {
+          complete = resolve;
+        })
+    );
+    const activate = vi.fn(async () => ({ ...saved, status: "active" as const }));
+    renderEditor(current, {}, { update, activate });
+    const resume = page.getByRole("button", { name: "widget_admin_resume" });
+    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_rules/ }));
+    await userEvent.fill(
+      page.getByLabelText("widget_admin_allowed_origins", { exact: true }),
+      origin
+    );
+    await expect.element(resume).toBeDisabled();
+    await userEvent.tab();
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce(), { timeout: 2500 });
+    await expect.element(resume).toBeDisabled();
+    complete(saved);
+    await expect.element(resume).toBeEnabled();
+    await userEvent.click(resume);
+    await expect.element(page.getByRole("alertdialog").getByText(origin)).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
+    await vi.waitFor(() =>
+      expect(activate).toHaveBeenCalledWith({
+        id: current.id,
+        revision: 6,
+        access_fingerprint: "new"
+      })
+    );
+  });
+
+  test("invalid origins keep publication disabled even after leaving the field", async () => {
+    const activate = vi.fn();
+    renderEditor(widget({ status: "paused" }), {}, { activate });
+    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_rules/ }));
+    await userEvent.fill(
+      page.getByLabelText("widget_admin_allowed_origins", { exact: true }),
+      "invalid"
+    );
+    await userEvent.tab();
+    await expect.element(page.getByRole("button", { name: "widget_admin_resume" })).toBeDisabled();
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  test.each(["widget_policy_violation", "widget_serving_blocked"])(
+    "%s switches the review to reload without retrying",
+    async (code) => {
+      const current = widget({ status: "paused" });
+      const get = vi.fn(async () => ({
+        ...current,
+        activation_blockers: ["target_not_published"]
+      }));
+      const activate = vi.fn().mockRejectedValue(
+        new EneoError("changed", "RESPONSE", 400, 0, {
+          detail: {
+            code,
+            blockers: ["target_not_published"],
+            violations: ["daily_token_budget_exceeds_policy"]
+          }
+        })
+      );
+      renderEditor(current, {}, { activate, get });
+      await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
+      await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
+      await expect
+        .element(
+          page
+            .getByRole("alertdialog")
+            .getByText(/widget_admin_error_(policy_violation|serving_blocked)/)
+        )
+        .toHaveFocus();
+      await userEvent.click(page.getByRole("button", { name: "widget_admin_review_reload" }));
+      await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      expect(activate).toHaveBeenCalledOnce();
+    }
+  );
+
+  test("returns focus to the editor action after a click without focus and a cancellation", async () => {
+    renderEditor(widget({ status: "paused" }));
+    const resume = page.getByRole("button", { name: "widget_admin_resume" });
+    click(resume);
+    await expect.element(page.getByRole("alertdialog")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(resume).toHaveFocus();
+  });
+
+  test("a conflict compares the old and current rules and requires a fresh review", async () => {
+    const first = widget({ status: "paused", revision: 5 });
+    const get = vi.fn(async () => ({
+      ...first,
+      revision: 6,
+      access_review: { ...accessReview(), allowed_origins: ["https://new.example.org"] },
+      allowed_origins: ["https://new.example.org"]
+    }));
+    const activate = vi.fn().mockRejectedValue(
+      new EneoError("changed", "RESPONSE", 409, 0, {
+        detail: { code: "widget_revision_conflict" }
+      })
+    );
+    renderEditor(first, {}, { activate, get });
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_resume" }));
+    expect(activate).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_confirm" }));
+    await expect.element(page.getByText("widget_admin_review_changed")).toBeVisible();
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("https://new.example.org")).toBeVisible();
+    const previous = dialog.getByText("widget_admin_review_previous");
+    await expect.element(dialog.getByText("https://www.kommun.se")).not.toBeVisible();
+    await userEvent.click(previous);
+    await expect.element(dialog.getByText("https://www.kommun.se")).toBeVisible();
+    expect(activate).toHaveBeenCalledWith({ id: first.id, revision: 5, access_fingerprint: "abc" });
+    expect(page.getByRole("button", { name: "widget_admin_review_confirm" }).query()).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "widget_admin_review_reload" }));
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(activate).toHaveBeenCalledTimes(1);
+  });
+
   test("the specialist answer switch starts off and saves independently", async () => {
     const { update } = renderEditor(widget());
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_content/ }));
@@ -509,97 +663,65 @@ describe("WidgetEditor", () => {
       .toBeVisible();
   });
 
-  test("visitor access lists what visitors get and what they never get", async () => {
-    renderEditor(
-      widget({
-        visitor_capabilities: ["web_search"],
-        external_tools: [
-          { id: "m1", name: "Kommunens ärenden", tools: [{ id: "t1", name: "Sök ärende" }] }
-        ]
-      } as unknown as Partial<Widget>),
-      {
-        enabled_capabilities: ["image_generation"]
-      } as unknown as Partial<Assistant>
-    );
-    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
-    const access = page.getByRole("region", { name: "widget_admin_visitor_access" });
-    await expect.element(access).toBeVisible();
-    expect(
-      access
-        .getByRole("listitem")
-        .elements()
-        .map((item) => item.textContent?.trim())
-    ).toEqual([
-      "widget_admin_visitor_access_knowledge",
-      "widget_admin_visitor_access_server_tools(Kommunens ärenden|Sök ärende)",
-      "widget_admin_visitor_access_capability(web_search)"
-    ]);
-    await expect.element(access.getByText("widget_admin_visitor_access_never")).toBeVisible();
-  });
-
-  test.each([
-    {
-      case: "the organisation does not allow them",
-      blockers: ["external_tools_not_allowed"],
-      items: ["widget_admin_visitor_access_knowledge", "widget_admin_visitor_access_not_allowed"]
-    },
-    {
-      case: "the assistant enables them",
-      blockers: [],
-      items: [
-        "widget_admin_visitor_access_knowledge",
-        "widget_admin_visitor_access_server_tools(Kommunens ärenden|Sök ärende)",
-        "widget_admin_visitor_access_hidden"
-      ]
-    }
-  ])(
-    "visitor access lists only the tools visitors reach when $case",
-    async ({ blockers, items }) => {
+  test.each(["allowed", "blocked", "pending"] as const)(
+    "uses the server's %s decision for each resource, including hidden activity",
+    async (state) => {
       renderEditor(
         widget({
-          external_tools: [
-            { id: "m1", name: "Kommunens ärenden", tools: [{ id: "t1", name: "Sök ärende" }] }
-          ],
-
-          activation_blockers: blockers,
-          show_tool_activity: false
-        } as unknown as Partial<Widget>)
+          show_tool_activity: false,
+          access_review: accessReview(
+            [
+              { kind: "collection", name: "Taxor", state: "allowed", grant: null },
+              {
+                kind: "tool",
+                name: "Sök ärende",
+                server_name: "Kommunens ärenden",
+                state,
+                grant: null
+              },
+              { kind: "web_search", name: "Sök", state: "unavailable", grant: null }
+            ],
+            true
+          )
+        }),
+        { enabled_capabilities: ["image_generation"] }
       );
       await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
       const access = page.getByRole("region", { name: "widget_admin_visitor_access" });
-      await expect.element(access).toBeVisible();
-      expect(
-        access
-          .getByRole("listitem")
-          .elements()
-          .map((item) => item.textContent?.trim())
-      ).toEqual(items);
+      await expect.element(access.getByText("widget_admin_visitor_access_never")).toBeVisible();
+      await expect
+        .element(access.getByRole("heading", { name: /widget_admin_review_assistant.*Kontakt/ }))
+        .toBeVisible();
+      const decision = (name: string) =>
+        access.getByRole("list", { name: "widget_admin_access_" + name });
+      await expect.element(decision("allowed").getByText("Taxor")).toBeVisible();
+      await expect.element(decision(state).getByText("Sök ärende")).toBeVisible();
+      await expect
+        .element(decision(state).getByText(/widget_admin_kind_tool · Kommunens ärenden/))
+        .toBeVisible();
+      await expect.element(decision("unavailable").getByText("Sök", { exact: true })).toBeVisible();
+      expect(access.element().querySelectorAll("ul[aria-label] > li")).toHaveLength(3);
+      expect(access.getByText("widget_admin_visitor_access_hidden").elements()).toHaveLength(
+        state === "allowed" ? 1 : 0
+      );
     }
   );
 
-  test("image generation alone is not reported as a hidden tool", async () => {
-    renderEditor(widget({ show_tool_activity: false }), {
-      enabled_capabilities: ["image_generation"]
-    } as unknown as Partial<Assistant>);
+  test("explains that hidden web search remains available through the specialist", async () => {
+    renderEditor(
+      widget({
+        show_tool_activity: false,
+        access_review: accessReview([
+          { kind: "web_search", name: "Extern sökning", state: "allowed", grant: null }
+        ])
+      }),
+      { enabled_capabilities: [] }
+    );
     await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
-    const access = page.getByRole("region", { name: "widget_admin_visitor_access" });
-    await expect.element(access).toBeVisible();
-    expect(access.getByRole("listitem").elements()).toHaveLength(1);
-    expect(access.getByText("widget_admin_visitor_access_hidden").elements()).toHaveLength(0);
-  });
-
-  test("tools that run with activity off are marked as not shown", async () => {
-    renderEditor(widget({ show_tool_activity: false, visitor_capabilities: ["web_search"] }), {
-      enabled_capabilities: []
-    } as unknown as Partial<Assistant>);
-    await userEvent.click(page.getByRole("tab", { name: /widget_admin_tab_publish/ }));
-    await expect
-      .element(
-        page
-          .getByRole("region", { name: "widget_admin_visitor_access" })
-          .getByText("widget_admin_visitor_access_hidden")
-      )
-      .toBeVisible();
+    await expect.element(page.getByText("widget_admin_visitor_access_hidden")).toBeVisible();
+    await expect.element(page.getByText("widget_admin_never_outputs")).not.toBeVisible();
+    await userEvent.click(page.getByText("widget_admin_visitor_access_never"));
+    await expect.element(page.getByText("widget_admin_never_outputs")).toBeVisible();
   });
 
   test("usage is fetched when the Publish tab is opened, not while it is hidden", async () => {

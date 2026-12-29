@@ -122,7 +122,7 @@ async def transcription(job_id: UUID, params: Transcription, container: Containe
 async def redispatch_durable_knowledge_jobs(container: Container) -> None:
     session = cast(AsyncSession, container.session())
     async with session.begin():
-        await redispatch_stale_jobs(session, enqueue=job_manager.enqueue)
+        await redispatch_stale_jobs(session, enqueue=job_manager.redispatch_knowledge)
 
 
 @worker.cron_job(manages_own_session=True)
@@ -210,7 +210,7 @@ async def crawl_all_websites(container: Container) -> bool:
     return await queue_website_crawls(container=container)
 
 
-@worker.function()
+@worker.function(raise_on_false=True)
 async def update_model_usage_stats(
     job_id: UUID, params: dict[str, object], container: Container
 ):
@@ -240,15 +240,20 @@ async def recalculate_tenant_usage_stats_job(
     # Extract tenant_id from params
     tenant_id = UUID(str(params["tenant_id"]))
 
-    return await recalculate_tenant_usage_stats(
-        container=container, tenant_id=tenant_id
-    )
+    result = await recalculate_tenant_usage_stats(container, tenant_id)
+    if result is None:
+        return False  # Absent or inactive tenant, skipped as before.
+    if not result.success:
+        raise RuntimeError("Tenant usage recalculation failed")
+    return True
 
 
-@worker.cron_job(hour=19, minute=00)  # Daily at 02:00 UTC
+@worker.cron_job(hour=19, minute=0, manages_own_session=True)
 async def recalculate_usage_stats(container: Container) -> bool:
-    """Nightly recalculation of all tenant usage statistics"""
-    return await recalculate_all_tenants_usage_stats(container=container)
+    """Each tenant has already committed before the sweep reports failure."""
+    if not await recalculate_all_tenants_usage_stats(container=container):
+        raise RuntimeError("Nightly usage recalculation failed")
+    return True
 
 
 @worker.function(with_user=False, keep_result=0)

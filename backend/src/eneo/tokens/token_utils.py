@@ -24,6 +24,7 @@ from typing import Any, Optional, cast
 import litellm
 from PIL import Image
 
+from eneo.observability.error_log import log_error
 from eneo.tokens.anthropic_image_pricing import (
     anthropic_image_tokens,
     is_anthropic_model,
@@ -135,9 +136,14 @@ def count_tokens(text: str, model_name: str = "") -> int:
     try:
         return litellm.token_counter(model=model_name, text=text)  # type: ignore[reportPrivateImportUsage]
     except Exception as e:
-        logger.error(
-            f"Token counting failed for model '{model_name}' "
-            f"(text length {len(text)}), falling back to len//4: {e}"
+        log_error(
+            logger,
+            logging.ERROR,
+            "Token counting failed for model '%s' (text length %d), "
+            "falling back to len//4",
+            model_name,
+            len(text),
+            error=e,
         )
         return len(text) // 4
 
@@ -191,9 +197,14 @@ def measure_message_tokens(
             source=TokenCountSource.LITELLM,
         )
     except Exception as e:
-        logger.error(
-            f"Message token counting failed for model '{model_name}' "
-            f"({len(messages)} messages), using fallback estimate: {e}"
+        log_error(
+            logger,
+            logging.ERROR,
+            "Message token counting failed for model '%s' (%d messages), "
+            "using fallback estimate",
+            model_name,
+            len(messages),
+            error=e,
         )
         return TokenCount(
             tokens=_fallback_message_tokens(messages),
@@ -218,11 +229,13 @@ def measure_message_token_delta(
         )
         source = TokenCountSource.LITELLM
     except Exception as error:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             "Message token delta failed for model '%s'; recomputing both "
-            "messages with the fallback estimate: %s",
+            "messages with the fallback estimate",
             model_name,
-            error,
+            error=error,
         )
         base_tokens = _fallback_message_tokens(base_messages)
         composed_tokens = _fallback_message_tokens(composed_messages)
@@ -260,9 +273,14 @@ def measure_tool_tokens(
             source=TokenCountSource.LITELLM,
         )
     except Exception as e:
-        logger.error(
-            f"Tool token counting failed for model '{model_name}' "
-            f"({len(tools)} tools), falling back to len//4: {e}"
+        log_error(
+            logger,
+            logging.ERROR,
+            "Tool token counting failed for model '%s' (%d tools), "
+            "falling back to len//4",
+            model_name,
+            len(tools),
+            error=e,
         )
         return TokenCount(
             tokens=_fallback_tool_tokens(tools),
@@ -289,13 +307,15 @@ def measure_provider_input_tokens(
             source=TokenCountSource.LITELLM,
         )
     except Exception as error:
-        logger.error(
+        log_error(
+            logger,
+            logging.ERROR,
             "Provider input token counting failed for model '%s' "
-            "(%d messages, %d tools), using one fallback estimate: %s",
+            "(%d messages, %d tools), using one fallback estimate",
             model_name,
             len(messages),
             len(tools),
-            error,
+            error=error,
         )
         return TokenCount(
             tokens=_fallback_message_tokens(messages) + _fallback_tool_tokens(tools),

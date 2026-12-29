@@ -1,14 +1,29 @@
 import type { Page } from "@playwright/test";
+import { STORAGE_STATE } from "../playwright.config";
 import { expect, test } from "./csp";
+import { watchCsp } from "./csp";
 import { apiPost, createSpace, platformFaults, uniqueName } from "./helpers";
 
-/** A new space with one assistant (or app); returns the space's path and the editor's. */
-async function assistantEditor(page: Page, kind: "assistants" | "apps" = "assistants") {
-  const space = await createSpace(page, uniqueName("Editor"));
+// Only fixture writes share a page. Each test still drives a fresh browser
+// context and edits its own records. The creation flows below use the UI.
+let dataPage: Page;
+const setupViolations: string[] = [];
+test.beforeAll(async ({ browser, baseURL }) => {
+  dataPage = await browser.newPage({ baseURL, storageState: STORAGE_STATE });
+  await watchCsp(dataPage.context(), setupViolations);
+  await dataPage.goto("/spaces/list");
+  await dataPage.locator("main#main-content").waitFor();
+});
+test.afterAll(async () => {
+  await dataPage?.close();
+  expect(setupViolations, "Content-Security-Policy violations during setup").toEqual([]);
+});
+
+async function assistantEditor(kind: "assistants" | "apps" = "assistants") {
+  const spaceId = await apiPost(dataPage, "/spaces/", { name: uniqueName("Editor") });
+  const space = `/spaces/${spaceId}`;
   const name = uniqueName("Bygglov");
-  const id = await apiPost(page, `/spaces/${space.split("/").pop()}/applications/${kind}/`, {
-    name
-  });
+  const id = await apiPost(dataPage, `${space}/applications/${kind}/`, { name });
   return { space, name, editor: `${space}/${kind}/${id}/edit` };
 }
 
@@ -18,7 +33,7 @@ test.describe("an editor on a phone (decision 21)", () => {
   test("opens on an index; a section opens in place and Back keeps what was typed", async ({
     page
   }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
 
     const index = page.getByRole("navigation", { name: "Avsnitt" });
@@ -52,7 +67,7 @@ test.describe("an editor on a phone (decision 21)", () => {
   });
 
   test("keeps the index's rows still when a save lands on it", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(`${editor}?section=instructions`);
     let land = () => {};
     const held = new Promise<void>((resolve) => (land = resolve));
@@ -61,6 +76,10 @@ test.describe("an editor on a phone (decision 21)", () => {
       await route.fallback();
     });
     await page.locator("#assistant-prompt").fill("Svara kort.");
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     await page
       .locator("[data-phone-page-bar]")
       .getByRole("link", { name: /^Tillbaka till / })
@@ -79,12 +98,16 @@ test.describe("an editor on a phone (decision 21)", () => {
   });
 
   test("the save state shows once on each side of the width where it moves", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(`${editor}?section=instructions`);
     await page.route(/\/api\/v1\/assistants\/[^/]+\/$/, async (route) => {
       if (route.request().method() !== "POST") await route.fallback();
     });
     await page.locator("#assistant-prompt").fill("Svara kort.");
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     await page
       .locator("[data-phone-page-bar]")
       .getByRole("link", { name: /^Tillbaka till / })
@@ -102,7 +125,7 @@ test.describe("an editor on a phone (decision 21)", () => {
   });
 
   test("at large text the save state leaves the bar, and the rows stay still", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(`${editor}?section=instructions`);
     let land = () => {};
     const held = new Promise<void>((resolve) => (land = resolve));
@@ -111,6 +134,10 @@ test.describe("an editor on a phone (decision 21)", () => {
       await route.fallback();
     });
     await page.locator("#assistant-prompt").fill("Svara kort.");
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     await page
       .locator("[data-phone-page-bar]")
       .getByRole("link", { name: /^Tillbaka till / })
@@ -136,13 +163,17 @@ test.describe("an editor on a phone (decision 21)", () => {
   });
 
   test("a section's failed save stays in reach at every text size", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(`${editor}?section=instructions`);
     await page.route(/\/api\/v1\/assistants\/[^/]+\/$/, async (route) => {
       if (route.request().method() === "POST") await route.fulfill({ status: 500, json: {} });
       else await route.fallback();
     });
     await page.locator("#assistant-prompt").fill("Svara kort.");
+    await page
+      .getByRole("region", { name: "Osparade ändringar" })
+      .getByRole("button", { name: "Spara", exact: true })
+      .click();
     await page.locator("#assistant-prompt").blur();
 
     const failed = page
@@ -169,51 +200,45 @@ test.describe("an editor on a phone (decision 21)", () => {
     await expect(page.locator(field!)).toBeFocused();
   });
 
-  test("a press on a failed save reaches the field while it saves again", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
-    await page.goto(`${editor}?section=instructions`);
-    const saves = /\/api\/v1\/assistants\/[^/]+\/$/;
-    let held: Promise<void> = Promise.resolve();
-    let release = () => {};
-    const holdNextSave = () => {
-      held = new Promise((resolve) => (release = resolve));
-    };
-    await page.route(saves, async (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      await held;
-      await route.fulfill({ status: 500, json: {} });
-    });
-    const field = page.locator("#assistant-prompt");
-    await field.fill("Svara kort.");
-    await field.blur();
-    const failed = page
-      .getByRole("main")
-      .getByRole("link", { name: "Kunde inte spara" })
-      .filter({ visible: true });
-    await expect(failed).toHaveCount(1);
-
-    // The press takes focus from the field, which saves again under the finger.
-    await field.focus();
-    holdNextSave();
-    const retry = page.waitForRequest((r) => saves.test(r.url()) && r.method() === "POST");
-    const box = (await failed.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await retry;
-    await page.mouse.up();
-    await expect(field).toBeFocused();
-    release();
-    await expect(failed).toHaveCount(1);
-
-    await field.focus();
-    holdNextSave();
-    await failed.tap();
-    await expect(field).toBeFocused();
-    release();
-  });
+  test(
+    "keeps a failed draft on the phone until the user chooses Save again",
+    { tag: "@pr-core" },
+    async ({ page }) => {
+      const { editor } = await assistantEditor();
+      await page.goto(editor + "?section=instructions");
+      let writes = 0;
+      await page.route(/\/api\/v1\/assistants\/[^/]+\/$/, async (route) => {
+        if (route.request().method() === "POST" && ++writes === 1)
+          return route.fulfill({ status: 500, json: {} });
+        await route.fallback();
+      });
+      const field = page.locator("#assistant-prompt");
+      await field.fill("Svara kort.");
+      await field.blur();
+      expect(writes).toBe(0);
+      await page
+        .getByRole("region", { name: "Osparade ändringar" })
+        .getByRole("button", { name: "Spara", exact: true })
+        .click();
+      await expect(
+        page.getByRole("link", { name: "Kunde inte spara" }).filter({ visible: true })
+      ).toHaveCount(1);
+      await field.fill("Svara kort på svenska.");
+      await field.blur();
+      expect(writes).toBe(1);
+      await page
+        .getByRole("region", { name: "Osparade ändringar" })
+        .getByRole("button", { name: "Spara", exact: true })
+        .click();
+      await expect(page.getByRole("region", { name: "Osparade ändringar" })).toHaveCount(0);
+      expect(writes).toBe(2);
+      await page.reload();
+      await expect(field).toHaveValue("Svara kort på svenska.");
+    }
+  );
 
   test("opens a section from its address, after a reload too", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(`${editor}?section=ai`);
     await expect(page.locator('[data-editor-section="ai"]')).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Avsnitt" })).toBeHidden();
@@ -221,22 +246,26 @@ test.describe("an editor on a phone (decision 21)", () => {
     await expect(page.locator('[data-editor-section="ai"]')).toBeVisible();
   });
 
-  test("a new assistant opens on General with its name selected", async ({ page }) => {
-    const space = await createSpace(page, uniqueName("Create"));
-    await page.goto(`${space}/assistants`);
-    await page.getByRole("main").getByRole("button", { name: "Skapa assistent" }).click();
-    await page.waitForURL(/\/edit$/);
+  test(
+    "a new assistant opens on General with its name selected",
+    { tag: "@pr-core" },
+    async ({ page }) => {
+      const space = await createSpace(page, uniqueName("Create"));
+      await page.goto(`${space}/assistants`);
+      await page.getByRole("main").getByRole("button", { name: "Skapa assistent" }).click();
+      await page.waitForURL(/\/edit$/);
 
-    const name = page.locator("#assistant-name");
-    await expect(name).toBeVisible();
-    await expect(name).toBeFocused();
-    expect(
-      await name.evaluate(
-        (input: HTMLInputElement) =>
-          input.selectionStart === 0 && input.selectionEnd === input.value.length
-      )
-    ).toBe(true);
-  });
+      const name = page.locator("#assistant-name");
+      await expect(name).toBeVisible();
+      await expect(name).toBeFocused();
+      expect(
+        await name.evaluate(
+          (input: HTMLInputElement) =>
+            input.selectionStart === 0 && input.selectionEnd === input.value.length
+        )
+      ).toBe(true);
+    }
+  );
 });
 
 test.describe("an editor on a small phone", () => {
@@ -248,7 +277,7 @@ test.describe("an editor on a small phone", () => {
     }) => {
       // Every section of an editor in one test (15-22 s on CI): a budget for its work.
       test.setTimeout(90_000);
-      const { editor } = await assistantEditor(page, kind);
+      const { editor } = await assistantEditor(kind);
       await page.goto(editor);
       await expect(page.locator("[data-editor-row]").first()).toBeVisible();
       const ids = await page
@@ -285,7 +314,7 @@ test.describe("a page bar's back link", () => {
   test("always names its parent; a name too long for the bar ends in an ellipsis and the link's name holds all of it", async ({
     page
   }) => {
-    const { editor, name } = await assistantEditor(page);
+    const { editor, name } = await assistantEditor();
     await page.goto(`${editor}?section=security`);
     const back = page.locator("[data-phone-page-bar] a").first();
     const widths = [320, 324, 328, 332, 340, 360, 375, 390, 414, 430];
@@ -334,7 +363,7 @@ test.describe("an editor on a tablet", () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
   test("keeps the section strip and every section on one page", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
     await expect(page.getByRole("navigation", { name: "Avsnitt", exact: true })).toBeVisible();
     await expect(page.locator("[data-editor-index]")).toBeHidden();
@@ -349,7 +378,7 @@ test.describe("an editor turned across 768 px", () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
   test("keeps focus on what it was on, or on its counterpart, both ways", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
     // A tablet, typing in Instruktioner; narrowed to a phone, the field's
     // section opens in place with the field still focused.
@@ -384,7 +413,7 @@ test.describe("an editor turned while a section is open from the index", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("keeps Back and Forward as they were", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
     const index = page.getByRole("navigation", { name: "Avsnitt" });
     await index.getByRole("link", { name: /^Allmänt/ }).click();
@@ -450,7 +479,7 @@ test.describe("an editor on a laptop", () => {
   test("lists every section beside the form, under its group, and keeps the list in view", async ({
     page
   }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
     const list = page.getByRole("navigation", { name: "Avsnitt", exact: true });
     await expect(list).toHaveAttribute("data-editor-rail");
@@ -476,7 +505,7 @@ test.describe("an editor on an iPad held sideways", () => {
   test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
 
   test("reaches the list's last section", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
     const list = page.locator("[data-editor-rail]");
     const last = list.getByRole("link").last();
@@ -504,7 +533,7 @@ test.describe("an editor on a tablet, at the card's height", () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
   test("scrolls a section from the strip to just below the header", async ({ page }) => {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     await page.goto(editor);
     const strip = page.locator("header").getByRole("navigation", { name: "Avsnitt" });
     await growHeader(page, "ai");
@@ -520,7 +549,7 @@ test.describe("an editor on a tablet, at the card's height", () => {
 test.describe("an unavailable Promptguide", () => {
   /** Opens the editor's instructions with the Promptguide reported unavailable. */
   async function openInstructions(page: Page, section: string) {
-    const { editor } = await assistantEditor(page);
+    const { editor } = await assistantEditor();
     // The real answer, so it keeps the session's headers; only its body says unavailable.
     await page.route("**/api/v1/help-assistants/availability**", async (route) =>
       route.fulfill({

@@ -16,8 +16,15 @@ code was ambiguous it was changed and the change is called out.
 
 `frontend/apps/web-next/package.json` pins exact versions (no caret):
 
-- `ai` **6.0.291**
-- `@ai-sdk/react` **3.0.294**
+- `ai` **6.0.339**
+- `@ai-sdk/react` **3.0.342**
+
+Changing conversations remounts `ChatView`. An answer in the previous
+conversation must still be able to finish and get a title without updating
+the new view. [`@ai-sdk/react` 3.0.343](https://github.com/vercel/ai/commit/380f2e1)
+started stopping hook-owned chats on unmount. Before upgrading
+past 3.0.342, preserve that lifetime and run the conversation-switch test
+in `src/features/chat/chat-page.test.tsx`.
 
 Every statement below about client behaviour ("the SDK throws…", "status
 becomes…") was verified against these versions. See
@@ -52,7 +59,7 @@ message's text parts (joined with `\n`) and the per-send options
 
 | Field                     | Type                                       | Notes                                                                                       |
 | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `question`                | `string`                                   | The user's text.                                                                            |
+| `question`                | `string`                                   | The user's text, or `""` when sending only files.                                           |
 | `stream`                  | `true`                                     | Always `true` on this path.                                                                 |
 | `files`                   | `{ id: string }[]`                         | Uploaded attachment ids (defaults to `[]`).                                                 |
 | `session_id`              | `string \| null`                           | Continue a conversation.                                                                    |
@@ -162,6 +169,11 @@ Emitted for references retrieved **before** generation (right after
 `text-delta` that carried them). Each `sourceId` is emitted **once** per
 stream. The SDK keeps it as a `source-document` part in stream order
 (`filename` is absent).
+
+`providerMetadata.eneo` says which knowledge the document was found in, by one
+of `group_id` (a collection), `website_id` and `integration_knowledge_id` (one
+item imported from SharePoint or Confluence); the others are null. The client
+takes the name from the partner's knowledge.
 
 ### `file` (generated files)
 
@@ -298,6 +310,16 @@ MCP resource citations produced by a tool call; emitted with the snapshot
 that carries them, before that snapshot's tool parts. Not transient (one
 part per batch, no id).
 
+For knowledge resources (`eneo://info-blob/{id}` with an optional
+`#chunk-{n}`), the model sees the same text saved in `content`. The header
+starts with `Title: ` and ends with `document_id: {id}\n\n`. The ID matches
+the URI. The excerpt starts immediately after that boundary, even if `meta` is
+missing. A title or a property may contain line breaks.
+
+The text is at most 8 KiB. The passage has priority, and a property that does
+not fit is left out of the header. `meta.source_metadata` has them all, or is
+missing when they take more than 16 KiB together.
+
 ### `data-consultation` (eneo)
 
 The part carries a public `ConsultationInfo` snapshot. Its ID is the consultation
@@ -417,7 +439,9 @@ What `useChat` ends in, verified against the pinned versions:
 
 Cancel semantics decided here: **a cancel is only ever initiated by the
 client** (`stop()`); the backend has no "abort" part and a server-side
-interruption is a failure. The SDK never retries or resubmits on any of
+interruption is a failure. In the mid-stream cancellation fixture, the pinned
+SDK is already `ready` when `await chat.stop()` resolves. The composer watches
+`status` directly to enable Send. The SDK never retries or resubmits on any of
 these outcomes (`sendAutomaticallyWhen` unset; `onFinish` is informational).
 "Försök igen" is an explicit new `sendMessage` by the user.
 

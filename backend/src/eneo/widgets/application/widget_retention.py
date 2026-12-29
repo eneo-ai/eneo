@@ -3,11 +3,14 @@
 # Licensed under the MIT License.
 
 
+import logging
 from datetime import timedelta
 
 from eneo.database.database import sessionmanager
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.widgets.application.widget_limits import WidgetBudget
+from eneo.widgets.domain.widget import WidgetPrivacy
 from eneo.widgets.domain.widget_policy import WidgetPolicy
 from eneo.widgets.infrastructure.widget_usage_repo_impl import WidgetUsageRepoImpl
 
@@ -19,9 +22,9 @@ async def purge_expired_widget_sessions() -> dict[str, int]:
 
     The only job that deletes widget conversations (the generic conversation
     retention leaves them alone). A widget's retention is held to its
-    tenant's policy window as it stands tonight, not as it stood when the
-    widget was saved. One transaction per widget so a failure on one
-    tenant's widget never rolls back another's deletions.
+    tenant's current policy window, capped by the number of days in force
+    when the conversation started. One transaction per widget keeps a
+    failure on one tenant's widget from rolling back another's deletions.
     """
     async with sessionmanager.session() as session, session.begin():
         repo = WidgetUsageRepoImpl(session)
@@ -32,19 +35,23 @@ async def purge_expired_widget_sessions() -> dict[str, int]:
     errors = 0
     for target in targets:
         try:
+            privacy = WidgetPrivacy.model_validate(target.privacy)
             retention_days = WidgetPolicy.from_tenant(
                 target.tenant_policy
-            ).retention_days_for(target.retention_days)
+            ).retention_days_for(privacy.retention_days)
             async with sessionmanager.session() as session, session.begin():
                 repo = WidgetUsageRepoImpl(session)
-                sessions_deleted += await repo.delete_sessions_before(
-                    target.widget_id, repo.cutoff_for(retention_days)
+                sessions_deleted += await repo.delete_expired_sessions(
+                    target.widget_id, retention_days
                 )
             widgets_processed += 1
-        except Exception:
+        except Exception as error:
             errors += 1
-            logger.exception(
+            log_error(
+                logger,
+                logging.ERROR,
                 "Widget retention purge failed",
+                error=error,
                 extra={"widget_id": str(target.widget_id)},
             )
 
@@ -54,9 +61,11 @@ async def purge_expired_widget_sessions() -> dict[str, int]:
             await WidgetUsageRepoImpl(session).prune_budget_receipts(
                 WidgetBudget().today() - timedelta(days=7)
             )
-    except Exception:
+    except Exception as error:
         errors += 1
-        logger.exception("Widget budget receipt cleanup failed")
+        log_error(
+            logger, logging.ERROR, "Widget budget receipt cleanup failed", error=error
+        )
 
     summary = {
         "widgets_processed": widgets_processed,

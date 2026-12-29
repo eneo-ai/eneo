@@ -23,7 +23,7 @@
     "eslint": "^9.39.4",
     "eslint-config-prettier": "^10.1.2",
     "globals": "^16.5.0",
-    "playwright": "1.61.1",
+    "playwright": "1.66.0",
     "prettier": "3.9.4",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.75.0",

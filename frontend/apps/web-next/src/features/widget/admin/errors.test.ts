@@ -106,14 +106,6 @@ describe("refused values", () => {
       "privacy.retention_days": "widget_admin_error_admin_required_while_active",
       bot_protection: "widget_admin_error_admin_required_while_active"
     });
-    const tooBroad = refusal(400, {
-      code: "widget_serving_blocked",
-      message: "raw",
-      blockers: ["allowed_origin_too_broad"]
-    });
-    expect(widgetFieldErrors(tooBroad, t)).toEqual({
-      allowed_origins: "widget_admin_blocker_origin_too_broad"
-    });
   });
 
   it("pins request validation errors by their location", () => {

@@ -108,10 +108,10 @@ async function createFixture() {
       {
         private: true,
         scripts: {
-          dev: "bun scripts/frontend-dev.mjs start",
-          "dev:stop": "bun scripts/frontend-dev.mjs stop",
-          "dev:restart": "bun scripts/frontend-dev.mjs restart",
-          "dev:clean": "bun run dev:stop && bun run clean:cache && bun run dev",
+          ...JSON.parse(
+            await readFile(join(sourceDirectory, "../package.json"), "utf8"),
+          ).scripts,
+          "clean:cache:svelte": "bun scripts/record-clean.mjs",
           "clean:cache": "bun scripts/record-clean.mjs",
         },
       },
@@ -136,8 +136,8 @@ async function createFixture() {
   };
 }
 
-function spawnLifecycle(fixture, command) {
-  return spawn(process.execPath, [fixture.controllerPath, command], {
+function spawnLifecycle(fixture, command, target = "svelte") {
+  return spawn(process.execPath, [fixture.controllerPath, command, target], {
     cwd: fixture.root,
     env: fixture.env,
     stdio: "ignore",
@@ -152,8 +152,11 @@ function spawnPackageScript(fixture, script) {
   });
 }
 
-async function runLifecycle(fixture, command) {
-  const result = await waitForExit(spawnLifecycle(fixture, command), 15_000);
+async function runLifecycle(fixture, command, target) {
+  const result = await waitForExit(
+    spawnLifecycle(fixture, command, target),
+    15_000,
+  );
   expect(result).toEqual({ code: 0, signal: null });
 }
 
@@ -206,12 +209,14 @@ async function expectProcessesStopped(pids) {
 
 async function cleanupFixture(fixture, spawnedProcesses) {
   try {
+    await runLifecycle(fixture, "stop", "react");
     await runLifecycle(fixture, "stop");
   } catch {
     // Best-effort cleanup below handles a partially initialized fixture.
   }
 
   const workerPids = [
+    ...(await startedPids(fixture, "react")),
     ...(await startedPids(fixture, "ui")),
     ...(await startedPids(fixture, "web")),
   ];
@@ -235,7 +240,42 @@ async function cleanupFixture(fixture, spawnedProcesses) {
 }
 
 processBoundaryTest(
-  "dev:clean replaces a running controller and both worker groups",
+  "dev runs React with the loader and stops independently of Svelte",
+  async () => {
+    const fixture = await createFixture();
+    const spawnedProcesses = [];
+    try {
+      spawnedProcesses.push(spawnPackageScript(fixture, "dev"));
+      await waitFor(
+        async () => (await startedPids(fixture, "react")).length === 1,
+        "React start",
+      );
+      const [reactPid] = await startedPids(fixture, "react");
+      expect(await startedPids(fixture, "loader")).toHaveLength(1);
+      expect(await startedPids(fixture, "build")).toHaveLength(0);
+      expect(await startedPids(fixture, "ui")).toHaveLength(0);
+      expect(await startedPids(fixture, "web")).toHaveLength(0);
+
+      spawnedProcesses.push(spawnPackageScript(fixture, "dev:svelte"));
+      await waitForManagedStack(fixture, 1);
+      const [webPid] = await startedPids(fixture, "web");
+      const [uiPid] = await startedPids(fixture, "ui");
+      expect(isProcessAlive(reactPid)).toBe(true);
+      const stop = spawnPackageScript(fixture, "dev:stop");
+      spawnedProcesses.push(stop);
+      expect((await waitForExit(stop, 15000)).code).toBe(0);
+      await expectProcessesStopped([reactPid]);
+      expect(isProcessAlive(webPid)).toBe(true);
+      expect(isProcessAlive(uiPid)).toBe(true);
+    } finally {
+      await cleanupFixture(fixture, spawnedProcesses);
+    }
+  },
+  30000,
+);
+
+processBoundaryTest(
+  "dev:svelte:clean replaces a running controller and both worker groups",
   async () => {
     const fixture = await createFixture();
     const spawnedProcesses = [];
@@ -249,7 +289,7 @@ processBoundaryTest(
         ...(await startedPids(fixture, "web")),
       ];
 
-      const cleanCommand = spawnPackageScript(fixture, "dev:clean");
+      const cleanCommand = spawnPackageScript(fixture, "dev:svelte:clean");
       spawnedProcesses.push(cleanCommand);
       await waitForManagedStack(fixture, 2);
 

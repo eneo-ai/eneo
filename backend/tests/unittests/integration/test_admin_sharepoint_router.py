@@ -17,9 +17,13 @@ from eneo.integration.infrastructure.auth_service.org_token_provider import (
     OrgTokenProvider,
 )
 from eneo.integration.infrastructure.auth_service.service_account_auth_service import (
+    ServiceAccountAuthService,
     ServiceAccountTokenResult,
 )
-from eneo.integration.presentation.admin_models import TenantSharePointAppPublic
+from eneo.integration.presentation.admin_models import (
+    ServiceAccountReauthStart,
+    TenantSharePointAppPublic,
+)
 from eneo.integration.presentation.admin_sharepoint_router import (
     OAUTH_STATE_PREFIX,
     _get_sharepoint_token_for_user_integration,
@@ -28,6 +32,7 @@ from eneo.integration.presentation.admin_sharepoint_router import (
     delete_sharepoint_app,
     get_sharepoint_app,
     list_sharepoint_subscriptions,
+    logger,
     recreate_all_subscriptions,
     recreate_subscription,
     renew_expired_subscriptions,
@@ -39,6 +44,7 @@ from eneo.integration.presentation.admin_sharepoint_router import (
     test_sharepoint_app_credentials as app_credentials_endpoint,
 )
 from eneo.settings.encryption_service import EncryptionService
+from tests.log_capture import emitted
 
 _ROUTER = "eneo.integration.presentation.admin_sharepoint_router"
 
@@ -171,7 +177,7 @@ async def test_token_helper_persists_rotated_service_account_refresh_token():
     tenant_app_repo.get_by_id.return_value = tenant_app
     container.tenant_sharepoint_app_repo.return_value = tenant_app_repo
 
-    service_account_auth = AsyncMock()
+    service_account_auth = AsyncMock(spec=ServiceAccountAuthService)
     service_account_auth.refresh_access_token.return_value = {
         "access_token": "service-account-access-token",
         "refresh_token": "new-refresh-token",
@@ -189,7 +195,9 @@ async def test_token_helper_persists_rotated_service_account_refresh_token():
 
     assert token.access_token == "service-account-access-token"
     tenant_app.update_refresh_token.assert_called_once_with("new-refresh-token")
-    tenant_app_repo.update.assert_called_once_with(tenant_app)
+    tenant_app_repo.record_auth_outcome.assert_awaited_once_with(
+        tenant_app, rotated=True
+    )
 
 
 def _callback_container(stored: dict[str, str], user_id, tenant_id):
@@ -257,12 +265,16 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
         patch(f"{_ROUTER}.ServiceAccountAuthService") as auth_cls,
     ):
         auth_cls.return_value.gen_auth_url.return_value = {"auth_url": "https://x"}
-        started = await restart_service_account_auth(container=container)
+        started = await restart_service_account_auth(
+            container=container,
+            body=ServiceAccountReauthStart(expected_revision=app.credential_revision),
+        )
 
         (stored_blob,) = redis.store.values()
         assert "stored-client-secret" not in stored_blob
         assert json.loads(encryption.decrypt(stored_blob)) == {
             "reauth": "1",
+            "credential_revision": str(app.credential_revision),
             "tenant_id": str(user.tenant_id),
             "user_id": str(user.id),
             "redirect_uri": "https://eneo.example/integrations/callback/token/",
@@ -285,9 +297,10 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
             )
         ]
         callback = MagicMock(state=started.state, auth_code="code")
-        result = await service_account_auth_callback(
-            callback=callback, container=container
-        )
+        with emitted(logger) as records:
+            result = await service_account_auth_callback(
+                callback=callback, container=container
+            )
 
     auth_cls.return_value.exchange_token.assert_awaited_once_with(
         auth_code="code",
@@ -299,8 +312,69 @@ async def test_reauth_state_carries_no_secret_and_callback_reuses_stored_app():
     configure_kwargs = tenant_app_service.configure_service_account.await_args.kwargs
     assert configure_kwargs["client_secret"] == "stored-client-secret"
     assert configure_kwargs["refresh_token"] == "new-refresh"
+    assert configure_kwargs["service_account_email"] == "svc@contoso.com"
+    assert any("Configured service account" in r.getMessage() for r in records)
+    assert all("svc@contoso.com" not in repr(r.__dict__) for r in records)
+    assert configure_kwargs["expected_revision"] == app.credential_revision
     assert result.id == app.id
     assert redis.store == {}
+
+
+@pytest.mark.asyncio
+async def test_reauth_requires_a_new_decision_if_the_app_was_deleted():
+    container, _ = _build_container_with_admin_user()
+    container.tenant_sharepoint_app_service.return_value.get_active_app_for_tenant = (
+        AsyncMock(return_value=None)
+    )
+    with (
+        patch(
+            f"{_ROUTER}.get_settings",
+            return_value=MagicMock(sharepoint_webhook_client_state="secret"),
+        ),
+        pytest.raises(HTTPException) as exc,
+    ):
+        await restart_service_account_auth(
+            container=container,
+            body=ServiceAccountReauthStart(expected_revision=uuid4()),
+        )
+    assert exc.value.status_code == 409
+    container.redis_client.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deleted", [False, True], ids=["replaced", "deleted"])
+async def test_reauth_callback_rejects_an_already_replaced_sign_in(deleted):
+    user_id, tenant_id = uuid4(), uuid4()
+    container = _callback_container(
+        {
+            "reauth": "1",
+            "credential_revision": str(uuid4()),
+            "tenant_id": str(tenant_id),
+            "user_id": str(user_id),
+            "redirect_uri": "https://eneo.example/integrations/callback/token/",
+        },
+        user_id,
+        tenant_id,
+    )
+    service = AsyncMock()
+    service.get_active_app_for_tenant.return_value = (
+        None if deleted else _service_account_app(tenant_id)
+    )
+    container.tenant_sharepoint_app_service.return_value = service
+    with (
+        patch(
+            f"{_ROUTER}.get_settings",
+            return_value=MagicMock(sharepoint_webhook_client_state="secret"),
+        ),
+        patch(f"{_ROUTER}.ServiceAccountAuthService") as auth_cls,
+        pytest.raises(HTTPException) as exc,
+    ):
+        await service_account_auth_callback(
+            callback=MagicMock(state="state-1", auth_code="code"), container=container
+        )
+    assert exc.value.status_code == 409
+    auth_cls.return_value.exchange_token.assert_not_called()
+    service.configure_service_account.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -482,23 +556,7 @@ async def test_recreate_all_is_refused_before_any_subscription_is_touched_when_w
     subscription_service.recreate_expired_subscription.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_deleting_the_app_removes_its_organization_connections_only():
-    """The description promised personal OAuth tokens were deleted too."""
-    app = MagicMock(id=uuid4())
-    organization_connection = MagicMock(id=uuid4())
-    container = MagicMock()
-    tenant_app_service = container.tenant_sharepoint_app_service.return_value
-    tenant_app_service.tenant_app_repo.get_by_tenant = AsyncMock(return_value=app)
-    tenant_app_service.delete_app = AsyncMock(return_value=True)
-    connections = container.user_integration_repo.return_value
-    connections.query = AsyncMock(return_value=[organization_connection])
-    connections.remove = AsyncMock()
-
-    await delete_sharepoint_app(container=container)
-
-    connections.query.assert_awaited_once_with(tenant_app_id=app.id)
-    connections.remove.assert_awaited_once_with(id=organization_connection.id)
+def test_deletion_contract_describes_personal_connections():
     (route,) = [
         route
         for route in router.routes

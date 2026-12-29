@@ -105,7 +105,10 @@ test("workbook tools produce a report, preserve revisions, and recheck export su
       tableFrames.push(frame);
   }
   expect(tableFrames).toHaveLength(1);
-  await tableFrames[0].getByRole("button", { name: /Show more rows|Visa fler rader/ }).click();
+  // The chart below can finish loading and scroll the button away during a click.
+  await tableFrames[0]
+    .getByRole("button", { name: /Show more rows|Visa fler rader/ })
+    .press("Enter");
   // The next page is a tool call through the backend, not a redraw.
   await expect(tableFrames[0].getByText(/601 rows|601 rader/, { exact: true })).toBeVisible({
     timeout: 20_000

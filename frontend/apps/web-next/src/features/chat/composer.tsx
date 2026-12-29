@@ -8,10 +8,7 @@ import {
   BookOpen,
   ChevronDown,
   CircleAlert,
-  Folder,
-  Globe,
   Paperclip,
-  ShieldCheck,
   Square,
   TextQuote,
   TriangleAlert,
@@ -33,6 +30,7 @@ import { revealProblems } from "@/components/composites/field-problem";
 import type { ChatPartner, KnowledgeOrigin } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import { ComposerAttachments } from "./attachments";
+import { KnowledgeOriginLabel } from "./knowledge-origin-label";
 import { tableQuoteSummary } from "./side-panel/question-quote";
 import type { useAttachments } from "./use-attachments";
 
@@ -155,7 +153,7 @@ function ComposerTextarea({
 /**
  * "Kunskap: <källa>" pill for partners with knowledge attached. Knowledge is
  * read-only per conversation: the popover explains the configured search
- * timing and lists the collections and websites the assistant can use.
+ * timing and lists what the assistant can use, each by its full name.
  */
 function KnowledgePill({
   knowledge,
@@ -189,17 +187,16 @@ function KnowledgePill({
             )}
           </p>
           <ul className="flex flex-col gap-1">
-            {knowledge.map((origin) => {
-              const Icon = origin.kind === "website" ? Globe : Folder;
-              return (
-                <li key={origin.id} className="flex min-w-0 items-center gap-2 text-[13px]">
-                  <Icon aria-hidden="true" className="text-ax-text-secondary size-3.5 shrink-0" />
-                  <span className="truncate pointer-coarse:break-words pointer-coarse:whitespace-normal">
-                    {origin.name}
-                  </span>
-                </li>
-              );
-            })}
+            {knowledge.map((origin) => (
+              <li key={origin.id} className="flex min-w-0 gap-2 text-[13px]">
+                <KnowledgeOriginLabel
+                  origin={origin}
+                  iconSize={14}
+                  iconClassName="text-ax-text-secondary"
+                  nameClassName="min-w-0 break-words"
+                />
+              </li>
+            ))}
           </ul>
         </div>
       }
@@ -224,7 +221,7 @@ function KnowledgePill({
 export type ComposerProps = {
   value: string;
   onChange: (value: string) => void;
-  /** Sends the current value (the caller clears it). Never called with an empty draft. */
+  /** Sends the draft when it has text or attachments. The caller clears it. */
   onSubmit: () => void;
   /**
    * Why the question cannot be sent now, besides an empty draft (the context
@@ -321,7 +318,7 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
  * a textarea, and a row with attach, the knowledge pill (accent tint, clearly
  * lighter than Send), tools, the model picker and send/stop. Files
  * can be dropped anywhere on it; the attach button is the non-drag
- * alternative (WCAG 2.5.7). Footer: data-sovereignty note.
+ * alternative (WCAG 2.5.7). Footer: reminder to check sources.
  */
 export function Composer({
   value,
@@ -356,16 +353,21 @@ export function Composer({
   const unavailableId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useMergedRefs(field, textareaRef);
-  // What stopped the last send, shown at the field until the draft changes.
-  const [problem, setProblem] = useState<string | null>(null);
+  const [showProblem, setShowProblem] = useState(false);
   const canAttach = attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
     enabled: canAttach && attachments.canAddMore
   });
   const hasAttachments = attachments.attachments.length > 0;
+  // A file can arrive from the picker, a drop or a paste without a text change.
+  const blocked =
+    !hasAttachments && value.trim() === ""
+      ? t(canAttach ? "chat_composer_empty_with_attachments" : "chat_composer_empty")
+      : sendBlocked;
+  const problem = showProblem ? blocked : null;
 
   const change = (next: string) => {
-    setProblem(null);
+    setShowProblem(false);
     onChange(next);
   };
 
@@ -379,14 +381,13 @@ export function Composer({
       announce(unavailable);
       return;
     }
-    const missing = value.trim() === "" ? t("chat_composer_empty") : sendBlocked;
-    if (missing) {
+    if (blocked) {
       // Rendered first, so the field is read with its new description.
-      revealProblems(() => setProblem(missing), field.current);
-      announce(missing);
+      revealProblems(() => setShowProblem(true), field.current);
+      announce(blocked);
       return;
     }
-    setProblem(null);
+    setShowProblem(false);
     onSubmit();
   };
 
@@ -525,13 +526,9 @@ export function Composer({
       {variant === "start" ? null : (
         <p
           aria-hidden={beforeAnswer || undefined}
-          className={cn(
-            "text-ax-text-secondary flex items-center justify-center gap-1.5 text-center text-xs",
-            beforeAnswer && "invisible"
-          )}
+          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
         >
-          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-          {t("chat_sovereignty_hint_full")}
+          {t("chat_check_sources_hint")}
         </p>
       )}
     </div>

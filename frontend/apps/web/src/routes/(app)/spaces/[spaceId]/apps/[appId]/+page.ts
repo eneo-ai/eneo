@@ -5,7 +5,6 @@ export const load = async (event) => {
 
   return {
     app: await eneo.apps.get({ id: selectedAppId }),
-    results: eneo.apps.runs.list({ app: { id: selectedAppId } }),
     selectedAppId
   };
 };

@@ -112,6 +112,12 @@ export default ts.config(
     }
   },
   {
+    files: ["src/routes/**/*.{ts,js}"],
+    rules: {
+      "eneo/no-unawaited-load-request": "error"
+    }
+  },
+  {
     // Vendored shadcn-svelte files stay as upstream ships them.
     files: ["src/**/*.{svelte,js,ts}"],
     ignores: ["src/lib/components/ui/**"],

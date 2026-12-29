@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -24,6 +25,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.questions.question import (
     ConsultationInfo,
     MessageFeedback,
@@ -64,11 +66,13 @@ def safe_count_tokens(text: str, model_name: str | None) -> int:
         return 0
     try:
         return count_tokens(text, model_name)
-    except Exception:
-        logger.warning(
+    except Exception as error:
+        log_error(
+            logger,
+            logging.WARNING,
             "count_tokens failed; falling back to 0",
+            error=error,
             extra={"model": model_name},
-            exc_info=True,
         )
         return 0
 
@@ -168,9 +172,12 @@ async def persist_partial_question_answer(
                 "answer_chars": len(answer),
             },
         )
-    except Exception:
-        logger.exception(
+    except Exception as error:
+        log_error(
+            logger,
+            logging.ERROR,
             "Failed to persist partial chat answer on stream abort",
+            error=error,
             extra={"question_id": str(question_id)},
         )
 
@@ -263,7 +270,7 @@ class SessionService:
         if not is_widget_visitor(self.user):
             return False
         widget = self.user.active_widget
-        return widget is not None and widget.never_persist
+        return widget is not None and widget.retention_days == 0
 
     @asynccontextmanager
     async def _placeholder_transaction(self) -> AsyncGenerator[AsyncSession]:
@@ -536,6 +543,9 @@ class SessionService:
         return SessionAdd(
             name=name,
             test_draft_specialists=test_draft_specialists,
+            widget_retention_days=self.user.active_widget.retention_days
+            if self.user.active_widget is not None
+            else None,
             user_id=user_id,
             api_key_id=api_key_id,
             widget_id=widget_id,

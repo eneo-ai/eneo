@@ -18,6 +18,13 @@ async function loaderRelease(): Promise<LoaderRelease | null> {
   return response.ok ? response.json() : null;
 }
 
+function widgetSearch(search: Record<string, unknown>) {
+  return {
+    widget: typeof search.widget === "string" ? search.widget : undefined,
+    tab: typeof search.tab === "string" ? search.tab : undefined
+  };
+}
+
 export const Route = createFileRoute("/_app/spaces/$spaceId/assistants/$assistantId/widget")({
   beforeLoad: ({ context, params }) =>
     requirePermission(
@@ -25,13 +32,17 @@ export const Route = createFileRoute("/_app/spaces/$spaceId/assistants/$assistan
       "widgets",
       `/spaces/${params.spaceId}/assistants/${params.assistantId}/edit`
     ),
-  loader: async ({ context: { queryClient }, params }) => {
+  validateSearch: widgetSearch,
+  loaderDeps: ({ search }) => ({ widget: search.widget ?? null }),
+  loader: async ({ context: { queryClient }, params, deps }) => {
     const [space] = await Promise.all([
       notFoundOn404(readFresh(queryClient, spaceQueryOptions(browserApi, params.spaceId))),
       notFoundOn404(readFresh(queryClient, assistantQueryOptions(browserApi, params.assistantId)))
     ]);
     const [, , , release] = await Promise.all([
-      readFresh(queryClient, spaceWidgetsQueryOptions(browserApi, space.id)),
+      notFoundOn404(
+        readFresh(queryClient, spaceWidgetsQueryOptions(browserApi, space.id, deps.widget))
+      ),
       readFresh(queryClient, widgetPolicyQueryOptions(browserApi)),
       readFresh(queryClient, widgetTemplatesQueryOptions(browserApi)),
       loaderRelease().catch(() => null)
@@ -39,7 +50,7 @@ export const Route = createFileRoute("/_app/spaces/$spaceId/assistants/$assistan
     return { release };
   },
   head: routeTitle("widget_admin_title"),
-  remountDeps: ({ params }) => params.assistantId,
+  remountDeps: ({ params, search }) => [params.assistantId, search.widget],
   component: Page
 });
 function Page() {

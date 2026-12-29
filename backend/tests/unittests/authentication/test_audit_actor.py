@@ -11,6 +11,7 @@ from eneo.audit.domain.actor_types import ActorType
 from eneo.audit.domain.entity_types import EntityType
 from eneo.authentication.auth_models import ApiKeyOwnership, audit_actor_for
 from eneo.widgets.domain.visitor import WidgetVisitorContext
+from eneo.widgets.domain.widget_access import WidgetAccessScope
 
 
 def test_a_signed_in_user_is_the_actor_of_its_entries():
@@ -37,6 +38,11 @@ def test_a_widget_visitor_is_its_own_kind_of_actor_without_a_row():
         space_id=uuid4(),
         target_id=uuid4(),
         token_generation=0,
+        preview=False,
+        retention_days=30,
+        allow_external_tools=False,
+        allow_web_search=False,
+        access=WidgetAccessScope(),
     )
     visitor = SimpleNamespace(id=uuid4(), active_api_key=None, active_widget=context)
     assert audit_actor_for(visitor) == (None, ActorType.WIDGET_VISITOR)  # type: ignore[arg-type]

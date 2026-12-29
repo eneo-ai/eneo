@@ -23,6 +23,7 @@ const app: Schema<"TenantSharePointAppPublic"> = {
   id: "app",
   tenant_id: "tenant",
   client_id: "client",
+  configuration_revision: "11111111-2222-4333-8444-555555555555",
   client_secret_masked: "****1234",
   tenant_domain: "example.onmicrosoft.com",
   is_active: true,
@@ -171,8 +172,47 @@ it("deletes the app from the card's menu, and focus lands on Konfigurera", async
   fireEvent.change(within(dialog).getByLabelText(/DELETE/), { target: { value: "DELETE" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Permanent borttagning" }));
 
-  await waitFor(() => expect(api.DELETE).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app"));
+  await waitFor(() =>
+    expect(api.DELETE).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
+      params: { query: { expected_revision: app.configuration_revision } }
+    })
+  );
   const configure = await within(card).findByRole("button", { name: "Konfigurera" });
   await waitFor(() => expect(document.activeElement).toBe(configure));
   expect(within(card).queryByRole("button", { name: "Fler åtgärder för SharePoint" })).toBeNull();
+});
+
+it("does not retarget a deletion or reuse its confirmation after a refetch", async () => {
+  let current = app;
+  const { card, queryClient } = show(() => ok(current));
+  const openDelete = async () => {
+    const trigger = await within(card).findByRole("button", {
+      name: "Fler åtgärder för SharePoint"
+    });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Ta bort integration" }));
+    return screen.findByRole("dialog", { name: "Ta bort integration" });
+  };
+  const dialog = await openDelete();
+  fireEvent.change(within(dialog).getByLabelText(/DELETE/), { target: { value: "DELETE" } });
+  current = { ...app, id: "new", configuration_revision: "replacement" };
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: SHAREPOINT_APP_KEY });
+  });
+  api.DELETE.mockResolvedValueOnce({
+    error: { detail: "changed" },
+    response: new Response("{}", { status: 409 })
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Permanent borttagning" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Ta bort integration" })).toBeNull()
+  );
+  expect(api.DELETE).toHaveBeenCalledTimes(1);
+  expect(api.DELETE).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
+    params: { query: { expected_revision: app.configuration_revision } }
+  });
+  const next = await openDelete();
+  expect((within(next).getByLabelText(/DELETE/) as HTMLInputElement).value).toBe("");
 });

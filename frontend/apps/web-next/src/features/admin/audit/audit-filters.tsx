@@ -21,7 +21,9 @@ import { adminUsersQueryOptions, MIN_SEARCH_LENGTH } from "@/features/admin/user
 import {
   actionLabel,
   auditActionConfigQueryOptions,
+  auditSearchTooShort,
   categoryLabel,
+  MIN_LOG_SEARCH_LENGTH,
   type ActionType,
   type AuditFilters,
   type CategoryType
@@ -308,6 +310,14 @@ export function AuditFilterBar({
           <TextInput
             label={t("search")}
             placeholder={t("audit_search_placeholder_entity")}
+            status={
+              auditSearchTooShort(filters.search)
+                ? {
+                    type: "error",
+                    message: t("audit_search_too_short", { min: MIN_LOG_SEARCH_LENGTH })
+                  }
+                : undefined
+            }
             value={filters.search}
             onChange={(value) => onChange({ search: value })}
             hasClear

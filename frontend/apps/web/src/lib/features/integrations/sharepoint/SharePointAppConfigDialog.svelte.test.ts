@@ -1,4 +1,4 @@
-import type { components } from "@eneo/eneo-js";
+import { EneoError, type components } from "@eneo/eneo-js";
 import { page } from "@vitest/browser/context";
 import { writable } from "svelte/store";
 import { render } from "vitest-browser-svelte";
@@ -25,6 +25,8 @@ vi.mock("$lib/components/toast", () => ({
   toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() }
 }));
 
+import { toast } from "$lib/components/toast";
+import SharePointAppDeleteDialog from "./SharePointAppDeleteDialog.svelte";
 import SharePointAppConfigDialog from "./SharePointAppConfigDialog.svelte";
 
 function config(overrides: Partial<TenantSharePointAppPublic> = {}): TenantSharePointAppPublic {
@@ -32,6 +34,7 @@ function config(overrides: Partial<TenantSharePointAppPublic> = {}): TenantShare
     id: "app-1",
     tenant_id: "tenant-1",
     client_id: "12345678-1234-1234-1234-123456789012",
+    configuration_revision: "11111111-2222-4333-8444-555555555555",
     client_secret_masked: "********xyz",
     tenant_domain: "kommunen.onmicrosoft.com",
     is_active: true,
@@ -113,5 +116,46 @@ describe("SharePointAppConfigDialog: testing the stored app", () => {
     expect(api.integrations.admin.sharepoint.testStoredConnection).toHaveBeenCalledOnce();
     expect(nonGetCalls()).toHaveLength(0);
     await expect.element(page.getByText(m.current_configuration())).toBeVisible();
+  });
+});
+
+describe("SharePoint configuration conflicts", () => {
+  it("binds a secret to the opened version and closes the stale editor without retrying", async () => {
+    const opened = config();
+    const open = writable(true);
+    api.client.fetch.mockReset().mockImplementation(async (_path, init) => {
+      if (init.method === "get") return opened;
+      throw new EneoError("replaced", "SERVER", 409, 0);
+    });
+    render(SharePointAppConfigDialog, { openController: open });
+    await page.getByRole("button", { name: m.update_secret() }).click();
+    await page.getByLabelText(m.new_client_secret()).fill("replacement-secret");
+    await page.getByRole("button", { name: m.save(), exact: true }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(nonGetCalls()).toHaveLength(1);
+    expect(nonGetCalls()[0]?.[1]).toMatchObject({
+      requestBody: { "application/json": { expected_revision: opened.configuration_revision } }
+    });
+    expect(toast.error).toHaveBeenCalledWith(m.sharepoint_configuration_changed());
+  });
+
+  it("requires another confirmation after a stale deletion", async () => {
+    const open = writable(true);
+    const onDeleted = vi.fn();
+    const onConflict = vi.fn();
+    const revision = config().configuration_revision;
+    api.client.fetch.mockReset().mockRejectedValue(new EneoError("replaced", "SERVER", 409, 0));
+    render(SharePointAppDeleteDialog, { openController: open, onDeleted, onConflict, revision });
+    const word = m.sharepoint_delete_confirmation_word();
+    await page.getByPlaceholder(word).fill(word);
+    await page.getByRole("button", { name: m.permanent_delete() }).click();
+    await vi.waitFor(() => expect(onConflict).toHaveBeenCalledOnce());
+    expect(api.client.fetch).toHaveBeenCalledWith("/api/v1/admin/sharepoint/app", {
+      method: "delete",
+      params: { query: { expected_revision: revision } }
+    });
+    expect(onDeleted).not.toHaveBeenCalled();
+    open.set(true);
+    await expect.element(page.getByPlaceholder(word)).toHaveValue("");
   });
 });

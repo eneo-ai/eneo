@@ -181,8 +181,8 @@ class AuthService:
         visitor = getattr(user, "active_widget", None)
         if visitor is not None:
             if assistant_id != visitor.target_id and not (
-                visitor.allow_specialists
-                and widget_orchestrator_id == visitor.target_id
+                widget_orchestrator_id == visitor.target_id
+                and visitor.access.permits(assistant_id, "specialist", assistant_id)
             ):
                 raise ValueError(
                     "Internal tool scope must match the widget's assistant."

@@ -4,6 +4,7 @@
 
 
 import ipaddress
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any, Optional
@@ -15,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from eneo.database.database import sessionmanager
 from eneo.main.config import Settings, get_settings
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.redis.rate_limit import (
     RateLimitConfig,
     RateLimitServiceUnavailableError,
@@ -120,9 +122,12 @@ class WidgetLimiter:
             )
         except Exception as exc:
             if self.settings.widget_rate_limit_fail_open:
-                logger.warning(
+                log_error(
+                    logger,
+                    logging.WARNING,
                     "Widget turn hold skipped: Redis unavailable",
-                    extra={"key": key, "error": str(exc)},
+                    error=exc,
+                    extra={"key": key},
                 )
                 return None
             raise WidgetProtectionUnavailableError() from exc
@@ -146,9 +151,12 @@ class WidgetLimiter:
             await self.redis.eval(self._RELEASE, 1, key, owner)
         except Exception as exc:
             # The hold expires on its own; the next follow-up only waits longer.
-            logger.warning(
+            log_error(
+                logger,
+                logging.WARNING,
                 "Widget turn hold not released: Redis unavailable",
-                extra={"key": key, "error": str(exc)},
+                error=exc,
+                extra={"key": key},
             )
 
     async def check_message(
@@ -189,9 +197,12 @@ class WidgetLimiter:
             result = await check_rate_limit(self.redis, key, config)
         except RateLimitServiceUnavailableError as exc:
             if self.settings.widget_rate_limit_fail_open:
-                logger.warning(
+                log_error(
+                    logger,
+                    logging.WARNING,
                     "Widget rate limit skipped: Redis unavailable",
-                    extra={"key": key, "error": str(exc)},
+                    error=exc,
+                    extra={"key": key},
                 )
                 return
             raise WidgetProtectionUnavailableError() from exc
@@ -244,9 +255,12 @@ class VisitorTokenRevocations:
         except Exception as exc:
             if self.settings.widget_rate_limit_fail_open:
                 await self.ensure_current(widget, claims)
-                logger.warning(
+                log_error(
+                    logger,
+                    logging.WARNING,
                     "Visitor token revocation skipped: Redis unavailable",
-                    extra={"widget_id": str(widget.id), "error": str(exc)},
+                    error=exc,
+                    extra={"widget_id": str(widget.id)},
                 )
                 return
             raise WidgetProtectionUnavailableError() from exc
@@ -262,9 +276,12 @@ class VisitorTokenRevocations:
             revoked = await self.redis.exists(self._key(widget, claims.jti))
         except Exception as exc:
             if self.settings.widget_rate_limit_fail_open:
-                logger.warning(
+                log_error(
+                    logger,
+                    logging.WARNING,
                     "Visitor token revocation check skipped: Redis unavailable",
-                    extra={"widget_id": str(widget.id), "error": str(exc)},
+                    error=exc,
+                    extra={"widget_id": str(widget.id)},
                 )
                 return
             raise WidgetProtectionUnavailableError() from exc
@@ -278,6 +295,7 @@ class BudgetReservation:
     widget_id: UUID
     day: date
     reserved_tokens: int
+    preview: bool
 
 
 class WidgetBudget:
@@ -294,7 +312,14 @@ class WidgetBudget:
     def today(self) -> date:
         return datetime.now(ZoneInfo(self.settings.widget_budget_timezone)).date()
 
-    async def reserve(self, widget: Widget, tokens: int) -> BudgetReservation:
+    def reservation_size(self, limit: int) -> int:
+        return min(self.settings.widget_budget_reservation_tokens, limit)
+
+    def allows_question(self, limit: int, used: int) -> bool:
+        """Informational snapshot. The database decides admission at reservation time."""
+        return used + self.reservation_size(limit) <= limit
+
+    async def reserve(self, widget: Widget, *, preview: bool) -> BudgetReservation:
         assert widget.id is not None
         zone = ZoneInfo(self.settings.widget_budget_timezone)
         now = datetime.now(zone)
@@ -310,7 +335,11 @@ class WidgetBudget:
                 # A budget below the estimate still admits its first answer;
                 # the settled usage then closes the day.
                 reservation = BudgetReservation(
-                    uuid4(), widget.id, now.date(), min(max(0, tokens), limit)
+                    uuid4(),
+                    widget.id,
+                    now.date(),
+                    self.reservation_size(limit),
+                    preview,
                 )
                 admitted = await WidgetUsageRepoImpl(session).reserve(
                     reservation.id,
@@ -347,6 +376,7 @@ class WidgetBudget:
                 reservation.id,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                preview=reservation.preview,
             )
 
     async def used_today(self, widget: Widget) -> int:

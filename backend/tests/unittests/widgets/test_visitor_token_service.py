@@ -45,6 +45,7 @@ def _encode(widget: Widget, *, key: str | None = None, **overrides) -> str:
         "wid": str(widget.id),
         "tid": str(widget.tenant_id),
         "gen": widget.token_generation,
+        "preview": False,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=15)).timestamp()),
         "jti": "x",
@@ -78,8 +79,6 @@ def test_preview_tokens_are_flagged_and_live_longer():
 
     ordinary, _ = service.mint(widget, uuid4())
     assert service.verify(ordinary, widget).preview is False
-    # A forged flag with the wrong type never counts as a preview.
-    assert service.verify(_encode(widget, preview="yes"), widget).preview is False
 
 
 def test_token_is_bound_to_one_widget():
@@ -124,6 +123,17 @@ def test_expired_token_honours_grace_only_when_asked():
         {"wid": str(uuid4())},
         {"tid": str(uuid4())},
         {"sub": "not-a-uuid"},
+        {"gen": None},
+        {"gen": "0"},
+        {"gen": False},
+        {"preview": "yes"},
+        {"preview": 0},
+        {"preview": None},
+        {"exp": "9999999999"},
+        {"exp": 10**20},
+        {"iat": False},
+        {"jti": None},
+        {"jti": ""},
     ],
 )
 def test_claim_mismatches_are_invalid(overrides):

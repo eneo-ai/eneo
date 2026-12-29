@@ -58,8 +58,13 @@ env:
   OPENAI_API_KEY: test-api-key
 
 jobs:
+  # Start audits alongside scope detection. Browser stacks need the lockfile
+  # verdict, while the independent source scan is required by the final gate.
+  dependencies:
+    uses: ./.github/workflows/dependency-audit.yml
+
   security:
-    uses: ./.github/workflows/security.yml
+    uses: ./.github/workflows/source-scan.yml
     with:
       base_sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
 
@@ -70,6 +75,7 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       backend: ${{ steps.scope.outputs.backend }}
+      frontend_shared: ${{ steps.scope.outputs.frontend_shared }}
       frontend: ${{ steps.scope.outputs.frontend }}
       frontend_e2e: ${{ steps.scope.outputs.frontend_e2e }}
       schema: ${{ steps.scope.outputs.schema }}
@@ -77,6 +83,9 @@ jobs:
       route_metadata: ${{ steps.scope.outputs.route_metadata }}
       web_next: ${{ steps.scope.outputs.web_next }}
       web_next_e2e: ${{ steps.scope.outputs.web_next_e2e }}
+      web_next_matrix: ${{ steps.scope.outputs.web_next_matrix }}
+      web_next_walk_scope: ${{ steps.scope.outputs.web_next_walk_scope }}
+      web_next_probes: ${{ steps.scope.outputs.web_next_probes }}
       docker: ${{ steps.scope.outputs.docker }}
       docker_matrix: ${{ steps.scope.outputs.docker_matrix }}
       expected_jobs: ${{ steps.scope.outputs.expected_jobs }}
@@ -131,6 +140,10 @@ jobs:
       - name: Run developer-tooling tests
         if: steps.scope.outputs.scripts == 'true'
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+
+      - name: Test the workflow model before starting browser stacks
+        if: steps.scope.outputs.frontend_e2e == 'true' || steps.scope.outputs.web_next_e2e == 'true'
+        run: python3 -m unittest discover -s e2e -p 'test_*.py'
 
       - name: Run project workflow self-tests
         if: steps.scope.outputs.scripts == 'true'
@@ -339,8 +352,52 @@ jobs:
           TESTCONTAINERS_RYUK_DISABLED: "true"
           DOCKER_HOST: unix:///var/run/docker.sock
 
+  frontend-shared:
+    name: Shared frontend packages and tooling
+    needs: changes
+    if: needs.changes.outputs.frontend_shared == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
+      - name: Build the widget loader
+        run: bun run --filter @eneo/widget-loader build
+
+      - name: Check shared packages
+        run: |
+          FORCE_COLOR=1 bun run --filter './packages/*' --filter '!@eneo/ui' check
+          FORCE_COLOR=1 bun run --filter './packages/*' --filter '!@eneo/ui' lint
+
+      - name: Run package tests
+        run: |
+          FORCE_COLOR=1 bun run --filter '@eneo/eslint-plugin' test
+          FORCE_COLOR=1 bun run --filter '@eneo/eneo-js' test
+          FORCE_COLOR=1 bun run --filter '@eneo/whats-new' test
+          FORCE_COLOR=1 bun run --filter '@eneo/markdown-math' test
+
+      # Use the installed runner so browser revisions track the lockfile.
+      - name: Install Playwright Chromium
+        uses: ./.github/actions/setup-playwright
+
+      - name: Run frontend dev lifecycle tests
+        run: FORCE_COLOR=1 bun run test:dev-lifecycle
+
+      # Reuse the loader built above; that build enforces size and pinned bytes.
+      # Its browser and release contracts still run here.
+      - name: Run widget loader tests
+        run: FORCE_COLOR=1 bun run --filter '@eneo/widget-loader' test:built
+
   frontend:
-    name: Frontend checks
+    name: Svelte maintenance checks
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
@@ -371,26 +428,14 @@ jobs:
           bun run --filter @eneo/ui build
           bun run --filter @eneo/widget-loader build
 
-      - name: Run type checks
-        run: FORCE_COLOR=1 bun run --filter '@eneo/*' --filter '!@eneo/web-next' check
-
-      # The docs workflow owns docs-site lint/build; this gate stays focused on shipped frontend packages.
-      - name: Run package lint
-        run: FORCE_COLOR=1 bun run --filter '@eneo/*' --filter '!@eneo/web-next' lint
-
-      - name: Run package tests
+      - name: Check the Svelte app and UI library
         run: |
-          FORCE_COLOR=1 bun run --filter '@eneo/eslint-plugin' test
-          FORCE_COLOR=1 bun run --filter '@eneo/eneo-js' test
-          FORCE_COLOR=1 bun run --filter '@eneo/whats-new' test
-          FORCE_COLOR=1 bun run --filter '@eneo/markdown-math' test
+          FORCE_COLOR=1 bun run --filter '@eneo/ui' --filter '@eneo/web' check
+          FORCE_COLOR=1 bun run --filter '@eneo/ui' --filter '@eneo/web' lint
 
       # Use the installed runner so browser revisions track the lockfile.
       - name: Install Playwright Chromium
         uses: ./.github/actions/setup-playwright
-
-      - name: Run frontend dev lifecycle tests
-        run: FORCE_COLOR=1 bun run test:dev-lifecycle
 
       - name: Run web unit & component tests
         # Usually ~2 min. Vitest browser mode has no per-file timeout: a test
@@ -399,17 +444,30 @@ jobs:
         timeout-minutes: 10
         run: FORCE_COLOR=1 bun run --filter '@eneo/web' test
 
-      # Reuse the loader built above; that build enforces size and pinned bytes.
-      # Its browser and release contracts still run here.
-      - name: Run widget loader tests
-        run: FORCE_COLOR=1 bun run --filter '@eneo/widget-loader' test:built
-
-  frontend-web-next:
-    name: Frontend (web-next)
+  frontend-web-next-lint:
+    name: Frontend lint (web-next)
     needs: changes
     if: needs.changes.outputs.web_next == 'true'
     runs-on: ubuntu-24.04
-    # The job takes 12-20 minutes.
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
+      - name: Lint
+        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' lint
+
+  frontend-web-next:
+    name: Frontend type check (web-next)
+    needs: changes
+    if: needs.changes.outputs.web_next == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
@@ -425,22 +483,40 @@ jobs:
       - name: Check route tree drift
         run: bun run --filter '@eneo/web-next' routes:generate && git diff --exit-code -- apps/web-next/src/routeTree.gen.ts
 
-      - name: Lint
-        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' lint
-
       - name: Type check
         run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' check
 
-      # Before the E2E legs spend their minutes: every case runs in exactly one leg.
       - name: Check the E2E legs' selections
+        env:
+          E2E_WALK_SCOPE: ${{ needs.changes.outputs.web_next_walk_scope }}
         run: node ../.github/scripts/ci-web-next-e2e-legs.mjs
 
+  frontend-web-next-tests:
+    name: Frontend Vitest (web-next) ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    needs: changes
+    if: needs.changes.outputs.web_next == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
       - name: Test
-        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test
+        run: FORCE_COLOR=1 bun run --filter '@eneo/web-next' test --shard=${{ matrix.shard }}/2
 
   frontend-e2e:
-    name: Frontend E2E
-    needs: changes
+    name: Svelte E2E
+    needs: [changes, dependencies]
     if: needs.changes.outputs.frontend_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -567,41 +643,22 @@ jobs:
         if: ${{ always() }}
         run: docker compose -f docker-compose.e2e.ci.yml down -v
 
-  # web-next end-to-end and page-level accessibility (tests/a11y.spec.ts: axe
-  # WCAG 2.2 A/AA scans in light and dark mode, plus the skip link) against the
-  # same isolated stack as "Frontend E2E". Both E2E suites are required by CI
-  # when their app, shared frontend inputs, or the backend changes.
+  # Three stacks for the develop PR sample. Eight stacks for full runs,
+  # including every merge candidate. Only pr-walks narrows the route list.
   frontend-web-next-e2e:
     name: Frontend E2E (web-next) ${{ matrix.leg }}
-    needs: changes
+    needs: [changes, dependencies]
     if: needs.changes.outputs.web_next_e2e == 'true'
     runs-on: ubuntu-24.04
-    # Legs take 20-24 minutes, but a route walk that hits its 15-minute test limit
-    # and its retry must still finish here: a job that times out also loses its
-    # !cancelled() report upload.
+    # Allow a 15-minute route walk and its retry to finish. A timed-out job
+    # also loses its !cancelled() report upload.
     timeout-minutes: 60
-    # The suite outgrew one 45-minute job (run 41297645205). Each leg runs one worker
-    # on its own stack. Playwright's --shard splits by test count, which leaves the
-    # long route walks unbalanced, so four legs take the walks by tag, the screens
-    # leg takes the admin, space and editor screens' specs (and the forced-colors
-    # walk) by file name, and the rest leg excludes both: every case runs once.
-    # The a11y-routes, keyboard and contract walks also carry their viewport's
-    # device (walkTags in tests/responsive-fixtures.ts), so a leg takes one cell of
-    # them, such as "@a11y-routes @ipad". @a11y-light is in no walk leg and runs in
-    # the rest leg. The split follows the test minutes of the six-leg runs
-    # 41661461275, 41666456119 and 41668050527: about 16-17 for each walk leg and
-    # the rest leg, 11 for screens. A new route walk adds its tag to a walk leg and
-    # to the other legs' exclusions.
+    # ci-web-next-e2e-legs.mjs checks the disjoint selections against Playwright.
+    env:
+      E2E_WALK_SCOPE: ${{ matrix.walk_scope }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { leg: walks-1, grep: "@a11y-routes @phone|@contract @ipad|@keyboard @desktop|@turn", grep_invert: "@upload-worker" }
-          - { leg: walks-2, grep: "@a11y-routes @ipad", grep_invert: "@upload-worker" }
-          - { leg: walks-3, grep: "@layout-shift", grep_invert: "@upload-worker" }
-          - { leg: walks-4, grep: "@contract @phone|@text-size|@a11y-dark", grep_invert: "@upload-worker" }
-          - { leg: screens, grep: " (admin|assistant|document|editor|forced|knowledge|mcp|resource|sharepoint|skills|space)-[^ ]*[.]spec[.]ts ", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@keyboard @desktop|@turn|@a11y-routes @ipad|@layout-shift|@contract @phone|@text-size|@a11y-dark" }
-          - { leg: rest, grep: ".", grep_invert: "@upload-worker|@a11y-routes @phone|@contract @ipad|@keyboard @desktop|@turn|@a11y-routes @ipad|@layout-shift|@contract @phone|@text-size|@a11y-dark| (admin|assistant|document|editor|forced|knowledge|mcp|resource|sharepoint|skills|space)-[^ ]*[.]spec[.]ts ", upload_worker: true }
+      matrix: ${{ fromJSON(needs.changes.outputs.web_next_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -824,6 +881,42 @@ jobs:
           done
           exit $STATUS
 
+  # These specs create their own HTML documents and use no application session.
+  frontend-web-next-probes:
+    name: Frontend browser probes (web-next)
+    needs: [changes, dependencies]
+    if: needs.changes.outputs.web_next_probes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up frontend dependencies
+        uses: ./.github/actions/setup-frontend
+
+      - name: Install Playwright Chromium
+        uses: ./.github/actions/setup-playwright
+        with:
+          working-directory: frontend/apps/web-next
+
+      - name: Test browser probes without a stack or login
+        working-directory: frontend/apps/web-next
+        env:
+          E2E_BASE_URL: http://127.0.0.1:1
+        run: bun run test:e2e --no-deps tests/ui-probes.spec.ts tests/responsive-measure.spec.ts
+
+      - name: Upload browser probe diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-report-web-next-probes
+          path: |
+            frontend/apps/web-next/playwright-report-fastapi
+            frontend/apps/web-next/test-results-fastapi
+          retention-days: 7
+          if-no-files-found: ignore
+
   docker-builds:
     name: Docker builds (${{ matrix.image }})
     needs: changes
@@ -879,12 +972,17 @@ jobs:
     needs:
       - changes
       - security
+      - dependencies
       - backend-quality
       - backend-tests
+      - frontend-shared
       - frontend
       - frontend-e2e
+      - frontend-web-next-lint
       - frontend-web-next
+      - frontend-web-next-tests
       - frontend-web-next-e2e
+      - frontend-web-next-probes
       - schema-drift
       - docker-builds
 

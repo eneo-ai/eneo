@@ -53,9 +53,10 @@ code .
 # Wait for devcontainer setup (2-3 minutes first time)
 
 # Configure environment
-cp backend/.env.template backend/.env
-cp frontend/apps/web/.env.example frontend/apps/web/.env
-# Edit .env files with your settings
+cp -n backend/.env.template backend/.env
+cp -n frontend/apps/web-next/.env.example frontend/apps/web-next/.env.local
+# In backend/.env set BROWSER_SESSION_ENABLED=true, PUBLIC_ORIGIN=http://localhost:3101
+# and WIDGET_LOADER_DIR=../frontend/packages/widget-loader for local development
 
 # Initialize database
 cd backend && uv run python init_db.py
@@ -91,7 +92,10 @@ lets a maintainer push a small fix to your pull request.
 
 **Browser calls from the dev server**
 
-The web app on `http://localhost:3000` calls the backend on
+React runs at `http://localhost:3101`. Vite proxies browser calls to FastAPI.
+See [React setup](../frontend/apps/web-next/README.md#vite-dev-server).
+For Svelte maintenance, `bun run dev:svelte` starts the app on
+`http://localhost:3000`. It calls the backend on
 `http://localhost:8123`, another origin. The backend accepts a page on
 `localhost`, `127.0.0.1` or `[::1]` only with `ENVIRONMENT=development`, which
 `backend/.env.template` sets. A `backend/.env` copied from an older template
@@ -306,21 +310,56 @@ Each domain follows a consistent 4-layer architecture:
 
 ### Frontend Architecture
 
+Implement new features and improvements in [React with Astryx](../frontend/apps/web-next/AGENTS.md).
+The [frontend policy](../AGENTS.md#frontend-development) limits Svelte work to maintenance.
+
 ```
 frontend/
-├── apps/web/            # Main SvelteKit application
-│   ├── src/routes/      # File-based routing
-│   ├── src/lib/         # Reusable components and utilities
-│   └── src/app.html     # Root HTML template
+├── apps/web-next/       # React and Vite
+├── apps/web/            # SvelteKit maintenance
 ├── packages/            # Shared packages
-│   ├── eneo-js/       # Type-safe API client
-│   └── ui/              # Reusable UI components
-└── package.json         # Workspace configuration
+│   ├── eneo-js/         # API client
+│   └── ui/              # Svelte UI package
+└── package.json         # Workspace commands
 ```
 
 ---
 
 ## 💻 Development Standards
+
+### Optional project skills for Codex and Claude Code
+
+The checkout includes four skills for contributors. Ask in English or Swedish,
+or select a skill explicitly with `$eneo-testing` in Codex or `/eneo-testing`
+in Claude Code. Use the full project name if a personal skill has a similar
+description.
+
+| Skill | English example | Swedish example |
+| --- | --- | --- |
+| [eneo-engineering-quality](../.agents/skills/eneo-engineering-quality/SKILL.md) | Does this retry fix the underlying failure or just hide it? | Löser våra extra försök grundproblemet eller döljer vi bara felet? |
+| [eneo-architecture](../.agents/skills/eneo-architecture/SKILL.md) | Which layer should own the rule both clients use? | Två klienter fattar samma beslut. Var hör den regeln hemma? |
+| [eneo-testing](../.agents/skills/eneo-testing/SKILL.md) | What would you test if an older save finishes last? | Vilka testfall behövs om en äldre sparning blir klar sist? |
+| [eneo-pr-workflow](../.agents/skills/eneo-pr-workflow/SKILL.md) | Which PRs in this stack need a backport? | Vilka PR:er i stacken behöver följa med till releasegrenen? |
+
+To check automatic selection, start a fresh session per question in each
+client. Send only the question, without the skill name. In the tool history,
+look for Codex reading the matching `SKILL.md` body or Claude Code invoking
+`Skill` and receiving its instructions. Also try an unrelated request such as
+translating a button label. None of these project skills should load for it.
+
+Codex may use a shell command to read the file. If you only want a test plan,
+“don't run the tests” or “kör inga tester” still allows that read. A blanket
+ban on commands can prevent the skill from loading.
+
+Edit the source in `.agents/skills/`. Claude Code reads the same files through
+relative directory symlinks in `.claude/skills/`. If Git checks out a link as
+a small text file, use a checkout with symlink support. On Windows, enable
+symlink creation first and clone with `git clone -c core.symlinks=true`.
+
+When adding a shared skill, link it from [the project index](../AGENTS.md#project-skills),
+allow its Claude link by name in `.gitignore` and stage both skill paths.
+Run `python3 -m unittest scripts.tests.test_agent_skills` from
+the repository root to check the links and local exclusions.
 
 ### Code Quality Requirements
 
@@ -333,7 +372,7 @@ frontend/
 **TypeScript (Frontend):**
 - **Style**: ESLint configuration with strict rules
 - **Type Safety**: Strict TypeScript configuration
-- **Components**: Svelte component best practices
+- **Components**: React with Astryx, following the web-next component rules
 - **Testing**: Vitest for unit tests, Playwright for E2E
 
 ### Domain-Driven Design Patterns
@@ -474,40 +513,15 @@ uv run pytest tests/unittests/assistants/test_assistant.py::test_assistant_updat
 
 ### Frontend Testing
 
-**Component Testing:**
-```typescript
-// tests/components/AssistantCard.test.ts
-import { render, screen } from '@testing-library/svelte';
-import AssistantCard from '$lib/components/AssistantCard.svelte';
+Follow [the frontend testing guide](../frontend/TESTING.md). Use Vitest for
+logic and component tests and Playwright for browser flows.
 
-test('displays assistant information', () => {
-    const assistant = {
-        id: '123',
-        name: 'Test Assistant',
-        description: 'Test description'
-    };
-    
-    render(AssistantCard, { props: { assistant } });
-    
-    expect(screen.getByText('Test Assistant')).toBeInTheDocument();
-    expect(screen.getByText('Test description')).toBeInTheDocument();
-});
-```
-
-**Run Frontend Tests:**
 ```bash
 cd frontend
-
-# Unit tests
-bun run test
-
-# E2E tests
-bun run test:integration
-
-# Type checking
+bun run test:web-next   # React unit and component tests
+bun run test:watch      # React watch mode
+bun run test            # Both apps and the development lifecycle
 bun run check
-
-# Linting
 bun run lint
 ```
 
@@ -518,7 +532,12 @@ bun run lint
 ### Branch Strategy
 
 ```mermaid
-gitgraph
+---
+config:
+  gitGraph:
+    mainBranchName: develop
+---
+gitGraph
     commit id: "develop"
     branch feature/new-assistant-type
     checkout feature/new-assistant-type

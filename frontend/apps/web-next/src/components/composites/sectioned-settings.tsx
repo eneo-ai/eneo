@@ -75,6 +75,7 @@ type SectionedSettingsProps = {
    * column, and on a phone above its index and every section, so no view leaves it out.
    */
   notice?: ReactNode;
+  footer?: ReactNode;
 };
 
 /**
@@ -330,6 +331,7 @@ function SettingsLayout({
   sections,
   isFramed = false,
   notice,
+  footer,
   views
 }: Omit<SectionedSettingsProps, "phone"> & { views?: PhoneViews }) {
   const [activeId, pickSection] = useSectionInView(sections.map((section) => section.id));
@@ -383,7 +385,7 @@ function SettingsLayout({
       onClickCapture={views ? openFailedField : undefined}
       // The form stays on the page's white surface: a grey ground behind the
       // cards read as the whole page having turned grey.
-      className="flex shrink-0 flex-col"
+      className={cn("flex shrink-0 flex-col", footer && "[&_*]:scroll-mb-44")}
     >
       {views ? (
         <>
@@ -563,6 +565,7 @@ function SettingsLayout({
           ))}
         </div>
       </div>
+      {footer}
     </div>
   );
 }

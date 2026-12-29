@@ -2,7 +2,7 @@ import { useHotkeys } from "@astryxdesign/core/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Shield } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useRef, useState } from "react";
+import { useRef, useState, type Ref } from "react";
 import {
   FieldProblem,
   fieldProblemProps,
@@ -21,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import { toastApiError } from "@/lib/api/toast";
+import { AUDIT_LOGS_KEY } from "./audit";
 
 const REASONS = [
   "compliance_review",
@@ -43,7 +44,7 @@ const MAX_DESCRIPTION = 500;
  * then we refetch the logs. Problems show at their fields on submit, and
  * focus moves to the first.
  */
-export function JustificationForm() {
+export function JustificationForm({ headingRef }: { headingRef?: Ref<HTMLHeadingElement> }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
   const [category, setCategory] = useState("");
@@ -67,7 +68,7 @@ export function JustificationForm() {
           body: { category, description: description.trim() }
         })
       ),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["audit-logs"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: AUDIT_LOGS_KEY }),
     onError: (error) => toastApiError(error, t)
   });
 
@@ -85,7 +86,9 @@ export function JustificationForm() {
             <Shield className="size-6" />
           </span>
           <div>
-            <h2 className="text-lg font-semibold">{t("audit_access_required_title")}</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
+              {t("audit_access_required_title")}
+            </h2>
             <p className="text-muted-foreground text-sm">
               {t("audit_access_required_description")}
             </p>

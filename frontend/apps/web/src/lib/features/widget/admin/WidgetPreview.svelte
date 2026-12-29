@@ -5,6 +5,7 @@
   the page is shown again if it was hidden then.
 -->
 <script lang="ts">
+  import { isWidgetPaused } from "@eneo/eneo-js/widgets/publication";
   import type { Eneo, Widget } from "@eneo/eneo-js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { toastError } from "$lib/core/errors";
@@ -32,9 +33,9 @@
   const lang = $derived(widget.language === "en" ? "en" : "sv");
   // A pause is the kill switch: the API mints no preview token for a paused
   // widget, so nothing is asked for and the frame says why it is empty.
-  const paused = $derived(widget.status === "paused");
+  const paused = $derived(isWidgetPaused(widget.status));
   const externalToolsWithheld = $derived(
-    (widget.activation_blockers ?? []).includes("external_tools_not_allowed")
+    widget.activation_blockers.includes("external_tools_not_allowed")
   );
   // A widget pinned to light or dark previews that way whatever the toggle says.
   const pinnedScheme = $derived(
@@ -52,7 +53,7 @@
   let renewalDue = false;
 
   function renew() {
-    if (widget.status === "archived" || widget.status === "paused") return;
+    if (widget.status === "archived" || isWidgetPaused(widget.status)) return;
     if (document.visibilityState === "hidden") {
       renewalDue = true;
       return;
@@ -95,7 +96,7 @@
   // keystroke.
   let attempted: number | null = null;
   $effect(() => {
-    if (widget.status === "archived" || widget.status === "paused") return;
+    if (widget.status === "archived" || isWidgetPaused(widget.status)) return;
     const generation = widget.token_generation;
     if (tokenGeneration === generation || attempted === generation) return;
     attempted = generation;
@@ -164,6 +165,7 @@
             pinnedScheme === "dark" ? m.widget_admin_scheme_dark() : m.widget_admin_scheme_light()
         })
       : m.widget_admin_preview_description()}
+    {m.widget_admin_preview_cost()}
   </p>
   {#if externalToolsWithheld}
     <p class="text-secondary text-sm">{m.widget_admin_preview_external_tools_withheld()}</p>
@@ -173,7 +175,7 @@
     {#if paused}
       <p class="text-secondary py-10 text-sm">{m.widget_admin_preview_paused()}</p>
     {:else if failed}
-      <p role="alert" class="text-negative-default py-10 text-sm">
+      <p role="alert" class="text-negative-stronger py-10 text-sm">
         {m.widget_admin_preview_failed()}
       </p>
     {:else if src}
