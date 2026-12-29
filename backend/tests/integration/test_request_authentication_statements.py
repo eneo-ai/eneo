@@ -8,11 +8,17 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
+import redis.asyncio as aioredis
 import sqlalchemy as sa
+from dependency_injector import providers
 from sqlalchemy.engine import Engine
 from starlette.requests import Request
 
-from eneo.authentication import api_key_resolver
+from eneo.authentication import (
+    api_key_rate_limiter,
+    api_key_resolver,
+    browser_session_service,
+)
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
 from eneo.database import database
 from eneo.database.database import sessionmanager
@@ -20,8 +26,11 @@ from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.database.tables.tenant_table import Tenants
 from eneo.jobs.job_service import JobService
 from eneo.main.config import get_settings
+from eneo.main.container.container import Container
+from eneo.redis.connection import build_redis_pool_kwargs
 from tests.fixtures import mint_v2_api_key
 from tests.log_capture import emitted
+from tests.silent_server import silent_server
 
 pytestmark = pytest.mark.integration
 
@@ -518,6 +527,62 @@ async def test_an_old_key_does_not_wait_for_a_row_that_points_to_it(
 
     assert later.status_code == 200, later.text
     assert await _hash_version(db_container, admin_user_api_key) == "hmac_sha256"
+
+
+@pytest.fixture
+def short_session_deadline(monkeypatch) -> None:
+    """What follows takes longer than a browser session's sign-in may."""
+    monkeypatch.setattr(browser_session_service, "STORE_DEADLINE_SECONDS", 0.2)
+
+
+@pytest.mark.usefixtures("short_session_deadline")
+async def test_a_slow_database_delays_a_request_but_does_not_fail_it(
+    client, admin_user_api_key, monkeypatch
+) -> None:
+    lookup = ApiKeysV2Repository.get_by_hash
+
+    async def slow(self, *args, **kwargs):
+        await self.session.execute(sa.text("SELECT pg_sleep(0.5)"))
+        return await lookup(self, *args, **kwargs)
+
+    monkeypatch.setattr(ApiKeysV2Repository, "get_by_hash", slow)
+    response = await client.get(
+        "/api/v1/jobs/", headers={"X-API-Key": admin_user_api_key.key}
+    )
+
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.usefixtures("short_session_deadline")
+@pytest.mark.parametrize(
+    ("fail_open", "status"), [(False, 503), (True, 200)], ids=["refuse", "go-on"]
+)
+async def test_a_silent_redis_gets_the_answer_the_operator_chose(
+    client, admin_user_api_key, monkeypatch, fail_open: bool, status: int
+) -> None:
+    """Redis accepts the connection and never answers."""
+    settings = get_settings().model_copy(
+        update={"api_key_rate_limit_fail_open": fail_open, "redis_conn_timeout": 1}
+    )
+    monkeypatch.setattr(api_key_rate_limiter, "get_settings", lambda: settings)
+    async with silent_server() as port:
+        silent = aioredis.Redis(
+            host="127.0.0.1",
+            port=port,
+            **build_redis_pool_kwargs(settings, decode_responses=False),
+        )
+        Container.redis_client.override(providers.Object(silent))
+        try:
+            response = await client.get(
+                "/api/v1/jobs/", headers={"X-API-Key": admin_user_api_key.key}
+            )
+        finally:
+            Container.redis_client.reset_last_overriding()
+            await silent.aclose()
+
+    assert response.status_code == status, response.text
+    if status == 503:
+        assert response.json()["code"] == "rate_limit_unavailable"
 
 
 async def test_the_profile_read_loads_its_caller_once(client, admin_token: str) -> None:

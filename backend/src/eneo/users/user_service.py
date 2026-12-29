@@ -120,6 +120,13 @@ def _authenticated_request_key(request: Request | None) -> ApiKeyV2InDB | None:
     return key if isinstance(key, ApiKeyV2InDB) else None
 
 
+def _user_service_on(session: "AsyncSession") -> "UserService":
+    # The container module imports this one.
+    from eneo.main.container.request_container import request_container
+
+    return request_container(session=providers.Object(session)).user_service()
+
+
 def _permission_allows(key: ApiKeyV2InDB, required: ApiKeyPermission) -> bool:
     granted = PERMISSION_LEVEL_ORDER.get(key.permission, 0)
     needed = PERMISSION_LEVEL_ORDER.get(required.value, 3)
@@ -1036,10 +1043,9 @@ class UserService:
         that ends within ``STORE_DEADLINE_SECONDS``."""
         # The container module imports this one.
         from eneo.authentication.browser_session_service import store_transaction
-        from eneo.main.container.request_container import request_container
 
         async with sessionmanager.session() as session, store_transaction(session):
-            yield request_container(session=providers.Object(session)).user_service()
+            yield _user_service_on(session)
 
     async def _get_user_from_idp_claims(
         self, payload: dict[str, Any], correlation_id: str
@@ -1297,15 +1303,20 @@ class UserService:
         Commit before the route starts, even if its own transaction will
         roll back. A later dependency can already hold the route's connection:
         it checks the key and its own guards there, without writing the key.
+
+        No deadline, unlike ``_admission``: a key that another request holds is
+        skipped, not waited for. Any other wait in the database, such as for a
+        locked table, is as long as in the rest of the request, and when Redis
+        does not answer, the rate limit's own rule decides.
         """
         if _authenticated_request_key(request) is not None:
             yield self
             return
 
         refusal = None
-        async with self._admission() as admission:
+        async with sessionmanager.session() as session, session.begin():
             try:
-                yield admission
+                yield _user_service_on(session)
             except ApiKeyValidationError as exc:
                 # A refusal does not undo a hash upgrade, or a use recorded
                 # after authentication but before route authorization.
