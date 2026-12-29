@@ -39,6 +39,12 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_builtin_provider,
     is_bundled_server,
 )
+from eneo.mcp_servers.domain.resource_limits import (
+    RESOURCE_META_MAX_BYTES,
+    RESOURCE_TEXT_MAX_BYTES,
+    resource_meta_bytes,
+    utf8_prefix,
+)
 from eneo.mcp_servers.infrastructure.client.mcp_ui_session import (
     UiCapableClientSession,
 )
@@ -59,11 +65,6 @@ MCP_RESOURCES_READ_RESPONSE_MAX_BYTES = (
     _settings.mcp_app_resource_max_bytes * 2 + 64 * 1024
 )
 
-# Defensive caps for resource content blocks. An adversarial MCP server can
-# emit arbitrarily large `text` / `_meta` payloads. Cap the parsed resource
-# blocks before they flow into persistence or citation rendering.
-RESOURCE_TEXT_MAX_BYTES = 8 * 1024
-RESOURCE_META_MAX_BYTES = 16 * 1024
 # A tool result's `structuredContent`, which an MCP App view renders from.
 STRUCTURED_CONTENT_MAX_BYTES = 256 * 1024
 MCP_SSE_READ_TIMEOUT_SECONDS = 300.0
@@ -550,12 +551,7 @@ async def _open_streamable_http_client(
 
 
 def _truncate_text(value: Optional[str], max_bytes: int) -> Optional[str]:
-    if value is None:
-        return None
-    encoded = value.encode("utf-8")
-    if len(encoded) <= max_bytes:
-        return value
-    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+    return None if value is None else utf8_prefix(value, max_bytes)
 
 
 def _truncate_meta(meta: Any, max_bytes: int) -> dict[str, Any]:
@@ -564,17 +560,15 @@ def _truncate_meta(meta: Any, max_bytes: int) -> dict[str, Any]:
     Keeps the structure (returns a dict) but drops keys from the tail until the
     JSON payload fits. Non-dict input collapses to an empty dict.
     """
-    import json
-
     if not isinstance(meta, dict):
         return {}
     typed_meta = cast(dict[str, Any], meta)
-    if len(json.dumps(typed_meta).encode("utf-8")) <= max_bytes:
+    if resource_meta_bytes(typed_meta) <= max_bytes:
         return typed_meta
     truncated: dict[str, Any] = {}
     for k, v in typed_meta.items():
         candidate: dict[str, Any] = {**truncated, k: v}
-        if len(json.dumps(candidate).encode("utf-8")) > max_bytes:
+        if resource_meta_bytes(candidate) > max_bytes:
             break
         truncated = candidate
     return truncated

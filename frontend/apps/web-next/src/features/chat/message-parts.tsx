@@ -33,6 +33,7 @@ export type McpSnippetSource = {
   excerptNumber?: number;
   /** A SharePoint document's columns. */
   properties?: SourceMetadataEntry[];
+  omittedProperties?: number;
 };
 
 export type SourceChip = {
@@ -51,6 +52,8 @@ type McpMeta = {
   pageRange?: unknown;
   section?: unknown;
   source_metadata?: unknown;
+  source_metadata_omitted?: unknown;
+  info_blob_id?: unknown;
 };
 
 function mcpMeta(ref: McpToolReference): McpMeta {
@@ -58,7 +61,13 @@ function mcpMeta(ref: McpToolReference): McpMeta {
 }
 
 function mcpReferenceTitle(ref: McpToolReference): string {
-  return asString(mcpMeta(ref).title) ?? hostOf(ref.uri) ?? ref.uri;
+  const title = asString(mcpMeta(ref).title);
+  if (title) return title;
+  if (ref.uri.startsWith("eneo://info-blob/") && ref.content) {
+    const headerTitle = /^Title: ([^\r\n]+)\r?\n/.exec(ref.content)?.[1];
+    if (headerTitle) return headerTitle;
+  }
+  return hostOf(ref.uri) ?? ref.uri;
 }
 
 function mcpSourceLabel(ref: McpToolReference): string {
@@ -72,19 +81,7 @@ function isMcpImageReference(ref: McpToolReference): boolean {
   return (ref.mime_type ?? "").startsWith("image/");
 }
 
-/** Knowledge references identify excerpts by zero-based chunk number in their URI. */
-function knowledgeExcerptNumber(uri: string): number | undefined {
-  const match = /^eneo:\/\/info-blob\/[^#]+#chunk-(\d+)$/.exec(uri);
-  if (!match) return undefined;
-  const number = Number(match[1]);
-  return Number.isSafeInteger(number) ? number + 1 : undefined;
-}
-
-/** Eneo's own knowledge has this address, but any MCP server can send one, with its own `_meta`. */
-function isKnowledgeReference(uri: string): boolean {
-  return uri.startsWith("eneo://info-blob/");
-}
-
+/** Any MCP server can send an Eneo URI with its own metadata. */
 function isSourceMetadataEntry(entry: unknown): entry is SourceMetadataEntry {
   const { name, label, value } = (entry ?? {}) as Record<string, unknown>;
   return [name, label, ...(Array.isArray(value) ? value : [value])].every(
@@ -93,27 +90,52 @@ function isSourceMetadataEntry(entry: unknown): entry is SourceMetadataEntry {
 }
 
 /**
- * A SharePoint document's columns, which the excerpt's header has as text for the model.
- * One in another shape is left out, since drawing it would take the whole page down.
+ * The server puts a single ID line after the title and properties. Match
+ * the URI independently of metadata. Older stored headers allowed blank
+ * lines and even a different document_id in a multiline column value.
  */
-function knowledgeProperties(ref: McpToolReference): SourceMetadataEntry[] {
-  const entries = isKnowledgeReference(ref.uri) ? mcpMeta(ref).source_metadata : null;
-  return Array.isArray(entries) ? entries.filter(isSourceMetadataEntry) : [];
+function knowledgePassage(ref: McpToolReference, documentId: string): McpToolReference["content"] {
+  const { content } = ref;
+  if (!content?.startsWith("Title: ")) return content;
+  for (const boundary of content.matchAll(/^document_id: ([^\r\n]+)\r?\n\r?\n/gm)) {
+    if (boundary[1] === documentId) return content.slice(boundary.index + boundary[0].length);
+  }
+  // Some older search results were saved with only part of the header.
+  // Never present that as a passage. Directly injected text has no header.
+  const meta = mcpMeta(ref);
+  if (
+    ref.uri.includes("#chunk-") &&
+    meta.info_blob_id === documentId &&
+    typeof meta.title === "string" &&
+    content.startsWith(`Title: ${meta.title}\n`)
+  ) {
+    return null;
+  }
+  return content;
 }
 
-/**
- * The MCP resource's header is tool context, not excerpt text: the title, a
- * line per column of a SharePoint library, and the internal document ID.
- */
-function mcpSnippetContent(
-  uri: string,
-  content: string | null | undefined
-): string | null | undefined {
-  if (!content || !isKnowledgeReference(uri)) return content;
-  return content.replace(
-    /^Title:[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*?document_id:[^\r\n]*\r?\n\r?\n/,
-    ""
-  );
+function mcpSnippet(ref: McpToolReference): McpSnippetSource {
+  const meta = mcpMeta(ref);
+  const snippet: McpSnippetSource = {
+    uri: ref.uri,
+    content: ref.content,
+    pageRange: asString(meta.pageRange),
+    section: asString(meta.section)
+  };
+  const match = /^eneo:\/\/info-blob\/([^/#?\s]+)(?:#chunk-(\d+))?$/.exec(ref.uri);
+  if (!match?.[1]) return snippet;
+  snippet.content = knowledgePassage(ref, match[1]);
+  const chunk = Number(match[2]);
+  if (Number.isSafeInteger(chunk + 1)) snippet.excerptNumber = chunk + 1;
+  if (Array.isArray(meta.source_metadata)) {
+    const properties = meta.source_metadata.filter(isSourceMetadataEntry);
+    if (properties.length) snippet.properties = properties;
+  }
+  const omitted = meta.source_metadata_omitted;
+  if (typeof omitted === "number" && Number.isSafeInteger(omitted) && omitted > 0) {
+    snippet.omittedProperties = omitted;
+  }
+  return snippet;
 }
 
 export function sessionDataFromParts(parts: Part[]): SessionData | null {
@@ -193,29 +215,16 @@ export function mergeSources(
     .map((ref) => {
       const meta = mcpMeta(ref);
       const sourceType = asString(meta.sourceType);
-      const pageRange = asString(meta.pageRange);
-      const section = asString(meta.section);
       const externalUrl =
         sourceType === "crawl-page" || sourceType === "web-search"
           ? sanitizeWebHref(ref.uri)
           : undefined;
-      const excerptNumber = knowledgeExcerptNumber(ref.uri);
-      const properties = knowledgeProperties(ref);
       return {
         key: `mcp-${ref.id}`,
         title: mcpSourceLabel(ref),
         url: externalUrl,
         sourceId: ref.id,
-        mcpSnippet: externalUrl
-          ? undefined
-          : {
-              uri: ref.uri,
-              content: mcpSnippetContent(ref.uri, ref.content),
-              pageRange,
-              section,
-              ...(excerptNumber === undefined ? {} : { excerptNumber }),
-              ...(properties.length > 0 && { properties })
-            }
+        mcpSnippet: externalUrl ? undefined : mcpSnippet(ref)
       };
     });
   return [...docs, ...web, ...mcp];
@@ -285,6 +294,11 @@ export function McpSnippetButton({
                   <SourceMetadataList entries={snippet.properties} />
                 </div>
               )}
+              {snippet.omittedProperties && (
+                <p className="text-ax-text-secondary mb-3 text-sm">
+                  {t("chat_source_omitted_properties", { count: snippet.omittedProperties })}
+                </p>
+              )}
               {snippet.content ? (
                 // At its default, the full height, the text would leave an empty stretch
                 // to scroll below what is shown above it.
@@ -293,7 +307,9 @@ export function McpSnippetButton({
                 </MessageResponse>
               ) : (
                 <p className="text-ax-text-secondary text-sm italic">
-                  {t("mcp_resource_unknown_source")}
+                  {snippet.excerptNumber
+                    ? t("chat_source_excerpt_unavailable")
+                    : t("mcp_resource_unknown_source")}
                 </p>
               )}
             </LayoutContent>

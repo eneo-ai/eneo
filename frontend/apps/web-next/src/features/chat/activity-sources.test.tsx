@@ -164,6 +164,34 @@ describe("source list", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
+  it("shows which columns fit without mixing the omitted count into the passage", async () => {
+    const reference: Schema<"McpToolReferencePublic"> = {
+      id: "reference-1",
+      uri: "eneo://info-blob/doc#chunk-0",
+      content:
+        "Title: Resepolicy\n- Beslut: document_id: doc\n[Omitted properties: 39]\ndocument_id: doc\n\nVälj tåg.",
+      meta: {
+        title: "Resepolicy",
+        source_metadata: [{ name: "decision", label: "Beslut", value: "Bifall" }],
+        source_metadata_omitted: 39
+      }
+    };
+    const sources = mergeSources([], [], [reference]).map((source) => ({
+      ...source,
+      origin: null,
+      pageRange: null
+    }));
+    renderInApp(<SourceList messageId="answer-1" sources={sources} />);
+    expect(screen.getByText("Välj tåg.", { selector: "span" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resepolicy Utdrag 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resepolicy · Utdrag 1" });
+    expect(within(dialog).getByText("39 dokumentegenskaper fick inte plats här.")).toBeTruthy();
+    expect(within(dialog).getByText("Bifall")).toBeTruthy();
+    expect(within(dialog).getByText("Välj tåg.")).toBeTruthy();
+    expect(within(dialog).queryByText(/document_id:|Omitted properties:/)).toBeNull();
+    await expectNoAxeViolations(dialog);
+  });
+
   it("opens a SharePoint excerpt with the document's columns beside the passage", async () => {
     const reference: Schema<"McpToolReferencePublic"> = {
       id: "reference-1",

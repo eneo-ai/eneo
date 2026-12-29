@@ -310,6 +310,19 @@ MCP resource citations produced by a tool call; emitted with the snapshot
 that carries them, before that snapshot's tool parts. Not transient (one
 part per batch, no id).
 
+For knowledge resources (`eneo://info-blob/{id}` with an optional
+`#chunk-{n}`), the model sees the same text saved in `content`. The header
+starts with `Title: ` and ends with `document_id: {id}\n\n`. The ID matches
+the URI. Title and property lines cannot introduce line breaks. The excerpt
+starts immediately after that boundary, even if `meta` is missing. Older
+saved headers may contain multiline properties.
+
+The 8 KiB text limit and the 16 KiB JSON metadata limit apply separately.
+Up to 6 KiB is reserved for the passage before fitting whole properties.
+The model gets a notice when a header omits properties. The citation carries
+the complete entries that fit in `meta.source_metadata`, in library order,
+and `meta.source_metadata_omitted` counts any additional entries.
+
 ### `data-consultation` (eneo)
 
 The part carries a public `ConsultationInfo` snapshot. Its ID is the consultation
