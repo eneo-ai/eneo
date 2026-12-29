@@ -81,7 +81,7 @@ describes the full workflow, supported previews, revisions and exports.
    tells servers it can do, so a server may offer tools it kept back before.
 
 For local development the content origin can be the backend under another
-host name: open the app on `http://localhost:3000` and set
+host name: open the app on `http://localhost:3101` and set
 `MCP_APP_CONTENT_BASE_URL=http://127.0.0.1:8123`.
 
 Optional settings:

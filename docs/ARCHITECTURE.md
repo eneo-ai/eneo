@@ -60,6 +60,11 @@ graph LR
 
 This diagram shows the core deployable containers and their interactions. Note: Traefik reverse proxy shown here is part of the production deployment example (see [DEPLOYMENT.md](./DEPLOYMENT.md)) and can be replaced with other solutions like Nginx, Kubernetes Ingress, etc.
 
+The diagram shows the Svelte deployment. In the default React setup the backend
+container serves the web app too. The reference deployment keeps the Svelte
+container beside it, so that the web app can be switched back. See
+[routing options](https://docs.eneo.ai/dev/guides/deployment#choose-web-app).
+
 <details>
 <summary>View complete system architecture</summary>
 
@@ -196,6 +201,8 @@ domain_name/
 ---
 
 ## Frontend Architecture (C4 Level 3)
+
+React in `frontend/apps/web-next` is the default frontend; see [its guide](../frontend/apps/web-next/README.md). This section describes the Svelte app, which is in maintenance.
 
 Deep dive into the SvelteKit frontend container showing components, state management, and data flow. This diagram illustrates how the frontend is organized using Svelte 5's reactive patterns and how it communicates with backend services.
 
@@ -748,6 +755,8 @@ Eneo is designed to be deployed across multiple environments and orchestration p
 ### Container Architecture
 
 This diagram shows how Eneo's components are containerized and deployed. Current deployment uses Docker Compose or Podman. Kubernetes support is planned via Helm charts.
+
+It shows the Svelte deployment, like the diagram of the [high-level architecture](#high-level-architecture-c4-level-2).
 
 <details>
 <summary>View container deployment architecture</summary>
