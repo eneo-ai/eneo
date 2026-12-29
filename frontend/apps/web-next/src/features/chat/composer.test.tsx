@@ -285,6 +285,29 @@ describe("Composer", () => {
     expect(screen.getByText(/Kontrollera viktiga uppgifter/)).toBeTruthy();
   });
 
+  it("gives the note's room to the conversation while a phone's reader writes", async () => {
+    setViewport(PHONE_VIEWPORT);
+    renderComposer();
+    const field = screen.getByRole("textbox");
+    const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+
+    act(() => field.focus());
+    // Not during the tap itself: Send stays under the finger until the click.
+    expect(note.className).not.toContain("phone:hidden");
+    await waitFor(() => expect(note.className).toContain("phone:hidden"));
+
+    act(() => field.blur());
+    expect(note.className).toContain("phone:hidden");
+    await waitFor(() => expect(note.className).not.toContain("phone:hidden"));
+  });
+
+  it("keeps the note while writing with a mouse and a keyboard", async () => {
+    renderComposer();
+    act(() => screen.getByRole("textbox").focus());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(screen.getByText(/Kontrollera viktiga uppgifter/).className).not.toContain("hidden");
+  });
+
   it("has no axe violations", async () => {
     const { container } = renderComposer({ initial: "Hej" });
     await expectNoAxeViolations(container);
