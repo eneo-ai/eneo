@@ -19,13 +19,15 @@ import {
 import { clipboardHasFormattedText, clipboardMarkdown } from "@eneo/rich-paste";
 import { useTranslations } from "use-intl";
 import {
+  useEffect,
   useId,
   useRef,
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
-  type Ref
+  type Ref,
+  type RefObject
 } from "react";
 import { useFileDrop } from "@/features/files/use-file-drop";
 import { revealProblems } from "@/components/composites/field-problem";
@@ -316,11 +318,30 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
 }
 
 /**
+ * Whether the reader is writing in `field`, from the focus on it. It changes after the
+ * tap that moved the focus is over: what it moves in the layout would otherwise slide
+ * Send from under the finger between its mousedown and its click.
+ */
+function useWriting(field: RefObject<HTMLTextAreaElement | null>) {
+  const [writing, setWriting] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const update = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() =>
+      setWriting(field.current !== null && document.activeElement === field.current)
+    );
+  };
+  return { writing, focusHandlers: { onFocus: update, onBlur: update } };
+}
+
+/**
  * The chat composer (Astryx ChatComposer): drawer with attachment cards,
  * a textarea, and a row with attach, the knowledge pill (accent tint, clearly
  * lighter than Send), tools, the model picker and send/stop. Files
  * can be dropped anywhere on it; the attach button is the non-drag
- * alternative (WCAG 2.5.7). Footer: reminder to check sources.
+ * alternative (WCAG 2.5.7). Footer: reminder to check sources, which gives its
+ * room to the conversation while a phone's keyboard is up.
  */
 export function Composer({
   value,
@@ -355,6 +376,7 @@ export function Composer({
   const unavailableId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useMergedRefs(field, textareaRef);
+  const { writing, focusHandlers } = useWriting(field);
   const [showProblem, setShowProblem] = useState(false);
   const canAttach = attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
@@ -402,7 +424,7 @@ export function Composer({
       className="group/composer phone:gap-3 @container/composer flex w-full flex-col gap-2"
       data-clear-of-toasts=""
     >
-      <div className="relative" {...handlers}>
+      <div className="relative" {...handlers} {...focusHandlers}>
         <ChatComposer
           value={value}
           onChange={change}
@@ -528,7 +550,11 @@ export function Composer({
       {variant === "start" ? null : (
         <p
           aria-hidden={beforeAnswer || undefined}
-          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
+          className={cn(
+            "text-ax-text-secondary text-center text-xs",
+            beforeAnswer && "invisible",
+            writing && coarse && "phone:hidden"
+          )}
         >
           {t("chat_check_sources_hint")}
         </p>

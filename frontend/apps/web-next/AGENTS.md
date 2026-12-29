@@ -288,8 +288,9 @@ open), so the index has no bar of its own and names itself with a heading.
   (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
   `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
   makes CommandPalette mark the highlighted option as selected, gives
-  the layers' slide-rule `<style>` the page's CSP nonce, and gives NumberInput
-  `outOfRange`. After an upgrade bun silently skips
+  the layers' slide-rule `<style>` the page's CSP nonce, gives NumberInput
+  `outOfRange`, and exports ChatLayout's keyboard hook (`useChatKeyboard`,
+  `KeyboardSurfaceContext`) for `ConversationLayout`. After an upgrade bun silently skips
   the stale patch and the guard tests in `src/components/astryx/` fail:
   recreate it with `bun patch @astryxdesign/core` (keep the diff free of bun's
   `.bun-tag-*` file), or drop a part Astryx has fixed.
@@ -359,7 +360,9 @@ open), so the index has no bar of its own and names itself with a heading.
   (`src/components/shell/routes.ts`).
 - **Phones and tablets**: `index.html` runs the page edge to
   edge (`viewport-fit=cover`), lets the Android keyboard resize the layout
-  (`interactive-widget=resizes-content`) and colours the status bar with the
+  (`interactive-widget=resizes-content`; Safari from iOS 27.3, and only for
+  `dvh`, so the shell is `h-dvh`; before that the chat's composer is lifted
+  over the keyboard by `useChatKeyboard`) and colours the status bar with the
   surface token (`ThemeColor` follows an explicit Tema). Each safe-area inset
   has one owner: the shell frame pads the top and sides, `main#main-content`
   the bottom, the drawer's panel pads itself (`globals.css` section 14), and
