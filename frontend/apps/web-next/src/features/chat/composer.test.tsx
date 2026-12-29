@@ -13,6 +13,7 @@ import { Composer } from "./composer";
 import { ChatTools } from "./mcp-controls";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
 import { partnerKnowledge } from "./partner-knowledge";
+import { ReadingContext } from "./reading-context";
 import { useAttachments } from "./use-attachments";
 
 afterEach(cleanup);
@@ -306,6 +307,55 @@ describe("Composer", () => {
     act(() => screen.getByRole("textbox").focus());
     await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
     expect(screen.getByText(/Kontrollera viktiga uppgifter/).className).not.toContain("hidden");
+  });
+
+  describe("while the reader is back in the conversation", () => {
+    function renderReading(props: Parameters<typeof Harness>[0] = {}) {
+      const stopReading = vi.fn();
+      const view = renderInApp(
+        <ReadingContext value={{ isReading: true, stopReading }}>
+          <Harness {...props} />
+        </ReadingContext>
+      );
+      const isOneRow = () => screen.getByRole("textbox").className.includes("phone:h-7");
+      return { ...view, stopReading, isOneRow };
+    }
+
+    it("is one row on a phone, whole again once the reader writes in it", async () => {
+      setViewport(PHONE_VIEWPORT);
+      const { container, stopReading, isOneRow } = renderReading({ initial: "Hej" });
+      expect(isOneRow()).toBe(true);
+      const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+      expect(note.className).toContain("phone:hidden");
+      await expectNoAxeViolations(container);
+
+      act(() => screen.getByRole("textbox").focus());
+      // Not during the tap itself: Send stays under the finger until the click.
+      expect(isOneRow()).toBe(true);
+      expect(stopReading).not.toHaveBeenCalled();
+      await waitFor(() => expect(isOneRow()).toBe(false));
+      expect(stopReading).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays whole with a mouse and a keyboard", () => {
+      expect(renderReading().isOneRow()).toBe(false);
+    });
+
+    it.each([
+      ["the context is full", { sendBlocked: "Kontexten är full" }],
+      ["no model can answer", { unavailable: "Ingen modell" }]
+    ])("stays whole when %s", (_, props) => {
+      setViewport(PHONE_VIEWPORT);
+      expect(renderReading(props).isOneRow()).toBe(false);
+    });
+
+    it("says why an empty question cannot be sent, whole again", () => {
+      setViewport(PHONE_VIEWPORT);
+      const { isOneRow } = renderReading();
+      fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+      expect(isOneRow()).toBe(false);
+      expect(descriptionOf(screen.getByRole("textbox"))).toContain("Skriv");
+    });
   });
 
   it("has no axe violations", async () => {

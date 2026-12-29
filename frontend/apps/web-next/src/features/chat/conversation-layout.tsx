@@ -5,18 +5,22 @@ import {
   useChatNewMessages,
   useChatStreamScroll
 } from "@astryxdesign/core/Chat";
+import { useMergedRefs } from "@astryxdesign/core/hooks";
 import { useTranslator } from "@astryxdesign/core/i18n";
 import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
+  useState,
   type ReactNode,
   type Ref,
   type RefObject
 } from "react";
 import { StillLayoutScope } from "@/components/astryx/collapsible";
 import { cn } from "@/lib/utils";
+import { ReadingContext } from "./reading-context";
 
 /**
  * A started conversation: the messages scroll, the composer sits flat under
@@ -36,6 +40,8 @@ import { cn } from "@/lib/utils";
  * keyboard covers the page (Safari before iOS 27.3) the layout ends at the
  * keyboard's top and the page does not pan to the field; where the browser
  * resizes the page instead, the shell's `h-dvh` does the same and the lift is 0.
+ *
+ * Scrolling up in the conversation makes a phone's composer one row (`ReadingContext`).
  *
  * `sheetOver`: a non-modal sheet covers the lower 62 % (decision 28, an
  * answer's activity where the side panel cannot sit beside it). The dock
@@ -101,10 +107,38 @@ export function ConversationLayout({
     observer.observe(scroller);
     return () => observer.disconnect();
   }, []);
+  const [isReading, setIsReading] = useState(false);
+  const reading = useMemo(
+    () => ({ isReading, stopReading: () => setIsReading(false) }),
+    [isReading]
+  );
+  const dock = useRef<HTMLDivElement>(null);
+  const mergedDockRef = useMergedRefs(dock, dockRef);
+  const onScrollUp = useEffectEvent((fromEnd: number) => {
+    // While the end is followed, messages that load or resize move the list too.
+    if (isLocked) return;
+    // Further from the end than the dock is tall: the room it gives up then never
+    // reaches past the end, which would move what is being read.
+    if (fromEnd > (dock.current?.offsetHeight ?? 0)) setIsReading(true);
+  });
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    let last = scroller.scrollTop;
+    const onScroll = () => {
+      const { scrollTop, scrollHeight, clientHeight } = scroller;
+      const wentUp = scrollTop < last;
+      last = scrollTop;
+      if (wentUp) onScrollUp(scrollHeight - scrollTop - clientHeight);
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, []);
   const followed = useRef(followKey);
   useLayoutEffect(() => {
     if (followKey === followed.current) return;
     followed.current = followKey;
+    setIsReading(false);
     dismiss();
     scrollToBottom({ behavior: "instant" });
   }, [followKey, dismiss, scrollToBottom]);
@@ -147,8 +181,8 @@ export function ConversationLayout({
           />
         </div>
       </div>
-      <ComposerDock hidden={sheetOver} dockRef={dockRef} composerRef={composerRef}>
-        {composer}
+      <ComposerDock hidden={sheetOver} dockRef={mergedDockRef} composerRef={composerRef}>
+        <ReadingContext value={reading}>{composer}</ReadingContext>
       </ComposerDock>
     </div>
   );
