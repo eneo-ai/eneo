@@ -16,6 +16,7 @@
   import Search from "@lucide/svelte/icons/search";
 
   import { getEneo } from "$lib/core/Eneo";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
 
   import * as Table from "$lib/components/ui/table/index.js";
@@ -120,7 +121,7 @@
         }
       );
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : m.migration_history_load_failed();
+      error = getErrorMessage(e, m.migration_history_load_failed());
     } finally {
       loading = false;
     }

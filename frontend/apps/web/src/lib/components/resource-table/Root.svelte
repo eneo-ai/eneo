@@ -40,6 +40,8 @@
     actionPadding?: "regular" | "tight";
     emptyMessage?: string;
     emptyIcon?: Icon;
+    /** `false` while there is no answer to a search, so that nothing is said about its matches. */
+    loaded?: boolean;
     /** Render the groups even when there are no rows, e.g. so items can still be added. */
     showEmptyGroups?: boolean;
     children?: Snippet;
@@ -57,6 +59,7 @@
     actionPadding = "regular",
     emptyMessage,
     emptyIcon,
+    loaded = true,
     showEmptyGroups = false,
     children
   }: Props = $props();
@@ -168,7 +171,12 @@
       <div
         class="pointer-events-none absolute inset-0 flex min-h-[500px] items-center justify-center"
       >
-        <EmptyState filterValue={$filterValue} {resourceName} {emptyMessage} {emptyIcon} />
+        <EmptyState
+          filterValue={loaded ? $filterValue : ""}
+          {resourceName}
+          {emptyMessage}
+          {emptyIcon}
+        />
       </div>
     {/if}
   </div>

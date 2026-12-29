@@ -8,6 +8,8 @@ import { renderInApp, testAppContext } from "@/test/render";
 
 const state = vi.hoisted(() => ({
   aggregated: "pending" as "pending" | "fail" | "ok",
+  /** The requests for active users and assistants that fail, by their number. */
+  activityFails: [] as number[],
   calls: [] as { path: string; query?: Record<string, string> }[],
   firstStart: ""
 }));
@@ -39,6 +41,11 @@ vi.mock("@/lib/api/browser", () => ({
             models: []
           });
         case "/api/v1/analysis/assistant-activity/":
+          if (
+            state.activityFails.includes(state.calls.filter((call) => call.path === path).length)
+          ) {
+            return Promise.reject(new EneoApiError("boom", { status: 500, code: 9024 }));
+          }
           return ok({
             active_assistant_count: 2,
             total_trackable_assistants: 3,
@@ -60,6 +67,7 @@ import { InsightsPage } from "./insights-page";
 
 beforeEach(() => {
   state.aggregated = "pending";
+  state.activityFails = [];
   state.calls.length = 0;
   state.firstStart = "";
 });
@@ -124,6 +132,34 @@ describe("InsightsPage", () => {
     state.aggregated = "ok";
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
     expect(await screen.findByText("chart")).toBeTruthy();
+  });
+
+  it("says that active users and assistants could not be loaded, and loads them again", async () => {
+    state.aggregated = "ok";
+    state.activityFails = [1];
+    renderInApp(<InsightsPage />);
+    expect(await screen.findByText("Innehållet kunde inte hämtas")).toBeTruthy();
+    expect(screen.queryByText("Aktiva assistenter")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(await screen.findByText("Aktiva assistenter")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says that they could not be compared, and keeps them", async () => {
+    state.aggregated = "ok";
+    state.activityFails = [2];
+    renderInApp(<InsightsPage />);
+    await screen.findByText("Aktiva assistenter");
+    fireEvent.click(screen.getByRole("switch", { name: "Jämför" }));
+
+    expect(await screen.findByText("Innehållet kunde inte hämtas")).toBeTruthy();
+    expect(screen.getByText("Aktiva assistenter")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    // As many as in the period before.
+    expect(await screen.findAllByText("±0")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("insets the usage card like the totals above it on a phone", async () => {
