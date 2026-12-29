@@ -313,15 +313,12 @@ part per batch, no id).
 For knowledge resources (`eneo://info-blob/{id}` with an optional
 `#chunk-{n}`), the model sees the same text saved in `content`. The header
 starts with `Title: ` and ends with `document_id: {id}\n\n`. The ID matches
-the URI. Title and property lines cannot introduce line breaks. The excerpt
-starts immediately after that boundary, even if `meta` is missing. Older
-saved headers may contain multiline properties.
+the URI. The excerpt starts immediately after that boundary, even if `meta` is
+missing. A title or a property may contain line breaks.
 
-The 8 KiB text limit and the 16 KiB JSON metadata limit apply separately.
-Up to 6 KiB is reserved for the passage before fitting whole properties.
-The model gets a notice when a header omits properties. The citation carries
-the complete entries that fit in `meta.source_metadata`, in library order,
-and `meta.source_metadata_omitted` counts any additional entries.
+The text is at most 8 KiB. The passage has priority, and a property that does
+not fit is left out of the header. `meta.source_metadata` has them all, or is
+missing when they take more than 16 KiB together.
 
 ### `data-consultation` (eneo)
 

@@ -181,11 +181,10 @@ describe("message parts", () => {
       id: "reference",
       uri,
       content,
-      meta: { title: "Resepolicy", info_blob_id: "doc", source_metadata_omitted: 5 }
+      meta: { title: "Resepolicy", info_blob_id: "doc" }
     }));
     const sources = mergeSources([], [], refs);
     expect(sources.map((source) => source.mcpSnippet?.content)).toEqual([content, content]);
-    expect(sources[1]?.mcpSnippet?.omittedProperties).toBeUndefined();
   });
 
   it("does not mistake an older clipped property header for an excerpt", () => {

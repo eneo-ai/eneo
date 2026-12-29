@@ -42,7 +42,6 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
 from eneo.mcp_servers.domain.resource_limits import (
     RESOURCE_META_MAX_BYTES,
     RESOURCE_TEXT_MAX_BYTES,
-    resource_meta_bytes,
     utf8_prefix,
 )
 from eneo.mcp_servers.infrastructure.client.mcp_ui_session import (
@@ -560,15 +559,17 @@ def _truncate_meta(meta: Any, max_bytes: int) -> dict[str, Any]:
     Keeps the structure (returns a dict) but drops keys from the tail until the
     JSON payload fits. Non-dict input collapses to an empty dict.
     """
+    import json
+
     if not isinstance(meta, dict):
         return {}
     typed_meta = cast(dict[str, Any], meta)
-    if resource_meta_bytes(typed_meta) <= max_bytes:
+    if len(json.dumps(typed_meta).encode("utf-8")) <= max_bytes:
         return typed_meta
     truncated: dict[str, Any] = {}
     for k, v in typed_meta.items():
         candidate: dict[str, Any] = {**truncated, k: v}
-        if resource_meta_bytes(candidate) > max_bytes:
+        if len(json.dumps(candidate).encode("utf-8")) > max_bytes:
             break
         truncated = candidate
     return truncated

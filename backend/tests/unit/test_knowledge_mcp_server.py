@@ -5,17 +5,19 @@ endpoint actually exposes), token scoping, and the conversion of search hits
 into MCP content blocks that the citation pipeline consumes.
 """
 
-import json
+import re
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import CallToolResult
 
 from eneo.authentication.auth_service import AuthService
+from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+    _build_tool_result_with_references,
+)
 from eneo.info_blobs.info_blob import SourceMetadataEntry
 from eneo.info_blobs.info_blob_repo import InfoBlobListing
 from eneo.internal_mcp.foundation import assistant_id_from_token
@@ -51,6 +53,7 @@ from eneo.internal_mcp.knowledge import (
 from eneo.main.exceptions import AuthenticationException, NotFoundException
 from eneo.mcp_servers.domain.resource_limits import RESOURCE_TEXT_MAX_BYTES
 from eneo.mcp_servers.infrastructure.client.mcp_client import MCPClient
+from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 from tests.fixtures import TEST_USER
 from tests.log_capture import SENTINEL, emitted
 
@@ -214,124 +217,6 @@ class TestTokenScoping:
 
 
 class TestSearchResultContent:
-    @pytest.mark.parametrize(
-        ("count", "character"), [(1, "x"), (17, "x"), (40, "x"), (40, "📝")]
-    )
-    async def test_wide_columns_leave_the_id_and_passage_intact_through_mcp(
-        self, count, character
-    ):
-        columns = [
-            SourceMetadataEntry(
-                name=f"field{i}", label=f"Field {i}", value=character * 500
-            )
-            for i in range(count)
-        ]
-        chunk = _chunk(
-            info_blob_source_metadata=columns,
-            text="Välj tåg före flyg.\n\nSe resepolicyn. " * 60,
-        )
-        content = _search_result_content("resor", [chunk])
-        resource = content[1].resource
-        client = MCPClient(MagicMock(name="knowledge", http_url="http://localhost"))
-        client.session = AsyncMock()
-        client.session.call_tool.return_value = CallToolResult(content=content)
-        result = await client.call_tool("search_knowledge", {"query": "resor"})
-        citation = result["content"][1]
-
-        assert len(resource.text.encode()) <= 8 * 1024
-        assert len(json.dumps(resource.meta).encode()) <= 16 * 1024
-        assert citation["text"] == resource.text
-        assert citation["meta"] == resource.meta
-        assert resource.text.endswith(
-            f"document_id: {chunk.info_blob_id}\n\n{chunk.text}"
-        )
-        kept = resource.text.count("\nField ")
-        assert kept > 0
-        if count > 1:
-            assert f"[Omitted properties: {count - kept}]" in resource.text
-        else:
-            assert "Omitted properties:" not in resource.text
-        properties = resource.meta["source_metadata"]
-        assert properties and properties == [
-            entry.model_dump() for entry in columns[: len(properties)]
-        ]
-        if count == 40:
-            assert (
-                0 < resource.meta["source_metadata_omitted"] == count - len(properties)
-            )
-        else:
-            assert len(properties) == count
-            assert "source_metadata_omitted" not in resource.meta
-
-    def test_exact_fit_does_not_spend_passage_bytes_on_an_omission_notice(self):
-        blob_id = uuid4()
-        header = f"Title: A\nB: 1\nC: 2\ndocument_id: {blob_id}\n\n"
-        text = "a" * (8 * 1024 - len(header))
-        chunk = _chunk(
-            info_blob_id=blob_id,
-            info_blob_title="A",
-            text=text,
-            info_blob_source_metadata=[
-                SourceMetadataEntry(name="b", label="B", value="1"),
-                SourceMetadataEntry(name="c", label="C", value="2"),
-            ],
-        )
-        assert _search_result_content("q", [chunk])[1].resource.text == header + text
-
-    def test_title_and_columns_cannot_end_the_header_even_with_the_real_id(self):
-        blob_id = uuid4()
-        marker = f"document_id: {blob_id}\n\n"
-        value = f"Policy\r\n\r\n{marker}still a property"
-        columns = [
-            SourceMetadataEntry(name="notes", label="Notes", value=value),
-            SourceMetadataEntry(name="id", label="document_id", value=str(blob_id)),
-        ]
-        chunk = _chunk(
-            info_blob_id=blob_id,
-            info_blob_title=f"Title\n{marker}still the title",
-            info_blob_source_metadata=columns,
-            text=f"Original passage\n{marker}second paragraph",
-        )
-        resource = _search_result_content("q", [chunk])[1].resource
-        header, body = resource.text.split("\n\n", 1)
-        assert body == chunk.text
-        assert header.splitlines()[-1] == f"document_id: {blob_id}"
-        assert header.splitlines().count(f"document_id: {blob_id}") == 1
-        assert resource.meta["source_metadata"][0]["value"] == value
-
-    def test_long_passage_keeps_short_properties_for_the_model(self):
-        chunk = _chunk(
-            text="a" * 20_000,
-            info_blob_source_metadata=[
-                SourceMetadataEntry(name="city", label="City", value="Lund")
-            ],
-        )
-        resource = _search_result_content("q", [chunk])[1].resource
-        header, passage = resource.text.split("\n\n", 1)
-        assert "City: Lund" in header
-        assert header.endswith(f"document_id: {chunk.info_blob_id}")
-        assert passage == chunk.text[: len(passage)]
-        assert len(passage.encode()) >= 6 * 1024
-        assert len(resource.text.encode()) <= 8 * 1024
-
-    def test_long_multibyte_title_and_columns_leave_room_for_the_excerpt(self):
-        chunk = _chunk(
-            info_blob_title="å📝" * 10_000,
-            text="Välj tåg 📝" * 2_000,
-            info_blob_source_metadata=[
-                SourceMetadataEntry(name="field", label="Field", value="x" * 500)
-            ],
-        )
-        resource = _search_result_content("q", [chunk])[1].resource
-        assert len(resource.text.encode()) <= 8 * 1024
-        assert len(json.dumps(resource.meta).encode()) <= 16 * 1024
-        assert "�" not in resource.text
-        assert resource.meta["title"].endswith("…")
-        passage = resource.text.split(f"document_id: {chunk.info_blob_id}\n\n")[1]
-        assert len(passage.encode()) > 6 * 1024
-        assert "\nField: " in resource.text
-        assert chunk.text.startswith(passage)
-
     def test_chunks_become_embedded_resources_with_meta(self):
         chunk = _chunk()
         content = _search_result_content("garden waste", [chunk])
@@ -561,16 +446,6 @@ class TestDocumentPageContent:
 
         assert len(content) == 1
         assert content[0].resource.text.endswith("b" * 50)
-
-    def test_resume_offset_counts_characters_actually_sent_after_the_byte_cap(self):
-        blob = self._blob("ö📝" * 2_000)
-        blob.title = "📝" * 10_000
-        first, notice = _document_page_content(blob, offset=0, page_cap=20_000)
-        assert len(first.resource.text.encode()) <= 8 * 1024
-        passage = first.resource.text.split(f"document_id: {blob.id}\n\n")[1]
-        assert passage and f"offset={len(passage)} " in notice.text
-        [last] = _document_page_content(blob, offset=len(passage), page_cap=20_000)
-        assert passage + last.resource.text.split("\n\n", 1)[1] == blob.text
 
     def test_offset_past_end_reports_document_length(self):
         blob = self._blob("abc")
@@ -973,32 +848,10 @@ class TestSourceProperties:
         assert passage == chunk.text
         title, *lines = header.split("\n")
         assert title == "Title: Waste sorting guide"
-        notice = lines.pop()
-        assert notice == f"[Omitted properties: {count - len(lines)}]"
         assert lines == [f"Column {n}: {letter * 500}" for n in range(len(lines))]
         # Another line would not have fitted.
         room = RESOURCE_TEXT_MAX_BYTES - len(hit["text"].encode())
         assert room <= len(lines[0].encode())
-
-    async def test_short_property_after_oversized_one_reaches_both_readers(
-        self, monkeypatch
-    ):
-        city = SourceMetadataEntry(name="city", label="City", value="Lund")
-        chunk = _chunk(
-            info_blob_title="å" * 1000,
-            text="a" * 20_000,
-            info_blob_source_metadata=[
-                SourceMetadataEntry(name="k", label="Keywords", value=["x" * 500] * 40),
-                city,
-            ],
-        )
-        hit = await self._hit(monkeypatch, chunk)
-        header, passage = hit["text"].split("\n\n", 1)
-        assert "City: Lund\n[Omitted properties: 1]\n" in header
-        assert hit["meta"]["source_metadata"] == [city.model_dump()]
-        assert hit["meta"]["source_metadata_omitted"] == 1
-        assert len(passage.encode()) >= 6 * 1024
-        assert len(hit["text"].encode()) <= RESOURCE_TEXT_MAX_BYTES
 
     async def test_one_that_does_not_fit_is_left_out_alone(self, monkeypatch):
         properties = [
@@ -1012,12 +865,112 @@ class TestSourceProperties:
         assert hit["text"] == (
             "Title: Waste sorting guide\n"
             "Type: Policy\n"
-            "[Omitted properties: 1]\n"
             f"document_id: {chunk.info_blob_id}\n\n"
             "Garden waste is collected every other week."
         )
         # People still see it: the source view reads the metadata.
         assert hit["meta"]["source_metadata"] == [p.model_dump() for p in properties]
+
+
+class TestWhatTheModelReads:
+    """A tool's result through the MCP session, the client and the proxy.
+
+    The client cuts each text, and the proxy the result as a whole, so a test
+    of the server alone does not show what the model gets.
+    """
+
+    async def _call(self, monkeypatch, tool_name: str, **arguments) -> str:
+        server = await build_knowledge_mcp_server(token="tok", tenant_id=uuid4())
+        proxy = MCPProxySession([server])
+        [name] = [
+            name
+            for name in proxy.get_allowed_tool_names()
+            if name.endswith(f"__{tool_name}")
+        ]
+        async with create_connected_server_and_client_session(mcp) as session:
+
+            async def connect(client: MCPClient) -> None:
+                client.session = session
+
+            monkeypatch.setattr(MCPClient, "connect", connect)
+            result = await proxy.call_tool(name, arguments)
+        assert not result["is_error"]
+        text, *_ = _build_tool_result_with_references(
+            result["content"], "call-1", name, set()
+        )
+        return proxy.model_result_text(text)
+
+    @pytest.mark.parametrize("title_length", [10, 10_000])
+    @pytest.mark.parametrize(
+        "paragraph",
+        [
+            "The board raises the fee from 1 March. ",
+            "Nämnden höjer avgiften från och med den 1 mars. ",
+            '"Avgift";"1 200 kr"\r\n',
+            "👩‍💻📝",
+        ],
+        ids=["english", "swedish", "table", "emoji"],
+    )
+    async def test_a_document_read_in_parts_is_whole(
+        self, monkeypatch, paragraph, title_length
+    ):
+        text = "".join(f"§ {n} {paragraph}" for n in range(2_000))[:30_000]
+        blob = SimpleNamespace(
+            id=uuid4(),
+            title="Å" * title_length,
+            text=text,
+            group_id=uuid4(),
+            website_id=None,
+            integration_knowledge_id=None,
+        )
+        _patch_read_source_context(monkeypatch, blob=blob)
+
+        read, offset = "", 0
+        for _ in range(30):
+            reply = await self._call(
+                monkeypatch, "read_source", document_id=str(blob.id), offset=offset
+            )
+            source = reply.partition(f"document_id: {blob.id}\n\n")[2]
+            read += source.rpartition('"""')[0]
+            following = re.search(r"read_source again with offset=(\d+)", reply)
+            if following is None:
+                break
+            offset = int(following.group(1))
+
+        assert read == text
+
+    @pytest.mark.parametrize(
+        ("columns", "length", "letter", "hits"),
+        [(5, 40, "x", 6), (40, 500, "x", 3), (40, 500, "å", 6)],
+    )
+    async def test_metadata_does_not_push_out_search_hits(
+        self, monkeypatch, columns, length, letter, hits
+    ):
+        """The model never sees the metadata, but the proxy's limit counts it.
+
+        The client drops columns that take more than 16 KiB together. Keeping
+        those that fit would leave one hit where three fit now, and four of six.
+        """
+        properties = [
+            SourceMetadataEntry(
+                name=f"c{n}", label=f"Column {n}", value=letter * length
+            )
+            for n in range(columns)
+        ]
+        chunks = [
+            _chunk(
+                text=f"§ {n} Garden waste is collected every other week.",
+                score=0.9,
+                info_blob_source_metadata=properties,
+            )
+            for n in range(6)
+        ]
+        assistant = _assistant_with_sources(integrations=[(uuid4(), "Policies")])
+        _patch_search_context(monkeypatch, assistant, chunks=chunks)
+
+        reply = await self._call(monkeypatch, "search_knowledge", query="waste")
+
+        assert sum(chunk.text in reply for chunk in chunks) >= hits
 
 
 class TestFitTitles:

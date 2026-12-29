@@ -6519,7 +6519,6 @@
   "chat_source_number": "Source {number}:",
   "chat_source_excerpt": "Excerpt {number}",
   "chat_source_excerpt_unavailable": "The excerpt is unavailable.",
-  "chat_source_omitted_properties": "{count, plural, one {# document property did not fit here.} other {# document properties did not fit here.}}",
   "chat_opens_in_new_tab": "(opens in a new tab)",
   "chat_activity_steps": "{count, plural, one {# step} other {# steps}}",
   "chat_activity_sources": "{count, plural, one {# source} other {# sources}}",

@@ -1,6 +1,9 @@
-"""Wire limits shared by MCP resource producers and the receiving client."""
+"""Limits on an MCP resource, shared by Eneo's own servers and its MCP client.
 
-import json
+An adversarial MCP server can emit arbitrarily large `text` / `_meta` payloads,
+so the client caps both before they reach persistence or citation rendering.
+Eneo's own servers must fit within the same limits, or lose the end of the text.
+"""
 
 RESOURCE_TEXT_MAX_BYTES = 8 * 1024
 RESOURCE_META_MAX_BYTES = 16 * 1024
@@ -12,8 +15,3 @@ def utf8_prefix(text: str, max_bytes: int) -> str:
     if len(encoded) <= max_bytes:
         return text
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def resource_meta_bytes(meta: object) -> int:
-    """Count exactly what the client admits, including JSON escapes."""
-    return len(json.dumps(meta).encode("utf-8"))

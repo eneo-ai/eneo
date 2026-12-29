@@ -33,7 +33,6 @@ export type McpSnippetSource = {
   excerptNumber?: number;
   /** A SharePoint document's columns. */
   properties?: SourceMetadataEntry[];
-  omittedProperties?: number;
 };
 
 export type SourceChip = {
@@ -52,7 +51,6 @@ type McpMeta = {
   pageRange?: unknown;
   section?: unknown;
   source_metadata?: unknown;
-  source_metadata_omitted?: unknown;
   info_blob_id?: unknown;
 };
 
@@ -130,10 +128,6 @@ function mcpSnippet(ref: McpToolReference): McpSnippetSource {
   if (Array.isArray(meta.source_metadata)) {
     const properties = meta.source_metadata.filter(isSourceMetadataEntry);
     if (properties.length) snippet.properties = properties;
-  }
-  const omitted = meta.source_metadata_omitted;
-  if (typeof omitted === "number" && Number.isSafeInteger(omitted) && omitted > 0) {
-    snippet.omittedProperties = omitted;
   }
   return snippet;
 }
@@ -293,11 +287,6 @@ export function McpSnippetButton({
                 <div className="mb-3">
                   <SourceMetadataList entries={snippet.properties} />
                 </div>
-              )}
-              {snippet.omittedProperties && (
-                <p className="text-ax-text-secondary mb-3 text-sm">
-                  {t("chat_source_omitted_properties", { count: snippet.omittedProperties })}
-                </p>
               )}
               {snippet.content ? (
                 // At its default, the full height, the text would leave an empty stretch

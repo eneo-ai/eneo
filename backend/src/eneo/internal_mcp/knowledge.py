@@ -11,7 +11,7 @@ authentication model shared by all internal servers.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
@@ -32,9 +32,7 @@ from eneo.internal_mcp.foundation import (
 from eneo.main.exceptions import NotFoundException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
 from eneo.mcp_servers.domain.resource_limits import (
-    RESOURCE_META_MAX_BYTES,
     RESOURCE_TEXT_MAX_BYTES,
-    resource_meta_bytes,
     utf8_prefix,
 )
 
@@ -371,8 +369,8 @@ def _document_page_content(
 ) -> list[TextContent | EmbeddedResource]:
     """One page of a document as citable content, with a resume notice.
 
-    Resume at the end of the actual page. The MCP byte cap can cut a page
-    before the tool's character limit, especially for multibyte text.
+    Eneo's MCP client cuts a longer text at its end, so the page is what fits
+    there. The notice counts from what was sent, not from ``page_cap``.
     """
     total = len(blob.text)
     page = blob.text[offset : offset + page_cap]
@@ -387,8 +385,13 @@ def _document_page_content(
             )
         ]
 
-    title = _resource_title(blob.title or "Untitled source")
-    header, page = _resource_text(title, blob.id, page)
+    title = blob.title or "Untitled source"
+    # A longer title is cut: a page without room for text would never move on.
+    header = (
+        f"Title: {utf8_prefix(title, RESOURCE_TEXT_MAX_BYTES // 8)}\n"
+        f"document_id: {blob.id}\n\n"
+    )
+    page = utf8_prefix(page, RESOURCE_TEXT_MAX_BYTES - len(header.encode()))
     content: list[TextContent | EmbeddedResource] = [
         EmbeddedResource(
             type="resource",
@@ -396,9 +399,12 @@ def _document_page_content(
                 uri=AnyUrl(f"eneo://info-blob/{blob.id}"),
                 mimeType="text/plain",
                 text=header + page,
-                _meta=_resource_meta(
-                    title, blob.id, getattr(blob, "url", None), {"offset": offset}
-                ),
+                _meta={
+                    "title": title,
+                    "info_blob_id": str(blob.id),
+                    **_url_meta(getattr(blob, "url", None)),
+                    "offset": offset,
+                },
             ),
         )
     ]
@@ -435,94 +441,9 @@ def _blob_in_scope(blob, assistant) -> bool:
     )
 
 
-def _resource_title(title: str) -> str:
-    # Keep the header single-line per field and leave at least 7/8 of the
-    # text budget for the ID, passage and optional properties.
-    title = " ".join(title.splitlines())
-    limit = RESOURCE_TEXT_MAX_BYTES // 8
-    if len(title.encode()) <= limit:
-        return title
-    return utf8_prefix(title, limit - len("…".encode())) + "…"
-
-
-def _resource_text(
-    title: str,
-    blob_id: UUID,
-    text: str,
-    properties: Sequence[SourceMetadataEntry] = (),
-) -> tuple[str, str]:
-    """Reserve the ID and up to 6 KiB of passage before adding whole properties.
-
-    The model sees only this text. The UI can find the boundary even without
-    _meta: no property, including one named document_id, can emit the ID line.
-    """
-    heading = f"Title: {title}\n"
-    boundary = f"document_id: {blob_id}\n\n"
-    # Even a long passage leaves room for short properties. Conversely a
-    # wide record cannot crowd out the first three quarters of a text page.
-    passage_reserve = min(len(text.encode()), RESOURCE_TEXT_MAX_BYTES * 3 // 4)
-    remaining = (
-        RESOURCE_TEXT_MAX_BYTES - len((heading + boundary).encode()) - passage_reserve
-    )
-    columns: list[str] = []
-    for line in format_source_metadata_lines(properties):
-        line = " ".join(line.splitlines())
-        if line.startswith("document_id:"):
-            line = "- " + line
-        columns.append(line + "\n")
-
-    if sum(len(line.encode()) for line in columns) > remaining:
-        # Reserve the longest possible count, then skip only properties
-        # that do not fit. A short property later in the list can still fit.
-        remaining -= len(f"[Omitted properties: {len(columns)}]\n")
-        kept: list[str] = []
-        for line in columns:
-            size = len(line.encode())
-            if size <= remaining:
-                kept.append(line)
-                remaining -= size
-        kept.append(f"[Omitted properties: {len(columns) - len(kept)}]\n")
-        columns = kept
-    header = heading + "".join(columns) + boundary
-    return header, utf8_prefix(text, RESOURCE_TEXT_MAX_BYTES - len(header.encode()))
-
-
-def _resource_meta(
-    title: str,
-    blob_id: UUID,
-    url: str | None,
-    details: Mapping[str, int | float] | None,
-    properties: Sequence[SourceMetadataEntry] = (),
-) -> dict[str, object]:
-    """Fit whole columns independently of what fits in the model's header.
-
-    The client drops an oversized key in its entirety, including every column
-    in source_metadata. Keep entries in library order and say how many fell
-    outside the limit. Count JSON escapes, not characters in the source.
-    """
-    meta: dict[str, object] = {
-        "title": title,
-        "info_blob_id": str(blob_id),
-        **(details or {}),
-    }
-    if properties:
-        meta["source_metadata_omitted"] = len(properties)
-    if url and resource_meta_bytes({**meta, "url": url}) <= RESOURCE_META_MAX_BYTES:
-        meta["url"] = url
-    entries: list[dict[str, object]] = []
-    for entry in properties:
-        next_entries = [*entries, entry.model_dump()]
-        candidate = {**meta, "source_metadata": next_entries}
-        omitted = len(properties) - len(next_entries)
-        if omitted:
-            candidate["source_metadata_omitted"] = omitted
-        else:
-            del candidate["source_metadata_omitted"]
-        if resource_meta_bytes(candidate) > RESOURCE_META_MAX_BYTES:
-            continue
-        meta = candidate
-        entries = next_entries
-    return meta
+def _url_meta(url: str | None) -> dict[str, str]:
+    # A crawled page's address, so a reader can open the source itself.
+    return {"url": url} if url else {}
 
 
 def _chunk_resource(
@@ -532,7 +453,7 @@ def _chunk_resource(
     title: str,
     text: str,
     url: str | None = None,
-    meta: Mapping[str, int | float] | None = None,
+    meta: dict | None = None,
     source_metadata: Sequence[SourceMetadataEntry] = (),
 ) -> EmbeddedResource:
     """One chunk as citable content.
@@ -541,16 +462,35 @@ def _chunk_resource(
     document_id is repeated inside the text because the model never sees the
     resource uri or its ``_meta``. Source properties (SharePoint columns) go
     in the text header for the model and in ``_meta`` for the reference UI.
+    The React chat shows what follows the document_id line, so that line ends
+    the header.
     """
-    title = _resource_title(title)
-    header, passage = _resource_text(title, info_blob_id, text, source_metadata)
+    header = f"Title: {title}\n"
+    excerpt = f"document_id: {info_blob_id}\n\n{text}"
+    for line in format_source_metadata_lines(source_metadata):
+        # Eneo's MCP client cuts a longer text at its end, where the passage is,
+        # so a property goes in only if everything still fits.
+        if len(f"{header}{line}\n{excerpt}".encode()) <= RESOURCE_TEXT_MAX_BYTES:
+            header += f"{line}\n"
+    resource_meta: dict[str, Any] = {
+        "title": title,
+        "info_blob_id": str(info_blob_id),
+        **_url_meta(url),
+        **(meta or {}),
+    }
+    if source_metadata:
+        resource_meta["source_metadata"] = [
+            entry.model_dump() for entry in source_metadata
+        ]
     return EmbeddedResource(
         type="resource",
         resource=TextResourceContents(
             uri=AnyUrl(f"eneo://info-blob/{info_blob_id}#chunk-{chunk_no}"),
             mimeType="text/plain",
-            text=header + passage,
-            _meta=_resource_meta(title, info_blob_id, url, meta, source_metadata),
+            text=header + excerpt,
+            # `title` is the generic meta key the reference UI reads for the
+            # chip label (falls back to the uri host otherwise).
+            _meta=resource_meta,
         ),
     )
 

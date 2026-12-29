@@ -290,6 +290,8 @@ The knowledge tools are deliberately paged and capped:
 - overview search normally returns at most 15 diversified chunks;
 - full documents, source descriptions, and attached files use offsets for
   continuation;
+- one call to `read_source` returns at most 8 KiB of a document, including its
+  title and ID, so a long document takes several calls;
 - each MCP result is also subject to the proxy's character limit;
 - across a turn, tool results share an aggregate admission budget based on the
   same context-window share reserved for injected knowledge.
