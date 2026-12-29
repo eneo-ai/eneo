@@ -8,8 +8,10 @@ import { UploadInput } from "./upload-input";
 export function AppInputs({
   app,
   inputs,
+  runActive,
   onRecordingChange
 }: {
+  runActive: boolean;
   app: App;
   inputs: ReturnType<typeof useAppRunInputs>;
   onRecordingChange?: (recording: boolean) => void;
@@ -37,6 +39,7 @@ export function AppInputs({
               files={inputs.files}
               onAddFiles={inputs.addFiles}
               onRemoveFile={inputs.removeFile}
+              runActive={runActive}
               onRecordingChange={onRecordingChange}
             />
           );

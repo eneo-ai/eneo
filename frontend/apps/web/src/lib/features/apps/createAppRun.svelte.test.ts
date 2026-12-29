@@ -311,6 +311,48 @@ describe.each([
     expect(start).toHaveBeenCalledOnce();
   });
 
+  it("discards a start granted on Results before the next layout measurement", async () => {
+    const microphone = newMicrophone();
+    const start = vi.spyOn(MediaRecorder.prototype, "start");
+    let grant!: () => void;
+    openRecorder(() => new Promise((resolve) => (grant = () => resolve(microphone))));
+    await vi.waitFor(() => expect(grant).toBeDefined());
+    await button(m.start_recording()).click();
+
+    // Same turn: don't give ResizeObserver a frame to report the hidden form.
+    (tab(m.results()).element() as HTMLElement).click();
+    grant();
+    await vi.waitFor(() => expect(start.mock.calls.length > 0 || !isOn(microphone)).toBe(true));
+    expect(start).not.toHaveBeenCalled();
+    expect(isOn(microphone)).toBe(false);
+    await expect.element(button(m.start_recording())).not.toBeInTheDocument();
+    await expect.element(recording()).not.toBeInTheDocument();
+  });
+
+  it("releases the fallback microphone on Results even while its setup is pending", async () => {
+    const microphone = newMicrophone();
+    let finish!: () => void;
+    vi.spyOn(navigator.mediaDevices, "enumerateDevices").mockResolvedValue([]);
+    vi.spyOn(microphone.getAudioTracks()[0], "applyConstraints").mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    );
+    let first = true;
+    openRecorder(async () => {
+      if (!first) return microphone;
+      first = false;
+      throw new DOMException("Unsupported constraints", "OverconstrainedError");
+    });
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await button(m.start_recording()).click();
+    await tab(m.results()).click();
+    try {
+      await vi.waitFor(() => expect(isOn(microphone)).toBe(false));
+    } finally {
+      finish();
+    }
+    await expect.element(recording()).not.toBeInTheDocument();
+  });
+
   it("does not start by itself for a click from before the results were shown", async () => {
     const asked: { microphone: MediaStream; give: () => void }[] = [];
     const start = vi.spyOn(MediaRecorder.prototype, "start");

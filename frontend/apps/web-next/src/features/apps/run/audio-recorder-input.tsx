@@ -1,6 +1,6 @@
 import { Download, Mic, Square, Trash2 } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { Button } from "@astryxdesign/core/Button";
@@ -89,8 +89,10 @@ export function AudioRecorderInput({
   files,
   onAddFiles,
   onRemoveFile,
+  runActive,
   onRecordingChange
 }: {
+  runActive: boolean;
   field: InputField;
   description?: string | null;
   files: RunFile[];
@@ -149,8 +151,18 @@ export function AudioRecorderInput({
     []
   );
 
+  // The form stays mounted on Results. Retire a pending start in the tab change
+  // itself, before a microphone grant can turn it into a recording off screen.
+  useLayoutEffect(() => {
+    const capture = captureRef.current;
+    if (runActive || capture?.phase !== "acquiring") return;
+    captureRef.current = null;
+    releaseCapture(capture);
+    setPhase("idle");
+  }, [runActive]);
+
   async function startRecording() {
-    if (captureRef.current) return;
+    if (!runActive || captureRef.current) return;
     const capture: Capture = {
       phase: "acquiring",
       stream: null,

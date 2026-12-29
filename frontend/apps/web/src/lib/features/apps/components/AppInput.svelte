@@ -9,15 +9,26 @@
     /** The text-field input; uploads and recordings go to the `AttachmentManager` from context. */
     text: string | null;
     compact?: boolean;
+    runActive: boolean;
     onRecordingStateChange?: (isRecording: boolean) => void;
   };
 
-  let { app, text = $bindable(), compact = false, onRecordingStateChange }: Props = $props();
+  let {
+    app,
+    text = $bindable(),
+    compact = false,
+    runActive,
+    onRecordingStateChange
+  }: Props = $props();
 </script>
 
 {#each app.input_fields as input (input)}
   {#if input.type === "audio-recorder"}
-    <InputAudioRecording description={input.description ?? undefined} {onRecordingStateChange} />
+    <InputAudioRecording
+      description={input.description ?? undefined}
+      {runActive}
+      {onRecordingStateChange}
+    />
   {:else if input.type === "text-field"}
     <InputTextField description={input.description} bind:value={text} {compact} />
   {:else}
