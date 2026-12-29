@@ -57,7 +57,7 @@ from eneo.widgets.domain.exceptions import (
 from eneo.widgets.domain.visitor import VisitorClaims, WidgetPrincipal
 from eneo.widgets.domain.widget import Widget, WidgetLimits, WidgetPrivacy
 from tests.fixtures import TEST_MODEL_CHATGPT
-from tests.log_capture import SENTINEL, chained_error, emitted
+from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 
 INTERNAL_MODEL = TEST_MODEL_CHATGPT.model_copy(
     update={
@@ -602,42 +602,43 @@ async def test_start_failure_releases_reservation_and_keeps_the_original_as_caus
     ],
     ids=lambda failure: type(failure).__name__,
 )
-async def test_a_failed_turn_tells_the_visitor_nothing_and_logs_the_original(
-    failure, monkeypatch
+async def test_a_failed_turn_tells_the_visitor_nothing_and_logs_the_originals_kind(
+    failure,
 ):
-    logger = MagicMock()
-    monkeypatch.setattr(module, "logger", logger)
     service, deps = _service()
     deps.assistant_service.ask.side_effect = failure
 
-    with pytest.raises(WidgetAnswerUnavailableError) as caught:
-        await service.ask(
-            _principal(_widget()), question="q", session_id=None, client_ip=None
-        )
+    with emitted(module.logger) as records:
+        with pytest.raises(WidgetAnswerUnavailableError) as caught:
+            await service.ask(
+                _principal(_widget()), question="q", session_id=None, client_ip=None
+            )
 
     error = caught.value
     assert (error.status_code, error.code) == (503, "answer_unavailable")
     body = json.dumps({**error.details(), "code": error.code, "message": error.message})
     assert "gpt-internal" not in body and "Azure" not in body
     assert error.__cause__ is failure
-    logger.exception.assert_called_once()
+    (record,) = logged_errors(records, type(failure).__name__)
+    assert record.levelno == logging.ERROR
+    # A provider's refusal can quote the visitor's question.
+    assert str(failure) not in repr(record.__dict__)
     deps.budget.release.assert_awaited_once()
 
 
-async def test_a_public_widget_error_from_the_turn_stays_as_it_is(monkeypatch):
-    logger = MagicMock()
-    monkeypatch.setattr(module, "logger", logger)
+async def test_a_public_widget_error_from_the_turn_stays_as_it_is():
     service, deps = _service()
     error = WidgetPublicError("Stopped.", code="stopped")
     deps.assistant_service.ask.side_effect = error
 
-    with pytest.raises(WidgetPublicError) as caught:
-        await service.ask(
-            _principal(_widget()), question="q", session_id=None, client_ip=None
-        )
+    with emitted(module.logger) as records:
+        with pytest.raises(WidgetPublicError) as caught:
+            await service.ask(
+                _principal(_widget()), question="q", session_id=None, client_ip=None
+            )
 
     assert caught.value is error
-    logger.exception.assert_not_called()
+    assert [r for r in records if r.levelno >= logging.ERROR] == []
 
 
 async def test_text_held_back_at_the_end_of_the_answer_reaches_the_visitor():

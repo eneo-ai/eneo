@@ -1,19 +1,21 @@
 import os
-from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Self, cast
+from typing import Literal, Self, TypeVar
 from urllib.parse import urlparse
 from uuid import UUID
 
 from pydantic import (
     Field,
     SecretStr,
+    ValidationError,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eneo.main.config import describe_configuration_errors
 from eneo.main.logging import get_logger
+from eneo.object_content.content import ObjectContentConfigurationError
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -92,14 +94,16 @@ class ObjectContentCoreSettings(BaseSettings):
     def validate_core_bounds(self) -> Self:
         if self.inline_io_chunk_bytes > self.inline_maximum_bytes:
             raise ValueError(
-                "inline_io_chunk_bytes must not exceed inline_maximum_bytes"
+                "OBJECT_CONTENT_INLINE_IO_CHUNK_BYTES must not exceed "
+                "OBJECT_CONTENT_INLINE_MAXIMUM_BYTES"
             )
         if (
             self.reconciliation_retry_max_seconds
             < self.reconciliation_retry_base_seconds
         ):
             raise ValueError(
-                "reconciliation_retry_max_seconds must be at least the base delay"
+                "OBJECT_CONTENT_RECONCILIATION_RETRY_MAX_SECONDS must be at least "
+                "OBJECT_CONTENT_RECONCILIATION_RETRY_BASE_SECONDS"
             )
         return self
 
@@ -141,20 +145,28 @@ class ObjectStoreOperatorSettings(BaseSettings):
     @model_validator(mode="after")
     def validate_operator_bounds(self) -> Self:
         if self.ca_bundle is not None and not self.ca_bundle.is_file():
-            raise ValueError("ca_bundle must name a readable regular file")
+            raise ValueError(
+                "OBJECT_CONTENT_CA_BUNDLE must name a readable regular file"
+            )
         if self.multipart_threshold_bytes < self.multipart_part_bytes:
             raise ValueError(
-                "multipart_threshold_bytes must be at least multipart_part_bytes"
+                "OBJECT_CONTENT_MULTIPART_THRESHOLD_BYTES must be at least "
+                "OBJECT_CONTENT_MULTIPART_PART_BYTES"
             )
         if self.io_chunk_bytes > self.spool_memory_bytes:
-            raise ValueError("io_chunk_bytes must not exceed spool_memory_bytes")
+            raise ValueError(
+                "OBJECT_CONTENT_IO_CHUNK_BYTES must not exceed "
+                "OBJECT_CONTENT_SPOOL_MEMORY_BYTES"
+            )
         if self.delete_poll_interval_seconds > self.delete_visibility_timeout_seconds:
             raise ValueError(
-                "delete_poll_interval_seconds must not exceed the visibility timeout"
+                "OBJECT_CONTENT_DELETE_POLL_INTERVAL_SECONDS must not exceed "
+                "OBJECT_CONTENT_DELETE_VISIBILITY_TIMEOUT_SECONDS"
             )
         if self.binding_claim_seconds < self.readiness_request_budget_seconds:
             raise ValueError(
-                "binding_claim_seconds must cover the configured readiness request window"
+                "OBJECT_CONTENT_BINDING_CLAIM_SECONDS must cover the configured "
+                "readiness request window"
             )
         return self
 
@@ -193,7 +205,11 @@ class ObjectContentSettings(ObjectContentCoreSettings, ObjectStoreOperatorSettin
     @field_validator("endpoint_url")
     @classmethod
     def validate_endpoint_url(cls, value: str) -> str:
-        parsed = urlparse(value)
+        try:
+            parsed = urlparse(value)
+        except ValueError:
+            # The parser's own message can quote the URL with its credentials.
+            raise ValueError("endpoint_url must be an absolute HTTP(S) URL") from None
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("endpoint_url must be an absolute HTTP(S) URL")
         try:
@@ -240,11 +256,13 @@ class ObjectContentSettings(ObjectContentCoreSettings, ObjectStoreOperatorSettin
             and not self.allow_insecure_http
         ):
             raise ValueError(
-                "plain HTTP requires allow_insecure_http=true on a private trusted network"
+                "plain HTTP requires OBJECT_CONTENT_ALLOW_INSECURE_HTTP=true on a "
+                "private trusted network"
             )
         if self.reconciliation_lease_seconds < self.sdk_request_budget_seconds:
             raise ValueError(
-                "reconciliation_lease_seconds must cover the configured SDK retry window"
+                "OBJECT_CONTENT_RECONCILIATION_LEASE_SECONDS must cover the configured "
+                "SDK retry window"
             )
         return self
 
@@ -256,6 +274,21 @@ class ObjectContentSettings(ObjectContentCoreSettings, ObjectStoreOperatorSettin
     @property
     def object_key_prefix(self) -> str:
         return f"v1/{self.deployment_id.hex}/"
+
+
+SettingsT = TypeVar("SettingsT", bound=BaseSettings)
+
+
+def read_settings(model: type[SettingsT]) -> SettingsT:
+    """``model`` from the environment; refuses naming the variables that are wrong."""
+    try:
+        return model()
+    except ValidationError as error:
+        prefix = model.model_config.get("env_prefix", "")
+        problems = "; ".join(describe_configuration_errors(error, prefix))
+        raise ObjectContentConfigurationError(
+            f"Object storage settings are not valid: {problems}"
+        ) from error
 
 
 def load_object_content_settings() -> ObjectContentSettings | None:
@@ -273,16 +306,11 @@ def load_object_content_settings() -> ObjectContentSettings | None:
     }
     if not any(name.upper() in remote_environment_names for name in os.environ):
         return None
-    settings_factory = cast(Callable[[], ObjectContentSettings], ObjectContentSettings)
-    return settings_factory()
+    return read_settings(ObjectContentSettings)
 
 
 def load_object_content_core_settings() -> ObjectContentCoreSettings:
-    settings_factory = cast(
-        Callable[[], ObjectContentCoreSettings],
-        ObjectContentCoreSettings,
-    )
-    settings = settings_factory()
+    settings = read_settings(ObjectContentCoreSettings)
     if any(name.upper() == _DEPRECATED_INLINE_LIMIT_VARIABLE for name in os.environ):
         _warn_deprecated_inline_limit(settings.inline_maximum_bytes)
     return settings
@@ -309,8 +337,4 @@ def _warn_deprecated_inline_limit(inline_maximum_bytes: int) -> None:
 
 
 def load_object_store_operator_settings() -> ObjectStoreOperatorSettings:
-    settings_factory = cast(
-        Callable[[], ObjectStoreOperatorSettings],
-        ObjectStoreOperatorSettings,
-    )
-    return settings_factory()
+    return read_settings(ObjectStoreOperatorSettings)

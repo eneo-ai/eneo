@@ -27,6 +27,7 @@ from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import (
     MCPProxySession,
 )
 from eneo.roles.permissions import Permission
+from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 
 
 def _make_server(name: str = "server") -> MCPServer:
@@ -1165,6 +1166,27 @@ async def test_call_tool_connects_on_first_use(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_disconnect_is_logged_without_its_text(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _install_fake_client(monkeypatch, live_tools_by_user={"": []})
+    monkeypatch.setattr(
+        _FakeMCPClient, "disconnect", AsyncMock(side_effect=chained_error())
+    )
+    server = _make_server()
+    proxy = MCPProxySession([server])
+    await proxy.call_tool("server__tool", {"q": "x"})
+
+    with emitted(proxy_module.logger) as records:
+        await proxy.close()
+
+    (record,) = logged_errors(records)
+    assert record.getMessage().startswith(
+        f"[MCPProxy] Error disconnecting from {server.id}: "
+    )
+
+
+@pytest.mark.asyncio
 async def test_call_tool_marks_a_server_failed_when_connecting_fails(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -1974,6 +1996,27 @@ async def test_parallel_calls_to_an_unreachable_server_connect_once(
 
     assert attempts == 1
     assert all(result["is_error"] for result in results)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_tool_call_is_logged_by_its_kind(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The client logs nothing for a call that timed out, so this line says it."""
+
+    class _SlowClient(_FakeMCPClient):
+        async def call_tool(self, name, arguments):
+            raise MCPClientError(f"No answer about {SENTINEL}") from TimeoutError()
+
+    monkeypatch.setattr(proxy_module, "MCPClient", _SlowClient)
+    proxy = MCPProxySession([_make_server()])
+
+    with emitted(proxy_module.logger) as records:
+        [result] = await proxy.call_tools_parallel([("server__tool", {})])
+
+    assert result["is_error"]
+    (record,) = logged_errors(records, "MCPClientError <- TimeoutError")
+    assert record.getMessage().startswith("[MCPProxy] Tool server__tool failed: ")
 
 
 @pytest.mark.asyncio

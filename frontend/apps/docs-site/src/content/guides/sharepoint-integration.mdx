@@ -96,7 +96,7 @@ SHAREPOINT_BROWSE_MAX_ITEMS=2000
 
 Both values must be greater than zero. A folder with more items than `SHAREPOINT_BROWSE_MAX_ITEMS` is listed up to the cap and the import dialog shows a notice for that folder; the search in the dialog still reaches the remaining files.
 
-After setting these variables, restart the backend service.
+After setting these variables, recreate the services with `docker compose --env-file .env --env-file release.env up -d`, with the same files and profiles used for deployment. A plain `restart` keeps the old values.
 
 ---
 
@@ -536,7 +536,7 @@ Each folder's change-notification state is also shown on its source page, in the
 
 A subscription is registered with the webhook address that was current when it was created. If `PUBLIC_ORIGIN` or `SHAREPOINT_WEBHOOK_NOTIFICATION_URL` changes, for example when Eneo moves to a new domain, Eneo notices the difference at the next renewal or synchronization and recreates the subscription with the new address instead of renewing it. Until then, Microsoft keeps posting to the old address.
 
-To switch every subscription immediately, restart the backend with the new address, then open **Admin** → **Integrations** → **SharePoint connection** → **Show watches** and click **Recreate all subscriptions**. After confirmation, every subscription is created again at Microsoft with the current address, expired or not, and the old one is removed once the replacement exists; imported knowledge and assistants are not affected. If Microsoft does not accept a replacement, for example because the new address does not answer yet, the existing subscription is kept and the failure is shown on it under **Show watches**. The result shows how many subscriptions were recreated and how many failed.
+To switch every subscription immediately, recreate the services with the new address (`docker compose --env-file .env --env-file release.env up -d`), then open **Admin** → **Integrations** → **SharePoint connection** → **Show watches** and click **Recreate all subscriptions**. After confirmation, every subscription is created again at Microsoft with the current address, expired or not, and the old one is removed once the replacement exists; imported knowledge and assistants are not affected. If Microsoft does not accept a replacement, for example because the new address does not answer yet, the existing subscription is kept and the failure is shown on it under **Show watches**. The result shows how many subscriptions were recreated and how many failed.
 
 A script can do the same through the admin API, using a tenant API key with admin permission (see the [API overview](/docs/api)):
 

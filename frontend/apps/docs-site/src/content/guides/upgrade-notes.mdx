@@ -155,7 +155,8 @@ flowchart TB
 | [Migration `202611091200` rewrites every conversation row](#sessions-migration) | Operators | Plan downtime |
 | [Names and feedback text follow the retention period](#names-and-feedback-follow-retention) | Administrators, API consumers | Tell users |
 | Failed jobs carry `failure_code` instead of error text | API consumers of failed jobs | Read `failure_code` |
-| A failed job is logged without its error message | Log alerts on a failed job's error text | Match on `error_type` and, where the line carries it, `failure_code`. Other worker and cron error and summary lines, such as the audit log purge, keep their message, so keep those alerts |
+| Error lines in the log name the error's type and where it was raised, often without its message: failed jobs, start-up, chat, SharePoint, usage recalculation, model migration and retention among them | Log alerts on error text | Match on `error_type` and, where a failed job has one, `failure_code`. Test every alert against 2.4: some lines, such as the audit log purge's, keep their message |
+| With `LOGLEVEL=DEBUG`, every start used to write the database address and its password to the log. It no longer does | Installations that have run with `LOGLEVEL=DEBUG` | Change the database password. Delete those logs, also where they were forwarded |
 | [A new step after restoring a backup](#readback-after-restore) | Operators, at every restore | Run the readback |
 
 ### Models, tools and integrations [#integrations]

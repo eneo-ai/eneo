@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import TracebackType
@@ -16,6 +17,7 @@ from mcp.client.streamable_http import (
     GetSessionIdCallback,
     streamable_http_client,
 )
+from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 from mcp.types import (
     LATEST_PROTOCOL_VERSION,
@@ -42,6 +44,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
 from eneo.mcp_servers.infrastructure.client.mcp_ui_session import (
     UiCapableClientSession,
 )
+from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
 
@@ -604,6 +607,18 @@ def _extract_error_message(exc: BaseException) -> str:
     return str(exc)
 
 
+def _crossed_tasks(exc: BaseException) -> bool:
+    """Whether a context was left on another task than the one that entered it.
+
+    A task group's own message says only that something in it failed.
+    """
+    if isinstance(exc, BaseExceptionGroup):
+        members: tuple[BaseException, ...] = exc.exceptions  # type: ignore
+        return any(_crossed_tasks(member) for member in members)
+    message = str(exc).lower()
+    return "cancel scope" in message or "different task" in message
+
+
 async def _diagnose_http(url: str, headers: dict[str, str]) -> str:
     """Quick HTTP request to diagnose the real error when MCP protocol fails.
 
@@ -614,7 +629,11 @@ async def _diagnose_http(url: str, headers: dict[str, str]) -> str:
     Any HTTP status is diagnostic signal here: auth is evaluated before
     method dispatch, so a 401/403 is trustworthy even from a server that
     rejects the probe body itself.
+
+    The answer is logged, so it names the host alone: the rest of the address
+    can hold a password or a key.
     """
+    host = urlsplit(url).hostname
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(5.0), mounts=_LOOPBACK_DIRECT
@@ -650,13 +669,16 @@ async def _diagnose_http(url: str, headers: dict[str, str]) -> str:
                 if response.status_code >= 400:
                     return f"Server returned HTTP {response.status_code}."
                 return (
-                    f"Server at {url} is reachable "
+                    f"The server at {host} is reachable "
                     f"(HTTP {response.status_code}) but the MCP handshake failed."
                 )
     except httpx.ConnectError:
-        return f"Could not connect to {url}. Verify the URL and that the server is running."
+        return (
+            f"Could not connect to {host}. "
+            "Verify the URL and that the server is running."
+        )
     except httpx.TimeoutException:
-        return f"Connection to {url} timed out."
+        return f"The connection to {host} timed out."
     except Exception:
         pass
     return "Connection failed for unknown reasons."
@@ -826,7 +848,7 @@ class _ConnectionHost:
                 tool_catalog_max_bytes=client.mcp_server.tool_catalog_max_bytes,
             ) as (read, write, get_session_id):
                 logger.debug(
-                    f"Streamable HTTP transport connected to {client.endpoint_url}"
+                    "Streamable HTTP transport connected to %s", client.mcp_server.name
                 )
                 async with _session_class()(
                     read, write, message_handler=self._message_handler
@@ -977,12 +999,22 @@ class MCPClient:
 
         We only care about ``notifications/tools/list_changed``: it tells us the
         server's advertised tool set just changed (progressive discovery), so the
-        next model turn must see the new tools. Everything else mirrors the SDK's
-        default handler (a cooperative checkpoint). Never raises — a handler
-        exception would tear down the session's receive loop.
+        next model turn must see the new tools. An answer the SDK cannot read
+        arrives here as an exception, and is logged: the SDK goes on waiting, and
+        its own line, which can quote the answer, is turned off. Everything else
+        mirrors the SDK's default handler (a cooperative checkpoint). Never
+        raises — a handler exception would tear down the session's receive loop.
         """
         try:
-            if isinstance(message, ServerNotification) and isinstance(
+            if isinstance(message, Exception):
+                log_error(
+                    logger,
+                    logging.WARNING,
+                    "MCP server %s sent an answer that cannot be read",
+                    self.mcp_server.name,
+                    error=message,
+                )
+            elif isinstance(message, ServerNotification) and isinstance(
                 message.root, ToolListChangedNotification
             ):
                 self.tools_list_changed_pending = True
@@ -1084,26 +1116,42 @@ class MCPClient:
         """
         try:
             await self._connect_internal()
-        except MCPClientError:
+        except MCPClientError as e:
+            # Eneo refused the connection or cut it short: its own sentence.
+            logger.error(
+                "Failed to connect to MCP server %s: %s", self.mcp_server.name, e
+            )
             raise
         except (KeyboardInterrupt, SystemExit, asyncio.CancelledError):
             raise
         except BaseException as e:
             error_msg = _extract_error_message(e)
-            if not error_msg:
-                # Cancel scope or other unhelpful error — do a direct HTTP
-                # request to surface the real issue (e.g. 401).
-                try:
-                    diagnostic_headers = await self._build_auth_headers()
-                except Exception:
-                    # Still produce a diagnostic if auth header construction
-                    # fails for any unexpected reason.
-                    diagnostic_headers = {}
-                error_msg = await _diagnose_http(self.endpoint_url, diagnostic_headers)
+            if error_msg:
+                # Not its text: an HTTP error quotes the server's address, which
+                # can hold a password or a key.
+                log_error(
+                    logger,
+                    logging.ERROR,
+                    "Failed to connect to MCP server %s",
+                    self.mcp_server.name,
+                    error=e,
+                )
+                raise MCPClientError(error_msg) from e
+            # Cancel scope or other unhelpful error — do a direct HTTP
+            # request to surface the real issue (e.g. 401).
+            try:
+                diagnostic_headers = await self._build_auth_headers()
+            except Exception:
+                # Still produce a diagnostic if auth header construction
+                # fails for any unexpected reason.
+                diagnostic_headers = {}
+            diagnosis = await _diagnose_http(self.endpoint_url, diagnostic_headers)
             logger.error(
-                f"Failed to connect to MCP server {self.mcp_server.name}: {error_msg}"
+                "Failed to connect to MCP server %s: %s",
+                self.mcp_server.name,
+                diagnosis,
             )
-            raise MCPClientError(error_msg) from e
+            raise MCPClientError(diagnosis) from e
 
     async def _connect_internal(self) -> None:
         """Start the connection host and wait for its handshake.
@@ -1184,20 +1232,24 @@ class MCPClient:
     def log_teardown_error(self, exc: BaseException) -> None:
         if isinstance(exc, asyncio.CancelledError):
             return
-        message = str(exc).lower()
-        if "cancel scope" in message or "different task" in message:
+        if _crossed_tasks(exc):
             # The host is the only task that enters or leaves these contexts;
             # this would mean a regression of that ownership, not a flaky server.
-            logger.error(
-                "MCP connection to %s hit a task-boundary error on teardown: %s",
+            log_error(
+                logger,
+                logging.ERROR,
+                "MCP connection to %s hit a task-boundary error on teardown",
                 self.mcp_server.name,
-                exc,
+                error=exc,
             )
         else:
-            logger.warning(
-                "MCP connection to %s ended with an error: %s",
+            # A server's last answer can quote what a tool was sent.
+            log_error(
+                logger,
+                logging.WARNING,
+                "MCP connection to %s ended with an error",
                 self.mcp_server.name,
-                _extract_error_message(exc) or exc,
+                error=exc,
             )
 
     async def list_tools(self) -> list[dict[str, Any]]:
@@ -1272,8 +1324,15 @@ class MCPClient:
                 raise MCPAuthenticationError(
                     f"Failed to list tools: {error_msg}"
                 ) from e
-            logger.error(
-                f"Failed to list tools from {self.mcp_server.name}: {error_msg}"
+            # A turn lists the tools again after a call on the same connection,
+            # so the answer can quote that call's arguments.
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to list tools from %s (MCP error code %s)",
+                self.mcp_server.name,
+                e.error.code if isinstance(e, McpError) else None,
+                error=e,
             )
             raise MCPClientError(f"Failed to list tools: {error_msg}") from e
 
@@ -1426,8 +1485,16 @@ class MCPClient:
                 for x in ("401", "403", "unauthorized", "forbidden", "authentication")
             ):
                 raise MCPAuthenticationError(f"Tool call failed: {error_msg}") from e
-            logger.error(
-                f"Failed to call tool {tool_name} on {self.mcp_server.name}: {error_msg}"
+            # The answer's text can quote the arguments, such as a document
+            # being exported, so only its code is logged.
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to call tool %s on %s (MCP error code %s)",
+                tool_name,
+                self.mcp_server.name,
+                e.error.code if isinstance(e, McpError) else None,
+                error=e,
             )
             raise MCPClientError(f"Tool call failed: {error_msg}") from e
 
@@ -1470,12 +1537,16 @@ class MCPClient:
         except MCPClientError:
             raise
         except BaseException as e:
-            error_msg = _extract_error_message(e) or str(e)
-            logger.error(
-                f"Failed to read resource {uri} from {self.mcp_server.name}: "
-                f"{error_msg}"
+            log_error(
+                logger,
+                logging.ERROR,
+                "Failed to read resource %s from %s",
+                uri,
+                self.mcp_server.name,
+                error=e,
             )
-            raise MCPClientError(f"Resource read failed: {error_msg}") from e
+            # Whoever reads a view logs this sentence, so it stays Eneo's own.
+            raise MCPClientError(f"Resource {uri} could not be read") from e
 
     def request_disconnect(self) -> None:
         """Start closing without waiting; the host unwinds on its own.
