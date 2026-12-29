@@ -472,6 +472,22 @@
           }
         },
         {
+          "id": "beta-chat-composer-on-phones",
+          "type": "improved",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "See more of the conversation on your phone",
+            "sv": "Se mer av samtalet i mobilen"
+          },
+          "body": {
+            "en": "In the beta web app, the chat box sits right on top of the phone’s keyboard while you write. Scroll up to read an earlier answer and the box becomes a single row. Tap it to get the whole box back.",
+            "sv": "I webbappens beta ligger chattrutan direkt ovanpå mobilens tangentbord när du skriver. Scrolla upp för att läsa ett tidigare svar, så blir rutan en enda rad. Tryck på den för att få tillbaka hela rutan."
+          }
+        },
+        {
           "id": "beta-chat-source-reminder",
           "type": "fixed",
           "area": "chat",
