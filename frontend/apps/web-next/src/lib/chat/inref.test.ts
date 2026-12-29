@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import BROKEN_CITATIONS from "../../../../../../backend/tests/fixtures/broken_citations.json";
 import CITATION_FORMS from "../../../../../../backend/tests/fixtures/citation_forms.json";
 import UNFINISHED_CITATIONS from "../../../../../../backend/tests/fixtures/unfinished_citations.json";
 import { citedSourceIndices, resolveInrefs, stripInrefs, trimPartialInref } from "./inref";
@@ -141,6 +142,20 @@ describe("stripInrefs", () => {
 });
 
 describe("trimPartialInref", () => {
+  it.each(BROKEN_CITATIONS)("keeps %j while streaming and when finished", (broken) => {
+    const answer = `Ansök ${broken}`;
+    expect(trimPartialInref(answer)).toBe(answer);
+    expect(resolveInrefs(answer, SOURCES)).toBe(answer.replace("<", "&lt;"));
+    expect(stripInrefs(answer)).toBe(answer);
+  });
+
+  it("removes complete unknown tags without making them sources", () => {
+    const answer = 'Se <inref id="Taxa 20"/><inref id="abc.def"/><inref id="doc:42"/>.';
+    expect(stripInrefs(answer)).toBe("Se.");
+    expect(resolveInrefs(answer, SOURCES)).toBe("Se .");
+    expect(citedSourceIndices(answer, SOURCES)).toEqual([]);
+  });
+
   it("shows the text after a tag as soon as it can be no part of it", () => {
     for (const broken of [
       "<inref",

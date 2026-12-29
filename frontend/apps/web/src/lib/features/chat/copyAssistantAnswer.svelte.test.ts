@@ -19,6 +19,11 @@ async function copied(answer: string) {
 }
 
 describe("copyAssistantAnswer", () => {
+  it("keeps a date after a broken citation", async () => {
+    const { markdown, html, plain } = await copied('Ansök <inref id="a5477f85.31/03.');
+    for (const text of [markdown, html, plain]) expect(text).toContain("31/03.");
+  });
+
   it.each(CITATION_FORMS)("leaves out a reference written as %j", async (form) => {
     const tag = form.replace("{}", "a5477f85");
 

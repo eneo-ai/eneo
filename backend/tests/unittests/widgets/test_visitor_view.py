@@ -56,6 +56,9 @@ SECRET_CONTENT = "Ärende 2026-123: personuppgifter"
 UNFINISHED_CITATIONS: list[str] = json.loads(
     (Path(__file__).parents[2] / "fixtures" / "unfinished_citations.json").read_text()
 )
+BROKEN_CITATIONS: list[str] = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "broken_citations.json").read_text()
+)
 
 
 def _widget(**overrides) -> Widget:
@@ -767,6 +770,25 @@ def test_held_text_comes_before_the_error_that_ends_the_answer():
     assert view.finish() == []
 
 
+@pytest.mark.parametrize("reason", [None, "content_filter"])
+def test_a_failed_answer_releases_the_text_after_a_broken_citation(reason):
+    view = VisitorView(_widget(show_sources=False))
+    text = 'Ansök <inref id="a5477f85.31/03.'
+    shown = view.events(_text(text))
+    events = view.events(
+        Completion(
+            text="",
+            error="x",
+            response_type=ResponseType.ERROR,
+            finish_reason=reason,
+            stop=True,
+        )
+    )
+    assert events[-1].response_type == ResponseType.ERROR
+    assert "".join(event.text or "" for event in [*shown, *events[:-1]]) == text
+    assert view.finish() == []
+
+
 def test_a_citation_split_around_a_tool_event_stays_hidden():
     view = VisitorView(_widget(show_sources=False))
 
@@ -784,6 +806,9 @@ def test_a_citation_split_around_a_tool_event_stays_hidden():
     [
         "Svar <inref" + " " * 40 + 'id="12345678"/>.',
         'Svar <inref id="00000000-0000-4000-8000-000000000000" />.',
+        'Svar <inref id="Taxa 20"/><inref id="doc-z"/>.',
+        'Svar <inref id="abc.def"/><inref id="doc:42"/>.',
+        'Svar <inref id="a5477f85.31/03."/>.',
         'Svar <inref\n id="a5477f85"\n/>.',
         "Ett <inreference> och <b>fet</b> text, 1 < 2 > 0.",
         "Slutar på <inre",
@@ -797,6 +822,20 @@ def test_the_stream_gives_what_a_restore_gives_wherever_a_chunk_ends(answer):
     for cut in range(len(answer) + 1):
         view = VisitorView(_widget(show_sources=False))
         assert _visible_text(view, [answer[:cut], answer[cut:]]) == expected
+
+
+@pytest.mark.parametrize("broken", BROKEN_CITATIONS)
+def test_text_outside_a_reference_reaches_the_visitor_at_every_split(broken):
+    answer = f"Ansök {broken}"
+    assert strip_inline_references(answer) == answer
+    for cut in range(len(answer) + 1):
+        view = VisitorView(_widget(show_sources=False))
+        events = view.events(_text(answer[:cut])) + view.events(_text(answer[cut:]))
+        streamed = "".join(event.text or "" for event in events)
+        if "\n" in broken:
+            # A paragraph cannot be an id. It must arrive before the stream ends.
+            assert streamed == answer
+        assert streamed + "".join(event.text or "" for event in view.finish()) == answer
 
 
 @pytest.mark.parametrize("follows", ["\n\nSista dagen är 31 mars.", " i mars."])

@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { answerText } from "./answer-text";
 
 describe("answerText", () => {
+  it("reads a date after a broken citation", () => {
+    expect(answerText('Ansök <inref id="a5477f85.31/03.')).toContain("31/03.");
+  });
+
   it("reads the words without Markdown syntax or citation markers", () => {
     expect(
       answerText(

@@ -10,14 +10,20 @@ from uuid import UUID, uuid4
 # would show its source once and lose it when the answer is opened again.
 INLINE_REFERENCE_PATTERN = re.compile(r'<inref\s+id="([0-9a-fA-F]{8})"\s*/?>')
 
-# A citation in every form the chat clients read, also of no source.
-_CITATION = re.compile(r'<inref\s+id="[^"<>]*"\s*/?>|</inref>')
+# A complete tag can also name an unknown source. Its id cannot cross a line
+# break or contain another tag.
+_TAG_WITH_ID = r'<inref\s+id="[^"<>\r\n]*'
+_CITATION = re.compile(_TAG_WITH_ID + r'"\s*/?>|</inref>')
 
-# A citation that has not got to its ">". No length limit: a tag may hold any
-# spacing and id, and a cap would let a long one out whole.
+# A prefix of a reference. A closing quote requires all eight hex digits.
 _UNFINISHED_CITATION = re.compile(
-    r'<inref(?:\s+(?:id?|id=|id="(?P<id>[^"<>]*)(?:"\s*/?)?)?)?'
+    r'<inref(?:\s+(?:id?|id=|id="(?:[0-9a-fA-F]{0,8}|[0-9a-fA-F]{8}"\s*/?))?)?'
 )
+
+# A widget cannot retract an unknown id once sent. Hold every id that the
+# complete-tag rule would remove, but only until the tag breaks or the stream
+# ends. The stricter reference rule above then decides what was cut off.
+_PENDING_IDENTIFIER = re.compile(_TAG_WITH_ID + r'(?:"\s*/?)?')
 
 TBlob = TypeVar("TBlob")
 
@@ -82,10 +88,17 @@ def _may_become_citation(fragment: str) -> bool:
     )
 
 
-def _settled_length(text: str) -> int:
+def _settled_length(text: str, *, hide_unknown: bool = False) -> int:
     """How much of a text that goes on no later chunk can make a citation of."""
     tag = text.rfind("<")
-    return tag if tag != -1 and _may_become_citation(text[tag:]) else len(text)
+    if tag == -1:
+        return len(text)
+    fragment = text[tag:]
+    if _may_become_citation(fragment) or (
+        hide_unknown and _PENDING_IDENTIFIER.fullmatch(fragment)
+    ):
+        return tag
+    return len(text)
 
 
 def strip_inline_references(text: str) -> str:
@@ -94,9 +107,7 @@ def strip_inline_references(text: str) -> str:
     # Looked for first. One that the next citation breaks off would seem to end
     # the answer once that is out.
     tag = text.rfind("<")
-    cut_off = _UNFINISHED_CITATION.fullmatch(text[tag:]) if tag != -1 else None
-    # An id is one word. More than that is text after a quote never closed.
-    if cut_off and not re.search(r"\s", cut_off["id"] or ""):
+    if tag != -1 and _UNFINISHED_CITATION.fullmatch(text[tag:]):
         text = text[:tag].rstrip(" \t")
     return _without_citations(text)
 
@@ -104,9 +115,10 @@ def strip_inline_references(text: str) -> str:
 class InlineReferenceStripper:
     """``strip_inline_references`` for an answer that arrives in chunks.
 
-    An ending that a later chunk could turn into a citation is held back: an
-    unfinished tag and the spaces before it. What is released, joined, equals
-    ``strip_inline_references`` of the whole answer.
+    Hold a possible tag and the spaces before it. An open id may still turn
+    out to name an unknown source. A line break in it releases the paragraph,
+    and flush keeps the text of any id that could not become a reference.
+    Joined, the chunks equal ``strip_inline_references`` of the whole answer.
     """
 
     # One stripper lives for each streaming answer: keep its state small.
@@ -123,7 +135,7 @@ class InlineReferenceStripper:
         return _without_citations(self._release(self._held + text))
 
     def _release(self, window: str, *, strip_spaces: bool = True) -> str:
-        end = _settled_length(window)
+        end = _settled_length(window, hide_unknown=True)
         if strip_spaces or end < len(window):
             end = len(window[:end].rstrip(" \t"))
         self._held = window[end:]
