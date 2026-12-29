@@ -13,12 +13,13 @@ from eneo.apps.apps.api.app_models import InputField
 from eneo.apps.apps.app import App, AppContextValidationInput
 from eneo.apps.apps.app_factory import AppFactory
 from eneo.database.database import AsyncSession
-from eneo.database.tables.ai_models_table import CompletionModels
+from eneo.database.tables.ai_models_table import CompletionModels, TranscriptionModels
 from eneo.database.tables.app_table import Apps, AppsFiles, AppsPrompts, InputFields
 from eneo.database.tables.prompts_table import Prompts
 from eneo.files.file_content_loader import FileAttachmentGroup, FileContentLoader
 from eneo.files.file_models import File, FileMetadata, FileType
 from eneo.files.file_repo import FileRepository
+from eneo.main.exceptions import BadRequestException
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_repo import PromptRepository
 from eneo.transcription_models.domain.transcription_model_repo import (
@@ -280,6 +281,38 @@ class AppRepository:
 
         await self.session.refresh(app_in_db)
 
+    async def lock_model_choices(
+        self,
+        *,
+        tenant_id: UUID,
+        completion_model_id: UUID | None,
+        transcription_model_id: UUID | None,
+    ) -> None:
+        """Serialize a new assignment with a migration, before locking the app.
+
+        A foreign key alone would allow an assignment to an already migrated
+        model. FOR SHARE lets editors share a model but waits for a migration
+        and checks the current row after it commits.
+        """
+        for table, model_id in (
+            (CompletionModels, completion_model_id),
+            (TranscriptionModels, transcription_model_id),
+        ):
+            if model_id is None:
+                continue
+            available = await self.session.scalar(
+                sa.select(table.id)
+                .where(
+                    table.id == model_id,
+                    sa.or_(table.tenant_id == tenant_id, table.tenant_id.is_(None)),
+                    table.migrated_to_model_id.is_(None),
+                    table.deleted_at.is_(None),
+                )
+                .with_for_update(read=True)
+            )
+            if available is None:
+                raise BadRequestException("The selected model is no longer available.")
+
     async def add(self, app: App) -> App:
         # Always write the dict — never None — so an INSERT cannot silently
         # re-introduce a NULL kwargs row of the kind we just backfilled away.
@@ -291,6 +324,11 @@ class AppRepository:
 
         template_id = app.source_template.id if app.source_template else None
         completion_model_id = app.completion_model.id if app.completion_model else None
+        await self.lock_model_choices(
+            tenant_id=app.tenant_id,
+            completion_model_id=completion_model_id,
+            transcription_model_id=transcription_model_id,
+        )
         stmt = (
             sa.insert(Apps)
             .values(
