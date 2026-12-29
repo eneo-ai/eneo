@@ -236,7 +236,12 @@ describe("ChatService answers left behind", () => {
   );
 
   it("loads more for the assistant that was opened, whatever the left one's list does", async () => {
-    const next = { items: [{ id: "session-3" }], count: 1, total_count: 2, next_cursor: null };
+    const next = {
+      items: [{ id: "session-2" }, { id: "session-3" }],
+      count: 2,
+      total_count: 2,
+      next_cursor: null
+    };
     const list = vi
       .fn()
       .mockReturnValueOnce(new Promise(() => {}))

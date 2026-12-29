@@ -20,7 +20,7 @@ import {
   type ConversationTools,
   type SSE
 } from "@eneo/eneo-js";
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { onDestroy, untrack } from "svelte";
 import type { Readable } from "svelte/store";
 import type { Attachment } from "$lib/features/attachments/AttachmentManager";
@@ -123,6 +123,7 @@ export class ChatService {
   loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
   #historyChanges = 0; // conversations with the partner that are deleted or renamed here
+  #deleting = new SvelteSet<string>();
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -723,7 +724,10 @@ export class ChatService {
    * Reads the list from the start, or the page after what is shown. False when
    * another list has taken its place meanwhile.
    */
-  async #readHistory(from: "start" | "next", limit: number = PAGINATION.PAGE_SIZE) {
+  async #readHistory(
+    from: "start" | "next",
+    limit: number = PAGINATION.PAGE_SIZE
+  ): Promise<boolean> {
     const version = this.#historyVersion;
     let response;
     let changes;
@@ -742,18 +746,27 @@ export class ChatService {
     } while (changes !== this.#historyChanges);
 
     const shown = from === "next" ? this.loadedConversations : [];
+    const deletingShown = shown.some(({ id }) => this.#deleting.has(id));
+    // A shorter list can leave deleted rows in the part we kept. Recheck that
+    // part too if the end came early or the count fell without a local deletion.
+    if (
+      from === "next" &&
+      (!response.next_cursor || (!deletingShown && response.total_count < this.totalConversations))
+    ) {
+      return this.#readHistory("start", shown.length + limit);
+    }
+
     // Pages meet at a time, so conversations from the same moment can be on both.
     const added = response.items.filter(({ id }) => !shown.some((known) => known.id === id));
     this.loadedConversations = [...shown, ...added];
     this.#nextCursor = response.next_cursor ?? null;
-    if (from === "next" && this.#nextCursor) {
-      // Not by the server's count, which may lack one that is shown while it is deleted.
+    if (deletingShown) {
+      // The server may already have removed a row we kept from an earlier page.
+      // Count its removal only when it leaves the list.
       this.#notLoaded = Math.max(0, this.#notLoaded - added.length);
     } else {
       this.#countNotLoaded(response.total_count);
     }
-    // One that was started elsewhere since the list was opened is counted, but on no
-    // later page.
     this.#historyOutdated = !this.#nextCursor && this.#notLoaded > 0;
     return true;
   }
@@ -775,12 +788,14 @@ export class ChatService {
       // The next page follows from the list that a reload under way puts in place.
       await this.#historyReload;
       if (version !== this.#historyVersion) return false;
-      if (this.#historyOutdated) {
-        // With as many as are shown, so that none of them goes away.
+      if (!this.hasMoreConversations) return true;
+      if (this.#historyOutdated || this.#notLoaded <= PAGINATION.PAGE_SIZE) {
+        // Read the expected last page together with the earlier ones. A new row and
+        // a deletion can cancel out in the total while changing which rows belong.
         const shown = this.loadedConversations.length;
         return await this.#readHistory("start", shown + PAGINATION.PAGE_SIZE);
       }
-      return !this.#nextCursor || (await this.#readHistory("next"));
+      return await this.#readHistory("next");
     } catch (error) {
       console.error("Error loading more of the history", error);
       if (version === this.#historyVersion) toastError(error);
@@ -809,7 +824,12 @@ export class ChatService {
   /** Throws when the conversation is not deleted. */
   async deleteConversation(conversation: { id: string }) {
     const { id: partnerId } = this.#chatPartner;
-    await this.#eneo.conversations.delete(conversation);
+    this.#deleting.add(conversation.id);
+    try {
+      await this.#eneo.conversations.delete(conversation);
+    } finally {
+      this.#deleting.delete(conversation.id);
+    }
     if (partnerId === this.#chatPartner.id) this.#historyChanges++;
 
     this.loadedConversations = this.loadedConversations.filter(({ id }) => id !== conversation.id);
