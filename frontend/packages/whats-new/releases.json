@@ -253,12 +253,12 @@
             "anyOf": ["personal_chat", "assistants", "group_chats"]
           },
           "title": {
-            "en": "Keep the sources of an answer you stop",
-            "sv": "Behåll källorna i ett svar du stoppar"
+            "en": "Keep what you got of an answer that is cut off",
+            "sv": "Behåll det du fått av ett svar som bryts"
           },
           "body": {
-            "en": "If you stop an answer, or it is cut off, the sources it refers to are still there when you open the conversation again.",
-            "sv": "Om du stoppar ett svar, eller om det bryts, finns källorna som svaret hänvisar till kvar när du öppnar konversationen igen."
+            "en": "If an answer is cut off, the text so far stays in the chat, with the reason below it. The sources it refers to are still there when you open the conversation again, also when you stopped the answer yourself.",
+            "sv": "Om ett svar bryts står texten kvar i chatten, med orsaken under. Källorna som svaret hänvisar till finns kvar när du öppnar konversationen igen, även när du själv stoppade svaret."
           }
         },
         {

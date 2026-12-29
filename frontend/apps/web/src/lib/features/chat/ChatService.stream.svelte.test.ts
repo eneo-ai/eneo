@@ -1,3 +1,4 @@
+import { marked } from "marked";
 import { describe, expect, it, vi } from "vitest";
 import { EneoError } from "@eneo/eneo-js";
 import { m } from "$lib/paraglide/messages";
@@ -108,7 +109,7 @@ describe("ChatService stream finalization", () => {
 
 describe("ChatService answers that break off mid-stream", () => {
   // Some text arrives and is rendered, then the stream fails.
-  const brokenOff = () =>
+  const brokenOff = (text = "Biblioteket har öppet ") =>
     vi.fn().mockImplementation(async ({ callbacks }) => {
       await callbacks.onOpen();
       callbacks.onFirstChunk({
@@ -117,22 +118,37 @@ describe("ChatService answers that break off mid-stream", () => {
         answer: "",
         references: []
       });
-      callbacks.onText({
-        session_id: "session-1",
-        answer: "Biblioteket har öppet ",
-        references: []
-      });
+      callbacks.onText({ session_id: "session-1", answer: text, references: [] });
       await new Promise((resolve) => setTimeout(resolve, 100));
       throw new EneoError("The AI response stream ended unexpectedly.", "SERVER", 200, 0);
     });
 
-  it("writes the failure into the answer in the signed-in chat", async () => {
+  it("keeps the text that arrived in the signed-in chat, with the failure below it", async () => {
     const chat = chatService(brokenOff());
 
     await chat.askQuestion("När har biblioteket öppet?");
 
     const answer = chat.currentConversation.messages.at(-1)?.answer ?? "";
-    expect(answer.startsWith(m.chat_answer_failed())).toBe(true);
+    expect(answer.startsWith(`Biblioteket har öppet \n\n${m.chat_answer_failed()}`)).toBe(true);
+  });
+
+  it.each([
+    ["in a code block", "Så här:\n\n```python\nprint(1"],
+    ["in a code block with another mark", "~~~\n```\nprint(1"],
+    ["in an example that holds a code block", "````markdown\n```\nprint(1)\n```\n"],
+    ["in the mark that ends a code block", "```\nprint(1)\n``"],
+    ["after a code block", "```\nprint(1)\n```\nKör det "],
+    ["after code within the text", "```print(1)``` skriver "]
+  ])("says that it failed in plain text when it breaks off %s", async (_where, text) => {
+    const chat = chatService(brokenOff(text));
+
+    await chat.askQuestion("Hur skriver jag ut ett tal?");
+
+    const answer = chat.currentConversation.messages.at(-1)?.answer ?? "";
+    expect(answer.startsWith(text)).toBe(true);
+    expect(marked.lexer(answer).filter(({ type }) => type === "paragraph")).toContainEqual(
+      expect.objectContaining({ text: m.chat_answer_failed() })
+    );
   });
 
   it("keeps the partial answer and hands the failure to a caller that reports it itself", async () => {

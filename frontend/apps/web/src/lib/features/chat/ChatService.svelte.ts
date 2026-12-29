@@ -20,6 +20,7 @@ import {
   type ConversationTools,
   type SSE
 } from "@eneo/eneo-js";
+import { marked } from "marked";
 import { SvelteMap } from "svelte/reactivity";
 import { untrack } from "svelte";
 import type { Readable } from "svelte/store";
@@ -1277,15 +1278,12 @@ export class ChatService {
             }
           }
 
-          // An orchestrated turn that stopped on a limit or an access change
-          // has already shown its synthesis and specialist steps; the notice
-          // joins that answer instead of replacing it.
+          // What has been read stays, as it does in the saved conversation.
+          // Half a citation never becomes one now.
           const failed =
             this.currentConversation.messages[this.currentConversation.messages?.length - 1];
-          failed.answer =
-            (failed.consultations?.length ?? 0) > 0 && failed.answer
-              ? `${failed.answer}\n\n${message}`
-              : message;
+          const [read] = splitPendingInref(failed.answer);
+          failed.answer = read ? withNoticeBelow(read, message) : message;
           console.error(error);
         }
       } finally {
@@ -1461,6 +1459,13 @@ export class ChatService {
 }
 
 export const [getChatService, initChatService] = createClassContext("Chat service", ChatService);
+
+function withNoticeBelow(answer: string, notice: string) {
+  // In a code block that was never ended, the notice would be read as code.
+  const below = marked.lexer(`${answer}\n\n.`).at(-1);
+  const open = below?.type === "code" ? /[`~]+/.exec(below.raw)?.[0] : undefined;
+  return `${answer}${open ? `\n${open}` : ""}\n\n${notice}`;
+}
 
 function partnerRuntimeSignature(partner: ChatPartner | undefined) {
   if (!partner) return "";
