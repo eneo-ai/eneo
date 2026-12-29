@@ -144,6 +144,22 @@ it.each(["arrives", "fails"])(
   }
 );
 
+it("does not say on the next page that more conversations could not be loaded", async () => {
+  let fail!: (error: Error) => void;
+  const asked = new Promise((_, reject) => (fail = reject));
+  list.mockReturnValueOnce(asked);
+  const { unmount } = openHistory({ total: 3 });
+  await page.getByRole("button", { name: m.load_more_conversations() }).click();
+  await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+
+  unmount();
+  fail(new Error("offline"));
+  await asked.catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve));
+
+  expect(showError).not.toHaveBeenCalled();
+});
+
 it("loads one page for two quick presses, and keeps the keyboard's place", async () => {
   let answer!: (page: object) => void;
   list.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));

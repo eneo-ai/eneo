@@ -861,9 +861,13 @@ export class ChatService {
     }
   }
 
-  /** What is on its way opens no conversation any more, and does not say that it failed. */
-  stopOpening() {
+  /**
+   * What is on its way opens no conversation and adds none to the list any more,
+   * and does not say that it failed.
+   */
+  letGo() {
     this.#opening = null;
+    this.#startNewHistory();
   }
 
   changeChatPartner(newPartner: ChatPartner) {
@@ -1546,7 +1550,7 @@ export { getChatService };
 /** The chat of the page that calls this, for as long as the page is there. */
 export function initChatService(...args: ConstructorParameters<typeof ChatService>) {
   const chat = createChatService(...args);
-  onDestroy(() => chat.stopOpening());
+  onDestroy(() => chat.letGo());
   return chat;
 }
 
