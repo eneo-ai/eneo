@@ -1,0 +1,7 @@
+[
+  "<inref id=\"{}\"/>",
+  "<inref id=\"{}\" />",
+  "<inref   id=\"{}\"\n/>",
+  "<inref id=\"{}\">",
+  "<inref id=\"{}\"></inref>"
+]

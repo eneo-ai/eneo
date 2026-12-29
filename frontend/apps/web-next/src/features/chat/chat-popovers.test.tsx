@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNameToHoldVisibleText, expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
+import { SourceList } from "./activity-sources";
 import { ComposerAttachments } from "./attachments";
 import type { Capability } from "@/features/capabilities/capabilities";
 import type { ChatCapability } from "./chat-capabilities";
 import { ChatTools, type McpServerSummary } from "./mcp-controls";
-import { McpSnippetButton } from "./message-parts";
 
 afterEach(() => {
   cleanup();
@@ -219,14 +219,23 @@ describe("ChatTools", () => {
 describe("chat dialogs", () => {
   it("shows an MCP source's snippet and returns focus to it", async () => {
     renderInChat(
-      <McpSnippetButton
-        source={{ key: "mcp-1", title: "Policy -> Avsnitt 4", sourceId: "ref-1" }}
-        snippet={{
-          uri: "https://intranat.kommun.se/policy",
-          content: "Direktupphandling får göras under **700 000 kr**.",
-          pageRange: "4, 9",
-          section: "Avsnitt 4"
-        }}
+      <SourceList
+        messageId="answer-1"
+        sources={[
+          {
+            key: "mcp-1",
+            title: "Policy -> Avsnitt 4",
+            sourceId: "ref-1",
+            origin: null,
+            pageRange: null,
+            mcpSnippet: {
+              uri: "https://intranat.kommun.se/policy",
+              content: "Direktupphandling får göras under **700 000 kr**.",
+              pageRange: "4, 9",
+              section: "Avsnitt 4"
+            }
+          }
+        ]}
       />
     );
     const trigger = screen.getByRole("button", { name: "Policy -> Avsnitt 4" });

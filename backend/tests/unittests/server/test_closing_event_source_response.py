@@ -4,7 +4,9 @@ from collections.abc import AsyncGenerator
 import pytest
 
 from eneo.main.stream_lifecycle import finalizing
+from eneo.server.protocol import sse
 from eneo.server.protocol.sse import ClosingEventSourceResponse, closing
+from tests.log_capture import chained_error, emitted, logged_errors
 
 
 def _scope() -> dict[str, object]:
@@ -193,10 +195,13 @@ async def test_a_failing_body_close_still_closes_the_sources():
             while True:
                 yield "token"
         finally:
-            raise RuntimeError("cleanup failed")
+            raise chained_error()
 
     client = _Client()
     response = ClosingEventSourceResponse(body(), closes=[_Source()])
-    await response(_scope(), client.receive, client.send)
+    with emitted(sse.logger) as records:
+        await response(_scope(), client.receive, client.send)
 
     assert source_closed
+    (record,) = logged_errors(records)
+    assert record.getMessage().startswith("Closing the response body failed: ")

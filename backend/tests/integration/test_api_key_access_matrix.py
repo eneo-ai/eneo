@@ -24,6 +24,10 @@ from uuid import uuid4
 
 import pytest
 
+from eneo.main.models import ModelId
+from eneo.roles.permissions import Permission
+from eneo.roles.role import RoleCreate
+
 # ---------------------------------------------------------------------------
 # Fixtures (same pattern as test_api_key_scope_integration.py)
 # ---------------------------------------------------------------------------
@@ -43,6 +47,33 @@ async def bearer_token(db_container, patch_auth_service_jwt, default_user):
         auth_service = container.auth_service()
         token = auth_service.create_access_token_for_user(default_user)
     return token
+
+
+@pytest.fixture
+async def api_keys_role(db_container, default_user):
+    """Tenant role carrying only Permission.API_KEYS, required to mint keys."""
+    async with db_container() as container:
+        return await container.role_repo().create_role(
+            RoleCreate(
+                name=f"key-minter-{uuid4().hex[:8]}",
+                permissions=[Permission.API_KEYS],
+                tenant_id=default_user.tenant_id,
+            )
+        )
+
+
+@pytest.fixture
+async def second_user_role_ids(app, db_container, api_keys_role):
+    """Roles for a non-admin user who may mint keys.
+
+    The tenant default ("User") role carries the assistants/apps permissions
+    the space actor needs for scoped keys; passing roles explicitly disables
+    the server-side default-role fallback, so it must be listed here.
+    """
+    async with db_container() as container:
+        default_role_id = container.tenant().default_role_id
+    assert default_role_id is not None, "app startup seeds the default role"
+    return [default_role_id, api_keys_role.id]
 
 
 @pytest.fixture
@@ -159,19 +190,18 @@ class ProbeResult:
     endpoint_name: str
     path: str
     status_code: int
-    actual: str  # "allow" or "deny"
+    actual: str  # "allow", "deny" or "error" (neither served nor refused)
     expected: str  # "allow" or "deny"
     description: str = ""
+    detail: str = ""  # response body, only kept for mismatches
 
     @property
     def is_error(self) -> bool:
-        """A 5xx on an expected-deny probe may mask a missing guard."""
-        return self.status_code >= 500 and self.expected == "deny"
+        """A 404 or 5xx shows neither that the key got in nor that it was refused."""
+        return self.actual == "error"
 
     @property
     def passed(self) -> bool:
-        if self.is_error:
-            return False
         return self.actual == self.expected
 
 
@@ -227,7 +257,7 @@ class MatrixCollector:
             f"SUMMARY: {passed}/{len(self.results)} passed, {failed} failed, {errors} errors"
         )
 
-        if failed > 0:
+        if failed or errors:
             print()
             print("FAILURES:")
             for r in self.results:
@@ -236,6 +266,8 @@ class MatrixCollector:
                         f"  {r.key_name} | {r.method} {r.endpoint_name} | "
                         f"HTTP {r.status_code} | expected={r.expected} actual={r.actual}"
                     )
+                    if r.detail:
+                        print(f"      {r.detail}")
 
         # Print probe descriptions for probes that have them
         described = {}
@@ -327,7 +359,19 @@ def _compute_expected(
     scope_type = key_cfg["scope_type"]
     res_perms = key_cfg.get("resource_permissions")
 
+    # A route may stack several require_resource_permission_for_method guards;
+    # every listed resource type must grant the method's level.
     ep_resource_type = endpoint.get("resource_type")
+    if ep_resource_type is None:
+        ep_resource_types: tuple[str, ...] = ()
+    elif isinstance(ep_resource_type, str):
+        ep_resource_types = (ep_resource_type,)
+    else:
+        ep_resource_types = tuple(ep_resource_type)
+    # Domain-layer floor: the space actor caps API-key actions by key
+    # permission, so an endpoint whose service treats the read as EDIT
+    # needs a write key regardless of HTTP method.
+    min_permission = endpoint.get("min_permission")
     ep_scope_resource = endpoint.get("scope_resource")
     requires_admin_perm = endpoint.get("requires_admin_perm", False)
     is_admin_scope = endpoint.get("is_admin_scope", False)
@@ -343,15 +387,16 @@ def _compute_expected(
         return "allow"
 
     # --- Layer 1: Method permission ---
-    required_method_perm = METHOD_PERM.get(method, "admin")
+    required_method_perm = min_permission or METHOD_PERM.get(method, "admin")
     if PERM_ORDER.get(key_perm, 0) < PERM_ORDER.get(required_method_perm, 3):
         return "deny"
 
     # --- Layer 2: Resource permission (fine-grained) ---
-    if res_perms is not None and ep_resource_type is not None:
-        granted = res_perms.get(ep_resource_type, "none")
-        if PERM_ORDER.get(granted, 0) < PERM_ORDER.get(required_method_perm, 3):
-            return "deny"
+    if res_perms is not None:
+        for resource_type in ep_resource_types:
+            granted = res_perms.get(resource_type, "none")
+            if PERM_ORDER.get(granted, 0) < PERM_ORDER.get(required_method_perm, 3):
+                return "deny"
 
     # --- Layer 3: Management permission ---
     if requires_admin_perm:
@@ -425,7 +470,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
     space_b = resource_ids["space_b_id"]
     asst_a = resource_ids["assistant_a_id"]
     asst_b = resource_ids["assistant_b_id"]
-    app_a = resource_ids.get("app_a_id")
+    app_a = resource_ids["app_a_id"]
     group_a = resource_ids["group_a_id"]
     group_b = resource_ids["group_b_id"]
     fake = "00000000-0000-0000-0000-000000000099"
@@ -475,7 +520,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "name": "asst-a-sessions",
             "method": "GET",
             "path": f"/api/v1/assistants/{asst_a}/sessions/",
-            "resource_type": "assistants",
+            "resource_type": ("assistants", "conversations"),
             "scope_resource": "assistant",
             "target_resource_key": "assistant_a_id",
         },
@@ -486,6 +531,9 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "resource_type": "assistants",
             "scope_resource": "assistant",
             "target_resource_key": "assistant_a_id",
+            "min_permission": "write",
+            "description": "SpaceActor.can_read_prompts_of_assistants() is an "
+            "EDIT action; read keys are capped below it.",
         },
         {
             "name": "asst-a-mcp-servers",
@@ -495,12 +543,13 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "scope_resource": "assistant",
             "target_resource_key": "assistant_a_id",
         },
-        # --- Conversations (resource_type="assistants", scope_resource="conversation") ---
+        # --- Conversations (router guard "assistants" + route guard "conversations",
+        #     scope_resource="conversation") ---
         {
             "name": "list-conversations",
             "method": "GET",
             "path": f"/api/v1/conversations/?assistant_id={asst_a}",
-            "resource_type": "assistants",
+            "resource_type": ("assistants", "conversations"),
             "scope_resource": "conversation",
             "target_resource_key": None,
         },
@@ -512,7 +561,6 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "resource_type": "apps",
             "scope_resource": "app",
             "target_resource_key": "app_a_id",
-            "skip": app_a is None,
         },
         {
             "name": "update-app-a",
@@ -522,7 +570,6 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "resource_type": "apps",
             "scope_resource": "app",
             "target_resource_key": "app_a_id",
-            "skip": app_a is None,
         },
         {
             "name": "app-a-runs",
@@ -531,7 +578,6 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "resource_type": "apps",
             "scope_resource": "app",
             "target_resource_key": "app_a_id",
-            "skip": app_a is None,
         },
         {
             "name": "app-a-prompts",
@@ -540,7 +586,9 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "resource_type": "apps",
             "scope_resource": "app",
             "target_resource_key": "app_a_id",
-            "skip": app_a is None,
+            "min_permission": "write",
+            "description": "SpaceActor.can_read_prompts_of_apps() is an EDIT "
+            "action; read keys are capped below it.",
         },
         # --- App Runs (resource_type="apps", scope_resource="app_run") ---
         # NOTE: Skipping fake UUID probe — scope enforcement fails-closed for
@@ -664,12 +712,12 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "scope_resource": "collection",
             "target_resource_key": "group_a_id",
         },
-        # --- Files (resource_type="knowledge", scope_resource="file") ---
+        # --- Files (resource_type="files", scope_resource="file") ---
         {
             "name": "list-files",
             "method": "GET",
             "path": "/api/v1/files/",
-            "resource_type": "knowledge",
+            "resource_type": "files",
             "scope_resource": "file",
             "target_resource_key": None,
         },
@@ -757,6 +805,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         # --- Tenant Models (admin) ---
         {
             "name": "create-tenant-completion-model",
+            "admitted_status": 422,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/completion/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -768,6 +817,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "create-tenant-embedding-model",
+            "admitted_status": 404,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/embedding/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -779,6 +829,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "create-tenant-transcription-model",
+            "admitted_status": 404,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/transcription/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -790,6 +841,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "create-tenant-image-model",
+            "admitted_status": 404,
             "method": "POST",
             "path": "/api/v1/admin/tenant-models/image/",
             "body": {"provider_id": fake, "name": "probe", "display_name": "Probe"},
@@ -843,6 +895,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "get-mcp-server-fake",
+            "admitted_status": 404,
             "method": "GET",
             "path": f"/api/v1/mcp-servers/{fake}/",
             "resource_type": None,
@@ -853,6 +906,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
         },
         {
             "name": "get-mcp-server-tools-fake",
+            "admitted_status": 404,
             "method": "GET",
             "path": f"/api/v1/mcp-servers/{fake}/tools/",
             "resource_type": None,
@@ -1197,12 +1251,12 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "requires_admin_perm": False,
             "target_resource_key": None,
         },
-        # --- Jobs ---
+        # --- Jobs (also carries require_resource_permission_for_method("jobs")) ---
         {
             "name": "list-jobs",
             "method": "GET",
             "path": "/api/v1/jobs/",
-            "resource_type": None,
+            "resource_type": "jobs",
             "scope_resource": "admin",
             "is_admin_scope": True,
             "requires_admin_perm": False,
@@ -1434,7 +1488,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "is_unguarded": True,
         },
     ]
-    return [p for p in probes if not p.get("skip", False)]
+    return probes
 
 
 # ---------------------------------------------------------------------------
@@ -1446,7 +1500,7 @@ def _build_key_configs(resource_ids: dict) -> list[dict]:
     """Build the 12 API key configs."""
     space_a = resource_ids["space_a_id"]
     asst_a = resource_ids["assistant_a_id"]
-    app_a = resource_ids.get("app_a_id")
+    app_a = resource_ids["app_a_id"]
 
     configs = [
         {"name": "tenant-read", "permission": "read", "scope_type": "tenant"},
@@ -1482,26 +1536,23 @@ def _build_key_configs(resource_ids: dict) -> list[dict]:
             "scope_type": "assistant",
             "scope_id": asst_a,
         },
+        {
+            "name": "app-read",
+            "permission": "read",
+            "scope_type": "app",
+            "scope_id": app_a,
+        },
+        {
+            "name": "app-write",
+            "permission": "write",
+            "scope_type": "app",
+            "scope_id": app_a,
+        },
     ]
 
-    if app_a is not None:
-        configs.extend(
-            [
-                {
-                    "name": "app-read",
-                    "permission": "read",
-                    "scope_type": "app",
-                    "scope_id": app_a,
-                },
-                {
-                    "name": "app-write",
-                    "permission": "write",
-                    "scope_type": "app",
-                    "scope_id": app_a,
-                },
-            ]
-        )
-
+    # ResourcePermissions also has conversations/files/jobs/prompts; fields
+    # left out default to "none", so these keys are denied on routes guarded
+    # by those types (asst-a-sessions, list-conversations, list-files, list-jobs).
     configs.extend(
         [
             {
@@ -1537,8 +1588,7 @@ def _build_key_configs(resource_ids: dict) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.api_key_matrix
-async def test_collect_access_matrix(api_client, bearer_token):
+async def test_collect_access_matrix(api_client, bearer_token, apps_enabled):
     """Create resources + keys, probe endpoints, print matrix, assert all pass."""
 
     # ---- Setup resources ----
@@ -1549,18 +1599,7 @@ async def test_collect_access_matrix(api_client, bearer_token):
     )
     asst_b = await _create_assistant(api_client, token=bearer_token, space_id=space_b)
 
-    app_a = None
-    try:
-        app_a = await _create_app(api_client, token=bearer_token, space_id=space_a)
-    except AssertionError:
-        import warnings
-
-        warnings.warn(
-            "App creation failed — all app-scoped probes and key configs will be skipped. "
-            "Ensure prerequisites (e.g. transcription model) are available for full coverage.",
-            stacklevel=1,
-        )
-
+    app_a = await _create_app(api_client, token=bearer_token, space_id=space_a)
     group_a = await _create_group(api_client, token=bearer_token, space_id=space_a)
     group_b = await _create_group(api_client, token=bearer_token, space_id=space_b)
 
@@ -1621,7 +1660,12 @@ async def test_collect_access_matrix(api_client, bearer_token):
             else:
                 continue
 
-            actual = "deny" if resp.status_code in (401, 403) else "allow"
+            if resp.status_code in (401, 403):
+                actual = "deny"
+            elif resp.is_success or resp.status_code == probe.get("admitted_status"):
+                actual = "allow"
+            else:
+                actual = "error"
 
             collector.add(
                 ProbeResult(
@@ -1633,6 +1677,7 @@ async def test_collect_access_matrix(api_client, bearer_token):
                     actual=actual,
                     expected=expected,
                     description=probe.get("description", ""),
+                    detail=resp.text[:200] if actual != expected else "",
                 )
             )
 
@@ -1646,7 +1691,6 @@ async def test_collect_access_matrix(api_client, bearer_token):
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_tenant_key_revoked_after_admin_role_removed(
     api_client, bearer_token, db_container, default_user
 ):
@@ -1691,6 +1735,14 @@ async def test_tenant_key_revoked_after_admin_role_removed(
             None,
         )
         assert user_role is not None, "Expected tenant-scoped User role to exist"
+        owner_role = next(
+            (role for role in tenant_roles if role.predefined_source == "Owner"),
+            None,
+        )
+        assert owner_role is not None, "Expected tenant-scoped Owner role to exist"
+
+    # The last admin cannot be downgraded; give the tenant a second admin first.
+    await _create_second_user(api_client, token=bearer_token, role_ids=[owner_role.id])
 
     # Use the admin API to downgrade the user's role
     resp = await api_client.post(
@@ -1712,7 +1764,6 @@ async def test_tenant_key_revoked_after_admin_role_removed(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_revoked_key_is_rejected(api_client, bearer_token):
     """A revoked API key should be rejected with 401."""
 
@@ -1743,7 +1794,6 @@ async def test_revoked_key_is_rejected(api_client, bearer_token):
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_expired_key_is_rejected(api_client, bearer_token):
     """An expired API key should be rejected with 401."""
 
@@ -1774,13 +1824,20 @@ async def test_expired_key_is_rejected(api_client, bearer_token):
 # ---------------------------------------------------------------------------
 
 
-async def _create_second_user(client, *, token):
-    """Create a second user via admin API, return (user_id, username, email)."""
+async def _create_second_user(client, *, token, role_ids):
+    """Create a second user via admin API, return (user_id, username, email).
+
+    One role must carry Permission.API_KEYS or the user cannot mint keys.
+    """
     username = f"user-{uuid4().hex[:8]}"
     email = f"{username}@example.com"
     resp = await client.post(
         "/api/v1/admin/users/",
-        json={"email": email, "username": username},
+        json={
+            "email": email,
+            "username": username,
+            "roles": [ModelId(id=r).model_dump(mode="json") for r in role_ids],
+        },
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201, resp.text
@@ -1798,14 +1855,19 @@ async def _get_bearer_token_for_user(db_container, email):
     return token
 
 
-@pytest.mark.api_key_matrix
 async def test_api_key_rejected_when_owner_deactivated(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """API key should return 403 owner_inactive when the owner is deactivated."""
 
     # 1. Create a second user and get their bearer token
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space (as admin) and add user2 as member
@@ -1845,14 +1907,19 @@ async def test_api_key_rejected_when_owner_deactivated(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_api_key_rejected_when_owner_deleted(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """API key should be rejected when the owner is deleted."""
 
     # 1. Create a second user and get their bearer token
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space (as admin) and add user2 as member, then user2 creates a key
@@ -1891,14 +1958,19 @@ async def test_api_key_rejected_when_owner_deleted(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_space_key_rejected_when_owner_removed_from_space(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """Space-scoped key should return 403 when owner is removed from the space."""
 
     # 1. Create a second user
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space (owned by admin) and add user2 as member
@@ -1938,14 +2010,19 @@ async def test_space_key_rejected_when_owner_removed_from_space(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_keys_revoked_on_user_deactivation(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """Deactivating a user should revoke all their API keys in the DB."""
 
     # 1. Create a second user and get their bearer token
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create space (as admin), add user2, then user2 creates keys
@@ -1995,14 +2072,19 @@ async def test_keys_revoked_on_user_deactivation(
             )
 
 
-@pytest.mark.api_key_matrix
 async def test_space_keys_revoked_on_member_removal(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """Removing a member from a space should revoke only their keys for that space."""
 
     # 1. Create a second user
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create two spaces, add user2 to both
@@ -2057,14 +2139,19 @@ async def test_space_keys_revoked_on_member_removal(
         )
 
 
-@pytest.mark.api_key_matrix
 async def test_reactivated_user_needs_new_keys(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """After deactivation and reactivation, old keys should remain revoked."""
 
     # 1. Create a second user
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space, add user2, create key
@@ -2110,9 +2197,12 @@ async def test_reactivated_user_needs_new_keys(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_assistant_key_rejected_when_owner_removed_from_space(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """Assistant-scoped key should be rejected when owner is removed from
     the space containing that assistant.
@@ -2122,7 +2212,9 @@ async def test_assistant_key_rejected_when_owner_removed_from_space(
     """
 
     # 1. Create a second user
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space (as admin), add user2, create an assistant
@@ -2167,9 +2259,13 @@ async def test_assistant_key_rejected_when_owner_removed_from_space(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_app_key_rejected_when_owner_removed_from_space(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
+    apps_enabled,
 ):
     """App-scoped key should be rejected when owner is removed from
     the space containing that app.
@@ -2178,7 +2274,9 @@ async def test_app_key_rejected_when_owner_removed_from_space(
     """
 
     # 1. Create a second user
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space (as admin), add user2, create an app
@@ -2192,12 +2290,7 @@ async def test_app_key_rejected_when_owner_removed_from_space(
     )
     assert resp.status_code == 200, f"Add member failed: {resp.text}"
 
-    try:
-        app_id = await _create_app(api_client, token=bearer_token, space_id=space_id)
-    except AssertionError:
-        pytest.skip(
-            "App creation requires transcription model — not available in test env"
-        )
+    app_id = await _create_app(api_client, token=bearer_token, space_id=space_id)
 
     # 3. User2 creates an app-scoped key
     result = await _create_api_key(
@@ -2211,7 +2304,7 @@ async def test_app_key_rejected_when_owner_removed_from_space(
 
     # 4. Verify the key works
     resp = await api_client.get(
-        f"/api/v1/spaces/{space_id}/applications/apps/{app_id}/",
+        f"/api/v1/apps/{app_id}/",
         headers=key_headers,
     )
     assert resp.status_code == 200, f"Key should work before removal: {resp.text}"
@@ -2225,7 +2318,7 @@ async def test_app_key_rejected_when_owner_removed_from_space(
 
     # 6. Key should be denied
     resp = await api_client.get(
-        f"/api/v1/spaces/{space_id}/applications/apps/{app_id}/",
+        f"/api/v1/apps/{app_id}/",
         headers=key_headers,
     )
     assert resp.status_code in (401, 403), (
@@ -2234,15 +2327,20 @@ async def test_app_key_rejected_when_owner_removed_from_space(
     )
 
 
-@pytest.mark.api_key_matrix
 async def test_assistant_key_revoked_on_member_removal(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """Removing a member should revoke their assistant-scoped keys for that space,
     but not their keys in other spaces."""
 
     # 1. Create a second user
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create two spaces, add user2 to both, create assistants
@@ -2300,9 +2398,12 @@ async def test_assistant_key_revoked_on_member_removal(
         )
 
 
-@pytest.mark.api_key_matrix
 async def test_invited_user_key_rejected(
-    api_client, bearer_token, db_container, patch_auth_service_jwt
+    api_client,
+    bearer_token,
+    db_container,
+    patch_auth_service_jwt,
+    second_user_role_ids,
 ):
     """A key owned by an INVITED user (not yet ACTIVE) should be rejected.
 
@@ -2314,7 +2415,9 @@ async def test_invited_user_key_rejected(
     """
 
     # 1. Create a second user (starts as ACTIVE) and get their bearer token
-    user_id, username, email = await _create_second_user(api_client, token=bearer_token)
+    user_id, username, email = await _create_second_user(
+        api_client, token=bearer_token, role_ids=second_user_role_ids
+    )
     user_token = await _get_bearer_token_for_user(db_container, email)
 
     # 2. Create a space, add user2, create a key

@@ -231,13 +231,15 @@ class CompletionModelMigrationService(BaseModelMigrationService):
         await self.session.flush()
         try:
             async with self.session.begin_nested():
-                await self.usage_service.update_usage_stats_incremental(
-                    tenant_id, from_model_id
-                )
                 if migrated_count > threshold:
+                    await self.usage_service.update_usage_stats_incremental(
+                        tenant_id, from_model_id
+                    )
                     return (False, True)
+                # One pass: a source counted on its own first could deadlock
+                # with another recount.
                 outcome = await self.usage_service.recalculate_all_usage_stats(
-                    tenant_id
+                    tenant_id, including=from_model_id
                 )
             return (outcome.success, not outcome.success)
         except Exception as e:

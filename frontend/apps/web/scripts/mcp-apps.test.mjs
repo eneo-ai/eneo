@@ -4,6 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { build } from "esbuild";
@@ -28,7 +29,7 @@ const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1"
 const address = (server) => `http://127.0.0.1:${server.address().port}`;
 const scriptTag = (script) =>
   `<script type="module">${script.replace(/<\/script/gi, "<\\/script")}</script>`;
-let appScript, hostScript, tableScript, chartHtml, fixture;
+let appScript, hostScript, tableHtml, chartHtml, fixture;
 
 before(async () => {
   appScript = await bundle(`
@@ -47,19 +48,10 @@ before(async () => {
     if (window.scenario === 'early') location.replace(window.sink+'/unapproved');
     sdk.connect().then(() => { document.querySelector('#status').textContent='ready'; });
   `);
-  chartHtml = JSON.parse(
-    execFileSync(
-      "bun",
-      [
-        "-e",
-        'import {buildChartView} from "./src/tools/charts/view"; console.log(JSON.stringify((await buildChartView()).html));'
-      ],
-      { cwd: resolve(root, "tool-runtime"), encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }
-    )
-  );
-  tableScript = await bundle(
-    `import '${resolve(root, "tool-runtime/src/tools/tabular/view/main.ts")}';`
-  );
+  // Use the self-contained pages delivered by the runtime's build:views.
+  const views = resolve(root, "tool-runtime/dist/views");
+  chartHtml = await readFile(resolve(views, "chart.html"), "utf8");
+  tableHtml = await readFile(resolve(views, "query-result.html"), "utf8");
   hostScript = await bundle(`
     import { McpAppBridge } from './src/lib/features/chat/mcp-apps/bridge.ts';
     window.calls=[]; window.loads=0;
@@ -94,7 +86,7 @@ before(async () => {
     const html = scenario.startsWith("chart-")
       ? chartHtml
       : scenario === "table"
-        ? '<div id="app"></div>' + scriptTag(tableScript)
+        ? tableHtml
         : '<div id="status">loading</div>' +
           scriptTag(
             `window.scenario=${JSON.stringify(scenario)};window.sink=${JSON.stringify(sinkOrigin)};` +
@@ -140,7 +132,7 @@ before(async () => {
       resolve(root, "backend/.venv/bin/python"),
       [
         "-c",
-        'import json,sys; from eneo.mcp_apps.presentation.sandbox import sandbox_document; from eneo.mcp_apps.domain.csp import build_app_csp; print(json.dumps({"html":sandbox_document(sys.argv[1]),"csp":build_app_csp(None,frame_ancestors=sys.argv[1])}))',
+        'import json,sys; from eneo.mcp_apps.presentation.sandbox import sandbox_document; from eneo.mcp_apps.domain.csp import build_app_csp; print(json.dumps({"html":sandbox_document([sys.argv[1]]),"csp":build_app_csp(None,frame_ancestors=sys.argv[1])}))',
         origin
       ],
       { cwd: resolve(root, "backend"), encoding: "utf8" }
@@ -223,14 +215,15 @@ for (const scenario of ["early", "late"])
 test("built-in table keeps its filter and rows across SDK display-mode changes", async () => {
   const { page, inner } = await open("table");
   try {
-    await inner.getByRole("searchbox").fill("Alpha");
+    const filter = inner.getByLabel("Filter rows", { exact: true });
+    await filter.fill("Alpha");
     await inner.getByRole("button", { name: "Larger view" }).click();
-    assert.equal(await inner.getByRole("searchbox").inputValue(), "Alpha");
+    assert.equal(await filter.inputValue(), "Alpha");
     assert.equal(await inner.locator("tbody tr").count(), 1);
     assert.equal(await inner.locator("tbody").innerText(), "Alpha");
     assert.equal(await page.evaluate(() => window.loads), 1);
     await page.evaluate(() => window.bridge.setDisplayMode("inline"));
-    assert.equal(await inner.getByRole("searchbox").inputValue(), "Alpha");
+    assert.equal(await filter.inputValue(), "Alpha");
   } finally {
     await page.close();
   }
@@ -242,45 +235,56 @@ for (const type of ["bar", "line", "pie", "scatter"])
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     try {
-      await inner.locator("#chart svg").waitFor();
+      const plot = inner.locator(".eneo-plot");
+      await plot.locator("svg").waitFor();
       assert.equal(
-        await inner.locator("#title").innerText(),
+        await inner.getByRole("heading").innerText(),
         'Budget <img src=x onerror="window.injected=true">'
       );
       assert.equal(await inner.locator("img").count(), 0);
       assert.equal(await inner.locator("body").evaluate(() => window.injected), undefined);
-      await inner.getByRole("button", { name: "Show data", exact: true }).click();
+      await inner.getByRole("button", { name: "Table", exact: true }).click();
+      await inner.getByRole("region", { name: "Rows" }).waitFor();
       assert.equal(await inner.locator("tbody tr").count(), 3);
       assert.ok((await inner.locator("tbody").innerText()).includes("30"));
       if (type === "bar") {
         // Exercise real pointer interaction, not a renderer API exposed for tests.
-        const bar = inner.locator('#chart svg path[fill="#4667d5"]').first();
+        const colors = await inner
+          .locator(".eneo-dot")
+          .evaluateAll((dots) => dots.map((dot) => dot.style.getPropertyValue("--series")));
+        const bar = plot.locator(`svg path[fill="${colors[0]}"]`).first();
         const bounds = await bar.boundingBox();
         await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-        await page.waitForTimeout(100);
-        assert.ok((await inner.locator("#chart").textContent()).includes("Budget"));
-        const plot = await inner.locator("#chart").boundingBox();
-        await page.mouse.move(plot.x + plot.width / 2, plot.y + 120);
-        await page.mouse.wheel(0, -400);
-        await page.waitForTimeout(200);
-        assert.equal(await inner.getByRole("button", { name: "Reset zoom" }).isDisabled(), false);
+        await plot.locator("svg text").filter({ hasText: "Budget" }).first().waitFor();
+        // Drag the right handle at the chart's fixed 24px margin. Wheel input
+        // belongs to the surrounding panel. The slider is 22px high, 8px up.
+        const box = await plot.boundingBox();
+        const sliderY = box.y + box.height - 8 - 11;
+        const reset = inner.getByRole("button", { name: "Reset zoom" });
+        assert.equal(await reset.isDisabled(), true);
+        await page.mouse.move(box.x + box.width - 24, sliderY);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2, sliderY, { steps: 10 });
+        await page.mouse.up();
+        await inner.getByRole("button", { name: "Reset zoom", disabled: false }).waitFor();
         const legend = inner.getByRole("button", { name: "Actual", exact: true });
+        const actual = plot.locator(`svg path[fill="${colors[1]}"]`).first();
+        await actual.waitFor();
         await legend.click();
         assert.equal(await legend.getAttribute("aria-pressed"), "false");
-        await page.waitForTimeout(100);
-        assert.equal(await inner.locator('#chart svg path[fill="#159785"]').count(), 0);
+        await actual.waitFor({ state: "detached" });
         await inner.getByRole("button", { name: "Larger view" }).click();
         assert.equal(await legend.getAttribute("aria-pressed"), "false");
         assert.equal(await page.evaluate(() => window.loads), 1);
-        assert.equal(await inner.getByRole("button", { name: "Reset zoom" }).isDisabled(), false);
-        await inner.getByRole("button", { name: "Reset zoom" }).click();
-        assert.equal(await inner.getByRole("button", { name: "Reset zoom" }).isDisabled(), true);
+        assert.equal(await reset.isDisabled(), false);
+        await reset.click();
+        assert.equal(await reset.isDisabled(), true);
         await page.evaluate(() => {
           window.theme = "dark";
           window.locale = "sv";
           window.bridge.contextChanged();
         });
-        await inner.getByRole("button", { name: "Dölj data", exact: true }).waitFor();
+        await inner.getByRole("button", { name: "Tabell", exact: true, pressed: true }).waitFor();
         assert.equal(await legend.getAttribute("aria-pressed"), "false");
         await legend.click();
         assert.equal(await legend.getAttribute("aria-pressed"), "true");
@@ -297,15 +301,15 @@ for (const type of ["bar", "line", "pie", "scatter"])
 test("static chart results leave no duplicate app, and invalid chart data fails safely", async () => {
   const { page, inner } = await open("chart-static");
   try {
-    await inner.locator("#app").waitFor({ state: "attached" });
-    assert.equal(await inner.locator("#app").isVisible(), false);
+    await inner.locator('[data-view="chart"][hidden]').waitFor({ state: "attached" });
+    assert.equal(await inner.locator(".eneo-plot").isVisible(), false);
   } finally {
     await page.close();
   }
   const failed = await open("chart-invalid");
   try {
     await failed.inner.getByRole("alert").waitFor();
-    assert.equal(await failed.inner.locator("#chart svg").count(), 0);
+    assert.equal(await failed.inner.locator(".eneo-plot svg").count(), 0);
   } finally {
     await failed.page.close();
   }

@@ -532,7 +532,12 @@ bun run lint
 ### Branch Strategy
 
 ```mermaid
-gitgraph
+---
+config:
+  gitGraph:
+    mainBranchName: develop
+---
+gitGraph
     commit id: "develop"
     branch feature/new-assistant-type
     checkout feature/new-assistant-type

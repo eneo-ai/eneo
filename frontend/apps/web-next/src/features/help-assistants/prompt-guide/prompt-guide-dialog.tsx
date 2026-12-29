@@ -433,7 +433,7 @@ function AssistantTurn({
           </div>
         </>
       ) : (
-        <MessageResponse>{turn.text}</MessageResponse>
+        <MessageResponse isAnimating={turn.isStreaming}>{turn.text}</MessageResponse>
       )}
       {turn.isStreaming && (
         <>

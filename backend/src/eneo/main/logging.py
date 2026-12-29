@@ -2,8 +2,9 @@ import json
 import logging
 import os
 import sys
+import warnings
 from datetime import datetime, timezone
-from typing import Any, Union
+from typing import Any, TextIO, Union
 
 from typing_extensions import override
 
@@ -157,14 +158,27 @@ class OTELJSONFormatter(logging.Formatter):
 ContextJSONFormatter = OTELJSONFormatter
 
 
-# Disable loggers from other packages if loglevel is INFO or above
-for _logger in logging.root.manager.loggerDict:
+# Imported after this module, and print what they cannot read: the MCP SDK a
+# tool's answer, LiteLLM a model's.
+_QUOTING_LOGGERS = ("mcp", "LiteLLM", "LiteLLM Proxy", "LiteLLM Router")
+
+# Disable loggers from other packages if loglevel is INFO or above. This reaches
+# the loggers that exist by now and those named above.
+_others_quiet = get_loglevel() > logging.DEBUG
+for _logger in [*logging.root.manager.loggerDict, *_QUOTING_LOGGERS]:
     if _logger == "eneo" or _logger.startswith("eneo."):
         continue
-    if get_loglevel() <= logging.DEBUG:
-        logging.getLogger(_logger).setLevel(logging.INFO)
-    else:
-        logging.getLogger(_logger).setLevel(logging.CRITICAL)
+    logging.getLogger(_logger).setLevel(
+        logging.CRITICAL if _others_quiet else logging.INFO
+    )
+
+if _others_quiet:
+    # The SDK's session logs through the root logger, past its own level.
+    logging.root.addFilter(
+        lambda record: not record.pathname.endswith("mcp/shared/session.py")
+    )
+    # Pydantic quotes a value of the wrong type, such as a model's answer.
+    warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
 
 # Always suppress SQLAlchemy loggers AFTER other logger configuration (too verbose for normal operation)
 # Must override the loop above which may set them to INFO/CRITICAL
@@ -179,6 +193,23 @@ for logger_name in sqlalchemy_loggers:
     sa_logger = logging.getLogger(logger_name)
     sa_logger.setLevel(logging.WARNING)
     sa_logger.propagate = False  # Don't propagate to root logger
+
+
+class _StdoutHandler(logging.StreamHandler[TextIO]):
+    """Writes to whatever `sys.stdout` is when a line is logged.
+
+    A command that reserves stdout for its JSON result redirects it while it
+    works. A handler that kept the stream from its creation, which is when a
+    module is imported, would write log lines into that result.
+    """
+
+    def __init__(self) -> None:
+        # Not StreamHandler.__init__: it assigns `stream`.
+        logging.Handler.__init__(self)
+
+    @property
+    def stream(self) -> TextIO:  # pyright: ignore[reportIncompatibleVariableOverride]  # read-only here, as in the standard library's own last-resort handler
+        return sys.stdout
 
 
 # noqa Copied from https://dev.to/taikedz/simple-python-logging-and-a-digression-on-dependencies-trust-and-copypasting-code-229o
@@ -222,7 +253,7 @@ class SimpleLogger(logging.Logger):
             self.addHandler(handler)
 
         if console is True:
-            _add_stream(logging.StreamHandler, stream=sys.stdout)
+            _add_stream(_StdoutHandler)
 
         for filepath in file_list:
             _add_stream(logging.FileHandler, filename=filepath)
