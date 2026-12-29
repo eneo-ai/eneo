@@ -2,22 +2,25 @@
 
 import asyncio
 import hashlib
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from starlette.requests import Request
 
 from eneo.authentication import api_key_resolver
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
 from eneo.database import database
 from eneo.database.database import sessionmanager
 from eneo.database.tables.api_keys_v2_table import ApiKeysV2
+from eneo.database.tables.tenant_table import Tenants
 from eneo.jobs.job_service import JobService
 from eneo.main.config import get_settings
+from tests.fixtures import mint_v2_api_key
 from tests.log_capture import emitted
 
 pytestmark = pytest.mark.integration
@@ -174,30 +177,210 @@ async def test_a_request_does_not_wait_for_another_with_the_same_key(
     assert first.status_code == 200, first.text
 
 
-async def test_signing_in_goes_on_when_no_second_connection_is_free(
-    test_settings, db_container, admin_user_api_key, monkeypatch
-) -> None:
-    """The request holds one already: waiting long for another would let a full
-    pool wait for itself."""
+@asynccontextmanager
+async def _limited_pool(test_settings, monkeypatch, size: int) -> AsyncGenerator[None]:
     settings = test_settings.model_copy(
-        update={"db_pool_size": 1, "db_pool_max_overflow": 0, "db_pool_timeout": 30}
+        update={"db_pool_size": size, "db_pool_max_overflow": 0}
     )
-    monkeypatch.setattr(database, "get_settings", lambda: settings)
-    full = database.DatabaseSessionManager()
-    full.init(test_settings.database_url)
-    monkeypatch.setattr(api_key_resolver, "sessionmanager", full)
+    pool = database.DatabaseSessionManager()
     try:
-        async with full.connect() as only:
-            assert await only.scalar(sa.text("SELECT 1")) == 1
-            async with db_container() as container, asyncio.timeout(20):
-                resolved = await container.api_key_auth_resolver().resolve(
-                    admin_user_api_key.key
-                )
-        assert resolved.key.hash_version == "sha256"
-        async with full.connect() as free_again:
-            assert await free_again.scalar(sa.text("SELECT 1")) == 1
+        with monkeypatch.context() as patch:
+            patch.setattr(database, "get_settings", lambda: settings)
+            pool.init(test_settings.database_url)
+            patch.setattr(sessionmanager, "session", pool.session)
+            yield
     finally:
-        await full.close()
+        await pool.close()
+
+
+@pytest.mark.parametrize("size", [1, 2])
+async def test_each_reader_can_record_a_use_when_the_pool_is_full(
+    size, client, test_settings, db_container, admin_user, monkeypatch
+) -> None:
+    """Every request holds a connection after the lookup. Neither upgrading
+    an old key nor recording its use may require another one."""
+    stale = datetime.now(timezone.utc) - timedelta(days=10)
+    owner = ApiKeysV2.owner_user_id == admin_user.id
+
+    async def assert_all_recorded():
+        async with db_container() as container:
+            rows = await container.session().execute(
+                sa.select(ApiKeysV2.hash_version, ApiKeysV2.last_used_at).where(owner)
+            )
+            stored = rows.all()
+        assert len(stored) == size
+        for version, stamp in stored:
+            assert version == "hmac_sha256"
+            assert stamp is not None and stamp > stale
+
+    async with db_container() as container:
+        keys = [
+            await mint_v2_api_key(
+                container.api_key_v2_repo(),
+                tenant_id=admin_user.tenant_id,
+                user_id=admin_user.id,
+            )
+            for _ in range(size)
+        ]
+        await container.session().execute(
+            sa.update(Tenants)
+            .where(Tenants.id == admin_user.tenant_id)
+            .values(api_key_policy={"auto_expire_unused_days": 7})
+        )
+        await container.session().execute(
+            sa.update(ApiKeysV2)
+            .where(owner)
+            .values(last_used_at=stale, created_at=stale)
+        )
+
+    readers = asyncio.Barrier(size)
+    lookup = ApiKeysV2Repository.get_by_hash
+
+    async def read_together(self, *args, **kwargs):
+        key = await lookup(self, *args, **kwargs)
+        await readers.wait()
+        return key
+
+    async with _limited_pool(test_settings, monkeypatch, size):
+        with monkeypatch.context() as together:
+            together.setattr(ApiKeysV2Repository, "get_by_hash", read_together)
+            async with asyncio.timeout(20), asyncio.TaskGroup() as group:
+                calls = [
+                    group.create_task(
+                        client.get("/api/v1/jobs/", headers={"X-API-Key": key.key})
+                    )
+                    for key in keys
+                ]
+        for call in calls:
+            assert call.result().status_code == 200, call.result().text
+        await assert_all_recorded()
+        async with db_container() as container:
+            maintenance = container.api_key_maintenance_service()
+            result = await maintenance.run_daily_maintenance()
+        assert result["errors"] == []
+        assert result["auto_expired"] == 0
+        # A later use is due again, this time with the current hash.
+        async with db_container() as container:
+            await container.session().execute(
+                sa.update(ApiKeysV2).where(owner).values(last_used_at=stale)
+            )
+        for key in keys:
+            again = await client.get("/api/v1/jobs/", headers={"X-API-Key": key.key})
+            assert again.status_code == 200, again.text
+        await assert_all_recorded()
+
+
+@pytest.fixture
+async def limited_read_key(db_container, admin_user_api_key):
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(ApiKeysV2)
+            .where(_minted(admin_user_api_key))
+            .values(rate_limit=1, permission="read")
+        )
+    return admin_user_api_key
+
+
+async def test_a_permission_denial_counts_as_use_but_a_rate_limit_does_not(
+    client, db_container, limited_read_key
+) -> None:
+    headers = {"X-API-Key": limited_read_key.key}
+    denied = await client.post(
+        "/api/v1/spaces/", json={"name": "Read"}, headers=headers
+    )
+    assert denied.status_code == 403, denied.text
+    assert await _last_used_at(db_container, limited_read_key) is not None
+
+    stale = datetime.now(timezone.utc) - timedelta(days=10)
+    async with db_container() as container:
+        await container.session().execute(
+            sa.update(ApiKeysV2)
+            .where(_minted(limited_read_key))
+            .values(last_used_at=stale)
+        )
+    throttled = await client.get("/api/v1/jobs/", headers=headers)
+    assert throttled.status_code == 429, throttled.text
+    assert await _last_used_at(db_container, limited_read_key) == stale
+
+
+@pytest.fixture
+def jobs_request() -> Request:
+    return Request(
+        {"type": "http", "method": "GET", "path": "/api/v1/jobs/", "headers": []}
+    )
+
+
+async def test_a_later_guard_reuses_the_connection_and_does_not_count_twice(
+    test_settings, db_container, admin_user, limited_read_key, jobs_request, monkeypatch
+) -> None:
+    async with _limited_pool(test_settings, monkeypatch, 1):
+        async with db_container(user=admin_user, tenant=admin_user.tenant) as container:
+            await container.user_service().authenticate(
+                api_key=limited_read_key.key, request=jobs_request
+            )
+            # A dependency holds the only connection and has uncommitted work.
+            await container.session().execute(
+                sa.update(ApiKeysV2)
+                .where(_minted(limited_read_key))
+                .values(name="Uncommitted")
+            )
+            jobs_request.state._required_api_key_permission = "admin"
+            with pytest.raises(api_key_resolver.ApiKeyValidationError) as refused:
+                await container.user_service().authenticate(
+                    api_key=limited_read_key.key, request=jobs_request
+                )
+            assert refused.value.code == "insufficient_permission"
+            await container.session().rollback()
+        assert await _last_used_at(db_container, limited_read_key) is not None
+        assert await _hash_version(db_container, limited_read_key) == "hmac_sha256"
+        async with db_container() as container:
+            stored = await container.api_key_auth_resolver().resolve(
+                limited_read_key.key
+            )
+            assert stored.key.name != "Uncommitted"
+
+
+async def test_a_later_guard_cannot_switch_the_authenticated_key(
+    db_container, admin_user, admin_user_api_key, jobs_request
+) -> None:
+    async with db_container() as container:
+        other = await mint_v2_api_key(
+            container.api_key_v2_repo(),
+            tenant_id=admin_user.tenant_id,
+            user_id=admin_user.id,
+        )
+    async with db_container(user=admin_user, tenant=admin_user.tenant) as container:
+        service = container.user_service()
+        user = await service.authenticate(
+            api_key=admin_user_api_key.key, request=jobs_request
+        )
+        with pytest.raises(api_key_resolver.ApiKeyValidationError) as refused:
+            await service.authenticate(api_key=other.key, request=jobs_request)
+        assert refused.value.code == "invalid_api_key"
+        assert jobs_request.state.api_key.id == user.active_api_key.id
+        lookup = await container.api_key_auth_resolver().resolve(other.key)
+        assert lookup.key.hash_version == "sha256"
+        assert lookup.key.last_used_at is None
+
+
+@pytest.mark.parametrize("write", ["replace_hash", "update_last_used_at"])
+async def test_a_failed_optional_write_leaves_the_other_one_intact(
+    client, db_container, admin_user_api_key, monkeypatch, write: str
+) -> None:
+    async def fail(self, **kwargs):
+        await self.session.execute(sa.text("SELECT 1/0"))
+
+    monkeypatch.setattr(ApiKeysV2Repository, write, fail)
+    with emitted(api_key_resolver.logger) as records:
+        response = await client.get(
+            "/api/v1/jobs/", headers={"X-API-Key": admin_user_api_key.key}
+        )
+    assert response.status_code == 200, response.text
+    assert any("Could not" in record.getMessage() for record in records)
+    expected_hash = "sha256" if write == "replace_hash" else "hmac_sha256"
+    assert await _hash_version(db_container, admin_user_api_key) == expected_hash
+    recorded = await _last_used_at(db_container, admin_user_api_key)
+    assert (recorded is None) == (write == "update_last_used_at")
 
 
 async def _hash_version(db_container, key) -> str:
@@ -240,7 +423,9 @@ async def test_an_old_key_is_found_while_another_request_replaces_its_hash(
         monkeypatch.setattr(ApiKeysV2Repository, "get_by_hash", look_up)
         found = await look_up(self, *args, **kwargs)
         async with db_container() as container:
-            await container.api_key_auth_resolver().resolve(admin_user_api_key.key)
+            await container.api_key_auth_resolver().resolve(
+                admin_user_api_key.key, upgrade_hash=True
+            )
         assert await _hash_version(db_container, admin_user_api_key) == "hmac_sha256"
         return found
 
@@ -258,7 +443,7 @@ async def test_the_first_use_of_an_old_key_goes_on_with_the_key_as_stored(
 ) -> None:
     async with db_container() as container:
         resolved = await container.api_key_auth_resolver().resolve(
-            admin_user_api_key.key
+            admin_user_api_key.key, upgrade_hash=True
         )
     assert resolved.key.hash_version == "hmac_sha256"
 
@@ -284,6 +469,7 @@ async def test_an_old_key_that_may_not_sign_in_is_refused_with_either_hash(
 
     assert refusals[0][0] == 401
     assert refusals[0] == refusals[1]
+    assert await _last_used_at(db_container, admin_user_api_key) is None
 
 
 async def test_a_key_stored_twice_is_the_one_with_the_current_hash(
@@ -293,7 +479,7 @@ async def test_a_key_stored_twice_is_the_one_with_the_current_hash(
     async with db_container() as container:
         keys = container.api_key_v2_repo()
         current = await container.api_key_auth_resolver().resolve(
-            admin_user_api_key.key
+            admin_user_api_key.key, upgrade_hash=True
         )
         await keys.create(
             **current.key.model_dump(

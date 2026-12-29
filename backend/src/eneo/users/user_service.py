@@ -115,6 +115,11 @@ _INACTIVE_OR_REMOVED = (
 )
 
 
+def _authenticated_request_key(request: Request | None) -> ApiKeyV2InDB | None:
+    key = getattr(request.state, "api_key", None) if request is not None else None
+    return key if isinstance(key, ApiKeyV2InDB) else None
+
+
 def _permission_allows(key: ApiKeyV2InDB, required: ApiKeyPermission) -> bool:
     granted = PERMISSION_LEVEL_ORDER.get(key.permission, 0)
     needed = PERMISSION_LEVEL_ORDER.get(required.value, 3)
@@ -1283,15 +1288,50 @@ class UserService:
             is_active=True,
         )
 
+    @contextlib.asynccontextmanager
+    async def _api_key_admission(
+        self, request: Request | None
+    ) -> AsyncGenerator["UserService"]:
+        """The first sign-in checks and updates the key on one connection.
+
+        Commit before the route starts, even if its own transaction will
+        roll back. A later dependency can already hold the route's connection:
+        it checks the key and its own guards there, without writing the key.
+        """
+        if _authenticated_request_key(request) is not None:
+            yield self
+            return
+
+        refusal = None
+        async with self._admission() as admission:
+            try:
+                yield admission
+            except ApiKeyValidationError as exc:
+                # A refusal does not undo a hash upgrade, or a use recorded
+                # after authentication but before route authorization.
+                refusal = exc
+        if refusal is not None:
+            raise refusal
+
     async def _resolve_api_key(
         self,
         api_key: str,
         request: Request | None = None,
         expected_tenant_id: UUID | None = None,
     ) -> tuple["UserInDB", ApiKeyV2InDB]:
+        previous_key = _authenticated_request_key(request)
         resolved = await self.api_key_auth_resolver.resolve(
-            api_key, expected_tenant_id=expected_tenant_id
+            api_key,
+            expected_tenant_id=expected_tenant_id,
+            upgrade_hash=previous_key is None,
         )
+        if previous_key is not None and previous_key.id != resolved.key.id:
+            # A second guard must validate the same principal as the first.
+            raise ApiKeyValidationError(
+                status_code=401,
+                code="invalid_api_key",
+                message="API key is invalid.",
+            )
 
         ownership = getattr(resolved.key, "ownership", ApiKeyOwnership.USER)
         if isinstance(ownership, str):
@@ -1377,14 +1417,6 @@ class UserService:
         # the first successful resolution of a key takes them. Authorization checks
         # below still run on every pass because sibling dependencies may add
         # stricter route guards to request.state between resolutions.
-        authenticated_request_key = (
-            getattr(request.state, "api_key", None) if request is not None else None
-        )
-        is_repeated_request_authentication = (
-            isinstance(authenticated_request_key, ApiKeyV2InDB)
-            and authenticated_request_key.id == resolved.key.id
-        )
-
         policy_service = ApiKeyPolicyService(
             space_service=self.space_service,
             user=None,
@@ -1401,10 +1433,7 @@ class UserService:
                 origin=origin,
                 client_ip=client_ip,
             )
-            if (
-                self.api_key_rate_limiter is not None
-                and not is_repeated_request_authentication
-            ):
+            if self.api_key_rate_limiter is not None and previous_key is None:
                 await self.api_key_rate_limiter.enforce(resolved.key)
         except ApiKeyValidationError as exc:
             await self._log_api_key_auth_failed(
@@ -1415,15 +1444,15 @@ class UserService:
             )
             raise
 
-        if not is_repeated_request_authentication:
-            await self.api_key_auth_resolver.record_use(resolved.key)
-
         if request is None:
             raise ApiKeyValidationError(
                 status_code=500,
                 code="server_configuration_error",
                 message="API key authentication requires request context.",
             )
+
+        if previous_key is None:
+            await self.api_key_auth_resolver.record_use(resolved.key)
 
         request.state.api_key = resolved.key
         request.state.api_key_permission = resolved.key.permission
@@ -1536,7 +1565,7 @@ class UserService:
                 )
                 raise
 
-        if not is_repeated_request_authentication:
+        if previous_key is None:
             await self._maybe_log_api_key_used(
                 user,
                 resolved.key,
@@ -2143,7 +2172,10 @@ class UserService:
             user_in_db = await self._get_user_from_token(token, request)
 
         elif api_key is not None:
-            user_in_db, _ = await self._resolve_api_key(api_key, request=request)
+            async with self._api_key_admission(request) as admission:
+                user_in_db, _ = await admission._resolve_api_key(
+                    api_key, request=request
+                )
 
         user_in_db = await self._admit_user(user_in_db, request)
 
@@ -2267,16 +2299,17 @@ class UserService:
             user_in_db = await self._get_user_from_token(token, request)
 
         elif api_key is not None:
-            if assistant_id is not None:
-                (
-                    assistant_space_id,
-                    assistant_tenant_id,
-                ) = await self._get_assistant_scope_context(assistant_id)
-            user_in_db, key = await self._resolve_api_key(
-                api_key,
-                request=request,
-                expected_tenant_id=assistant_tenant_id,
-            )
+            async with self._api_key_admission(request) as admission:
+                if assistant_id is not None:
+                    (
+                        assistant_space_id,
+                        assistant_tenant_id,
+                    ) = await admission._get_assistant_scope_context(assistant_id)
+                user_in_db, key = await admission._resolve_api_key(
+                    api_key,
+                    request=request,
+                    expected_tenant_id=assistant_tenant_id,
+                )
             try:
                 if assistant_id is not None:
                     await self._require_api_key_scope_for_assistant(
