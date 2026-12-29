@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { accessReview, reviewedWidget } from "./org/fixtures";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
@@ -56,7 +56,7 @@ function renderBar(
     onPause = vi.fn<Handlers["onPause"]>(async () => {})
   }: Partial<Handlers> & { isAdmin?: boolean } = {}
 ) {
-  const autosave = new WidgetAutosave(current, vi.fn());
+  const autosave = new WidgetAutosave(current, async () => current);
   renderInApp(
     <Bar autosave={autosave} isAdmin={isAdmin} onActivate={onActivate} onPause={onPause} />
   );
@@ -96,6 +96,22 @@ describe("WidgetStatusBar activation notice", () => {
   ] as const)("omits the activation notice for %s with admin=%s", (status, isAdmin) => {
     renderBar(widget({ status }), { isAdmin });
     expect(screen.queryByText(/Kontrollera vilka källor/)).toBeNull();
+  });
+});
+
+describe("WidgetStatusBar save state", () => {
+  it("does not say that everything is saved while a field holds a number it refused", async () => {
+    const { autosave } = renderBar(widget());
+    await act(async () => {
+      autosave.patch({ name: "Fråga kommunen" });
+      await autosave.flush();
+    });
+    expect(screen.getByText("Alla ändringar sparade")).toBeTruthy();
+
+    act(() => autosave.markDraft("rule-budget", true));
+    expect(screen.queryByText("Alla ändringar sparade")).toBeNull();
+    act(() => autosave.markDraft("rule-budget", false));
+    expect(screen.getByText("Alla ändringar sparade")).toBeTruthy();
   });
 });
 

@@ -100,7 +100,7 @@ export function WidgetStatusBar({
   const saveLabel =
     state.status === "saving"
       ? t("widget_admin_saving")
-      : state.status === "saved"
+      : state.status === "saved" && !state.unsaved
         ? t("widget_admin_saved")
         : state.status === "error"
           ? t("widget_admin_save_failed")
