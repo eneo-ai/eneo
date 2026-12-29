@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterable, Sequence
 from typing import Any, cast
 
@@ -11,6 +12,7 @@ from eneo.main.stream_lifecycle import (
     finalization_owner,
     finalizing,
 )
+from eneo.observability.error_log import log_error
 
 __all__ = ["ClosingEventSourceResponse", "closing"]
 
@@ -21,9 +23,9 @@ async def _close(step: str, source: object) -> None:
     try:
         with finalizing(step):
             await aclose_if_possible(source)
-    except Exception:
+    except Exception as error:
         # The other sources still get closed; the failure is reported.
-        logger.exception("Closing the %s failed", step)
+        log_error(logger, logging.ERROR, "Closing the %s failed", step, error=error)
 
 
 class ClosingEventSourceResponse(EventSourceResponse):

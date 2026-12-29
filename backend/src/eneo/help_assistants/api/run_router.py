@@ -33,6 +33,7 @@ Helper-run status transitions are **not** audit-logged — the
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -65,6 +66,7 @@ from eneo.main.container.container import Container
 from eneo.main.exceptions import NotFoundException, UnauthorizedException
 from eneo.main.logging import get_logger
 from eneo.main.models import ResourcePermission
+from eneo.observability.error_log import log_error
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
 from eneo.server.protocol.sse import ClosingEventSourceResponse, closing
@@ -150,11 +152,17 @@ def _to_event_stream(
                             answer=chunk.text or "",
                             references=_chunk_references_or_default(chunk, references),
                         ).model_dump_json()
-        except Exception:
+        except Exception as error:
             # Defense in depth: any unexpected mid-stream failure becomes a
             # terminal error event, not a raw traceback that drops the SSE
             # connection ambiguously.
-            logger.exception("Helper run %s stream failed mid-flight", run_public.id)
+            log_error(
+                logger,
+                logging.ERROR,
+                "Helper run %s stream failed mid-flight",
+                run_public.id,
+                error=error,
+            )
             yield HelperRunResponsePublic(
                 run=run_public,
                 answer="",

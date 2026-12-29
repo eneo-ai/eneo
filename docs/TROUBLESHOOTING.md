@@ -2,6 +2,11 @@
 
 This guide covers common issues encountered when setting up, deploying, or using Eneo, along with their solutions.
 
+When you deploy a release bundle, add `--env-file .env --env-file release.env` to
+the `docker compose` commands below. To avoid repeating them, run
+`export COMPOSE_ENV_FILES=.env,release.env` once in the shell (Docker Compose
+2.24 or later).
+
 ---
 
 ## 🔍 Quick Diagnosis
@@ -546,8 +551,8 @@ be reached rather than that the password was wrong.
    OPENAI_API_KEY=sk-proj-your-actual-key
    ANTHROPIC_API_KEY=sk-ant-your-actual-key
    
-   # Restart backend
-   docker compose restart backend
+   # Recreate the services: restart keeps the old values
+   docker compose up -d
    ```
 
 **Prevention**: Test API keys independently before configuring Eneo.

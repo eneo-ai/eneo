@@ -298,8 +298,8 @@ separate, explicit decision, never a side effect of expiry.
 #### Settings
 
 Every limit is an operator setting with a default. The worker and the API read them
-at start; restart after a change. A value outside its range or a failed cross-check
-stops the process at start with the reason.
+at start; recreate their containers after a change. A value outside its range or a
+failed cross-check stops the process at start with the reason.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
