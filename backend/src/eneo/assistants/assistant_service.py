@@ -516,6 +516,7 @@ def _filtered_answer(*, question_id: UUID) -> Completion:
         error_code=failure.status,
         error_reason=failure.code,
         error_cause=failure.to_exception(),
+        finish_reason="content_filter",
         stop=True,
     )
 

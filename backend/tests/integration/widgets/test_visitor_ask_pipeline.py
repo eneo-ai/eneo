@@ -1597,6 +1597,34 @@ async def test_truncated_specialist_is_charged_but_hidden_live_and_on_reload(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
+async def test_an_answer_that_a_content_filter_stops_costs_the_widget_what_it_used(
+    client, admin_token, active_widget, visitor_pipeline
+):
+    visitor_pipeline["seen"].stream = [
+        Completion(text="Biblioteket har öppet "),
+        Completion(
+            stop=True,
+            finish_reason="content_filter",
+            usage=TokenUsage(prompt_tokens=30, completion_tokens=7),
+        ),
+    ]
+    public, widget_id = active_widget["public_id"], active_widget["id"]
+
+    events = await _ask(client, public, await _mint(client, public))
+
+    kind, failure = events[-1]
+    assert (kind, failure["code"]) == ("error", "answer_unavailable")
+    usage = (
+        await client.get(
+            f"/api/v1/widgets/{widget_id}/usage/", headers=_auth(admin_token)
+        )
+    ).json()
+    assert (usage["budget_used_today"], usage["reserved_today"]) == (30 + 7, 0)
+    assert [day["questions"] for day in usage["days"]] == [1]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
 async def test_a_visitor_is_told_of_a_limit_while_the_turn_holds_its_transaction(
     client, active_widget, package_specialist, visitor_pipeline
 ):

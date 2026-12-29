@@ -687,6 +687,33 @@ async def test_aborted_stream_retains_uncertain_charge_but_deletes_private_conte
     deps.usage.delete_session.assert_awaited_once_with(deps.session.id)
 
 
+@pytest.mark.parametrize(
+    ("finish_reason", "charged"),
+    [("content_filter", [(120, 80)]), (None, [])],
+    ids=["stopped by a content filter", "interrupted"],
+)
+async def test_an_answer_that_failed_is_charged_for_what_it_used_when_that_is_known(
+    finish_reason, charged
+):
+    async def chunks():
+        yield Completion(text="Hej", response_type=ResponseType.TEXT)
+        yield Completion(
+            error="No more came.",
+            response_type=ResponseType.ERROR,
+            finish_reason=finish_reason,
+            stop=True,
+        )
+
+    service, deps = _service(ask_result=_ask_result(_stored_session(), chunks()))
+    response = await service.ask(
+        _principal(_widget()), question="q", session_id=None, client_ip=None
+    )
+    await _drain(response)
+
+    assert [call.args[1:] for call in deps.budget.settle.await_args_list] == charged
+    deps.budget.release.assert_not_awaited()
+
+
 @pytest.mark.parametrize("send_call", [False, True])
 async def test_interrupted_orchestration_settles_only_dispatched_calls(send_call):
     from eneo.completion_models.domain.execution_budget import ExecutionBudget

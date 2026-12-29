@@ -304,7 +304,8 @@ class Completion:
     # same turn. Never persisted.
     reference_url: Optional[str] = None
     stop: bool = False
-    # The stream ending does not imply the provider finished its answer.
+    # The stream ending does not imply the provider finished its answer. On an
+    # ERROR event: the provider ended the answer, and what it used is known.
     finish_reason: StreamFinishReason | None = None
     error: Optional[str] = None
     error_code: Optional[int] = None
