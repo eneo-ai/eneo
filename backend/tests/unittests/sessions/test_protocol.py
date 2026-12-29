@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from eneo.info_blobs.info_blob import InfoBlobInDB
 from eneo.questions.question import Message, MessageFeedback, Question, ToolCallInfo
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session import SessionInDB, SessionMetadataPublic
@@ -225,6 +226,45 @@ def test_conversation_payload_carries_each_answers_rating_beside_the_session_rat
     # The conversation-level rating is reported separately and unchanged.
     assert public.feedback is not None
     assert public.feedback.value == 1
+
+
+def test_question_public_says_which_knowledge_each_source_was_found_in():
+    def source(**found_in: object) -> InfoBlobInDB:
+        return InfoBlobInDB.model_validate(
+            {
+                "id": uuid4(),
+                "title": "Riktlinje.pdf",
+                "text": "Bygglov krävs.",
+                "embedding_model_id": uuid4(),
+                "user_id": uuid4(),
+                "tenant_id": uuid4(),
+                "size": 14,
+                "source_id": uuid4(),
+                "version_state": "active",
+                "original_available": False,
+                **found_in,
+            }
+        )
+
+    collection, website, integration = uuid4(), uuid4(), uuid4()
+    question = _question(
+        info_blobs=[
+            source(group_id=collection),
+            source(website_id=website),
+            source(integration_knowledge_id=integration),
+        ]
+    )
+
+    references = to_question_public(question).references
+
+    assert [
+        (ref.group_id, ref.website_id, ref.integration_knowledge_id)
+        for ref in references
+    ] == [
+        (collection, None, None),
+        (None, website, None),
+        (None, None, integration),
+    ]
 
 
 def test_question_public_omits_the_rater():

@@ -34,17 +34,7 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    try:
-        await startup()
-    except Exception as error:
-        # Even a configuration error can wrap a driver message with query parameters.
-        message = "Startup failed"
-        if isinstance(
-            error, (ObjectContentConfigurationError, ObjectStoreConnectionError)
-        ):
-            message += ": check the object storage configuration"
-        log_error(logger, logging.ERROR, message, error=error)
-        raise
+    await startup()
     # The loopback internal-MCP servers are mounted sub-apps; Starlette does
     # not run a mounted app's lifespan, so the parent must drive their session
     # managers. Skip in OpenAPI-only mode (no startup deps, no requests served).
@@ -62,6 +52,23 @@ async def lifespan(app: FastAPI):
 
 
 async def startup():
+    """Start the services the API and the workers share.
+
+    A failure stops the process, so it is logged here, once for each of them.
+    """
+    try:
+        await _start_services()
+    except (ObjectContentConfigurationError, ObjectStoreConnectionError) as error:
+        # Eneo's own sentence: it tells the operator what to change.
+        log_error(logger, logging.ERROR, "Startup failed: %s", str(error), error=error)
+        raise
+    except Exception as error:
+        # Any other message can quote a driver and its query parameters.
+        log_error(logger, logging.ERROR, "Startup failed", error=error)
+        raise
+
+
+async def _start_services():
     settings = get_settings()
     # Skip all startup dependencies when in OpenAPI-only mode
     if settings.openapi_only_mode:
@@ -73,10 +80,9 @@ async def startup():
     # be available before object-content imports or loads that configuration.
     # The root encryption key remains deployment bootstrap material.
     encryption_key = None if settings.testing else settings.encryption_key
-    object_content_runtime.start(
-        encryption=EncryptionService(encryption_key),
-    )
+    object_content_runtime.start(encryption=EncryptionService(encryption_key))
     aiohttp_client.start()
+    refusal: Exception | None = None
     try:
         await object_content_runtime.validate_configuration()
     except ObjectStoreConnectionDatabaseUnavailable:
@@ -84,20 +90,36 @@ async def startup():
         # any other transient storage dependency failure and retry through
         # readiness and reconciliation after startup.
         pass
-    except (ObjectContentConfigurationError, ObjectStoreConnectionError):
-        await object_content_runtime.stop()
-        await sessionmanager.close()
-        await aiohttp_client.stop()
-        raise
+    except (ObjectContentConfigurationError, ObjectStoreConnectionError) as error:
+        refusal = error
     except ObjectContentUnavailableError:
         # A transient database/store outage is a readiness failure. The process
         # remains live and retries the binding check on readiness and every
         # reconciliation attempt.
         pass
+    if refusal is not None:
+        # Not in the handler: an error while closing would be logged as if the
+        # refusal had caused it.
+        await _close_after_refused_start()
+        raise refusal
     await job_manager.init()
 
     # init predefined roles
     await init_predefined_roles()
+
+
+async def _close_after_refused_start():
+    """Close what the start had opened. One that cannot close is logged: it must
+    neither replace the refusal nor keep the others open."""
+    for service, close in (
+        ("object storage", object_content_runtime.stop),
+        ("the database pool", sessionmanager.close),
+        ("the HTTP client", aiohttp_client.stop),
+    ):
+        try:
+            await close()
+        except Exception as error:
+            log_error(logger, logging.ERROR, "Closing %s failed", service, error=error)
 
 
 async def drain_streamed_turns():

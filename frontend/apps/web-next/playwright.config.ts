@@ -29,6 +29,8 @@ export default defineConfig({
     {
       name: "smoke",
       testMatch: /.*\.spec\.ts/,
+      // The manual two-build check must be able to replace the running server.
+      testIgnore: process.env.TWO_RELEASE_SWAP_CMD ? [] : /two-release\.spec\.ts$/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"], storageState: STORAGE_STATE }
     },

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass
 from time import monotonic
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from eneo.main.config import get_settings
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 
 logger = get_logger(__name__)
 
@@ -416,10 +418,12 @@ class ToolApprovalManager:
                 ),
             )
         except (KeyError, ValueError, TypeError, AttributeError) as exc:
-            logger.warning(
+            log_error(
+                logger,
+                logging.WARNING,
                 "Malformed approval context payload",
-                extra={"approval_id": approval_id, "error_type": type(exc).__name__},
-                exc_info=True,
+                error=exc,
+                extra={"approval_id": approval_id},
             )
             return ToolApprovalContextLookupResult(status="not_found")
 
