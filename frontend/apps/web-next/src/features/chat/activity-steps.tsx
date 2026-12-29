@@ -4,8 +4,6 @@ import {
   Check,
   Clock,
   FileText,
-  Folder,
-  Globe,
   LoaderCircle,
   ShieldCheck,
   ShieldX,
@@ -19,6 +17,7 @@ import { cn } from "@/lib/utils";
 import type { Activity, ActivityStep, StepStatus, ToolCall } from "./activity";
 import type { TurnDurations } from "./activity-timings";
 import { formatSeconds } from "./format";
+import { KnowledgeOriginLabel } from "./knowledge-origin-label";
 import { ToolCallList } from "./tool-call-list";
 import { skillName, toolPresentation } from "./tool-presentation";
 
@@ -161,33 +160,32 @@ function StepDetails({
             defaultIsOpen={false}
           >
             <div className="text-ax-text-secondary text-[12.5px] leading-relaxed">
-              <MessageResponse>{step.text}</MessageResponse>
+              <MessageResponse isAnimating={step.status === "running"}>{step.text}</MessageResponse>
             </div>
           </Collapsible>
         </div>
       );
     case "knowledge":
+      if (step.origins.length === 0 && step.hits === null) return null;
       return (
         <div className="flex flex-col gap-1.5">
           {step.origins.length > 0 && (
             <ul className="flex flex-wrap gap-1.5">
-              {step.origins.map((origin) => {
-                const Icon = origin.kind === "website" ? Globe : Folder;
-                return (
-                  <li
-                    key={origin.id}
-                    className="bg-ax-card border-ax-border rounded-ax-inner inline-flex h-6 max-w-full items-center gap-1.5 border px-2 text-xs font-medium"
-                  >
-                    <Icon aria-hidden="true" className="size-3 shrink-0" />
-                    <span className="truncate">{origin.name}</span>
-                  </li>
-                );
-              })}
+              {step.origins.map((origin) => (
+                <li
+                  key={origin.id}
+                  className="bg-ax-card border-ax-border rounded-ax-inner inline-flex h-6 max-w-full items-center gap-1.5 border px-2 text-xs font-medium"
+                >
+                  <KnowledgeOriginLabel origin={origin} iconSize={12} nameClassName="truncate" />
+                </li>
+              ))}
             </ul>
           )}
-          <p className="text-ax-text-secondary text-[12.5px]">
-            {t("chat_activity_knowledge_hits", { count: step.hits })}
-          </p>
+          {step.hits !== null && (
+            <p className="text-ax-text-secondary text-[12.5px]">
+              {t("chat_activity_knowledge_hits", { count: step.hits })}
+            </p>
+          )}
         </div>
       );
     case "tool": {

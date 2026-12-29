@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { IntegrationKnowledge } from "@/features/knowledge/knowledge";
+import { makeIntegration } from "@/features/spaces/testing/space-fixture";
 import type { Schema } from "@/lib/api/models";
 import type { ChatPartner } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -10,6 +12,7 @@ import { PHONE_VIEWPORT, setViewport } from "@/test/setup-dom";
 import { Composer } from "./composer";
 import { ChatTools } from "./mcp-controls";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
+import { partnerKnowledge } from "./partner-knowledge";
 import { useAttachments } from "./use-attachments";
 
 afterEach(cleanup);
@@ -29,6 +32,7 @@ function Harness({
   initial = "",
   sendBlocked = null,
   unavailable = null,
+  knowledge = partner.knowledge,
   knowledgeMode,
   beforeAnswer = false
 }: {
@@ -39,6 +43,7 @@ function Harness({
   initial?: string;
   sendBlocked?: string | null;
   unavailable?: string | null;
+  knowledge?: ChatPartner["knowledge"];
   knowledgeMode?: "tool" | "inject";
   beforeAnswer?: boolean;
 }) {
@@ -57,7 +62,7 @@ function Harness({
       placeholder="Fråga Upphandlingsassistenten"
       attachments={attachments}
       onOpenFileDialog={vi.fn()}
-      knowledge={partner.knowledge}
+      knowledge={knowledge}
       knowledgeMode={knowledgeMode}
       beforeAnswer={beforeAnswer}
     />
@@ -293,6 +298,38 @@ it.each([
   renderInApp(<Harness knowledgeMode={mode} />);
   fireEvent.click(screen.getByRole("button", { name: /Kunskap: Upphandling/ }));
   expect(await screen.findByText(hint)).toBeTruthy();
+});
+
+describe("knowledge from SharePoint", () => {
+  const sharePoint = makeIntegration({ name: "Styrdokument" }) as unknown as IntegrationKnowledge;
+
+  it("is named in the composer of an assistant that has no other knowledge", () => {
+    renderComposer({ knowledge: partnerKnowledge({ integration_knowledge_list: [sharePoint] }) });
+    expect(screen.getByRole("button", { name: "Kunskap: Styrdokument" })).toBeTruthy();
+  });
+
+  it("is listed after collections and websites, each with its kind and name", async () => {
+    renderComposer({
+      knowledge: partnerKnowledge({
+        groups: [{ id: "g1", name: "Upphandling" }],
+        websites: [{ id: "w1", name: null, url: "https://www.riksdagen.se" }],
+        integration_knowledge_list: [sharePoint]
+      })
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Kunskap: Upphandling +2" }));
+    const popover = await screen.findByRole("dialog", { name: "Kunskap som assistenten söker i" });
+    const sources = within(popover).getAllByRole("listitem");
+    // The kind is an icon to the eye, so it is there in words for a screen reader.
+    expect(sources.map((source) => source.textContent)).toEqual([
+      "Samling: Upphandling",
+      "Webbplats: https://www.riksdagen.se",
+      "SharePoint: Styrdokument"
+    ]);
+    expect(sources[2]!.querySelector("img")?.getAttribute("src")).toBe(
+      "/integration-logos/sharepoint.png"
+    );
+    await expectNoAxeViolations(document.body);
+  });
 });
 
 describe("Composer panels", () => {

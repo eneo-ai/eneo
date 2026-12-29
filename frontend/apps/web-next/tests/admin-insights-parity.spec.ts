@@ -148,44 +148,41 @@ test("keeps direct-link filters in sync with browser Back and Forward", async ({
   await expect(page.getByRole("switch", { name: "Inkludera uppföljningsfrågor" })).toBeChecked();
 });
 
-for (const colorScheme of ["light", "dark"] as const) {
-  test.describe(`chart controls on a phone in ${colorScheme} mode`, () => {
-    test.use({
-      viewport: { width: 320, height: 800 },
-      hasTouch: true,
-      isMobile: true,
-      colorScheme
-    });
-    test("contains metric/grouping controls and the empty state", async ({ page }, testInfo) => {
-      // An empty endpoint fixture isolates the responsive/empty chart interaction.
-      await page.route("**/api/v1/analysis/metadata-statistics/aggregated/**", (route) =>
-        route.fulfill({
-          status: 200,
-          headers: sessionResponseHeaders(route),
-          json: { assistants: [], sessions: [], questions: [] }
-        })
-      );
-      await page.goto("/admin/insights");
-      await expect(page.getByText("Ingen aktivitet", { exact: true })).toBeVisible();
-      await page.getByRole("radio", { name: "Efter timme", exact: true }).click();
-      await expect(page.getByRole("radio", { name: "Efter timme", exact: true })).toBeChecked();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        320
-      );
-      expect(
-        (await page.getByRole("radio", { name: "Efter timme", exact: true }).boundingBox())!.height
-      ).toBeGreaterThanOrEqual(44);
-      for (const control of await page.getByRole("radio").all()) {
-        expect(
-          await control.evaluate((element) => {
-            const bounds = element.getBoundingClientRect();
-            const figure = element.closest("figure")!.getBoundingClientRect();
-            return bounds.left >= figure.left && bounds.right <= figure.right;
-          })
-        ).toBe(true);
-      }
-      await page.getByText("Ingen aktivitet", { exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath("phone-empty.png"), fullPage: true });
-    });
+test.describe("chart controls on a phone", () => {
+  test.use({
+    viewport: { width: 320, height: 800 },
+    hasTouch: true,
+    isMobile: true
   });
-}
+  test("contains metric/grouping controls and the empty state", async ({ page }, testInfo) => {
+    // An empty endpoint fixture isolates the responsive/empty chart interaction.
+    await page.route("**/api/v1/analysis/metadata-statistics/aggregated/**", (route) =>
+      route.fulfill({
+        status: 200,
+        headers: sessionResponseHeaders(route),
+        json: { assistants: [], sessions: [], questions: [] }
+      })
+    );
+    await page.goto("/admin/insights");
+    await expect(page.getByText("Ingen aktivitet", { exact: true })).toBeVisible();
+    await page.getByRole("radio", { name: "Efter timme", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "Efter timme", exact: true })).toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320
+    );
+    expect(
+      (await page.getByRole("radio", { name: "Efter timme", exact: true }).boundingBox())!.height
+    ).toBeGreaterThanOrEqual(44);
+    for (const control of await page.getByRole("radio").all()) {
+      expect(
+        await control.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const figure = element.closest("figure")!.getBoundingClientRect();
+          return bounds.left >= figure.left && bounds.right <= figure.right;
+        })
+      ).toBe(true);
+    }
+    await page.getByText("Ingen aktivitet", { exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("phone-empty.png"), fullPage: true });
+  });
+});

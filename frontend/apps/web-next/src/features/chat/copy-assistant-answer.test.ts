@@ -48,6 +48,12 @@ describe("getPreferredAssistantCopyFormat", () => {
 });
 
 describe("assistantRichTextClipboardPayload", () => {
+  it("keeps a date after a broken citation", async () => {
+    const payload = await assistantRichTextClipboardPayload('Ansök <inref id="a5477f85.31/03.');
+    expect(payload.plainText).toContain("31/03.");
+    expect(await payload.html()).toContain("31/03.");
+  });
+
   it.each([
     '**Answer** <inref id="aaaaaaaa"/> <script>alert(1)</script> [link](javascript:alert(1))',
     "Start $P$.\n\n\\[A = P(1+r)^n\\]\n\nPriser: $5 och $10.",

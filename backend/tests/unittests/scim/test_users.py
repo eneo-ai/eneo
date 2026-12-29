@@ -310,21 +310,6 @@ class TestPatchUser:
         )
         assert res.json()["active"] is False
 
-    async def test_deactivate_user_returns_state_inactive(
-        self, client: AsyncClient, mock_service: AsyncMock
-    ):
-        user = _make_scim_user()
-        user.active = False
-        mock_service.patch_user.return_value = user
-        payload = {
-            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-            "Operations": [{"op": "Replace", "path": "active", "value": False}],
-        }
-        res = await client.patch(
-            f"/scim/v2/Users/{user.id}", json=payload, headers=AUTH
-        )
-        assert res.json()["active"] is False
-
     async def test_replace_username(self, client: AsyncClient, mock_service: AsyncMock):
         user = _make_scim_user("updated@example.com")
         mock_service.patch_user.return_value = user

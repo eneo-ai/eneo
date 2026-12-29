@@ -123,7 +123,7 @@ for (const variant of VARIANTS) {
   if (only && !only.includes(`${variant.name}-${variant.scheme}`)) continue;
   test(
     `every screen passes axe on a ${variant.name}, ${variant.scheme} mode`,
-    { tag: walkTags("@a11y-routes", variant.name) },
+    { tag: [...walkTags("@a11y-routes", variant.name), `@axe-${variant.name}-${variant.scheme}`] },
     async ({ browser, baseURL }) => {
       test.setTimeout(15 * 60_000);
       const problems: string[] = [];

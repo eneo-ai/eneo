@@ -7,7 +7,6 @@ import { WidgetAutosave } from "./autosave";
 import { reviewedWidget as widget } from "./org/fixtures";
 import { WidgetRulesFields } from "./widget-rules-fields";
 
-// With the real number field: widget-rules-fields.test.tsx replaces it.
 function Rules({ autosave }: { autosave: WidgetAutosave }) {
   const state = useSyncExternalStore(
     autosave.subscribe,
@@ -35,14 +34,15 @@ function openRules() {
   return { autosave, retention, write, type, confirm };
 }
 
-it("a shorter retention can be confirmed only while the field shows it", () => {
+// No whole number, and one outside the range.
+it.each(["14,5", "5000"])("a shorter retention cannot be confirmed over a typed %s", (typed) => {
   const { autosave, retention, type, confirm } = openRules();
 
   type("14");
   expect(confirm()).not.toBeNull();
 
-  type("14,5");
-  expect(retention.value).toBe("14,5");
+  type(typed);
+  expect(retention.value).toBe(typed);
   expect(confirm()).toBeNull();
   expect(autosave.stranded).toBe(true);
 

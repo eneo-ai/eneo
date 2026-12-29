@@ -31,7 +31,8 @@ export function textDocumentReferences<T extends McpRefLike>(refs: T[]): T[] {
   return refs.filter((ref) => !(ref.mime_type ?? "").startsWith("image/"));
 }
 
-const INREF_PATTERN = /<inref id="([0-9a-f]{8})"\/>/g;
+// A citation in every form a model writes it, as the Markdown lexer reads it.
+const INREF_PATTERN = /<inref\s+id="([0-9a-fA-F]{8})"\s*(?:\/>|>(?:\s*<\/inref>)?)/g;
 
 /**
  * Text references the answer actually cites inline, in first-citation order.
@@ -47,7 +48,7 @@ export function citedTextDocumentReferences<T extends McpRefLike>(refs: T[], ans
   const seen = new Set<string>();
   const cited: T[] = [];
   for (const match of answer.matchAll(INREF_PATTERN)) {
-    const prefix = match[1];
+    const prefix = match[1].toLowerCase();
     if (seen.has(prefix)) continue;
     seen.add(prefix);
     const ref = textRefs.find((candidate) => candidate.id.startsWith(prefix));
@@ -97,7 +98,7 @@ export function mergeAdjacentCitations<T extends McpRefLike>(
     const continuesRun = previousEnd > -1 && answer.slice(previousEnd, start).trim() === "";
     if (!continuesRun) leadOfDocumentInRun = new Map<string, string>();
 
-    const prefix = match[1];
+    const prefix = match[1].toLowerCase();
     const ref = textRefs.find((candidate) => candidate.id.startsWith(prefix));
     // An unresolved id is never suppressed: better a stray chip than a
     // silently dropped citation.

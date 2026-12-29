@@ -123,7 +123,7 @@ test("a table keeps a readable rows area in a short panel", async () => {
     }));
     assert.ok(dimensions.height >= 320, "Rows must keep useful room even when controls need space");
     assert.ok(dimensions.scroll > dimensions.height, "Long results remain scrollable");
-    await rows.press("Control+End");
+    await rows.press("PageDown");
     await page.waitForFunction(
       () =>
         document.querySelector("iframe").contentDocument.querySelector(".eneo-rows").scrollTop > 0

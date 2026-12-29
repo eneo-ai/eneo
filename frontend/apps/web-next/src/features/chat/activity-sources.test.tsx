@@ -63,6 +63,32 @@ describe("source list", () => {
     }
   );
 
+  it("keeps a document that is being read open when the answer ends without citing it", async () => {
+    api.GET.mockResolvedValue({
+      data: { text: "Gränsen är 700 000 kr.", original_available: true },
+      response: new Response("{}")
+    });
+    // The download is still being prepared.
+    api.POST.mockReturnValue(new Promise(() => {}));
+    const view = renderInApp(<SourceList messageId="answer-doc" sources={documentSources()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Upphandlingspolicy.pdf" }));
+    const dialog = await screen.findByRole("dialog", { name: "Upphandlingspolicy.pdf" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Ladda ner original" }));
+    await waitFor(() => expect(api.POST).toHaveBeenCalled());
+    const download = api.POST.mock.calls[0]![1].signal as AbortSignal;
+
+    view.rerender(<SourceList messageId="answer-doc" sources={[]} />);
+
+    expect(screen.getByRole("dialog", { name: "Upphandlingspolicy.pdf" })).toBe(dialog);
+    expect(within(dialog).getByText("Gränsen är 700 000 kr.")).toBeTruthy();
+    expect(download.aborted).toBe(false);
+
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Stäng" })[0]!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(download.aborted).toBe(true);
+    expect(screen.queryByRole("button", { name: "Upphandlingspolicy.pdf" })).toBeNull();
+  });
+
   it("links a cited document with a web address to it instead", () => {
     renderInApp(
       <SourceList messageId="answer-doc" sources={documentSources("https://example.com/p")} />
@@ -162,5 +188,68 @@ describe("source list", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Klar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("opens a SharePoint excerpt with the document's columns beside the passage", async () => {
+    const reference: Schema<"McpToolReferencePublic"> = {
+      id: "reference-1",
+      uri: "eneo://info-blob/document-1#chunk-0",
+      content:
+        "Title: Resepolicy.docx\nGiltig till: 2027-12-31\ndocument_id: document-1\n\nVälj tåg före flyg.",
+      meta: {
+        title: "Resepolicy.docx",
+        source_metadata: [
+          { name: "GiltigTill", label: "Giltig till", value: "2027-12-31T00:00:00Z", kind: "date" }
+        ]
+      }
+    };
+    const sources = mergeSources([], [], [reference]).map((source) => ({
+      ...source,
+      origin: null,
+      pageRange: null
+    }));
+    renderInApp(<SourceList messageId="answer-1" sources={sources} />);
+    expect(screen.getByText("Välj tåg före flyg.", { selector: "span" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Resepolicy.docx Utdrag 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resepolicy.docx · Utdrag 1" });
+    expect(within(dialog).getByText("Giltig till").nextElementSibling?.textContent).toBe(
+      "2027-12-31"
+    );
+    expect(within(dialog).getByText("Välj tåg före flyg.")).toBeTruthy();
+    await expectNoAxeViolations(dialog);
+  });
+
+  it("shows an excerpt whose server sent columns in another shape, without them", async () => {
+    const column = { name: "Dokumenttyp", label: "Dokumenttyp", value: "Policy" };
+    const reference: Schema<"McpToolReferencePublic"> = {
+      id: "reference-1",
+      uri: "eneo://info-blob/document-1#chunk-0",
+      content: "Välj tåg före flyg.",
+      meta: {
+        title: "Resepolicy.docx",
+        source_metadata: [
+          {},
+          null,
+          { ...column, name: undefined },
+          { ...column, label: { sv: "Dokumenttyp" } },
+          { ...column, value: null },
+          { ...column, value: ["Policy", null] },
+          column
+        ]
+      }
+    };
+    const sources = mergeSources([], [], [reference]).map((source) => ({
+      ...source,
+      origin: null,
+      pageRange: null
+    }));
+    renderInApp(<SourceList messageId="answer-1" sources={sources} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Resepolicy.docx Utdrag 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Resepolicy.docx · Utdrag 1" });
+    expect(within(dialog).getByText("Välj tåg före flyg.")).toBeTruthy();
+    expect(within(dialog).getByRole("term").textContent).toBe("Dokumenttyp");
+    expect(within(dialog).getByRole("definition").textContent).toBe("Policy");
   });
 });

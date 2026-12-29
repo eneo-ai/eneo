@@ -97,3 +97,12 @@ def transcription_model_factory(admin_user):
         return model
 
     return _create_model
+
+
+@pytest.fixture
+async def apps_enabled(db_container, transcription_model_factory) -> None:
+    """Apps need a transcription model; the tenant default serves new spaces."""
+    async with db_container() as container:
+        await transcription_model_factory(
+            container.session(), "fixture-whisper", is_default=True
+        )

@@ -71,13 +71,6 @@ async def _create_app_id(client, bearer_token: str, space_id: str) -> str:
         json={"name": f"auto-follow-app-{uuid4().hex[:8]}"},
         headers={"Authorization": f"Bearer {bearer_token}"},
     )
-    if (
-        response.status_code == 400
-        and "No transcription model available" in response.text
-    ):
-        pytest.skip(
-            "App creation requires a transcription model in this test environment."
-        )
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -268,6 +261,7 @@ async def test_publish_assistant_auto_follow_is_idempotent_for_same_target(
 async def test_publish_app_auto_follows_when_user_and_policy_allow(
     client,
     default_user_token,
+    apps_enabled,
 ):
     space_id = await _create_space_id(client, default_user_token)
     await _set_notification_policy(
