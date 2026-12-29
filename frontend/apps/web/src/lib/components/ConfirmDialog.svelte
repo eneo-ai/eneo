@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
@@ -20,7 +20,7 @@
     width?: DialogWidth;
     /** Prefix for the error message, e.g. `m.could_not_delete_service()`. */
     errorContext?: string;
-    /** Where a failure is reported: a toast, or a message inside the dialog. */
+    /** Where a failure is reported: a toast, or a message inside the dialog while it is there. */
     errorDisplay?: "toast" | "inline";
     /** Keeps the confirm button disabled, e.g. while prerequisites load. */
     confirmDisabled?: boolean;
@@ -54,6 +54,8 @@
 
   let pending = $state(false);
   let inlineError = $state<string | null>(null);
+  let isGone = false; // with the row or the page that it belongs to
+  onDestroy(() => (isGone = true));
 
   $effect(() => {
     if (open) inlineError = null;
@@ -67,11 +69,14 @@
       await onConfirm();
       open = false;
     } catch (error) {
-      if (errorDisplay === "inline") {
+      if (errorDisplay === "toast") {
+        toastError(error, errorContext);
+      } else if (isGone) {
+        // Without the dialog around it, the message has to say what it is about.
+        toastError(error, errorContext ?? title);
+      } else {
         const message = getErrorMessage(error);
         inlineError = errorContext ? `${errorContext}: ${message}` : message;
-      } else {
-        toastError(error, errorContext);
       }
     } finally {
       pending = false;
