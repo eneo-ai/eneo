@@ -10,6 +10,7 @@ These tests lock in:
 - apps repoint
 - spaces many-to-many repoint
 - source marked migrated (migrated_to_model_id)
+- the organisation's default follows, and nothing new starts on the source
 - already-migrated and same-model rejections
 """
 
@@ -30,6 +31,38 @@ from eneo.database.tables.transcription_model_migration_history_table import (
     TranscriptionModelMigrationHistory,
 )
 from eneo.main.exceptions import BadRequestException, ValidationException
+
+
+class _Api:
+    def __init__(self, client, key: str):
+        self.client = client
+        self.headers = {"X-API-Key": key}
+
+    async def new_space(self, name: str) -> str:
+        made = await self.client.post(
+            "/api/v1/spaces/", json={"name": name}, headers=self.headers
+        )
+        assert made.status_code == 201, made.text
+        return made.json()["id"]
+
+    async def new_app(self, space_id: str):
+        return await self.client.post(
+            f"/api/v1/spaces/{space_id}/applications/apps/",
+            json={"name": "App"},
+            headers=self.headers,
+        )
+
+    async def set_models(self, space_id: str, *models):
+        return await self.client.patch(
+            f"/api/v1/spaces/{space_id}/",
+            json={"transcription_models": [{"id": str(model)} for model in models]},
+            headers=self.headers,
+        )
+
+    async def model_of_a_new_app(self, space_id: str) -> str:
+        made = await self.new_app(space_id)
+        assert made.status_code == 201, made.text
+        return made.json()["transcription_model"]["id"]
 
 
 @pytest.mark.integration
@@ -98,7 +131,9 @@ class TestTranscriptionModelMigration:
         async with db_container() as container:
             session = container.session()
 
-            old_model = await transcription_model_factory(session, "whisper-old")
+            old_model = await transcription_model_factory(
+                session, "whisper-old", is_default=True
+            )
             new_model = await transcription_model_factory(session, "whisper-new")
 
             await app_factory(
@@ -129,6 +164,7 @@ class TestTranscriptionModelMigration:
                 )
             ).scalar_one()
             assert src.migrated_to_model_id is None
+            assert (src.is_default, new_model.is_default) == (True, False)
 
             result = await migration_service.migrate_model_usage(
                 from_model_id=old_model.id,
@@ -141,7 +177,9 @@ class TestTranscriptionModelMigration:
             assert result.success is True
             assert result.details["spaces"] == 1
             await session.refresh(src)
+            await session.refresh(new_model)
             assert src.migrated_to_model_id == new_model.id
+            assert (src.is_default, new_model.is_default) == (False, True)
 
     async def test_partial_migrations_reject_split_targets(
         self,
@@ -428,3 +466,95 @@ class TestTranscriptionModelMigration:
                     user=admin_user,
                     confirm_migration=True,
                 )
+
+    async def test_new_spaces_and_apps_start_on_the_model_the_default_moved_to(
+        self,
+        client,
+        db_container,
+        admin_user,
+        admin_user_api_key,
+        completion_model_factory,
+        transcription_model_factory,
+    ):
+        """The source stays enabled, and is newer than the target."""
+        api = _Api(client, admin_user_api_key.key)
+        async with db_container() as container:
+            session = container.session()
+            await completion_model_factory(session, "chat", is_default=True)
+            target = (await transcription_model_factory(session, "whisper-new")).id
+        async with db_container() as container:
+            session = container.session()
+            source = (
+                await transcription_model_factory(
+                    session, "whisper-old", is_default=True
+                )
+            ).id
+        async with db_container() as container:
+            other = (
+                await transcription_model_factory(container.session(), "whisper-other")
+            ).id
+        earlier = await api.new_space("Earlier")
+        assert await api.model_of_a_new_app(earlier) == str(source)
+
+        async with db_container() as container:
+            await container.transcription_model_migration_service().migrate_model_usage(
+                from_model_id=source,
+                to_model_id=target,
+                user=admin_user,
+                confirm_migration=True,
+            )
+
+        assert await api.model_of_a_new_app(earlier) == str(target)
+        later = await api.new_space("Later")
+        assert await api.model_of_a_new_app(later) == str(target)
+
+        # What a settings page that was opened before the migration sends.
+        refused = await api.set_models(earlier, source, other)
+        assert refused.status_code == 400
+        assert refused.json()["message"] == "The selected model is no longer available."
+        assert await api.model_of_a_new_app(earlier) == str(target)
+
+    async def test_nothing_new_starts_on_a_default_that_was_migrated_earlier(
+        self,
+        client,
+        db_container,
+        admin_user_api_key,
+        completion_model_factory,
+        transcription_model_factory,
+    ):
+        """What a migration left before it moved the default: the source is still
+        the default, and a space that was made afterwards has nothing else."""
+        api = _Api(client, admin_user_api_key.key)
+        async with db_container() as container:
+            session = container.session()
+            await completion_model_factory(session, "chat", is_default=True)
+            target = (await transcription_model_factory(session, "whisper-new")).id
+        async with db_container() as container:
+            session = container.session()
+            source = (
+                await transcription_model_factory(
+                    session, "whisper-old", is_default=True
+                )
+            ).id
+        left_behind = await api.new_space("Left behind")
+        async with db_container() as container:
+            await container.session().execute(
+                sa.update(TranscriptionModels)
+                .where(TranscriptionModels.id == source)
+                .values(migrated_to_model_id=target)
+            )
+
+        personal = await client.get(
+            "/api/v1/spaces/type/personal/", headers=api.headers
+        )
+        assert await api.model_of_a_new_app(personal.json()["id"]) == str(target)
+        later = await api.new_space("Later")
+        assert await api.model_of_a_new_app(later) == str(target)
+
+        refused = await api.new_app(left_behind)
+        assert refused.status_code == 400
+        assert "enable a transcription model in the space" in refused.json()["message"]
+        # The old model may stay with those that already have it.
+        enabled = await api.set_models(left_behind, source, target)
+        assert enabled.status_code == 200, enabled.text
+        assert await api.model_of_a_new_app(left_behind) == str(target)

@@ -73,6 +73,14 @@ class TranscriptionModel(AIModel):
         self.migrated_to_model_id = migrated_to_model_id
 
     @property
+    def can_be_chosen(self) -> bool:
+        """Whether a new space or app may be given the model.
+
+        One that was migrated still runs for those that have it.
+        """
+        return self.can_access and self.migrated_to_model_id is None
+
+    @property
     def model_name(self) -> str:
         """Return the actual model name (e.g., 'whisper-1', 'kb-whisper-large').
 

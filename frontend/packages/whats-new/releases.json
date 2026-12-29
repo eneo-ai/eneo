@@ -395,6 +395,20 @@
           }
         },
         {
+          "id": "default-model-follows-migration",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "The default model follows a migration",
+            "sv": "Standardmodellen följer med vid ett modellbyte"
+          },
+          "body": {
+            "en": "When you migrate your organisation’s default chat or transcription model, the new model becomes the default. New spaces and apps no longer get a transcription model that has been migrated.",
+            "sv": "När du byter organisationens standardmodell för chatt eller transkribering blir den nya modellen standard. Nya ytor och appar får inte längre en transkriberingsmodell som har bytts ut."
+          }
+        },
+        {
           "id": "retention-runs-in-audit-log",
           "type": "improved",
           "area": "admin",

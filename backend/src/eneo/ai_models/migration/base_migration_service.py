@@ -733,12 +733,23 @@ class BaseModelMigrationService:
     async def _mark_source_migrated(
         self, from_model_id: UUID, to_model_id: UUID
     ) -> None:
-        stmt = (
-            update(self._model_table)
-            .where(self._model_table.id == from_model_id)
-            .values(migrated_to_model_id=to_model_id)
+        """Close the source, and let the target take over as the default.
+
+        Nothing new may start on a migrated model, so the organisation's
+        default cannot stay on one.
+        """
+        model = self._model_table
+        if await self.session.scalar(
+            select(model.is_default).where(model.id == from_model_id)
+        ):
+            await self.session.execute(
+                update(model).where(model.id == to_model_id).values(is_default=True)
+            )
+        await self.session.execute(
+            update(model)
+            .where(model.id == from_model_id)
+            .values(migrated_to_model_id=to_model_id, is_default=False)
         )
-        await self.session.execute(stmt)
 
     async def _migrate_entity_type(
         self, entity_type: str, from_model_id: UUID, to_model_id: UUID, tenant_id: UUID

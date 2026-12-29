@@ -890,6 +890,45 @@ class TestSourceModelMarkedAsMigrated:
             source = (await session.execute(stmt)).scalar_one()
             assert source.migrated_to_model_id == new_model.id
 
+    async def test_the_default_moves_with_its_model(
+        self,
+        db_container,
+        completion_model_factory,
+        admin_user,
+    ):
+        """Not to the newest model, which is what is used without a default."""
+        async with db_container() as container:
+            session = container.session()
+            source = (
+                await completion_model_factory(
+                    session, "gpt-3.5-turbo", provider="openai", is_default=True
+                )
+            ).id
+            target = (
+                await completion_model_factory(session, "gpt-4", provider="openai")
+            ).id
+        async with db_container() as container:
+            newest = (
+                await completion_model_factory(
+                    container.session(), "gpt-5", provider="openai"
+                )
+            ).id
+        async with db_container() as container:
+            await container.completion_model_migration_service().migrate_model_usage(
+                from_model_id=source,
+                to_model_id=target,
+                user=admin_user,
+                confirm_migration=True,
+            )
+        async with db_container() as container:
+            defaults = await container.session().scalars(
+                select(CompletionModels.id).where(
+                    CompletionModels.id.in_([source, target, newest]),
+                    CompletionModels.is_default,
+                )
+            )
+            assert defaults.all() == [target]
+
     async def test_already_migrated_model_rejected(
         self,
         db_container,
