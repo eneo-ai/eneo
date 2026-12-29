@@ -151,6 +151,9 @@ export const MessageResponse = memo(
         )}
         plugins={answerPlugins(canHoldMath ? typeset : null)}
         controls={controls}
+        // Streamdown's default is a 400 px box with a scroll of its own. Code shows in
+        // full instead, with its toolbar sticky (message.css).
+        codeBlockMaxHeight="none"
         remend={props.isAnimating ? REMEND_OPTIONS : FINISHED_REMEND_OPTIONS}
         remarkPlugins={remark}
         rehypePlugins={rehype}

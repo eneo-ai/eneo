@@ -17,10 +17,49 @@
     margin-block: 1.25rem;
     border-color: var(--color-border);
     border-radius: var(--radius-container);
-    overflow: hidden;
+    /* clip, not hidden: hidden makes the block a scroll container of its own,
+       and its toolbar would stick to that instead of to the page. */
+    overflow: clip;
+  }
+
+  /* A long code block shows in full (message.tsx), and its language and its copy
+     and download buttons stay at the top of it while it scrolls past. Both are
+     the block's own children: each spans the whole block, so it sticks until
+     the block ends. */
+  .eneo-answer [data-streamdown="code-block"] {
+    --code-toolbar-height: 3rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--code-toolbar-height) auto;
+    gap: 0;
+    padding-block-start: 0;
+  }
+
+  .eneo-answer
+    [data-streamdown="code-block"]
+    > :is([data-streamdown="code-block-header"], :has(> [data-streamdown="code-block-actions"])) {
+    position: sticky;
+    /* A page whose own bar sticks to the top of the same scroller sets this. */
+    top: var(--answer-sticky-top, 0px);
+    grid-area: 1 / 1 / -1 / -1;
+    align-self: start;
+    height: var(--code-toolbar-height);
+  }
+
+  .eneo-answer [data-streamdown="code-block-header"] {
+    z-index: 1;
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    background-color: var(--sidebar);
+  }
+
+  .eneo-answer [data-streamdown="code-block"] > :has(> [data-streamdown="code-block-actions"]) {
+    right: auto;
+    justify-self: end;
   }
 
   .eneo-answer [data-streamdown="code-block-body"] {
+    grid-area: 2 / 1;
     font-size: 0.875rem;
     line-height: 1.7;
     overflow-wrap: normal;
@@ -59,6 +98,10 @@
   }
 
   @media (pointer: coarse) {
+    .eneo-answer [data-streamdown="code-block"] {
+      --code-toolbar-height: 4rem;
+    }
+
     .eneo-answer [data-streamdown="code-block"] button,
     .eneo-answer [data-streamdown="mermaid-block"] button {
       min-width: 44px;

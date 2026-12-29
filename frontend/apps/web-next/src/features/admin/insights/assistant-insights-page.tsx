@@ -249,7 +249,11 @@ function AnalysisTab({
           ) : null}
           {current?.status === "error" ? <ListError error={current.error} compact /> : null}
           {answer ? (
-            <MessageResponse className="text-sm leading-7" isAnimating={running}>
+            // --answer-sticky-top: a code block's toolbar sticks below the admin bar on a phone.
+            <MessageResponse
+              className="phone:group-has-[[data-phone-page-bar]]/shell:[--answer-sticky-top:3.5rem] text-sm leading-7"
+              isAnimating={running}
+            >
               {answer}
             </MessageResponse>
           ) : !current ? (
