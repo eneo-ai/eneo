@@ -124,4 +124,82 @@ describe("message parts", () => {
       "Passage 3"
     ]);
   });
+
+  it("removes the values of a SharePoint document's columns with that header", () => {
+    const passage = "Bygglov krävs för plank.\n\ndocument_id: står också i handboken\n\nSe kap. 9.";
+    const sources = mergeSources(
+      [],
+      [],
+      [
+        {
+          id: "reference-1",
+          uri: "eneo://info-blob/document-1#chunk-0",
+          content: `Title: Riktlinje.pdf\nDokumenttyp: Riktlinje\nFastställd: 2026-03-12\ndocument_id: document-1\n\n${passage}`,
+          meta: { title: "Riktlinje.pdf", info_blob_id: "document-1" }
+        }
+      ]
+    );
+
+    expect(sources[0]?.mcpSnippet?.content).toBe(passage);
+  });
+
+  it.each(["\n", "\r\n"])(
+    "reads saved multiline headers without relying on metadata (%j)",
+    (eol) => {
+      const passage = "Välj tåg.\n\ndocument_id: doc\n\nDetta ingår i dokumentet.";
+      const header = [
+        "Title: Reseplan",
+        "Anteckning: Första raden",
+        "",
+        "document_id: different",
+        "",
+        "Sista raden",
+        "document_id: doc",
+        "",
+        ""
+      ].join(eol);
+      const [source] = mergeSources(
+        [],
+        [],
+        [
+          {
+            id: "reference-1",
+            uri: "eneo://info-blob/doc#chunk-9",
+            content: header + passage
+          }
+        ]
+      );
+      expect(source?.title).toBe("Reseplan");
+      expect(source?.mcpSnippet?.content).toBe(passage);
+      expect(source?.mcpSnippet?.excerptNumber).toBe(10);
+    }
+  );
+
+  it("only strips Eneo's own header and keeps an unframed document's opening text", () => {
+    const content = "Title: Resepolicy\ndocument_id: different\n\nInledning";
+    const refs = ["eneo://info-blob/doc", "mcp://info-blob/different#chunk-0"].map((uri) => ({
+      id: "reference",
+      uri,
+      content,
+      meta: { title: "Resepolicy", info_blob_id: "doc" }
+    }));
+    const sources = mergeSources([], [], refs);
+    expect(sources.map((source) => source.mcpSnippet?.content)).toEqual([content, content]);
+  });
+
+  it("does not mistake an older clipped property header for an excerpt", () => {
+    const [source] = mergeSources(
+      [],
+      [],
+      [
+        {
+          id: "reference-1",
+          uri: "eneo://info-blob/doc#chunk-0",
+          content: "Title: Resepolicy\nAnteckning: " + "x".repeat(8159),
+          meta: { title: "Resepolicy", info_blob_id: "doc" }
+        }
+      ]
+    );
+    expect(source?.mcpSnippet?.content).toBeNull();
+  });
 });

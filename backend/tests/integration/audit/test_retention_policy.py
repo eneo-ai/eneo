@@ -121,9 +121,6 @@ async def test_retention_policy_validation(db_session, test_tenant):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skip(
-    reason="Complex transaction management - purge logic verified in service tests"
-)
 async def test_purge_old_logs(db_session, test_tenant, test_user):
     """Test purging old audit logs based on retention period."""
     # First session: Set up data

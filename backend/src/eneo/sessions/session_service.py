@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -24,6 +25,7 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.questions.question import (
     ConsultationInfo,
     MessageFeedback,
@@ -64,11 +66,13 @@ def safe_count_tokens(text: str, model_name: str | None) -> int:
         return 0
     try:
         return count_tokens(text, model_name)
-    except Exception:
-        logger.warning(
+    except Exception as error:
+        log_error(
+            logger,
+            logging.WARNING,
             "count_tokens failed; falling back to 0",
+            error=error,
             extra={"model": model_name},
-            exc_info=True,
         )
         return 0
 
@@ -168,9 +172,12 @@ async def persist_partial_question_answer(
                 "answer_chars": len(answer),
             },
         )
-    except Exception:
-        logger.exception(
+    except Exception as error:
+        log_error(
+            logger,
+            logging.ERROR,
             "Failed to persist partial chat answer on stream abort",
+            error=error,
             extra={"question_id": str(question_id)},
         )
 

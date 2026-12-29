@@ -37,9 +37,9 @@ test("creates a named group chat and honors both editor choices", async ({ page 
       await choice.uncheck();
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(dialog).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        390
-      );
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(390);
       await page.screenshot({
         path: testInfo.outputPath("group-create-phone.png"),
         animations: "disabled"

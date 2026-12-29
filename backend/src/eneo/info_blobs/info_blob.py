@@ -177,6 +177,7 @@ class InfoBlobPublicNoText(InDB):
     metadata: InfoBlobMetadata
     group_id: Optional[UUID] = None
     website_id: Optional[UUID] = None
+    integration_knowledge_id: Optional[UUID] = None
     original_available: bool
     # Properties the source system keeps about the document (SharePoint
     # columns). Empty for sources without such properties.

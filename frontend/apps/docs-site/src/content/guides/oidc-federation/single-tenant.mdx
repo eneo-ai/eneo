@@ -13,7 +13,7 @@ import { Callout, Steps, Tabs, Cards } from 'nextra/components'
     `FEDERATION_ENABLED=true` with `ENCRYPTION_KEY` and `ENEO_SUPER_API_KEY`. The operator registers the identity provider once through the sysadmin API. After that the organisation's administrators change the client ID, client secret and allowed email domains under **Administration › Sign-in (SSO)**, without a restart, and every change is audited.
   </Cards.Card>
   <Cards.Card title="Settings in the server configuration" href="#environment-variable-configuration">
-    `OIDC_*` variables in the backend `.env`, for configuration as code. Their shape is fixed, every change needs a restart, and administrators cannot change anything in Eneo.
+    `OIDC_*` variables in the backend `.env`, for configuration as code. Their shape is fixed, the services must be recreated after every change, and administrators cannot change anything in Eneo.
   </Cards.Card>
 </Cards>
 
@@ -25,7 +25,7 @@ Both modes use the same login flow: the login page redirects straight to your Id
 
 ### How the two modes differ
 
-- `FEDERATION_ENABLED` alone chooses the mode. The backend reads it at startup, so changing it needs a restart. Eneo never combines the two modes or falls back from one to the other.
+- `FEDERATION_ENABLED` alone chooses the mode. The backend reads it at startup, so recreate the services after changing it. Eneo never combines the two modes or falls back from one to the other.
 - **Stored in Eneo** (`FEDERATION_ENABLED=true`): browser sign-in uses only the provider stored on the tenant. `OIDC_DISCOVERY_ENDPOINT`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_ALLOWED_DOMAINS` are ignored, and the backend logs the names of any that are still set when it starts. Until the operator registers a provider, the login page offers only the username and password form.
 - **Server configuration** (`FEDERATION_ENABLED=false`, the default in code): browser sign-in uses only the `OIDC_*` variables and ignores anything stored on the tenant. The Sign-in page says that the operator manages sign-in in the server configuration.
 - Both modes use `PUBLIC_ORIGIN` for the redirect URI, and the `OIDC_RESOURCE_SERVER_*`, `OIDC_ACCEPTED_*`, `OIDC_TENANT_ID` and TTL settings. In stored mode a stored `canonical_public_origin` takes precedence and the stored `additional_redirect_uris` are accepted too; in server configuration only `{PUBLIC_ORIGIN}/login/callback` is.
@@ -158,8 +158,10 @@ The frontend environment template (`env_frontend.template`) carries `PUBLIC_ORIG
 
 ### Restart and test
 
+Recreate the services with the same files and profiles used for deployment. `docker compose restart` keeps the old values:
+
 ```bash
-docker compose restart backend
+docker compose --env-file .env --env-file release.env up -d
 ```
 
 Visit your Eneo instance. The login page detects the OIDC configuration and redirects you to your IdP automatically; after signing in you land back in Eneo. To reach the username/password form instead, open `/login?showUsernameAndPassword=true`.
@@ -171,7 +173,7 @@ Visit your Eneo instance. The login page detects the OIDC configuration and redi
 To update your OIDC settings:
 
 1. Edit the `OIDC_*` variables in your `.env` file
-2. Restart the backend: `docker compose restart backend`
+2. Recreate the services: `docker compose --env-file .env --env-file release.env up -d`
 
 If you need to change settings without restarting, use the [API configuration](#api-configuration) instead. To let the organisation's administrators change the client ID, client secret and allowed email domains themselves, [move the settings into Eneo](#move-the-settings-into-eneo).
 
@@ -216,7 +218,7 @@ Generate an encryption key:
 uv run python -m eneo.cli.generate_encryption_key
 ```
 
-Restart the backend after setting these variables. With `FEDERATION_ENABLED=true` the `OIDC_*` sign-in variables are ignored, as described in [How the two modes differ](#how-the-two-modes-differ).
+Recreate the services with `up -d` after setting these variables; `docker compose restart` keeps the old values. With `FEDERATION_ENABLED=true` the `OIDC_*` sign-in variables are ignored, as described in [How the two modes differ](#how-the-two-modes-differ).
 
 ### Register your application in the IdP
 
@@ -311,7 +313,7 @@ Nothing changes on upgrade: an installation configured with `OIDC_*` variables k
 <Steps>
 ### Turn on federation mode
 
-Set `FEDERATION_ENABLED=true` and `ENCRYPTION_KEY` as in [Enable federation mode](#enable-federation-mode), keep the `OIDC_*` variables, and restart the backend. OIDC sign-in has no configuration until the next step has run.
+Set `FEDERATION_ENABLED=true` and `ENCRYPTION_KEY` as in [Enable federation mode](#enable-federation-mode), keep the `OIDC_*` variables, and recreate the services with `up -d`. OIDC sign-in has no configuration until the next step has run.
 
 ### Run the move
 
@@ -363,7 +365,7 @@ For environment-variable configuration, set for example:
 OIDC_ALLOWED_DOMAINS=["your-company.com"]
 ```
 
-Restart the backend after changing this variable. Then enable `provisioning` on the tenant and set a default role:
+Recreate the services with `up -d` after changing this variable. Then enable `provisioning` on the tenant and set a default role:
 
 ```bash
 curl -X POST "https://your-domain.com/api/v1/sysadmin/tenants/{tenant_id}/" \

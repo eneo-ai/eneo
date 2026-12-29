@@ -455,7 +455,7 @@ MinIO policy files use `arn:aws:s3` syntax locally; those strings do not connect
 Eneo or MinIO to AWS.
 
 Set the root encryption key in `env_backend.env` so Eneo can store credentials
-encrypted, and restart backend and worker so they read it. Do **not** enable
+encrypted, and recreate backend and worker so they read it. Do **not** enable
 the bundled profile:
 
 ```dotenv

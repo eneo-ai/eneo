@@ -65,15 +65,17 @@ function wrapperIdOf(item: IntegrationKnowledge): string | null {
   return item.wrapper_id && item.integration_type === "sharepoint" ? item.wrapper_id : null;
 }
 
-function wrapperSource(id: string, group: IntegrationKnowledge[]): IntegrationSource | undefined {
-  const [first] = group;
+/** Items as one source: a wrapper's, or a single item. Undefined without items. */
+function toSource(id: string, items: IntegrationKnowledge[]): IntegrationSource | undefined {
+  const [first] = items;
   if (!first) return undefined;
+  const wrapped = wrapperIdOf(first) !== null;
   return {
-    kind: "wrapper",
+    kind: wrapped ? "wrapper" : "item",
     id,
-    name: wrapperName(group),
+    name: wrapped ? wrapperName(items) : first.name,
     integrationType: first.integration_type,
-    items: group,
+    items,
     embeddingModelId: first.embedding_model.id
   };
 }
@@ -82,35 +84,21 @@ function wrapperSource(id: string, group: IntegrationKnowledge[]): IntegrationSo
  * SharePoint items sharing a wrapper become one source; every other item is
  * its own. Sorted by name with `compare`: the locale's collator (Astryx
  * `useCollator().compare`), so the server's HTML and the browser's render agree.
+ * Without it, each source has the place of its first item.
  */
 export function groupIntegrationSources(
   items: readonly IntegrationKnowledge[],
-  compare: Intl.Collator["compare"]
+  compare?: Intl.Collator["compare"]
 ): IntegrationSource[] {
-  const wrappers = new Map<string, IntegrationKnowledge[]>();
-  const sources: IntegrationSource[] = [];
+  const groups = new Map<string, IntegrationKnowledge[]>();
   for (const item of items) {
-    const wrapperId = wrapperIdOf(item);
-    if (wrapperId) {
-      const group = wrappers.get(wrapperId);
-      if (group) group.push(item);
-      else wrappers.set(wrapperId, [item]);
-      continue;
-    }
-    sources.push({
-      kind: "item",
-      id: item.id,
-      name: item.name,
-      integrationType: item.integration_type,
-      items: [item],
-      embeddingModelId: item.embedding_model.id
-    });
+    const id = wrapperIdOf(item) ?? item.id;
+    const group = groups.get(id);
+    if (group) group.push(item);
+    else groups.set(id, [item]);
   }
-  for (const [id, group] of wrappers) {
-    const source = wrapperSource(id, group);
-    if (source) sources.push(source);
-  }
-  return sources.sort((a, b) => compare(a.name, b.name));
+  const sources = [...groups].flatMap(([id, group]) => toSource(id, group) ?? []);
+  return compare ? sources.sort((a, b) => compare(a.name, b.name)) : sources;
 }
 
 /** One wrapper as a source; undefined when none of `items` was imported under it. */
@@ -118,7 +106,7 @@ export function findWrapperSource(
   items: readonly IntegrationKnowledge[],
   wrapperId: string
 ): IntegrationSource | undefined {
-  return wrapperSource(
+  return toSource(
     wrapperId,
     items.filter((item) => wrapperIdOf(item) === wrapperId)
   );

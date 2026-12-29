@@ -4,9 +4,7 @@ import { useTranslations } from "use-intl";
 import { useMemo, type ComponentProps } from "react";
 import { citationNumber, useCitationRehypePlugins } from "@/components/ai-elements/citation";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { trimPartialInref } from "@/lib/chat/inref";
-
-const INREF_TAG = /<inref\s+id="([0-9a-fA-F]{8})"\s*(?:\/>|>\s*<\/inref>)/g;
+import { replaceInrefs, trimPartialInref } from "@/lib/chat/inref";
 
 /**
  * An answer's Markdown with its inline citations: each `<inref>` the
@@ -33,8 +31,7 @@ export function WidgetAnswer({
 }) {
   const t = useTranslations();
   const text = useMemo(() => {
-    const visible = streaming ? trimPartialInref(answer) : answer;
-    return visible.replace(INREF_TAG, (_tag, id: string) => {
+    return replaceInrefs(streaming ? trimPartialInref(answer) : answer, (id) => {
       const index = referenceIndex(id.toLowerCase());
       return index === null ? "" : `${index + 1}`;
     });

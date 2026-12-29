@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Optional, TypeVar, cast
 from uuid import UUID
@@ -21,6 +22,7 @@ from eneo.integration.domain.entities.integration_knowledge import (
     IntegrationKnowledge,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.security_classifications.domain.entities.security_classification import (
     SecurityClassification,
 )
@@ -61,7 +63,8 @@ def _build_or_skip(
     `space_item_tenant_id`, `space_item_user_id`, `space_item_space_id`,
     `validation_error_count`) so dashboards and alerts can match on a single
     schema rather than per-domain field names. Pydantic error payloads are
-    redacted (no `input`, no `url`) to avoid leaking row data into logs.
+    redacted (no `input`, no `url`), and the error's own text is left out, to
+    avoid leaking row data into logs.
     """
     built: list[T] = []
     for row in rows:
@@ -69,9 +72,12 @@ def _build_or_skip(
             built.append(build_fn(row))
         except ValidationError as exc:
             errors = exc.errors(include_input=False, include_url=False)
-            logger.exception(
+            log_error(
+                logger,
+                logging.ERROR,
                 "Skipping invalid %s row while loading space",
                 item_kind,
+                error=exc,
                 extra={
                     "space_item_kind": item_kind,
                     "space_item_id": getattr(row, "id", None),
