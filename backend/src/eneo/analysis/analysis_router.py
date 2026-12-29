@@ -33,6 +33,7 @@ from eneo.group_chat.presentation.deprecation import deprecated_description
 from eneo.jobs.job_manager import job_manager
 from eneo.jobs.job_models import Task
 from eneo.jobs.task_models import AnalyzeConversationInsightsTask
+from eneo.main.config import get_settings
 from eneo.main.container.container import Container
 from eneo.main.exceptions import (
     BadRequestException,
@@ -46,6 +47,7 @@ from eneo.questions.question import Message
 from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
 from eneo.server.protocol import responses
+from eneo.server.protocol.period import InstallationDatetime, PeriodEnd, PeriodStart
 from eneo.server.protocol.sse import ClosingEventSourceResponse, closing
 from eneo.sessions.session import SessionMetadataPublic, SessionPublic
 from eneo.sessions.session_protocol import (
@@ -87,10 +89,6 @@ def _normalize_datetime_range(
         from_date = now - timedelta(days=days_since)
     if to_date is None:
         to_date = now
-    if from_date.tzinfo is None:
-        from_date = from_date.replace(tzinfo=timezone.utc)
-    if to_date.tzinfo is None:
-        to_date = to_date.replace(tzinfo=timezone.utc)
     if from_date > to_date:
         raise BadRequestException("from_date must be before to_date")
     return from_date, to_date
@@ -106,10 +104,6 @@ def _default_analytics_range(
     resolved_end = (
         end_date if end_date is not None else now + timedelta(hours=1, minutes=1)
     )
-    if resolved_start.tzinfo is None:
-        resolved_start = resolved_start.replace(tzinfo=timezone.utc)
-    if resolved_end.tzinfo is None:
-        resolved_end = resolved_end.replace(tzinfo=timezone.utc)
     return resolved_start, resolved_end
 
 
@@ -145,14 +139,10 @@ async def get_counts(
 )
 async def get_metadata(
     container: Annotated[Container, Depends(get_container(with_user=True))],
-    start_date: datetime | None = None,
-    end_date: datetime | None = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
 ) -> MetadataStatistics:
-    """Data for analytics.
-
-    Note on datetime parameters:
-    - If no time is provided in the datetime, time components default to 00:00:00
-    """
+    """Data for analytics."""
     start_date, end_date = _default_analytics_range(
         start_date=start_date, end_date=end_date
     )
@@ -180,8 +170,8 @@ async def get_metadata(
 )
 async def get_assistant_activity(
     container: Annotated[Container, Depends(get_container(with_user=True))],
-    start_date: datetime | None = None,
-    end_date: datetime | None = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
 ):
     """Get assistant activity statistics for the tenant.
 
@@ -191,9 +181,6 @@ async def get_assistant_activity(
     - active_assistant_pct: Percentage of trackable assistants that are active
     - active_user_count: Number of unique users with sessions (excluding service sessions
       and deleted users)
-
-    Note on datetime parameters:
-    - If no time is provided in the datetime, time components default to 00:00:00
     """
     start_date, end_date = _default_analytics_range(
         start_date=start_date, end_date=end_date
@@ -216,22 +203,24 @@ async def get_assistant_activity(
 )
 async def get_metadata_aggregated(
     container: Annotated[Container, Depends(get_container(with_user=True))],
-    start_date: datetime | None = None,
-    end_date: datetime | None = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
     time_zone: Annotated[
         str | None,
         Query(
             max_length=100,
-            description="IANA time zone for hourly buckets; omitted uses the database session time zone.",
+            description="IANA time zone for hourly buckets; omitted uses the "
+            "installation's time zone (`DEFAULT_TIMEZONE`).",
         ),
     ] = None,
 ):
     """Aggregated data for analytics (hourly buckets)."""
-    if time_zone is not None:
-        try:
-            ZoneInfo(time_zone)
-        except (ZoneInfoNotFoundError, ValueError) as error:
-            raise BadRequestException("Invalid IANA time zone") from error
+    if time_zone is None:
+        time_zone = get_settings().default_timezone
+    try:
+        ZoneInfo(time_zone)
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise BadRequestException("Invalid IANA time zone") from error
     start_date, end_date = _default_analytics_range(
         start_date=start_date, end_date=end_date
     )
@@ -261,19 +250,17 @@ async def get_most_recent_questions(
     assistant_id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     days_since: Annotated[int, Query(ge=0, le=90)] = 30,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: PeriodStart = None,
+    to_date: PeriodEnd = None,
     include_followups: bool = False,
 ):
     """Get all the questions asked to an assistant in the last `days_since` days.
 
     `days_since`: How long back in time to get the questions.
 
-    `from_date`: Start date for filtering questions.
-        If no time is provided, time components default to 00:00:00.
+    `from_date`: Start of the period, included.
 
-    `to_date`: End date for filtering questions.
-        If no time is provided, time components default to 00:00:00.
+    `to_date`: End of the period, not included.
 
     `include_followups`: If not selected, only the first question of a session is returned.
         Order is by date ascending, but if followups are included they are grouped together
@@ -313,8 +300,8 @@ async def get_most_recent_questions_paginated(
     assistant_id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     days_since: Annotated[int, Query(ge=0, le=90)] = 30,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: PeriodStart = None,
+    to_date: PeriodEnd = None,
     include_followups: bool = False,
     limit: Annotated[int, Query(ge=1, le=200)] = DEFAULT_QUESTIONS_PAGE_LIMIT,
     cursor: str | None = None,
@@ -367,8 +354,8 @@ async def get_assistant_feedback_counts(
     assistant_id: UUID,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     days_since: Annotated[int, Query(ge=0, le=90)] = 30,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: PeriodStart = None,
+    to_date: PeriodEnd = None,
     include_followups: bool = False,
 ):
     """Count the ratings of the answers `/questions/` lists for the same filters.
@@ -422,8 +409,8 @@ async def ask_question_about_questions(
     ask_analysis: AskAnalysis,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     days_since: Annotated[int, Query(ge=0, le=90)] = 30,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: PeriodStart = None,
+    to_date: PeriodEnd = None,
     include_followups: bool = False,
 ):
     """Ask a question with the questions asked to an assistant in the last
@@ -431,11 +418,9 @@ async def ask_question_about_questions(
 
     `days_since`: How long back in time to get the questions.
 
-    `from_date`: Start date for filtering questions.
-        If no time is provided, time components default to 00:00:00.
+    `from_date`: Start of the period, included.
 
-    `to_date`: End date for filtering questions.
-        If no time is provided, time components default to 00:00:00.
+    `to_date`: End of the period, not included.
 
     `include_followups`: If not selected, only the first question of a session is returned.
         Order is by date ascending, but if followups are included they are grouped together
@@ -484,8 +469,8 @@ async def ask_unified_questions_about_questions(
     ask_analysis: AskAnalysis,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     days_since: Annotated[int, Query(ge=0, le=90)] = DEFAULT_INSIGHTS_DAYS,
-    from_date: datetime | None = None,
-    to_date: datetime | None = None,
+    from_date: PeriodStart = None,
+    to_date: PeriodEnd = None,
     include_followups: bool = False,
     assistant_id: UUID | None = None,
     group_chat_id: GroupChatIdQuery = None,
@@ -501,10 +486,8 @@ async def ask_unified_questions_about_questions(
     Args:
         ask_analysis: Contains the question and streaming preference
         days_since: How long back in time to get the questions
-        from_date: Start date to filter questions (overrides days_since).
-            If no time is provided, time components default to 00:00:00.
-        to_date: End date to filter questions (overrides days_since).
-            If no time is provided, time components default to 00:00:00.
+        from_date: Start of the period, included (overrides days_since)
+        to_date: End of the period, not included (overrides days_since)
         include_followups: If False, only returns first question of each session
         assistant_id: UUID of assistant to analyze questions for
         group_chat_id: UUID of group chat to analyze questions for
@@ -605,8 +588,8 @@ async def ask_unified_questions_about_questions(
 
 
 def _conversation_insight_request(
-    start_time: Optional[datetime] = None,
-    end_time: Optional[datetime] = None,
+    start_time: PeriodStart = None,
+    end_time: PeriodEnd = None,
     assistant_id: Optional[UUID] = None,
     group_chat_id: GroupChatIdQuery = None,
 ) -> ConversationInsightRequest:
@@ -640,22 +623,14 @@ async def get_conversation_insights(
     Get statistics about conversations for either an assistant or a group chat.
 
     Either assistant_id or group_chat_id must be provided, but not both.
-    Start time and end time are optional filters. If no time is provided in the datetime parameters,
-    time components default to 00:00:00.
+    Start time and end time are optional: without them, the last 30 days are used.
     """
-    start_time = request.start_time
-    end_time = request.end_time
-    if start_time is not None and start_time.tzinfo is None:
-        start_time = start_time.replace(tzinfo=timezone.utc)
-    if end_time is not None and end_time.tzinfo is None:
-        end_time = end_time.replace(tzinfo=timezone.utc)
-
     service = container.analysis_service()
     return await service.get_conversation_stats(
         assistant_id=request.assistant_id,
         group_chat_id=request.group_chat_id,
-        start_time=start_time,
-        end_time=end_time,
+        start_time=request.start_time,
+        end_time=request.end_time,
     )
 
 
@@ -707,11 +682,11 @@ async def get_conversation_insight_sessions(
     assistant_id: Optional[UUID] = None,
     group_chat_id: GroupChatIdQuery = None,
     limit: Annotated[Optional[int], Query(ge=1, le=100)] = DEFAULT_SESSIONS_PAGE_LIMIT,
-    cursor: Optional[datetime] = None,
+    cursor: InstallationDatetime | None = None,
     previous: bool = False,
     name_filter: Optional[str] = None,
-    start_date: Optional[datetime] = None,
-    end_date: Optional[datetime] = None,
+    start_date: PeriodStart = None,
+    end_date: PeriodEnd = None,
 ):
     """
     Get all sessions for an assistant or group chat across all
@@ -724,13 +699,11 @@ async def get_conversation_insight_sessions(
         assistant_id: UUID of the assistant (optional)
         group_chat_id: UUID of the group chat (optional)
         limit: Maximum number of sessions to return
-        cursor: Datetime to start fetching from. If no time is provided, time defaults to 00:00:00.
+        cursor: Datetime to start fetching from
         previous: Whether to fetch sessions before or after the cursor
         name_filter: Filter sessions by name
-        start_date: Start date to filter sessions (optional).
-            If no time is provided, time components default to 00:00:00.
-        end_date: End date to filter sessions (optional).
-            If no time is provided, time components default to 00:00:00.
+        start_date: Start of the period, included (optional)
+        end_date: End of the period, not included (optional)
 
     Returns:
         Paginated list of sessions
@@ -745,12 +718,6 @@ async def get_conversation_insight_sessions(
             "Only one of assistant_id or group_chat_id should be provided"
         )
 
-    if cursor is not None and cursor.tzinfo is None:
-        cursor = cursor.replace(tzinfo=timezone.utc)
-    if start_date is not None and start_date.tzinfo is None:
-        start_date = start_date.replace(tzinfo=timezone.utc)
-    if end_date is not None and end_date.tzinfo is None:
-        end_date = end_date.replace(tzinfo=timezone.utc)
     if name_filter is not None:
         name_filter = name_filter.strip() or None
     if limit is None:

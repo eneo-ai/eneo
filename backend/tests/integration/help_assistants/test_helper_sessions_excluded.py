@@ -593,14 +593,14 @@ ANALYSIS_REPO_CASES: list[
     (
         "get_session_counts_by_hour_for_tenant_excludes_helper",
         lambda repo, s: repo.get_session_counts_by_hour_for_tenant(
-            tenant_id=s["tenant_id"]
+            tenant_id=s["tenant_id"], time_zone="UTC"
         ),
         lambda result, s: _assert_total_buckets(result, 2, "session bucket"),
     ),
     (
         "get_question_counts_by_hour_for_tenant_excludes_helper",
         lambda repo, s: repo.get_question_counts_by_hour_for_tenant(
-            tenant_id=s["tenant_id"]
+            tenant_id=s["tenant_id"], time_zone="UTC"
         ),
         lambda result, s: _assert_total_buckets(result, 2, "question bucket"),
     ),
@@ -830,21 +830,9 @@ async def test_hourly_analytics_use_local_buckets_and_keep_tenant_helper_and_ran
             assert local_counts == expected
             assert await read(tenant_id=uuid4(), **arguments) == []
             # The final microsecond counts; the next local midnight does not.
-            arguments["end_date"] = times[0]
+            arguments["end_date"] = times[1]
             limited = await read(tenant_id=admin_user.tenant_id, **arguments)
             assert sum(row.total for row in limited) == 1
-            # Omitting the new option retains the database session's hour buckets.
-            legacy = await read(
-                tenant_id=admin_user.tenant_id,
-                start_date=times[0] - timedelta(seconds=1),
-                end_date=times[1] + timedelta(seconds=1),
-            )
-            legacy_counts = {row.created_at: row.total for row in legacy}
-            expected_legacy: dict[datetime, int] = {}
-            for instant in times:
-                bucket = instant.replace(minute=0, second=0, microsecond=0)
-                expected_legacy[bucket] = expected_legacy.get(bucket, 0) + 1
-            assert legacy_counts == expected_legacy
 
 
 @pytest.mark.parametrize(
@@ -879,27 +867,3 @@ async def test_hourly_metadata_zone_contract_over_http(
                     point["created_at"].replace("Z", "+00:00")
                 )
                 assert instant.astimezone(ZoneInfo(time_zone)).minute == 0
-
-
-async def test_omitted_analytics_zone_retains_the_database_session_zone(
-    db_container, admin_user
-):
-    from zoneinfo import ZoneInfo
-
-    async with db_container() as container:
-        await _seed(container, admin_user)
-        await container.session().execute(
-            sa.text("SET LOCAL TIME ZONE 'Asia/Kathmandu'")
-        )
-        repo = container.analysis_repo()
-        for read in [
-            repo.get_assistant_counts_by_hour_for_tenant,
-            repo.get_session_counts_by_hour_for_tenant,
-            repo.get_question_counts_by_hour_for_tenant,
-        ]:
-            rows = await read(tenant_id=admin_user.tenant_id)
-            assert rows
-            assert all(
-                row.created_at.astimezone(ZoneInfo("Asia/Kathmandu")).minute == 0
-                for row in rows
-            )

@@ -298,30 +298,46 @@ describe("AssistantInsightsPage", () => {
     expect(within(table).queryByText("Vilka regler gäller för direktupphandling?")).toBeNull();
   });
 
-  it("loads URL filters as full local days and keeps changes in the URL", async () => {
-    vi.stubEnv("TZ", "Europe/Stockholm");
+  it("loads URL filters as whole days and keeps changes in the URL", async () => {
+    renderPage(
+      "/admin/insights/assistant/assistant-1?from=2026-09-10&to=2026-09-30&followups=false&tab=questions"
+    );
+    expect(screen.getByRole("tab", { name: "Frågehistorik" }).getAttribute("aria-selected")).toBe(
+      "true"
+    );
+    await waitFor(() =>
+      expect(spies.questionQueries).toContainEqual(
+        expect.objectContaining({
+          from_date: "2026-09-10",
+          to_date: "2026-10-01",
+          include_followups: false
+        })
+      )
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Inkludera uppföljningsfrågor" }));
+    expect(new URLSearchParams(window.location.search).get("followups")).toBe("true");
+    expect(new URLSearchParams(window.location.search).get("from")).toBe("2026-09-10");
+  });
+
+  it("keeps its period, and the answer about it, when a new day begins while it is open", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T22:59:00Z") });
     try {
-      renderPage(
-        "/admin/insights/assistant/assistant-1?from=2026-09-10&to=2026-09-30&followups=false&tab=questions"
-      );
-      expect(screen.getByRole("tab", { name: "Frågehistorik" }).getAttribute("aria-selected")).toBe(
-        "true"
-      );
-      await waitFor(() =>
-        expect(
-          spies.questionQueries.some(
-            (query) =>
-              query.from_date === "2026-09-09T22:00:00.000Z" &&
-              query.to_date === "2026-09-30T21:59:59.999999Z" &&
-              query.include_followups === false
-          )
-        ).toBe(true)
-      );
-      fireEvent.click(screen.getByRole("switch", { name: "Inkludera uppföljningsfrågor" }));
-      expect(new URLSearchParams(window.location.search).get("followups")).toBe("true");
-      expect(new URLSearchParams(window.location.search).get("from")).toBe("2026-09-10");
+      const { rerender } = renderPage();
+      const question = screen.getByRole("textbox", { name: /Fråga om insikter/ });
+      fireEvent.change(question, { target: { value: "Vad frågar folk mest om?" } });
+      fireEvent.keyDown(question, { key: "Enter" });
+      await screen.findByText("De flesta frågor gäller LOU.");
+
+      // Past midnight where the installation is.
+      vi.setSystemTime(new Date("2026-12-22T23:01:00Z"));
+      rerender(<AssistantInsightsPage assistantId="assistant-1" />);
+
+      expect(screen.getByText("De flesta frågor gäller LOU.")).toBeTruthy();
+      for (const query of spies.questionQueries) {
+        expect(query).toMatchObject({ from_date: "2026-11-23", to_date: "2026-12-23" });
+      }
     } finally {
-      vi.unstubAllEnvs();
+      vi.useRealTimers();
     }
   });
 

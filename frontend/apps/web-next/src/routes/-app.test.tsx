@@ -1680,10 +1680,18 @@ it("warms admin usage independently when a storage-spaces request fails", async 
   const { router, queryClient } = await createRouteRouter("/admin/usage");
   await router.load();
   const { browserApi } = await import("@/lib/api/browser");
-  const { tokenUsageQueryOptions, storageQueryOptions, storageSpacesQueryOptions } =
-    await import("@/features/admin/usage/usage");
+  const {
+    defaultUsageRange,
+    tokenUsageQueryOptions,
+    storageQueryOptions,
+    storageSpacesQueryOptions
+  } = await import("@/features/admin/usage/usage");
+  const { readStatisticsToday } = await import("@/features/insights/statistics-day");
+  const last30Days = defaultUsageRange(await readStatisticsToday(queryClient));
   await waitFor(() =>
-    expect(queryClient.getQueryData(tokenUsageQueryOptions(browserApi).queryKey)).toEqual(totals)
+    expect(
+      queryClient.getQueryData(tokenUsageQueryOptions(browserApi, last30Days).queryKey)
+    ).toEqual(totals)
   );
   expect(queryClient.getQueryData(storageQueryOptions(browserApi).queryKey)).toEqual(storage);
   await waitFor(() =>

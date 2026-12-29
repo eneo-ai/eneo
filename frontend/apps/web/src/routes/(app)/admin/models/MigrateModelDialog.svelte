@@ -17,6 +17,7 @@
   import type { Writable } from "svelte/store";
   import { invalidate } from "$app/navigation";
   import { getEneo } from "$lib/core/Eneo";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -184,7 +185,7 @@
     } catch (err: unknown) {
       if (validatingForTarget !== toId) return;
       console.error("[MigrateModelDialog] Validation failed:", err);
-      submitError = err instanceof Error ? err.message : m.migration_failed();
+      submitError = getErrorMessage(err, m.migration_failed());
       validationError = true;
     } finally {
       if (validatingForTarget === toId) isValidating = false;
@@ -257,7 +258,7 @@
       hasLoadedImpact = true;
     } catch (err: unknown) {
       console.error("[MigrateModelDialog] Failed to load impact:", err);
-      impactLoadError = err instanceof Error ? err.message : m.migration_impact_load_failed();
+      impactLoadError = getErrorMessage(err, m.migration_impact_load_failed());
     } finally {
       isLoadingImpact = false;
     }
@@ -292,7 +293,7 @@
       await invalidate("admin:model-providers:load");
       dialogOpen = false;
     } catch (e: unknown) {
-      submitError = e instanceof Error ? e.message : m.migration_failed();
+      submitError = getErrorMessage(e, m.migration_failed());
     } finally {
       isSubmitting = false;
     }

@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { browserApi } from "@/lib/api/browser";
 import { cn } from "@/lib/utils";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 import { adminModelsQueryOptions, type ModelsPresentation } from "@/features/admin/models/models";
 import {
   buildRateMap,
@@ -73,6 +74,7 @@ export function DateRangeBar({
   onChange: (range: UsageRange) => void;
 }) {
   const t = useTranslations();
+  const today = useStatisticsToday();
   return (
     <Card className="flex flex-row flex-wrap items-end gap-3 p-4">
       <label className="flex flex-col gap-1 text-xs">
@@ -95,13 +97,14 @@ export function DateRangeBar({
           className="h-8 w-36"
           value={range.to}
           min={range.from}
+          max={today}
           onChange={(event) => {
             const to = event.target.value;
             if (to && to >= range.from) onChange({ ...range, to });
           }}
         />
       </label>
-      <Button variant="outline" size="sm" onClick={() => onChange(defaultUsageRange())}>
+      <Button variant="outline" size="sm" onClick={() => onChange(defaultUsageRange(today))}>
         <RotateCcw className="size-4" />
         {t("reset")}
       </Button>

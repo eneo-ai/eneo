@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/table";
 import { browserApi } from "@/lib/api/browser";
 import { useSearchParams } from "@/lib/navigation";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 import {
   formatCost,
   usageIntensity,
@@ -288,13 +289,14 @@ export function UserUsagePage({
   const breakdown = useQuery(userModelBreakdownQueryOptions(browserApi, userId, range));
   const costRates = useCostRates();
   const searchParams = useSearchParams();
+  const today = useStatisticsToday();
   const userRow = user.data?.user;
 
   return (
     <div className="flex w-full flex-col gap-6">
       <PageHeader title={userRow?.username ?? t("usage")}>
         <Button variant="outline" asChild>
-          <Link href={usageListHref(searchParams)}>
+          <Link href={usageListHref(searchParams, today)}>
             <ArrowLeft className="size-4" />
             {/* Names where it leads, like every back link. */}
             {t("usage")}

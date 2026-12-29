@@ -10,7 +10,7 @@ export function initAnalytics(client) {
   return {
     /**
      * Get counts of assistants, sessions and questions.
-     * @param {{start?: string, end?: string}} [params] Define start and end date for data; Expects UTC time string.
+     * @param {{start?: string, end?: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
      * @returns {Promise<AnalyticsData>} The requested data
      * @throws {EneoError}
      * */
@@ -24,7 +24,7 @@ export function initAnalytics(client) {
 
     /**
      * Get aggregated counts of assistants, sessions and questions.
-     * @param {{start?: string, end?: string}} [params] Define start and end date for data; Expects UTC time string.
+     * @param {{start?: string, end?: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
      * @returns {Promise<AnalyticsAggregatedData>} The requested data
      * @throws {EneoError}
      * */
@@ -48,7 +48,7 @@ export function initAnalytics(client) {
 
     /**
      * Get assistant activity statistics for the tenant.
-     * @param {{start?: string, end?: string}} [params] Define start and end date for data; Expects UTC time string.
+     * @param {{start?: string, end?: string}} [params] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
      * @returns {Promise<{active_assistant_count: number, total_trackable_assistants: number, active_assistant_pct: number, active_user_count: number}>} Activity stats
      * @throws {EneoError}
      * */
@@ -168,8 +168,8 @@ export function initAnalytics(client) {
        * Get insights for a specifc assistant or group chat
        * @param {Object} args
        * @param {import('./conversations').ChatPartner} args.chatPartner
-       * @param {string} [args.startDate] Define start and end date for data; Expects UTC time string.
-       * @param {string} [args.endDate] Define start and end date for data; Expects UTC time string.
+       * @param {string} [args.startDate] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
+       * @param {string} [args.endDate] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
        * @throws {EneoError}
        *
        */
@@ -209,8 +209,8 @@ export function initAnalytics(client) {
          * Get a list of conversations that have happend in the specified timeframe
          * @param {Object} args
          * @param {import('./conversations').ChatPartner} args.chatPartner
-         * @param {string} [args.startDate] Define start and end date for data; Expects UTC time string.
-         * @param {string} [args.endDate] Define start and end date for data; Expects UTC time string.
+         * @param {string} [args.startDate] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
+         * @param {string} [args.endDate] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
          * @param {string} [args.nextCursor] Where to start getting conversations
          * @param {number} [args.limit] How many conversations to load
          * @param {string} [args.nameFilter] Optional server-side name filter
@@ -281,8 +281,8 @@ export function initAnalytics(client) {
        * @param {import('./conversations').ChatPartner} args.chatPartner
        * @param {string} args.question
        * @param {(answer: string) => void} [args.onAnswer]
-       * @param {string} [args.startDate] Define start and end date for data; Expects UTC time string.
-       * @param {string} [args.endDate] Define start and end date for data; Expects UTC time string.
+       * @param {string} [args.startDate] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
+       * @param {string} [args.endDate] Define start and end date for data. A date is its midnight in the installation's time zone, and the end is not included.
        * @param {"sync" | "auto"} [args.processingMode]
        */
       ask: async ({

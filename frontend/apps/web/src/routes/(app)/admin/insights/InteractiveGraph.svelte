@@ -9,29 +9,32 @@
   import Info from "@lucide/svelte/icons/info";
   import ChartColumn from "@lucide/svelte/icons/chart-column";
   import type { AnalyticsAggregatedData } from "@eneo/eneo-js";
+  import type { Period } from "$lib/core/helpers/period";
   import { getConfig, prepareData } from "./prepareData";
   import { m } from "$lib/paraglide/messages";
 
   // Svelte 5 runes: use $props() instead of export let
   let {
     data,
-    timeframe,
-    partialDataInfo = null
+    period,
+    timeZone,
+    partialDataInfo = null,
+    datasetKey = $bindable(),
+    filter = $bindable()
   }: {
     data: AnalyticsAggregatedData;
-    timeframe: { start: string; end: string };
+    period: Period;
+    timeZone: string;
     partialDataInfo: { actualStart: string; requestedDays: number; actualDays: number } | null;
+    datasetKey: "byDate" | "byWeekday" | "byHour";
+    filter: "sessions" | "questions";
   } = $props();
 
   // Detect empty state - no activity in selected period
   let hasNoActivity = $derived(data.sessions.length === 0 && data.questions.length === 0);
 
-  // Memoize prepareData - only recomputes when data or timeframe changes
-  let datasets = $derived.by(() => prepareData(data, timeframe));
-
-  // Track which dataset view is selected: "byDate" | "byWeekday" | "byHour"
-  let datasetKey = $state<"byDate" | "byWeekday" | "byHour">("byDate");
-  let filter = $state<"sessions" | "questions">("sessions");
+  // Memoize prepareData - only recomputes when data or period changes
+  let datasets = $derived.by(() => prepareData(data, period, timeZone));
 
   // Derive the current dataset from the key
   let dataset = $derived(datasets[datasetKey]);

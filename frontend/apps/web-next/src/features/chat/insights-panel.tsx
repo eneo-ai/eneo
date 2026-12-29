@@ -21,6 +21,7 @@ import {
   type InsightRange
 } from "@/features/insights/insights-range";
 import { InsightsRangePicker } from "@/features/insights/insights-range-picker";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 
 type InsightPartner = Extract<ChatPartner["type"], "assistant" | "group-chat">;
 
@@ -96,7 +97,10 @@ function Stat({ label, value }: { label: React.ReactNode; value: number }) {
 export function InsightsPanel({ partner }: { partner: ChatPartner & { type: InsightPartner } }) {
   const t = useTranslations();
   const announce = useAnnounce();
-  const [range, setRange] = useState<InsightRange>(() => insightRangeOfDays(DEFAULT_INSIGHT_DAYS));
+  const today = useStatisticsToday();
+  const [range, setRange] = useState<InsightRange>(() =>
+    insightRangeOfDays(DEFAULT_INSIGHT_DAYS, today)
+  );
   const [exploring, setExploring] = useState(false);
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState(false);
@@ -123,7 +127,7 @@ export function InsightsPanel({ partner }: { partner: ChatPartner & { type: Insi
       unwrap(
         browserApi.GET("/api/v1/analysis/conversation-insights/", {
           params: {
-            query: { start_time: params.startTime, end_time: params.endTime, ...query }
+            query: { start_time: params.fromDate, end_time: params.toDate, ...query }
           },
           signal
         })
@@ -131,6 +135,9 @@ export function InsightsPanel({ partner }: { partner: ChatPartner & { type: Insi
   });
 
   const ask = useMutation({
+    // Fails at once when offline. One that waited for the connection could not be
+    // stopped when another period is chosen.
+    networkMode: "always",
     mutationFn: async (text: string) => {
       request.current?.abort();
       const controller = new AbortController();
@@ -149,22 +156,33 @@ export function InsightsPanel({ partner }: { partner: ChatPartner & { type: Insi
           signal: controller.signal
         })
       );
-      return resolveInsightAnswer(response, controller.signal);
+      const insight = await resolveInsightAnswer(response, controller.signal);
+      controller.signal.throwIfAborted();
+      return insight;
     },
     onSuccess: (text, submittedQuestion) => {
       setAnswer({ question: submittedQuestion, text });
       announce(t("chat_announce_answer_ready"));
     },
-    onError: () => {
-      // Aborted because the view closed: nobody is waiting for the answer.
-      if (request.current?.signal.aborted) return;
+    onError: (error) => {
+      // The view has closed, or another period is chosen: nobody is waiting for the answer.
+      if (error.name === "AbortError") return;
       announce(t("request_failed"));
     }
   });
 
+  /** An answer, also one that is on its way, is about the period before. */
+  function chooseRange(next: InsightRange) {
+    if (next.start === range.start && next.end === range.end) return;
+    setRange(next);
+    request.current?.abort();
+    ask.reset();
+    setAnswer(null);
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-[712px] flex-1 flex-col gap-5 overflow-y-auto px-4 py-6">
-      <InsightsRangePicker value={range} onChange={setRange} />
+      <InsightsRangePicker value={range} onChange={chooseRange} />
 
       <QueryStateBoundary query={stats} rows={2}>
         {(data) => (

@@ -3,41 +3,26 @@
   import { Page } from "$lib/components/layout";
   import { selectPageTab } from "$lib/components/layout/Page/ctx";
   import { getSpacesManager } from "$lib/features/spaces/SpacesManager";
-  import { onMount } from "svelte";
-  import { getEneoSocket } from "$lib/core/EneoSocket";
+  import LoadError from "$lib/components/LoadError.svelte";
   import AppResultsTable from "./results/AppResultsTable.svelte";
   import AppRunView from "./run/AppRunView.svelte";
   import AppSwitcher from "$lib/features/apps/components/AppSwitcher.svelte";
-  import type { AppRunSparse } from "@eneo/eneo-js";
-  import { fade } from "svelte/transition";
+  import RecordingMark from "$lib/features/apps/components/RecordingMark.svelte";
+  import { createAppRunList } from "$lib/features/apps/createAppRunList.svelte";
   import { writable } from "svelte/store";
   import { IconLoadingSpinner } from "@eneo/icons/loading-spinner";
   import { m } from "$lib/paraglide/messages";
   import { localizeHref } from "$lib/paraglide/runtime";
 
-  export let data;
+  const { data } = $props();
 
   const {
     state: { currentSpace }
   } = getSpacesManager();
 
   const tabs = writable("");
-
-  let results: AppRunSparse[] = [];
-  async function updateResultsFromPageLoad(data: { results: Promise<AppRunSparse[]> }) {
-    results = await data.results;
-  }
-  $: updateResultsFromPageLoad(data);
-
-  const { subscribe } = getEneoSocket();
-
-  onMount(() => {
-    return subscribe("app_run_updates", async (update) => {
-      if (update.app_id === data.app.id) {
-        results = await data.eneo.apps.runs.list({ app: data.app });
-      }
-    });
-  });
+  const results = createAppRunList(() => data.app);
+  let isRecording = $state(false);
 </script>
 
 <svelte:head>
@@ -53,7 +38,10 @@
       <AppSwitcher currentApp={data.app}></AppSwitcher>
     </Page.Title>
     <Page.Tabbar>
-      <Page.TabTrigger tab="run">{m.run()}</Page.TabTrigger>
+      <Page.TabTrigger tab="run">
+        {m.run()}
+        {#if isRecording}<RecordingMark />{/if}
+      </Page.TabTrigger>
       <Page.TabTrigger tab="results">{m.results()}</Page.TabTrigger>
     </Page.Tabbar>
 
@@ -71,19 +59,32 @@
 
   <Page.Main>
     <Page.Tab id="run">
-      <AppRunView></AppRunView>
+      {#key data.app.id}
+        <AppRunView onRecordingStateChange={(active) => (isRecording = active)} />
+      {/key}
     </Page.Tab>
     <Page.Tab id="results">
-      {#await data.results}
-        <!-- TODO: This has some delay on it as the underlying table is delayed in updating its rows, so we cover it up during that time. -->
-        <div
-          class="bg-primary absolute inset-0 z-[100] flex items-center justify-center"
-          out:fade={{ delay: 250, duration: 100 }}
-        >
-          <IconLoadingSpinner class="animate-spin"></IconLoadingSpinner>
-        </div>
-      {/await}
-      <AppResultsTable {results} app={data.app}></AppResultsTable>
+      <div data-focus-region>
+        <!-- Not in the table, which goes with the last result when the others could not be read. -->
+        <h2 tabindex="-1" data-content-heading class="sr-only">{m.results()}</h2>
+        {#if results.failed}
+          <div class="p-4">
+            <LoadError
+              message={m.app_results_load_failed()}
+              loading={results.reading}
+              onretry={results.retry}
+            />
+          </div>
+        {/if}
+        {#if results.runs && (results.runs.length > 0 || !results.failed)}
+          <AppResultsTable results={results.runs} app={data.app} onResultDeleted={results.remove}
+          ></AppResultsTable>
+        {:else if !results.failed}
+          <div class="absolute inset-0 flex items-center justify-center">
+            <IconLoadingSpinner class="animate-spin"></IconLoadingSpinner>
+          </div>
+        {/if}
+      </div>
     </Page.Tab>
   </Page.Main>
 </Page.Root>

@@ -9,6 +9,7 @@
   import { dialogLayout } from "$lib/components/dialogLayout.js";
   import * as Field from "$lib/components/ui/field/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
+  import { getErrorMessage } from "$lib/core/errors";
   import { m } from "$lib/paraglide/messages";
   import { getEneo } from "$lib/core/Eneo.js";
   import { invalidate } from "$app/navigation";
@@ -76,9 +77,7 @@
       openController.set(false);
     } catch (error: unknown) {
       console.error("Error permanently deleting template:", error);
-      errorMessage =
-        (error instanceof Error ? error.message : String(error)) ||
-        "Failed to permanently delete template";
+      errorMessage = getErrorMessage(error);
     } finally {
       isLoading = false;
     }

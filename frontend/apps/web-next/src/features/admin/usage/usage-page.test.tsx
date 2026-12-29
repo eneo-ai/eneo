@@ -241,14 +241,14 @@ describe("UsagePage", () => {
     expect(apiState.calls.filter((call) => call.path === "/api/v1/token-usage/")).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("Från"), { target: { value: "2026-09-01" } });
-    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "2026-09-16" } });
+    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "2026-09-15" } });
     await waitFor(() =>
       expect(apiState.calls.at(-1)).toEqual({
         path: "/api/v1/token-usage/",
-        query: { start_date: "2026-09-01", end_date: "2026-09-17" }
+        query: { start_date: "2026-09-01", end_date: "2026-09-16" }
       })
     );
-    expect(window.location.search).toBe("?from=2026-09-01&to=2026-09-16");
+    expect(window.location.search).toBe("?from=2026-09-01&to=2026-09-15");
     // The overview stays on the last 30 days.
     expect(screen.getByText(/senaste 30 dagarna/)).toBeTruthy();
 
@@ -257,6 +257,18 @@ describe("UsagePage", () => {
     expect(usersCalls().at(-1)?.query.start_date).toBe("2026-09-01");
     // 15 days halve the thresholds of 30.
     expect(screen.getByText(/Användare med hög användning \(>250/)).toBeTruthy();
+  });
+
+  it("offers days up to today where the installation is", () => {
+    // The 23rd for the viewer, whose clock is Indian (test/time-zone.test.ts).
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T22:59:00Z") });
+    try {
+      renderInApp(<UsagePage />, { route: "/admin/usage" });
+      const to = screen.getByLabelText<HTMLInputElement>("Till");
+      expect([to.value, to.max]).toEqual(["2026-12-22", "2026-12-22"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the date range usable when a period fails, and the overview on screen", async () => {

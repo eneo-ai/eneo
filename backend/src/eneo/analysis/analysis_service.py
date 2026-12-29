@@ -299,7 +299,9 @@ class AnalysisService:
             return response
 
         deduped_questions = self._deduplicate_questions(cleaned_questions)
-        days = max((to_date - from_date).days, 1)
+        # Rounded: a period can end just before midnight, and the change to summer
+        # time takes an hour from one of its days.
+        days = max(round((to_date - from_date) / timedelta(days=1)), 1)
 
         direct_questions = deduped_questions[:MAX_DIRECT_QUESTION_COUNT]
         direct_text = "\n".join(f'"""{item}"""' for item in direct_questions)
@@ -514,7 +516,7 @@ class AnalysisService:
 
     @validate_permissions(Permission.INSIGHTS)
     async def get_metadata_statistics_aggregated(
-        self, start_date: datetime, end_date: datetime, time_zone: str | None = None
+        self, start_date: datetime, end_date: datetime, time_zone: str
     ):
         """Get aggregated metadata statistics for the tenant.
 

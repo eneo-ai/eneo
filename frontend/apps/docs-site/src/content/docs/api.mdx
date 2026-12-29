@@ -373,6 +373,36 @@ Two response shapes are used.
 
 ---
 
+## Periods in statistics
+
+The endpoints under `/api/v1/analysis/` and `/api/v1/token-usage/` read a period
+in the same way, whether they call it `start_date` and `end_date`, `from_date`
+and `to_date`, or `start_time` and `end_time`:
+
+- The start is included and the end is not. For whole days, send the day after
+  the last one as the end.
+- A date such as `2026-12-01` is the midnight that begins it in the installation's
+  time zone. A time without a UTC offset is in that zone too. Operators set it with
+  `DEFAULT_TIMEZONE`, and `GET /api/v1/settings/` names it in `default_timezone`.
+- A time with an offset, such as `2026-12-01T00:00:00Z`, is that exact moment.
+  Write the `+` of an offset as `%2B` in the address.
+- The answers under `/api/v1/token-usage/` that repeat the period, in `start_date`
+  and `end_date`, always give an offset, such as `2026-12-01T00:00:00+01:00`.
+
+A question and its tokens belong to the moment the question was asked. The
+insights of one assistant or group chat, under `/api/v1/analysis/assistants/` and
+`/api/v1/analysis/conversation-insights/`, go by conversation instead: there, a
+question belongs to the moment its conversation began, even if it was asked later.
+
+For the tokens used in December 2026, its last day included:
+
+```bash
+curl "https://your-domain.com/api/v1/token-usage/?start_date=2026-12-01&end_date=2027-01-01" \
+  -H "X-API-Key: sk_..."
+```
+
+---
+
 ## Errors
 
 Errors are JSON. Every error except request validation answers in one envelope:

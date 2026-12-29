@@ -10,16 +10,15 @@ import { Button } from "@astryxdesign/core/Button";
 import { Switch } from "@astryxdesign/core/Switch";
 import { InsightsRangePicker } from "@/features/insights/insights-range-picker";
 import { insightRangeOfDays, type InsightRange } from "@/features/insights/insights-range";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 import { tokenUsageQueryOptions } from "@/features/admin/usage/usage";
 import { useAppContext } from "@/components/providers/app-context";
 import { browserApi } from "@/lib/api/browser";
 import {
-  type InsightsRange,
   assistantActivityRows,
   insightActivityQueryOptions,
   insightAggregatedQueryOptions,
   insightMetadataQueryOptions,
-  insightPeriod,
   previousInsightRange,
   periodTotals,
   insightTrend,
@@ -67,9 +66,9 @@ function PercentageDelta({ current, previous }: { current: number; previous: num
 function PeriodOverview({ range, compare }: { range: InsightRange; compare: boolean }) {
   const t = useTranslations();
   const format = useFormatter();
-  const query = useQuery(insightAggregatedQueryOptions(browserApi, insightPeriod(range)));
+  const query = useQuery(insightAggregatedQueryOptions(browserApi, range));
   const previous = useQuery({
-    ...insightAggregatedQueryOptions(browserApi, insightPeriod(previousInsightRange(range))),
+    ...insightAggregatedQueryOptions(browserApi, previousInsightRange(range)),
     enabled: compare
   });
   return (
@@ -115,12 +114,7 @@ function PeriodOverview({ range, compare }: { range: InsightRange; compare: bool
 function TokensCard({ range }: { range: InsightRange }) {
   const t = useTranslations();
   const format = useFormatter();
-  const query = useQuery(
-    tokenUsageQueryOptions(browserApi, {
-      startTime: insightPeriod(range).start,
-      endTime: insightPeriod(range).end
-    })
-  );
+  const query = useQuery(tokenUsageQueryOptions(browserApi, { from: range.start, to: range.end }));
   return (
     <Card className="flex flex-col gap-3 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -170,44 +164,57 @@ function Delta({ current, prior }: { current: number; prior?: number }) {
 function ActivityCards({ range, compare }: { range: InsightRange; compare: boolean }) {
   const t = useTranslations();
   const format = useFormatter();
-  const { data, isPending } = useQuery(
-    insightActivityQueryOptions(browserApi, insightPeriod(range))
-  );
+  const query = useQuery(insightActivityQueryOptions(browserApi, range));
   const prior = useQuery({
-    ...insightActivityQueryOptions(browserApi, insightPeriod(previousInsightRange(range))),
+    ...insightActivityQueryOptions(browserApi, previousInsightRange(range)),
     enabled: compare
   });
-  if (isPending) return <LoadingState rows={1} height={96} />;
-  if (!data) return null;
   const priorData = compare ? prior.data : undefined;
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      <Card className="flex flex-col gap-1 p-4 sm:p-6">
-        <span className="text-muted-foreground text-sm">{t("active_assistants")}</span>
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tabular-nums">
-            {format.number(data.active_assistant_count)} /{" "}
-            {format.number(data.total_trackable_assistants)}
-          </span>
-          <Delta current={data.active_assistant_count} prior={priorData?.active_assistant_count} />
-        </span>
-      </Card>
-      <Card className="flex flex-col gap-1 p-4 sm:p-6">
-        <span className="text-muted-foreground text-sm">{t("active_users")}</span>
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tabular-nums">
-            {format.number(data.active_user_count)}
-          </span>
-          <Delta current={data.active_user_count} prior={priorData?.active_user_count} />
-        </span>
-      </Card>
-      <Stat label={t("total_assistants")} value={format.number(data.total_trackable_assistants)} />
-    </div>
+    <QueryStateBoundary query={query} rows={1} height={96}>
+      {(data) => (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Card className="flex flex-col gap-1 p-4 sm:p-6">
+              <span className="text-muted-foreground text-sm">{t("active_assistants")}</span>
+              <span className="flex items-baseline gap-2">
+                <span className="text-3xl font-semibold tabular-nums">
+                  {format.number(data.active_assistant_count)} /{" "}
+                  {format.number(data.total_trackable_assistants)}
+                </span>
+                <Delta
+                  current={data.active_assistant_count}
+                  prior={priorData?.active_assistant_count}
+                />
+              </span>
+            </Card>
+            <Card className="flex flex-col gap-1 p-4 sm:p-6">
+              <span className="text-muted-foreground text-sm">{t("active_users")}</span>
+              <span className="flex items-baseline gap-2">
+                <span className="text-3xl font-semibold tabular-nums">
+                  {format.number(data.active_user_count)}
+                </span>
+                <Delta current={data.active_user_count} prior={priorData?.active_user_count} />
+              </span>
+            </Card>
+            <Stat
+              label={t("total_assistants")}
+              value={format.number(data.total_trackable_assistants)}
+            />
+          </div>
+          {compare ? (
+            <QueryStateBoundary query={prior} rows={1}>
+              {() => null}
+            </QueryStateBoundary>
+          ) : null}
+        </>
+      )}
+    </QueryStateBoundary>
   );
 }
 
-function AssistantActivityList({ range }: { range: InsightsRange }) {
+function AssistantActivityList({ range }: { range: InsightRange }) {
   const t = useTranslations();
   const metadata = useQuery(insightMetadataQueryOptions(browserApi, range));
   const assistants = useQuery(tenantAssistantsQueryOptions(browserApi));
@@ -226,7 +233,7 @@ function AssistantActivityList({ range }: { range: InsightsRange }) {
         rows.length === 0 ? (
           <p className="text-muted-foreground text-sm">{t("no_usage_data")}</p>
         ) : (
-          <AssistantActivityRows rows={rows} assistantNames={assistantNames} />
+          <AssistantActivityRows rows={rows} assistantNames={assistantNames} range={range} />
         )
       }
     </QueryStateBoundary>
@@ -235,10 +242,12 @@ function AssistantActivityList({ range }: { range: InsightsRange }) {
 
 function AssistantActivityRows({
   rows,
-  assistantNames
+  assistantNames,
+  range
 }: {
   rows: ReturnType<typeof assistantActivityRows>;
   assistantNames: Map<string, string>;
+  range: InsightRange;
 }) {
   const t = useTranslations();
   return (
@@ -263,7 +272,7 @@ function AssistantActivityRows({
             <Button
               variant="secondary"
               size="sm"
-              href={`/admin/insights/assistant/${row.assistantId}`}
+              href={`/admin/insights/assistant/${row.assistantId}?from=${range.start}&to=${range.end}`}
               label={t("details")}
             />
           </div>
@@ -273,11 +282,12 @@ function AssistantActivityRows({
   );
 }
 
-/** Organization activity over whole viewer-local days. */
+/** Organization activity over whole days where the installation is. */
 export function InsightsPage() {
   const t = useTranslations();
   const { can } = useAppContext();
-  const [range, setRange] = useState<InsightRange>(() => insightRangeOfDays(30));
+  const today = useStatisticsToday();
+  const [range, setRange] = useState<InsightRange>(() => insightRangeOfDays(30, today));
   const [compare, setCompare] = useState(false);
 
   return (
@@ -294,7 +304,7 @@ export function InsightsPage() {
       <div className="flex flex-col gap-3">
         <h2 className="font-semibold">{t("insights_assistant_activity")}</h2>
         <ActivityCards range={range} compare={compare} />
-        <AssistantActivityList range={insightPeriod(range)} />
+        <AssistantActivityList range={range} />
       </div>
     </div>
   );

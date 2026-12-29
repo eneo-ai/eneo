@@ -2,7 +2,7 @@
   import { IconMicrophone } from "@eneo/icons/microphone";
   import { IconStop } from "@eneo/icons/stop";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy } from "svelte";
 
   import { m } from "$lib/paraglide/messages";
   import { toast } from "$lib/components/toast";
@@ -39,6 +39,10 @@
   let audioURL: string | null = null;
   let stopReason: RecordingStopReason = "manual";
   let handleStreamEnded: ((event: Event) => void) | null = null;
+  let latestMicrophone = 0;
+  let microphoneOpens: Promise<void> | undefined;
+  let microphoneRefused = false;
+  let animationFrame = 0;
 
   // Constants
   const TIMESLICE_MS = 10000; // Save chunks every 10 seconds
@@ -152,7 +156,7 @@
     }
   };
 
-  const requestAudioStream = async () => {
+  const requestAudioStream = async (microphone: number) => {
     if (!navigator.mediaDevices?.getUserMedia) {
       const errorMsg = "MediaDevices API is not available";
       recordingStats.errors.push(errorMsg);
@@ -165,7 +169,8 @@
       });
     } catch (error) {
       await collectMediaDiagnostics("Primary getUserMedia failed", error);
-      if (!isFallbackCandidate(error)) {
+      // No other one is asked for once the results are shown.
+      if (!isFallbackCandidate(error) || microphone !== latestMicrophone) {
         throw error;
       }
 
@@ -350,13 +355,18 @@
     }
   }
 
-  function toggleRecording(e: Event) {
+  async function toggleRecording(e: Event) {
     e.preventDefault();
-    if (!isRecording) {
-      startRecording();
-    } else {
+    if (isRecording) {
       stopRecording();
+      return;
     }
+    // Refused, or unplugged since it was opened.
+    if (microphoneRefused || mediaStream?.active === false) microphoneOpens = openMicrophone();
+    const microphone = latestMicrophone;
+    await microphoneOpens;
+    // One that was opened meanwhile, after the results were shown, waits for a click of its own.
+    if (microphone === latestMicrophone && mediaStream && !isRecording) startRecording();
   }
 
   const onAnimationFrame = () => {
@@ -385,7 +395,7 @@
       stopRecording();
     }
     elapsedTime = formatElapsed(Math.floor((Date.now() - startedRecordingAt) / 1000));
-    window.requestAnimationFrame(onAnimationFrame);
+    animationFrame = window.requestAnimationFrame(onAnimationFrame);
   };
 
   const formatElapsed = (seconds: number) => {
@@ -399,9 +409,18 @@
     return `${minutes.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
   };
 
-  onMount(async () => {
+  async function openMicrophone() {
+    closeMicrophone();
+    const microphone = latestMicrophone;
     try {
-      mediaStream = await requestAudioStream();
+      const stream = await requestAudioStream(microphone);
+      if (microphone !== latestMicrophone) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStream = stream;
+      if (microphoneRefused) recordingState = "idle";
+      microphoneRefused = false;
 
       const streamEndedHandler = (_: Event) => {
         if (!isRecording) return;
@@ -423,9 +442,11 @@
       levelBuffer = new Float32Array(analyserNode.fftSize);
       mediaStreamNode = audioContext.createMediaStreamSource(mediaStream);
       mediaStreamNode.connect(analyserNode);
-      window.requestAnimationFrame(onAnimationFrame);
+      animationFrame = window.requestAnimationFrame(onAnimationFrame);
     } catch (error) {
       await collectMediaDiagnostics("Failed to access microphone", error);
+      if (microphone !== latestMicrophone) return;
+      microphoneRefused = true;
       const errorMsg = m.failed_to_access_microphone({
         error: formatMediaError(error)
       });
@@ -433,9 +454,37 @@
       setRecordingErrorState(errorMsg, error);
       recordingState = "error";
     }
-  });
+  }
+
+  /** Also the one that the browser has been asked for and has not given yet. */
+  function closeMicrophone() {
+    latestMicrophone += 1;
+    if (animationFrame) window.cancelAnimationFrame(animationFrame);
+    if (mediaStream && handleStreamEnded) {
+      const streamEndedHandler = handleStreamEnded;
+      mediaStream.removeEventListener("inactive", streamEndedHandler);
+      mediaStream.getAudioTracks().forEach((track) => {
+        track.removeEventListener("ended", streamEndedHandler);
+      });
+    }
+    mediaStream?.getTracks().forEach((track) => track.stop());
+    void audioContext?.close();
+    mediaStream = null;
+    audioContext = null;
+    analyserNode = null;
+    volumeLevel = 0;
+  }
+
+  // While the results are shown the form is hidden, and has no width. The microphone is then
+  // only on for a recording that goes on.
+  let width = 0;
+  $: needsMicrophone = isRecording || width > 0;
+  $: if (needsMicrophone) microphoneOpens = openMicrophone();
+  else closeMicrophone();
 
   onDestroy(() => {
+    if (isRecording) onRecordingStateChange(false);
+
     // Clean up any objectURLs to prevent memory leaks
     if (audioURL) {
       URL.revokeObjectURL(audioURL);
@@ -450,23 +499,11 @@
       }
     }
 
-    if (mediaStream && handleStreamEnded) {
-      const streamEndedHandler = handleStreamEnded;
-      mediaStream.removeEventListener("inactive", streamEndedHandler);
-      mediaStream.getAudioTracks().forEach((track) => {
-        track.removeEventListener("ended", streamEndedHandler);
-      });
-    }
-
-    mediaStream?.getAudioTracks().forEach((track) => {
-      track.stop();
-    });
-
-    mediaStream = null;
+    closeMicrophone();
   });
 </script>
 
-<div class="flex flex-col items-center justify-center gap-2">
+<div class="flex flex-col items-center justify-center gap-2" bind:clientWidth={width}>
   <div data-is-recording={isRecording} data-state={recordingState} class="recording-widget">
     <Tooltip.Root>
       <Tooltip.Trigger>

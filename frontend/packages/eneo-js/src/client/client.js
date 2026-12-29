@@ -224,6 +224,17 @@ function parsePayload(requestBody = undefined) {
   return { header: { "Content-Type": contentType }, body: serialize(payload) };
 }
 
+/** What an error says to a log when the backend had nothing to say to the user. */
+const LOG_MESSAGES = {
+  /**
+   * The answer was cut off, or is the HTML page of a proxy in front of the backend. Its
+   * text belongs neither on the user's screen nor in a log.
+   */
+  unreadable: "The answer could not be read as JSON.",
+  serverError: "Upstream server error",
+  empty: "See details for more info."
+};
+
 /**
  * Parse the Resposes body
  *  - will return parsed json if body is present
@@ -235,20 +246,16 @@ function parsePayload(requestBody = undefined) {
  */
 async function parseResponse(response) {
   let parsed;
-  let text;
   try {
-    text = await response.text(); // Parse it as text
+    const text = await response.text(); // Parse it as text
     if (text !== "") {
       parsed = JSON.parse(text); //
     }
-  } catch (err) {
+  } catch {
     throw new PartialError(
       "RESPONSE",
       response.status,
-      {
-        message: `Could not parse server response (1).\n${text ? text : "No body received"}`,
-        eneo_error_code: 0
-      },
+      { message: LOG_MESSAGES.unreadable, eneo_error_code: 0 },
       response.headers
     );
   }
@@ -332,11 +339,8 @@ export class PartialError extends Error {
     const detailString = typeof detailRaw === "string" ? detailRaw : undefined;
     const message =
       status === 500
-        ? "Upstream server error"
-        : (parsedResponse?.message ??
-          detailObjectMessage ??
-          detailString ??
-          "See details for more info.");
+        ? LOG_MESSAGES.serverError
+        : (parsedResponse?.message ?? detailObjectMessage ?? detailString ?? LOG_MESSAGES.empty);
     super(message);
     /** @type {any | undefined} Server response parsed as JSON object (if possible). */
     this.detail = parsedResponse;
@@ -352,6 +356,17 @@ export class PartialError extends Error {
     /** @type {Headers | undefined} */
     this.headers = headers;
   }
+}
+
+/**
+ * Why a request got no answer, for a log: "connect ECONNREFUSED 127.0.0.1:8123". In words, and
+ * not as the error itself: another implementation of `fetch` can keep the request in it.
+ * @param {Error} error
+ * @returns {string | undefined}
+ */
+function whyNoAnswer(error) {
+  const cause = /** @type {(Error & {code?: string}) | undefined} */ (error.cause);
+  return cause?.message || cause?.code;
 }
 
 /** An error thrown by the eneo.js client */
@@ -384,17 +399,18 @@ export class EneoError extends Error {
   }
 
   /**
-   * Get a message that can be presented to users, ie. in an alert
+   * Get a message that can be presented to users, ie. in an alert. Empty when the backend
+   * did not answer or gave no reason: the caller then says in the user's language that it failed.
    */
   getReadableMessage() {
-    if (this.status === 422) {
-      // A 422 does not guarantee FastAPI's `detail` array: an unparseable body
-      // or a gateway-generated response leaves it missing, and reading through
-      // it would throw inside whatever is already reporting this error.
-      const first = Array.isArray(this.response?.detail) ? this.response.detail[0] : undefined;
-      return first?.ctx?.reason ?? first?.msg ?? "A validation error occured.";
-    }
-    return this.message;
+    if (this.stage === "CONNECTION" || this.stage === "UNKNOWN") return "";
+    // FastAPI says in this array what is wrong with a request. Eneo's own 422 has a message
+    // instead, and one from a gateway has neither.
+    const detail = this.status === 422 ? this.response?.detail : undefined;
+    const invalid = Array.isArray(detail) ? detail[0] : undefined;
+    const reason = invalid?.ctx?.reason ?? invalid?.msg;
+    if (reason) return reason;
+    return Object.values(LOG_MESSAGES).includes(this.message) ? "" : this.message;
   }
 
   /**
@@ -439,6 +455,7 @@ export class EneoError extends Error {
         "No response text",
         requestInfo
       );
+      normalized.cause = whyNoAnswer(error);
     } else {
       normalized = new EneoError("UNKNOWN ERROR", "UNKNOWN", 0, 0, "No response text", requestInfo);
     }

@@ -75,7 +75,7 @@ class UserTokenUsageAnalyzer:
                 (usage.c.session_id == Sessions.id)
                 & (usage.c.tenant_id == tenant_id)
                 & (usage.c.created_at >= start_date)
-                & (usage.c.created_at <= end_date),
+                & (usage.c.created_at < end_date),
             )
             .where(Users.tenant_id == tenant_id)
             # Helper-assistant runs (e.g. Prompt Guide) live in the regular
@@ -129,7 +129,7 @@ class UserTokenUsageAnalyzer:
                 (AppRuns.user_id == Users.id)
                 & (AppRuns.tenant_id == tenant_id)
                 & (AppRuns.created_at >= start_date)
-                & (AppRuns.created_at <= end_date),
+                & (AppRuns.created_at < end_date),
             )
             .where(Users.tenant_id == tenant_id)
         )
@@ -460,7 +460,7 @@ class UserTokenUsageAnalyzer:
             .where(usage.c.tenant_id == tenant_id)
             .where(Sessions.user_id == user_id)
             .where(usage.c.created_at >= start_date)
-            .where(usage.c.created_at <= end_date)
+            .where(usage.c.created_at < end_date)
             # Exclude helper-assistant runs from per-user model breakdown too.
             .where(
                 ~exists(
@@ -505,7 +505,7 @@ class UserTokenUsageAnalyzer:
             .where(AppRuns.tenant_id == tenant_id)
             .where(AppRuns.user_id == user_id)
             .where(AppRuns.created_at >= start_date)
-            .where(AppRuns.created_at <= end_date)
+            .where(AppRuns.created_at < end_date)
             .group_by(
                 AppRuns.completion_model_id,
                 CompletionModels.name,

@@ -18,6 +18,7 @@
   import { fade } from "svelte/transition";
 
   export let description: string | undefined = m.record_audio_device();
+  export let onRecordingStateChange: (isRecording: boolean) => void = () => {};
 
   const {
     queueValidUploadsDetailed,
@@ -150,6 +151,7 @@
     maxBytes={maxRecordingBytes}
     onRecordingStateChange={(active) => {
       isRecording = active;
+      onRecordingStateChange(active);
     }}
     onRecordingDone={({ blob, mimeType, reason }) => {
       const extension = mimeType.replaceAll("audio/", "").split(";")[0] ?? "";

@@ -18,6 +18,7 @@ import {
   type InsightGrouping,
   type MetadataStatisticsAggregated
 } from "./insights";
+import { useAppContext } from "@/components/providers/app-context";
 import type { InsightRange } from "@/features/insights/insights-range";
 import { formatCalendarDate } from "@/lib/calendar-date";
 
@@ -43,14 +44,18 @@ export function UsageAreaChart({
   const t = useTranslations();
   const format = useFormatter();
   const locale = useLocale();
+  const timeZone = useAppContext().settings.default_timezone;
   const descriptionId = useId();
   const [metric, setMetric] = useState<"sessions" | "questions">("sessions");
   const [grouping, setGrouping] = useState<InsightGrouping>("date");
   const maxOffset = Math.max(0, insightDayCount(range) - WINDOW_DAYS);
   const [offset, setOffset] = useState(maxOffset);
   const safeOffset = Math.min(offset, maxOffset);
-  const rows = useMemo(() => groupedInsightSeries(data, grouping), [data, grouping]);
-  const dateRows = useMemo(() => groupedInsightSeries(data, "date"), [data]);
+  const rows = useMemo(
+    () => groupedInsightSeries(data, grouping, timeZone),
+    [data, grouping, timeZone]
+  );
+  const dateRows = useMemo(() => groupedInsightSeries(data, "date", timeZone), [data, timeZone]);
   const firstActivity = dateRows.find((row) => row.sessions > 0 || row.questions > 0)?.date;
   const hasActivity = data[metric].some((point) => point.count > 0);
   const firstDate = shiftInsightDate(range.start, safeOffset);

@@ -83,7 +83,12 @@ export function testAppContext({
       display_name: "Sundsvalls kommun",
       show_model_pricing: false
     },
-    settings: { using_templates: false, api_key_expiry_notifications: false, chatbot_widget: null },
+    settings: {
+      using_templates: false,
+      api_key_expiry_notifications: false,
+      chatbot_widget: null,
+      default_timezone: "Europe/Stockholm"
+    },
     federationStatus: { has_multi_tenant_federation: false },
     featureFlags: { federation: false },
     limits: { attachments: { formats: [] }, info_blobs: { formats: [] } },

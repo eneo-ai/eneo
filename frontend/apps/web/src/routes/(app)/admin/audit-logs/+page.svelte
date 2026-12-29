@@ -1327,7 +1327,7 @@
 
               <!-- Filters Row (second) -->
               <div class="flex flex-wrap items-center gap-2 sm:gap-3 lg:gap-4">
-                <DateRangePicker bind:value={dateRange} />
+                <DateRangePicker bind:value={dateRange} timeZone={getLocalTimeZone()} />
 
                 <!-- Quick filter buttons (connected button group) -->
                 <div

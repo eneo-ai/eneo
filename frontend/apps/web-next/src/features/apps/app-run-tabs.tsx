@@ -1,5 +1,7 @@
 import { replaceUrl, useSearchParams } from "@/lib/navigation";
+import { useState } from "react";
 import { useTranslations } from "use-intl";
+import { StatusLabel } from "@/components/composites/status-label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type App, readAppTab } from "./apps";
 import { ResultsTable } from "./results/results-table";
@@ -13,6 +15,7 @@ export function AppRunTabs({ app, base }: { app: App; base: string }) {
   const t = useTranslations();
   const searchParams = useSearchParams();
   const tab = readAppTab(searchParams);
+  const [recording, setRecording] = useState(false);
   const resultHref = (runId: string) => `${base}/results/${runId}`;
 
   function selectTab(next: string) {
@@ -24,12 +27,17 @@ export function AppRunTabs({ app, base }: { app: App; base: string }) {
   return (
     <Tabs value={tab} onValueChange={selectTab}>
       <TabsList>
-        <TabsTrigger value="run">{t("run")}</TabsTrigger>
+        <TabsTrigger value="run">
+          {t("run")}
+          {/* A recording goes on while Resultat is looked at, where only the tab can say so. */}
+          {recording && <StatusLabel status="error" label={t("recording_in_progress")} />}
+        </TabsTrigger>
         <TabsTrigger value="results">{t("results")}</TabsTrigger>
       </TabsList>
       {/* Kept mounted: a peek at Resultat must not throw away the typed text and delete the uploaded files. */}
       <TabsContent value="run" forceMount className="pt-4 data-[state=inactive]:hidden">
-        <RunView app={app} resultHref={resultHref} />
+        {/* A form for each app: what is entered for one must not be sent to the next. */}
+        <RunView key={app.id} app={app} resultHref={resultHref} onRecordingChange={setRecording} />
       </TabsContent>
       <TabsContent value="results" className="pt-4">
         <ResultsTable appId={app.id} resultHref={resultHref} />

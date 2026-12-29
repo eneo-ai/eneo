@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
+import { inspect } from "node:util";
 import { createClient, EneoError } from "../client/client.js";
 
 describe("client error privacy", () => {
@@ -12,7 +13,10 @@ describe("client error privacy", () => {
         baseUrl: "https://eneo.example",
         fetch: async (_input, init) => {
           assert.deepEqual(JSON.parse(init.body), { password });
-          if (failure === "connection") throw new TypeError("Failed to fetch");
+          // Some implementations of `fetch` put the request in their errors.
+          if (failure === "connection") {
+            throw Object.assign(new TypeError("Failed to fetch"), { request: init });
+          }
           return Response.json(
             { message: "Password rejected", eneo_error_code: 0 },
             { status: 400, headers: { "X-Trace-Id": "test-trace-id" } }
@@ -29,11 +33,12 @@ describe("client error privacy", () => {
           assert.ok(error instanceof EneoError);
           assert.deepEqual(error.request, { endpoint: `POST@https://eneo.example${endpoint}` });
           assert.equal(JSON.stringify(error).includes(password), false);
+          assert.equal(inspect(error, { depth: null }).includes(password), false);
           assert.equal(error.status, failure === "connection" ? 0 : 400);
           assert.equal(error.stage, failure === "connection" ? "CONNECTION" : "RESPONSE");
           assert.equal(
             error.getReadableMessage(),
-            failure === "connection" ? "Failed to fetch" : "Password rejected"
+            failure === "connection" ? "" : "Password rejected"
           );
           assert.equal(error.getTraceId(), failure === "connection" ? undefined : "test-trace-id");
           return true;

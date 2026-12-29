@@ -9,6 +9,9 @@ import {
 } from "./helpers";
 import type { components } from "../src/lib/api/schema";
 
+// On another date than the installation for most of the day: the pages count its days.
+test.use({ timezoneId: "Pacific/Kiritimati" });
+
 test("uses native period statistics, question logs and the analysis stream under production CSP", async ({
   page
 }, testInfo) => {
@@ -35,9 +38,12 @@ test("uses native period statistics, question logs and the analysis stream under
   );
   await page.goto("/admin/insights");
   const aggregatedResponse = await seriesResponse;
-  expect(new URL(aggregatedResponse.url()).searchParams.get("time_zone")).toBe(
-    await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
-  );
+  const settings: components["schemas"]["SettingsPublic"] = await (
+    await page.request.get("/api/v1/settings/")
+  ).json();
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: settings.default_timezone }).format();
+  const tomorrow = new Date(Date.parse(today) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  expect(new URL(aggregatedResponse.url()).searchParams.get("end_date")).toBe(tomorrow);
   const series: components["schemas"]["MetadataStatisticsAggregated"] =
     await aggregatedResponse.json();
   const sessionCount = series.sessions.reduce((total, point) => total + point.count, 0);
@@ -69,10 +75,6 @@ test("uses native period statistics, question logs and the analysis stream under
   expect(requested.includes("/api/v1/analysis/counts/")).toBe(false);
   await page.screenshot({ path: testInfo.outputPath("overview.png"), fullPage: true });
 
-  const today = await page.evaluate(() => {
-    const date = new Date();
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  });
   await page.goto(
     `/admin/insights/assistant/${assistant}?from=${today}&to=${today}&followups=true&tab=questions`
   );

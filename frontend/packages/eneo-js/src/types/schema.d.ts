@@ -2145,8 +2145,7 @@ export interface paths {
      * @description Get statistics about conversations for either an assistant or a group chat.
      *
      *     Either assistant_id or group_chat_id must be provided, but not both.
-     *     Start time and end time are optional filters. If no time is provided in the datetime parameters,
-     *     time components default to 00:00:00.
+     *     Start time and end time are optional: without them, the last 30 days are used.
      */
     get: operations["get_conversation_insights_api_v1_analysis_conversation_insights__get"];
     put?: never;
@@ -2200,13 +2199,11 @@ export interface paths {
      *         assistant_id: UUID of the assistant (optional)
      *         group_chat_id: UUID of the group chat (optional)
      *         limit: Maximum number of sessions to return
-     *         cursor: Datetime to start fetching from. If no time is provided, time defaults to 00:00:00.
+     *         cursor: Datetime to start fetching from
      *         previous: Whether to fetch sessions before or after the cursor
      *         name_filter: Filter sessions by name
-     *         start_date: Start date to filter sessions (optional).
-     *             If no time is provided, time components default to 00:00:00.
-     *         end_date: End date to filter sessions (optional).
-     *             If no time is provided, time components default to 00:00:00.
+     *         start_date: Start of the period, included (optional)
+     *         end_date: End of the period, not included (optional)
      *
      *     Returns:
      *         Paginated list of sessions
@@ -22411,6 +22408,8 @@ export interface components {
        * @default false
        */
       sharepoint_fixture_mode_available?: boolean;
+      /** Default Timezone */
+      default_timezone: string;
       /**
        * Developer Tools Available
        * @default false
@@ -37496,7 +37495,9 @@ export interface operations {
   get_metadata_api_v1_analysis_metadata_statistics__get: {
     parameters: {
       query?: {
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
       };
       header?: never;
@@ -37537,7 +37538,9 @@ export interface operations {
   get_assistant_activity_api_v1_analysis_assistant_activity__get: {
     parameters: {
       query?: {
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
       };
       header?: never;
@@ -37578,9 +37581,11 @@ export interface operations {
   get_metadata_aggregated_api_v1_analysis_metadata_statistics_aggregated__get: {
     parameters: {
       query?: {
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
-        /** @description IANA time zone for hourly buckets; omitted uses the database session time zone. */
+        /** @description IANA time zone for hourly buckets; omitted uses the installation's time zone (`DEFAULT_TIMEZONE`). */
         time_zone?: string | null;
       };
       header?: never;
@@ -37631,7 +37636,9 @@ export interface operations {
     parameters: {
       query?: {
         days_since?: number;
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         from_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         to_date?: string | null;
         include_followups?: boolean;
       };
@@ -37694,7 +37701,9 @@ export interface operations {
     parameters: {
       query?: {
         days_since?: number;
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         from_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         to_date?: string | null;
         include_followups?: boolean;
       };
@@ -37761,7 +37770,9 @@ export interface operations {
     parameters: {
       query?: {
         days_since?: number;
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         from_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         to_date?: string | null;
         include_followups?: boolean;
         limit?: number;
@@ -37827,7 +37838,9 @@ export interface operations {
     parameters: {
       query?: {
         days_since?: number;
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         from_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         to_date?: string | null;
         include_followups?: boolean;
       };
@@ -37889,7 +37902,9 @@ export interface operations {
   get_conversation_insights_api_v1_analysis_conversation_insights__get: {
     parameters: {
       query?: {
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_time?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_time?: string | null;
         assistant_id?: string | null;
         /**
@@ -37955,7 +37970,9 @@ export interface operations {
     parameters: {
       query?: {
         days_since?: number;
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         from_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         to_date?: string | null;
         include_followups?: boolean;
         assistant_id?: string | null;
@@ -38085,7 +38102,9 @@ export interface operations {
         cursor?: string | null;
         previous?: boolean;
         name_filter?: string | null;
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
       };
       header?: never;
@@ -51578,9 +51597,9 @@ export interface operations {
   get_token_usage_api_v1_token_usage__get: {
     parameters: {
       query?: {
-        /** @description Start date for token usage data (defaults to 30 days ago).Time defaults to 00:00:00. */
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
-        /** @description End date for token usage data (defaults to current time).Time defaults to 00:00:00. */
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
       };
       header?: never;
@@ -51621,9 +51640,9 @@ export interface operations {
   get_user_token_usage_api_v1_token_usage_users_get: {
     parameters: {
       query?: {
-        /** @description Start date for token usage data (defaults to 30 days ago).Time defaults to 00:00:00. */
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
-        /** @description End date for token usage data (defaults to current time).Time defaults to 00:00:00. */
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
         /** @description Page number for pagination. */
         page?: number;
@@ -51674,9 +51693,9 @@ export interface operations {
   get_user_summary_api_v1_token_usage_users__user_id__summary_get: {
     parameters: {
       query?: {
-        /** @description Start date for token usage data (defaults to 30 days ago).Time defaults to 00:00:00. */
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
-        /** @description End date for token usage data (defaults to current time).Time defaults to 00:00:00. */
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
       };
       header?: never;
@@ -51728,9 +51747,9 @@ export interface operations {
   get_user_model_breakdown_api_v1_token_usage_users__user_id__get: {
     parameters: {
       query?: {
-        /** @description Start date for token usage data (defaults to 30 days ago).Time defaults to 00:00:00. */
+        /** @description Start of the period, included. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         start_date?: string | null;
-        /** @description End date for token usage data (defaults to current time).Time defaults to 00:00:00. */
+        /** @description End of the period, not included: for whole days, send the day after the last one. A date is the midnight it begins with. A value without a UTC offset is in the installation's time zone (`DEFAULT_TIMEZONE`). */
         end_date?: string | null;
       };
       header?: never;

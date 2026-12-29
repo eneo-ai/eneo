@@ -3,6 +3,7 @@ import type { EneoClient } from "@/lib/api/browser";
 import { EneoApiError, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 import { insightRangeParams, type InsightRange } from "@/features/insights/insights-range";
+import { clockIn } from "@/features/insights/statistics-day";
 import { isoDate, type IsoDate } from "@/lib/calendar-date";
 import { readEventStream } from "@/lib/api/event-stream";
 
@@ -15,8 +16,7 @@ export type AssistantInsightQuestionPage =
   Schema<"CursorPaginatedResponse_AssistantInsightQuestion_">;
 export type TenantAssistant = Schema<"AssistantPublic">;
 
-export type InsightsRange = { start: string; end: string };
-export type AssistantInsightFilters = InsightsRange & { includeFollowups: boolean };
+export type AssistantInsightFilters = InsightRange & { includeFollowups: boolean };
 
 export const ASSISTANT_INSIGHT_QUESTION_LIMIT = 100;
 
@@ -45,18 +45,20 @@ export function questionLogQueryOptions(api: EneoClient, questionId: string) {
   });
 }
 
+/** The period of the organisation's statistics, as their endpoints name it. */
+function periodQuery(range: InsightRange): { start_date: string; end_date: string } {
+  const { fromDate, toDate } = insightRangeParams(range);
+  return { start_date: fromDate, end_date: toDate };
+}
+
 /** Hourly counts of assistants / sessions / questions over a date range. */
-export function insightAggregatedQueryOptions(
-  api: EneoClient,
-  range: InsightsRange,
-  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-) {
+export function insightAggregatedQueryOptions(api: EneoClient, range: InsightRange) {
   return queryOptions({
-    queryKey: ["admin-insights-aggregated", range, timeZone],
+    queryKey: ["admin-insights-aggregated", range],
     queryFn: ({ signal }): Promise<MetadataStatisticsAggregated> =>
       unwrap(
         api.GET("/api/v1/analysis/metadata-statistics/aggregated/", {
-          params: { query: { start_date: range.start, end_date: range.end, time_zone: timeZone } },
+          params: { query: periodQuery(range) },
           signal
         })
       )
@@ -64,26 +66,26 @@ export function insightAggregatedQueryOptions(
 }
 
 /** Raw insight metadata for assistant-level drill-down links over a date range. */
-export function insightMetadataQueryOptions(api: EneoClient, range: InsightsRange) {
+export function insightMetadataQueryOptions(api: EneoClient, range: InsightRange) {
   return queryOptions({
     queryKey: ["admin-insights-metadata", range],
     queryFn: (): Promise<MetadataStatistics> =>
       unwrap(
         api.GET("/api/v1/analysis/metadata-statistics/", {
-          params: { query: { start_date: range.start, end_date: range.end } }
+          params: { query: periodQuery(range) }
         })
       )
   });
 }
 
 /** Active-assistant / active-user activity summary over a date range. */
-export function insightActivityQueryOptions(api: EneoClient, range: InsightsRange) {
+export function insightActivityQueryOptions(api: EneoClient, range: InsightRange) {
   return queryOptions({
     queryKey: ["admin-insights-activity", range],
     queryFn: (): Promise<AssistantActivityStats> =>
       unwrap(
         api.GET("/api/v1/analysis/assistant-activity/", {
-          params: { query: { start_date: range.start, end_date: range.end } }
+          params: { query: periodQuery(range) }
         })
       )
   });
@@ -139,13 +141,14 @@ export function fetchAssistantQuestionHistory({
   query?: string;
   limit?: number;
 }): Promise<AssistantInsightQuestionPage> {
+  const { fromDate, toDate } = insightRangeParams(filters);
   return unwrap(
     api.GET("/api/v1/analysis/assistants/{assistant_id}/questions/", {
       params: {
         path: { assistant_id: assistantId },
         query: {
-          from_date: filters.start,
-          to_date: filters.end,
+          from_date: fromDate,
+          to_date: toDate,
           include_followups: filters.includeFollowups,
           cursor,
           limit,
@@ -171,13 +174,14 @@ export async function askAssistantInsightQuestion({
   signal?: AbortSignal;
   onAnswer?: (part: string) => void;
 }): Promise<string> {
+  const { fromDate, toDate } = insightRangeParams(filters);
   const body = await unwrap(
     api.POST("/api/v1/analysis/assistants/{assistant_id}/", {
       params: {
         path: { assistant_id: assistantId },
         query: {
-          from_date: filters.start,
-          to_date: filters.end,
+          from_date: fromDate,
+          to_date: toDate,
           include_followups: filters.includeFollowups
         }
       },
@@ -248,15 +252,6 @@ export function assistantActivityRows(data: MetadataStatistics, limit = 6): Assi
     .slice(0, limit);
 }
 
-/** Inclusive datetime endpoints need the last microsecond before the next local midnight. */
-export function insightPeriod(range: InsightRange): InsightsRange {
-  const { startTime, endTime } = insightRangeParams(range);
-  return {
-    start: startTime,
-    end: new Date(new Date(endTime).getTime() - 1).toISOString().replace(".999Z", ".999999Z")
-  };
-}
-
 export function shiftInsightDate(value: string, days: number): IsoDate {
   const date = new Date(`${value}T12:00:00`);
   date.setDate(date.getDate() + days);
@@ -295,11 +290,13 @@ export function insightTrend(current: number, previous: number): number | null {
 export type InsightGrouping = "date" | "weekday" | "hour";
 export type InsightChartRow = Counts & { date: string };
 
-/** Backend buckets are instants; all grouping follows the viewer's local day, like the range picker. */
+/** Backend buckets are instants; all grouping follows the days and hours in `timeZone`, the installation's. */
 export function groupedInsightSeries(
   data: MetadataStatisticsAggregated,
-  grouping: InsightGrouping
+  grouping: InsightGrouping,
+  timeZone: string
 ): InsightChartRow[] {
+  const clock = clockIn(timeZone);
   const rows = new Map<string, InsightChartRow>();
   const ensure = (date: string) => {
     let row = rows.get(date);
@@ -314,11 +311,9 @@ export function groupedInsightSeries(
   }
   for (const metric of ["assistants", "sessions", "questions"] as const) {
     for (const point of data[metric]) {
-      const instant = new Date(point.created_at);
-      const key =
-        grouping === "date"
-          ? isoDate(instant)
-          : String(grouping === "hour" ? instant.getHours() : (instant.getDay() + 6) % 7);
+      const { date, hour } = clock(new Date(point.created_at));
+      const weekday = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+      const key = grouping === "date" ? date : String(grouping === "hour" ? hour : weekday);
       ensure(key)[metric] += point.count;
     }
   }

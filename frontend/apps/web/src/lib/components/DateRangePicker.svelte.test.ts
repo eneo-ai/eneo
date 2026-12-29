@@ -14,18 +14,35 @@ function dayInCurrentMonth(day: number) {
   return page.elementLocator(match);
 }
 
+const timeZone = getLocalTimeZone();
+
 describe("DateRangePicker", () => {
   it("shows the default label and the last week as the initial range", async () => {
-    render(DateRangePicker, {});
+    render(DateRangePicker, { timeZone });
 
     await expect.element(page.getByText(m.ui_select_timeframe())).toBeVisible();
     await expect.element(page.getByRole("button", { name: m.ui_open_calendar() })).toBeVisible();
   });
 
+  it("ends today where its time zone is", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T12:00:00Z") });
+    try {
+      // The 24th there already, but not in the browser.
+      render(DateRangePicker, { timeZone: "Pacific/Kiritimati" });
+      await page.getByRole("button", { name: m.ui_open_calendar() }).click();
+
+      await expect.element(dayInCurrentMonth(24)).not.toHaveAttribute("data-disabled");
+      await expect.element(dayInCurrentMonth(25)).toHaveAttribute("data-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("commits a range picked in the calendar and closes it", async () => {
     const onValueCommit = vi.fn();
-    const now = today(getLocalTimeZone());
+    const now = today(timeZone);
     render(DateRangePicker, {
+      timeZone,
       value: { start: undefined, end: undefined },
       onValueCommit
     });
@@ -43,8 +60,9 @@ describe("DateRangePicker", () => {
 
   it("treats a lone start date as a single-day range when the calendar closes", async () => {
     const onValueCommit = vi.fn();
-    const now = today(getLocalTimeZone());
+    const now = today(timeZone);
     render(DateRangePicker, {
+      timeZone,
       value: { start: undefined, end: undefined },
       onValueCommit
     });

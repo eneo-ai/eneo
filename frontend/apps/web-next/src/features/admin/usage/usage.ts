@@ -1,4 +1,5 @@
-import { calendarDate } from "@/lib/calendar-date";
+import { insightRangeOfDays } from "@/features/insights/insights-range";
+import { calendarDate, type IsoDate } from "@/lib/calendar-date";
 import { queryOptions } from "@tanstack/react-query";
 import type { EneoClient } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
@@ -13,33 +14,25 @@ export type UserUsageRow = Schema<"UserTokenUsage">;
 
 export type UsageRange = { from: string; to: string };
 
-function dateInput(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-export function defaultUsageRange(now = new Date()): UsageRange {
-  const start = new Date(now);
-  // UTC arithmetic, like the dates it formats, so the period never depends
-  // on the time zone (a DST change would otherwise shift it).
-  start.setUTCDate(start.getUTCDate() - 30);
-  return { from: dateInput(start), to: dateInput(now) };
+/** The last 30 days up to and including `today` (`useStatisticsToday`). */
+export function defaultUsageRange(today: IsoDate): UsageRange {
+  const { start, end } = insightRangeOfDays(30, today);
+  return { from: start, to: end };
 }
 
 export function usageRangeFromSearchParams(
   searchParams: Record<string, string | string[] | undefined>,
-  fallback = defaultUsageRange()
+  today: IsoDate
 ): UsageRange {
   const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
   const from = calendarDate(first(searchParams.from));
   const to = calendarDate(first(searchParams.to));
-  if (!from || !to || from > to) return fallback;
+  if (!from || !to || from > to) return defaultUsageRange(today);
   return { from, to };
 }
 
-export function isDefaultUsageRange(
-  range: UsageRange,
-  defaultRange = defaultUsageRange()
-): boolean {
+export function isDefaultUsageRange(range: UsageRange, today: IsoDate): boolean {
+  const defaultRange = defaultUsageRange(today);
   return range.from === defaultRange.from && range.to === defaultRange.to;
 }
 
@@ -52,22 +45,15 @@ export function isDefaultUsageRange(
 export function usageRangeQuery(range: UsageRange): { start_date: string; end_date: string } {
   const end = new Date(`${range.to}T00:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 1);
-  return { start_date: range.from, end_date: dateInput(end) };
+  return { start_date: range.from, end_date: end.toISOString().slice(0, 10) };
 }
 
-/** Tenant token usage per model; by default the last 30 days, the page's overview. */
-export function tokenUsageQueryOptions(
-  api: EneoClient,
-  range: UsageRange | { startTime: string; endTime: string } = defaultUsageRange()
-) {
-  const query =
-    "startTime" in range
-      ? { start_date: range.startTime, end_date: range.endTime }
-      : usageRangeQuery(range);
+/** Tenant token usage per model. */
+export function tokenUsageQueryOptions(api: EneoClient, range: UsageRange) {
   return queryOptions({
     queryKey: ["admin-token-usage", range],
     queryFn: (): Promise<TokenUsage> =>
-      unwrap(api.GET("/api/v1/token-usage/", { params: { query } }))
+      unwrap(api.GET("/api/v1/token-usage/", { params: { query: usageRangeQuery(range) } }))
   });
 }
 
@@ -128,16 +114,13 @@ const USER_SORT_FIELDS: UserSortBy[] = [
 export const MAX_SEARCH_LENGTH = 200;
 
 /** The view a URL asks for; anything malformed falls back to its default. */
-export function readUsageView(
-  params: Pick<URLSearchParams, "get">,
-  fallbackRange = defaultUsageRange()
-): UsageView {
+export function readUsageView(params: Pick<URLSearchParams, "get">, today: IsoDate): UsageView {
   const page = Number(params.get("page") || "1");
   return {
     tab: USAGE_TABS.find((tab) => tab === params.get("tab")) ?? "tokens",
     range: usageRangeFromSearchParams(
       { from: params.get("from") ?? undefined, to: params.get("to") ?? undefined },
-      fallbackRange
+      today
     ),
     page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     sortBy: USER_SORT_FIELDS.find((field) => field === params.get("sortBy")) ?? "total_tokens",
@@ -150,13 +133,9 @@ export function readUsageView(
  * The query string (`?…`, or "" when nothing is left) for `view`, written
  * over `current`: other parameters stay, and defaults are left out.
  */
-export function usageViewSearch(
-  view: UsageView,
-  current = "",
-  defaultRange = defaultUsageRange()
-): string {
+export function usageViewSearch(view: UsageView, today: IsoDate, current = ""): string {
   const params = new URLSearchParams(current);
-  const isDefaultRange = isDefaultUsageRange(view.range, defaultRange);
+  const isDefaultRange = isDefaultUsageRange(view.range, today);
   const entries: [string, string, boolean][] = [
     ["tab", view.tab, view.tab === "tokens"],
     ["from", view.range.from, isDefaultRange],
@@ -175,8 +154,8 @@ export function usageViewSearch(
 }
 
 /** The usage page with the view a user's page was opened from (its URL carries it). */
-export function usageListHref(params: Pick<URLSearchParams, "get">): string {
-  return `/admin/usage${usageViewSearch(readUsageView(params))}`;
+export function usageListHref(params: Pick<URLSearchParams, "get">, today: IsoDate): string {
+  return `/admin/usage${usageViewSearch(readUsageView(params, today), today)}`;
 }
 
 export function userTokenUsageSummaryQueryOptions(
@@ -255,12 +234,12 @@ export function userUsageCost(
 
 export type UsageIntensity = "low" | "medium" | "high";
 
-/** Days from the range's start to its end (at least 1), as apps/web scales its thresholds. */
+/** The days of a range, both ends included, as apps/web scales its thresholds. */
 export function usageRangeDayCount(range: UsageRange): number {
   const start = new Date(`${range.from}T00:00:00`).getTime();
   const end = new Date(`${range.to}T00:00:00`).getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end)) return 30;
-  return Math.max(1, Math.round((end - start) / 86_400_000));
+  return Math.max(0, Math.round((end - start) / 86_400_000)) + 1;
 }
 
 /** Token totals above which a user's usage is high or medium: 500k and 50k per 30 days. */

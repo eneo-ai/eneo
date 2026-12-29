@@ -32,6 +32,7 @@ import { periodTotals } from "@/features/admin/insights/insights";
 import { adminModelsQueryOptions } from "@/features/admin/models/models";
 import { UsageBar, type UsageSegment } from "@/features/admin/usage/usage-parts";
 import type { InsightRange } from "@/features/insights/insights-range";
+import { useStatisticsToday } from "@/features/insights/statistics-day";
 import type { IsoDate } from "@/lib/calendar-date";
 import { AttentionSection, useAdminAttention, useModelsAttention } from "./attention";
 import { MiniBars } from "./mini-bars";
@@ -133,7 +134,8 @@ function WeeklyActiveUsers() {
   const t = useTranslations();
   const format = useFormatter();
   const numbers = useNumberFormat();
-  const [weeks] = useState(() => overviewWeeks());
+  const today = useStatisticsToday();
+  const [weeks] = useState(() => overviewWeeks(today));
   const results = useQueries({
     queries: weeks.map((week) => overviewActiveUsersQueryOptions(browserApi, week))
   });
@@ -202,9 +204,11 @@ function QuestionsCard() {
   const t = useTranslations();
   const format = useFormatter();
   const numbers = useNumberFormat();
-  const [range] = useState(() => overviewQuestionsRange());
+  const { settings } = useAppContext();
+  const today = useStatisticsToday();
+  const [range] = useState(() => overviewQuestionsRange(today));
   const query = useQuery(overviewQuestionsQueryOptions(browserApi, range));
-  const days = query.data ? questionsPerDay(query.data, range) : [];
+  const days = query.data ? questionsPerDay(query.data, range, settings.default_timezone) : [];
   const total = query.data ? periodTotals(query.data).questions : 0;
 
   return (
@@ -248,7 +252,7 @@ function UsageCard() {
   const t = useTranslations();
   const format = useNumberFormat();
   const compact = useFormatter();
-  const query = useQuery(overviewUsageQueryOptions(browserApi));
+  const query = useQuery(overviewUsageQueryOptions(browserApi, useStatisticsToday()));
   const usage = query.data;
   const tokens = (value: number) => compact.number(value, { notation: "compact" });
   const byUse = [...(usage?.models ?? [])]
@@ -465,9 +469,10 @@ function AreaRows({ className }: { className?: string }) {
   const { can } = useAppContext();
   const users = useQuery(overviewUsersQueryOptions(browserApi));
   const models = useQuery(adminModelsQueryOptions(browserApi));
-  const usage = useQuery(overviewUsageQueryOptions(browserApi));
+  const today = useStatisticsToday();
+  const usage = useQuery(overviewUsageQueryOptions(browserApi, today));
   const crawler = useQuery(overviewCrawlerQueryOptions(browserApi));
-  const [questionsRange] = useState(() => overviewQuestionsRange());
+  const [questionsRange] = useState(() => overviewQuestionsRange(today));
   const questions = useQuery({
     ...overviewQuestionsQueryOptions(browserApi, questionsRange),
     enabled: can("insights")

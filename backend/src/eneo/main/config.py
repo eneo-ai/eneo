@@ -421,8 +421,8 @@ class Settings(BaseSettings):
     completion_request_timeout_seconds: float = Field(default=600, gt=0)
     # The deployment's time zone, as an IANA name. No user, tenant or client
     # supplies a zone, so every completion is told today's date in this one,
-    # and the bundled tool runtime is sent it to date the document templates
-    # it fills.
+    # statistics count their days in it, and the bundled tool runtime is sent
+    # it to date the document templates it fills.
     default_timezone: str = "Europe/Stockholm"
     mcp_tool_output_max_chars: int = 32768
     # Decoded size cap for a single MCP image content block; larger images
@@ -657,6 +657,13 @@ class Settings(BaseSettings):
         return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
+    def default_widget_budget_timezone(self):
+        self.widget_budget_timezone = (
+            self.widget_budget_timezone or self.default_timezone
+        )
+        return self
+
+    @model_validator(mode="after")
     def validate_widget_token_grace(self):
         # The grace window extends a token's usefulness past its expiry; longer
         # than the lifetime itself, a leaked token would outlive its purpose.
@@ -801,7 +808,9 @@ class Settings(BaseSettings):
     # reused while Redis is down.
     widget_rate_limit_fail_open: bool = False
     widget_question_token_limit: int = Field(default=64000, ge=4)
-    widget_budget_timezone: str = "Europe/Stockholm"
+    # Whose midnight ends a widget's day, for its budget and its usage. Unset,
+    # it is default_timezone, whose days all other statistics count.
+    widget_budget_timezone: str = ""
     # Tokens reserved against the daily budget before a widget answer starts;
     # settled to the real usage afterwards. Sized for a RAG prompt plus a
     # full answer. This admission estimate does not bound actual model usage.
@@ -1015,13 +1024,15 @@ class Settings(BaseSettings):
             )
         return v
 
-    @field_validator("default_timezone")
+    @field_validator("default_timezone", "widget_budget_timezone")
     @classmethod
-    def validate_default_timezone(cls, v: str) -> str:
+    def validate_timezone(cls, v: str, info: ValidationInfo) -> str:
         zone = v.strip()
+        if not zone and info.field_name == "widget_budget_timezone":
+            return zone
         if zone not in _IANA_TIME_ZONES:
             raise ValueError(
-                "DEFAULT_TIMEZONE must be an IANA time zone name "
+                f"{str(info.field_name).upper()} must be an IANA time zone name "
                 "(for example: Europe/Stockholm)"
             )
         return zone

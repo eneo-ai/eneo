@@ -68,8 +68,10 @@
     class="filter-bar border-default bg-primary mx-6 mt-3 mb-1 flex flex-wrap items-center justify-between gap-4 rounded-lg border px-4 py-2.5"
     style="--delay: 0ms"
   >
-    <DateRangePicker bind:value={timeframe} class="border-0 p-0"
-      >{m.included_timeframe()}</DateRangePicker
+    <DateRangePicker
+      bind:value={timeframe}
+      timeZone={data.settings.default_timezone}
+      class="border-0 p-0">{m.included_timeframe()}</DateRangePicker
     >
     <Field.Field orientation="horizontal" class="w-auto gap-4">
       <Field.Label for={includeFollowupsId}>{m.include_follow_up_questions()}</Field.Label>

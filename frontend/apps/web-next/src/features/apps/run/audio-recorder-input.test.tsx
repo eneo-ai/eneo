@@ -44,11 +44,19 @@ const field: InputField = {
 };
 function show() {
   const onAddFiles = vi.fn();
+  const onRecordingChange = vi.fn();
   return {
     ...renderInApp(
-      <AudioRecorderInput field={field} files={[]} onAddFiles={onAddFiles} onRemoveFile={vi.fn()} />
+      <AudioRecorderInput
+        field={field}
+        files={[]}
+        onAddFiles={onAddFiles}
+        onRemoveFile={vi.fn()}
+        onRecordingChange={onRecordingChange}
+      />
     ),
-    onAddFiles
+    onAddFiles,
+    onRecordingChange
   };
 }
 beforeEach(() => {
@@ -102,6 +110,19 @@ it("releases permission granted after unmount, and prevents concurrent capture s
   await act(async () => grant(stream));
   expect(stopTrack).toHaveBeenCalledTimes(1);
   expect(Recorder.instances).toHaveLength(0);
+});
+
+it.each(["it is stopped", "the form goes away"])("tells of a recording until %s", async (end) => {
+  const { onRecordingChange, unmount } = show();
+  expect(onRecordingChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+  const stop = await screen.findByRole("button", { name: "Stoppa inspelning" });
+  await waitFor(() => expect(onRecordingChange.mock.calls).toEqual([[true]]));
+
+  if (end === "it is stopped") fireEvent.click(stop);
+  else unmount();
+
+  expect(onRecordingChange.mock.calls).toEqual([[true], [false]]);
 });
 
 it("releases microphone and audio context when recorder setup fails", async () => {

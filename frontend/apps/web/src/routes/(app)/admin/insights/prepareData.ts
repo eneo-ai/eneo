@@ -4,11 +4,13 @@
 
 import type { AnalyticsAggregatedData } from "@eneo/eneo-js";
 import type * as Chart from "$lib/components/chart/index.js";
+import type { Period } from "$lib/core/helpers/period";
 import {
   fromAbsolute,
   getDayOfWeek,
+  getLocalTimeZone,
   parseAbsolute,
-  parseZonedDateTime,
+  parseDate,
   toCalendarDate
 } from "@internationalized/date";
 import { m } from "$lib/paraglide/messages";
@@ -163,10 +165,8 @@ function getDataDateBounds(usageByDate: UsageData): {
   return { earliest, latest };
 }
 
-export function prepareData(
-  data: AnalyticsAggregatedData,
-  timeframe: { start: string; end: string }
-) {
+/** The days, weekdays and hours are those in `timeZone`. */
+export function prepareData(data: AnalyticsAggregatedData, period: Period, timeZone: string) {
   const usageByDate: UsageData = { sessions: {}, assistants: {}, questions: {} };
   const usageByWeekday: UsageData = { sessions: {}, assistants: {}, questions: {} };
   const usageByHour: UsageData = { sessions: {}, assistants: {}, questions: {} };
@@ -189,7 +189,7 @@ export function prepareData(
       const increment = typeof row.count === "number" ? row.count : 1;
 
       // Parse once, extract all values
-      const timestamp = parseAbsolute(row.created_at, "Europe/Stockholm");
+      const timestamp = parseAbsolute(row.created_at, timeZone);
       const date = toCalendarDate(timestamp).toString();
       const day = getDayOfWeek(timestamp, "sv-SE");
       const hours = timestamp.hour;
@@ -206,8 +206,7 @@ export function prepareData(
   // Calculate actual data bounds
   const dataBounds = getDataDateBounds(usageByDate);
 
-  // Extract date-only from timeframe (strip time component)
-  const requestedStartDate = timeframe.start.split("T")[0];
+  const requestedStartDate = period.start.toString();
 
   // Determine effective x-axis start: use actual data start if later than requested
   const effectiveStartDate =
@@ -238,15 +237,15 @@ export function prepareData(
     xAxis: {
       animation: false,
       type: "time",
+      // ECharts reads a date as its midnight in the browser's time zone, whatever zone the days
+      // are counted in. So the ends are dates like the bars, and the labels are read back there.
       // Use effective start (bounded by actual data) instead of requested timeframe
-      min: parseZonedDateTime(`${effectiveStartDate}T00:00:00[Europe/Stockholm]`)
-        .subtract({ days: 1 })
-        .toDate(),
-      max: timeframe.end,
+      min: parseDate(effectiveStartDate).subtract({ days: 1 }).toString(),
+      max: period.end.add({ days: 1 }).toString(),
       axisLabel: {
         // Swedish date format with smart density based on data count
         formatter: (value: number) => {
-          const date = toCalendarDate(fromAbsolute(value, "Europe/Stockholm"));
+          const date = toCalendarDate(fromAbsolute(value, getLocalTimeZone()));
           const day = date.day;
           const month = monthNames[date.month - 1];
 
