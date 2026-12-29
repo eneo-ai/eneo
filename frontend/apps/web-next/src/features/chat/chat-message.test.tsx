@@ -65,6 +65,28 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it.each(["incomplete", "complete", null] as const)(
+    "restores a saved answer with status %s without changing its text",
+    (status) => {
+      const [, saved] = mapSessionMessages([
+        {
+          id: "partial",
+          question: "När är det öppet?",
+          answer: "Biblioteket öppnar",
+          answer_status: status,
+          references: [],
+          files: [],
+          generated_files: [],
+          tools: { assistants: [] }
+        }
+      ]);
+      renderMessages(<ChatMessage message={saved!} assistant={assistant} />);
+      expect(screen.getByText("Biblioteket öppnar")).not.toBeNull();
+      const notice = screen.queryByText("Svaret avbröts och kan vara ofullständigt.");
+      expect(Boolean(notice)).toBe(status === "incomplete");
+    }
+  );
+
   it("keeps a document preview button when a heading uses its internal link ID", () => {
     const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
     const message: EneoUIMessage = {

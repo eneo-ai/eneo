@@ -257,8 +257,8 @@
             "sv": "Behåll det du fått av ett svar som bryts"
           },
           "body": {
-            "en": "If an answer is cut off, the text so far stays in the chat, with the reason below it. The sources it refers to are still there when you open the conversation again, also when you stopped the answer yourself.",
-            "sv": "Om ett svar bryts står texten kvar i chatten, med orsaken under. Källorna som svaret hänvisar till finns kvar när du öppnar konversationen igen, även när du själv stoppade svaret."
+            "en": "If an answer is cut off, the text so far stays in the chat, with the reason below it. When you reopen the conversation, you can see that the answer was interrupted and still follow its sources, even if you stopped it yourself.",
+            "sv": "Om ett svar bryts står texten kvar i chatten, med orsaken under. När du öppnar samtalet igen ser du att svaret avbröts och kan fortfarande följa källorna, även om du själv stoppade svaret."
           }
         },
         {

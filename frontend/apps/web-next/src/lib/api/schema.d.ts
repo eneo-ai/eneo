@@ -18136,6 +18136,11 @@ export interface components {
       question: string;
       /** Answer */
       answer: string;
+      /**
+       * Answer Status
+       * @description Whether the answer finished. Null when no outcome was recorded.
+       */
+      answer_status?: ("complete" | "incomplete") | null;
       /** Widget Specialist Answers */
       widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       completion_model?: components["schemas"]["CompletionModel"] | null;
@@ -18238,6 +18243,11 @@ export interface components {
       question: string;
       /** Answer */
       answer: string;
+      /**
+       * Answer Status
+       * @description Whether the answer finished. Null when no outcome was recorded.
+       */
+      answer_status?: ("complete" | "incomplete") | null;
       /** Widget Specialist Answers */
       widget_specialist_answers?: components["schemas"]["WidgetSpecialistAnswer"][];
       completion_model?: components["schemas"]["CompletionModel"] | null;

@@ -25,6 +25,7 @@ from eneo.main.exceptions import (
 )
 from eneo.main.logging import get_logger
 from eneo.questions.question import (
+    AnswerStatus,
     ConsultationInfo,
     MessageFeedback,
     QuestionAdd,
@@ -123,6 +124,7 @@ async def persist_partial_question_answer(
     question_id: UUID,
     answer: str,
     num_tokens_answer: int,
+    answer_status: AnswerStatus = "incomplete",
     num_tokens_question: int | None = None,
     completion_model_id: UUID | None = None,
     reasoning: str | None = None,
@@ -149,8 +151,9 @@ async def persist_partial_question_answer(
         async with sessionmanager.session() as session, session.begin():
             # Write-only: nothing is read back, so no upload needs to be visible.
             repo = QuestionRepository(session, include_user_uploads=False)
-            await repo.update_with_answer(
+            saved = await repo.update_with_answer(
                 question_id=question_id,
+                answer_status=answer_status,
                 tenant_id=tenant_id,
                 answer=answer,
                 num_tokens_answer=num_tokens_answer,
@@ -165,6 +168,8 @@ async def persist_partial_question_answer(
                 info_blob_chunks=info_blob_chunks,
                 mcp_tool_references=mcp_tool_references,
             )
+        if not saved:
+            return
         logger.info(
             "Persisted partial chat answer on stream abort",
             extra={
@@ -711,6 +716,7 @@ class SessionService:
         *,
         question_id: UUID,
         answer: str,
+        answer_status: AnswerStatus = "complete",
         num_tokens_question: int,
         num_tokens_answer: int,
         context_prompt_tokens: int | None = None,
@@ -738,6 +744,7 @@ class SessionService:
         async with self._write_transaction():
             await self.question_repo.update_with_answer(
                 question_id=question_id,
+                answer_status=answer_status,
                 tenant_id=self.user.tenant_id,
                 answer=answer,
                 num_tokens_question=num_tokens_question,
