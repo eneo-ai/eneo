@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
+import { use } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const scroll = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ vi.mock("@astryxdesign/core/Chat", async () => ({
 vi.mock("@astryxdesign/core/i18n", () => ({ useTranslator: () => (key: string) => key }));
 
 import { ConversationLayout, StartLayout } from "./conversation-layout";
+import { ReadingContext } from "./reading-context";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -116,6 +118,56 @@ it("keeps the end in view when the keyboard takes room, only for a reader who is
   view.rerender(ui(true));
   resizeTo(560);
   expect(scroll.scrollToBottom).toHaveBeenCalledTimes(1);
+});
+
+it("counts the reader as reading from scrolling up past the dock's height until they write or ask", () => {
+  function Probe() {
+    const { isReading, stopReading } = use(ReadingContext);
+    return <button onClick={stopReading}>{isReading ? "läser" : "vid rutan"}</button>;
+  }
+  const ui = (followKey: string) => (
+    <ConversationLayout composer={<Probe />} followKey={followKey}>
+      meddelanden
+    </ConversationLayout>
+  );
+  scroll.isLocked = true;
+  const view = render(ui("1:"));
+  const probe = view.getByRole("button");
+  const scroller = view.container.querySelector<HTMLElement>(".overflow-y-auto")!;
+  const dock = view.container.firstElementChild!.lastElementChild!;
+  const size = (element: Element, name: string, value: number) =>
+    Object.defineProperty(element, name, { configurable: true, value });
+  size(scroller, "scrollHeight", 2000);
+  size(scroller, "clientHeight", 500);
+  size(dock, "offsetHeight", 160);
+  const scrollTo = (top: number) => {
+    scroller.scrollTop = top;
+    fireEvent.scroll(scroller);
+  };
+
+  // The list moving by itself while it is followed, as when a conversation opens.
+  scrollTo(1500);
+  scrollTo(1000);
+  expect(probe.textContent).toBe("vid rutan");
+
+  scroll.isLocked = false;
+  view.rerender(ui("1:"));
+  scrollTo(1500);
+  // 160 from the end: the room the dock gives up could still move the text.
+  scrollTo(1340);
+  expect(probe.textContent).toBe("vid rutan");
+  scrollTo(1339);
+  expect(probe.textContent).toBe("läser");
+  // Down to the end again: still reading.
+  scrollTo(1500);
+  expect(probe.textContent).toBe("läser");
+
+  fireEvent.click(probe);
+  expect(probe.textContent).toBe("vid rutan");
+  scrollTo(1200);
+  expect(probe.textContent).toBe("läser");
+  view.rerender(ui("2:"));
+  expect(probe.textContent).toBe("vid rutan");
 });
 
 it("keeps the start state's dock in the page, hidden, where the composer is centred", () => {

@@ -19,8 +19,10 @@ import {
 import { clipboardHasFormattedText, clipboardMarkdown } from "@eneo/rich-paste";
 import { useTranslations } from "use-intl";
 import {
+  use,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
@@ -34,6 +36,7 @@ import { revealProblems } from "@/components/composites/field-problem";
 import type { ChatPartner, KnowledgeOrigin } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import { ComposerAttachments } from "./attachments";
+import { ReadingContext } from "./reading-context";
 import { tableQuoteSummary } from "./side-panel/question-quote";
 import type { useAttachments } from "./use-attachments";
 
@@ -63,6 +66,7 @@ function ComposerTextarea({
   onPasteFiles,
   onBackspaceEmpty,
   rows,
+  oneRow,
   returnSends,
   ref
 }: {
@@ -74,6 +78,8 @@ function ComposerTextarea({
   onPasteFiles: (files: File[]) => void;
   onBackspaceEmpty: () => void;
   rows: number;
+  /** On a phone: the draft's start on a single line, however long it is. */
+  oneRow: boolean;
   returnSends: boolean;
   ref?: Ref<HTMLTextAreaElement>;
 }) {
@@ -147,8 +153,12 @@ function ComposerTextarea({
       placeholder={placeholder}
       // The Astryx ChatComposer around this textarea draws the 3:1 focus ring
       // (focus-within), so the field itself has none.
-      // eslint-disable-next-line eneo/no-weak-focus-indicator -- ring drawn by ChatComposer
-      className="text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none"
+      className={cn(
+        // eslint-disable-next-line eneo/no-weak-focus-indicator -- ring drawn by ChatComposer
+        "text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none",
+        oneRow &&
+          "phone:my-2 phone:h-7 phone:min-h-0 phone:overflow-hidden phone:ps-3 phone:text-ellipsis phone:whitespace-nowrap"
+      )}
     />
   );
 }
@@ -318,19 +328,21 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
 }
 
 /**
- * Whether the reader is writing in `field`, from the focus on it. It changes after the
- * tap that moved the focus is over: what it moves in the layout would otherwise slide
- * Send from under the finger between its mousedown and its click.
+ * Whether the reader is writing in `field`, from the focus on it; `onWriting` runs when
+ * they start. It changes after the tap that moved the focus is over: what it moves in the
+ * layout would otherwise slide Send from under the finger between its mousedown and its click.
  */
-function useWriting(field: RefObject<HTMLTextAreaElement | null>) {
+function useWriting(field: RefObject<HTMLTextAreaElement | null>, onWriting: () => void) {
   const [writing, setWriting] = useState(false);
   const timer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const update = () => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() =>
-      setWriting(field.current !== null && document.activeElement === field.current)
-    );
+    timer.current = window.setTimeout(() => {
+      const isWriting = field.current !== null && document.activeElement === field.current;
+      setWriting(isWriting);
+      if (isWriting) onWriting();
+    });
   };
   return { writing, focusHandlers: { onFocus: update, onBlur: update } };
 }
@@ -342,6 +354,10 @@ function useWriting(field: RefObject<HTMLTextAreaElement | null>) {
  * can be dropped anywhere on it; the attach button is the non-drag
  * alternative (WCAG 2.5.7). Footer: reminder to check sources, which gives its
  * room to the conversation while a phone's keyboard is up.
+ *
+ * On a phone it is one row while the reader is back in the conversation: the field,
+ * attach and send/stop. A tap in the field brings the rest back. It stays whole while it
+ * holds what one row cannot show: a file, a quote, or why a question cannot be sent.
  */
 export function Composer({
   value,
@@ -376,7 +392,8 @@ export function Composer({
   const unavailableId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useMergedRefs(field, textareaRef);
-  const { writing, focusHandlers } = useWriting(field);
+  const { isReading, stopReading } = use(ReadingContext);
+  const { writing, focusHandlers } = useWriting(field, stopReading);
   const [showProblem, setShowProblem] = useState(false);
   const canAttach = attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
@@ -389,6 +406,19 @@ export function Composer({
       ? t(canAttach ? "chat_composer_empty_with_attachments" : "chat_composer_empty")
       : sendBlocked;
   const problem = showProblem ? blocked : null;
+  const oneRow =
+    coarse &&
+    isReading &&
+    !writing &&
+    !hasAttachments &&
+    !quote &&
+    !problem &&
+    !sendBlocked &&
+    !unavailable;
+  // A long draft is scrolled to where the reader last wrote.
+  useLayoutEffect(() => {
+    if (oneRow && field.current) field.current.scrollTop = 0;
+  }, [oneRow]);
 
   const change = (next: string) => {
     setShowProblem(false);
@@ -439,7 +469,10 @@ export function Composer({
             // On the start page the composer is the only thing on the page: the
             // faintest edge, and the shadow carries its shape.
             variant === "start" &&
-              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]"
+              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]",
+            // Astryx stacks the field over the footer.
+            oneRow &&
+              "phone:[&>div:has(textarea)]:flex-row phone:[&>div:has(textarea)]:items-center phone:[&>div:has(textarea)]:rounded-full phone:[&>div:has(textarea)]:[--_chat-composer-padding:0.375rem] phone:[&_div:has(>textarea)]:min-w-0 phone:[&_div:has(>textarea)]:flex-1"
           )}
           drawer={
             hasAttachments || quote ? (
@@ -461,6 +494,7 @@ export function Composer({
               invalid={problem !== null}
               placeholder={placeholder}
               rows={variant === "start" ? 2 : 1}
+              oneRow={oneRow}
               returnSends={!coarse}
               onSend={send}
               onPasteFiles={(files) => void attachments.addFiles(files)}
@@ -472,10 +506,17 @@ export function Composer({
           }
           footerActions={
             // Named for `composer-crowded:` (globals.css), which counts the panels in it.
-            <div data-composer-tools="" className="flex min-w-0 flex-wrap items-center gap-1">
+            <div
+              data-composer-tools=""
+              className={cn(
+                "flex min-w-0 flex-wrap items-center gap-1",
+                oneRow && "phone:[&>:not([data-composer-attach])]:hidden"
+              )}
+            >
               {canAttach && (
                 <button
                   type="button"
+                  data-composer-attach=""
                   aria-label={t("chat_attach_files")}
                   disabled={!attachments.canAddMore}
                   onClick={onOpenFileDialog}
@@ -494,7 +535,11 @@ export function Composer({
               {mention}
             </div>
           }
-          sendActions={modelSelector}
+          sendActions={
+            modelSelector && (
+              <div className={cn("contents", oneRow && "phone:hidden")}>{modelSelector}</div>
+            )
+          }
           sendButton={
             <Button
               label={busy ? t("stop_generating") : t("send_message")}
@@ -543,7 +588,7 @@ export function Composer({
       <span id={hintId} className="sr-only">
         {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
       </span>
-      {contextBar}
+      <div className={cn("contents", oneRow && "phone:hidden")}>{contextBar}</div>
       {/* Not shown on the start view, which holds the greeting and the field only. Under a
           docked field (a phone, a tablet) it keeps its room there, so the field stays where
           it is when the conversation starts and the line appears. */}
@@ -553,7 +598,7 @@ export function Composer({
           className={cn(
             "text-ax-text-secondary text-center text-xs",
             beforeAnswer && "invisible",
-            writing && coarse && "phone:hidden"
+            (oneRow || (writing && coarse)) && "phone:hidden"
           )}
         >
           {t("chat_check_sources_hint")}

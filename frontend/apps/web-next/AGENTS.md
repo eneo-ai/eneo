@@ -362,7 +362,8 @@ open), so the index has no bar of its own and names itself with a heading.
   edge (`viewport-fit=cover`), lets the Android keyboard resize the layout
   (`interactive-widget=resizes-content`; Safari from iOS 27.3, and only for
   `dvh`, so the shell is `h-dvh`; before that the chat's composer is lifted
-  over the keyboard by `useChatKeyboard`) and colours the status bar with the
+  over the keyboard by `useChatKeyboard`; on a phone it is one row while the
+  reader scrolls back in the conversation, `ReadingContext`) and colours the status bar with the
   surface token (`ThemeColor` follows an explicit Tema). Each safe-area inset
   has one owner: the shell frame pads the top and sides, `main#main-content`
   the bottom, the drawer's panel pads itself (`globals.css` section 14), and
