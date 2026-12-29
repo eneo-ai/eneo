@@ -135,11 +135,13 @@ describe("a failure without words for the user", () => {
     });
   }
 
-  it("says in words why no answer came, for the log", async () => {
+  it("only keeps recognised network codes, even when a transport supplies a message", async () => {
     // Both addresses of a server refused: Node then has a code, and no words.
     const bothRefused = Object.assign(new AggregateError([]), { code: "ECONNREFUSED" });
-    for (const [cause, words] of [
-      [refused.cause, "connect ECONNREFUSED"],
+    for (const [cause, networkCode] of [
+      [refused.cause, undefined],
+      [{ code: "ECONNRESET", message: "private" }, "ECONNRESET"],
+      [{ code: "ECONNRESET private" }, undefined],
       [bothRefused, "ECONNREFUSED"],
       [undefined, undefined]
     ]) {
@@ -147,7 +149,7 @@ describe("a failure without words for the user", () => {
         baseUrl: "https://eneo.example.se",
         fetch: () => Promise.reject(new TypeError("fetch failed", { cause }))
       });
-      await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), { cause: words });
+      await assert.rejects(client.fetch("/api/v1/apps/", { method: "get" }), { networkCode });
     }
   });
 });

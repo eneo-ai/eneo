@@ -42,7 +42,7 @@ export const init: ServerInit = () => {
 function surviveFailedRequest(reason: unknown) {
   if (!(reason instanceof EneoError)) throw reason;
   // Not what was searched for, and not the message, which opens the stack: that is what
-  // the backend answered. When it did not answer, the cause says why.
+  // the backend answered. Only the SDK's recognised network code is safe to log.
   const opening = String(reason);
   console.error("unhandled request failure", {
     endpoint: reason.request.endpoint.split("?")[0],
@@ -51,7 +51,7 @@ function surviveFailedRequest(reason: unknown) {
     code: reason.code,
     traceId: reason.getTraceId(),
     stack: reason.stack?.startsWith(opening) ? reason.stack.slice(opening.length) : undefined,
-    cause: reason.cause
+    cause: reason.networkCode
   });
 }
 
