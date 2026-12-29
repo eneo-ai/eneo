@@ -538,7 +538,7 @@ Endpoint: `POST /api/v1/audit/logs/export/async`
 - download: `GET /api/v1/audit/logs/export/{job_id}/download`
 - cancel: `POST /api/v1/audit/logs/export/{job_id}/cancel`
 
-Async exports are streamed and resilient for large datasets. Each tenant can have at most two async exports running at once (`EXPORT_MAX_CONCURRENT_PER_TENANT`); one more is refused with `429`. An export that has been cancelled no longer counts, and its status is `cancelled` as soon as the cancellation has been accepted. An export whose worker was stopped gets the status `failed` after 15 minutes without progress. Export files are retained for 24 hours before cleanup.
+Each tenant can have two queued or running exports by default (`EXPORT_MAX_CONCURRENT_PER_TENANT`). Starting another returns `429`. Once the server accepts a cancellation, the job is `cancelled` and its slot is available immediately. A database query already in progress may still finish. If a worker stops unexpectedly, the job can occupy a slot until you cancel it or it expires. The default retention period is 24 hours (`EXPORT_MAX_AGE_HOURS`).
 
 For a completed export, the admin-protected status response includes `download_url`, the authenticated `/download` endpoint for API clients, usable while the export exists and the caller has an access session. It also includes `signed_download_url`, valid for 60 seconds, for browsers. Request fresh status when the user downloads the file. This signed URL streams only that export in its tenant and does not use the browser's session cookie. It works only while the access session it was issued under lasts, and its download is logged for the administrator it was issued to. Treat the URL as a temporary credential: signing out does not revoke it before its expiry.
 

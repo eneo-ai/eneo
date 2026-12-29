@@ -1,7 +1,6 @@
 """Audit log export worker task."""
 
 import logging
-import os
 from uuid import UUID
 
 import redis.asyncio as aioredis
@@ -9,6 +8,7 @@ from typing_extensions import TypedDict
 
 from eneo.audit.application.audit_export_service import AuditExportService
 from eneo.audit.application.audit_task_params import AuditExportTaskParams
+from eneo.audit.domain.export_job import ExportJobStatus
 from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
 from eneo.audit.infrastructure.export_job_manager import ExportJobManager
 from eneo.database.database import AsyncSession
@@ -56,11 +56,14 @@ async def export_audit_logs_task(
     job_uuid = job_id
     task_params = params
 
-    # One that was cancelled in the queue has given its place to another export, so
-    # it must not take the worker's time or read the log.
-    if await job_manager.is_cancelled(task_params.tenant_id, job_uuid):
-        await job_manager.mark_cancelled(task_params.tenant_id, job_uuid)
-        return {"job_id": str(job_id), "status": "cancelled", "processed_records": 0}
+    # Check for a queued cancellation in the same transaction that starts work.
+    started = await job_manager.mark_processing(task_params.tenant_id, job_uuid)
+    if started is None or started.is_terminal():
+        return {
+            "job_id": str(job_id),
+            "status": started.status.value if started else "cancelled",
+            "processed_records": started.processed_records if started else 0,
+        }
 
     # Create export directory for tenant
     export_dir = settings.export_dir / str(task_params.tenant_id)
@@ -80,9 +83,6 @@ async def export_audit_logs_task(
         },
     )
 
-    # Mark job as processing
-    await job_manager.mark_processing(task_params.tenant_id, job_uuid)
-
     # Create export service with repository
     repository = AuditLogRepositoryImpl(session)
     service = AuditExportService(repository=repository)
@@ -99,6 +99,14 @@ async def export_audit_logs_task(
     # Define cancellation check
     async def cancellation_check() -> bool:
         return await job_manager.is_cancelled(task_params.tenant_id, job_uuid)
+
+    def cancelled(processed: int) -> AuditExportTaskResult:
+        file_path.unlink(missing_ok=True)
+        return {
+            "job_id": str(job_id),
+            "status": "cancelled",
+            "processed_records": processed,
+        }
 
     try:
         # Stream export to file
@@ -120,35 +128,19 @@ async def export_audit_logs_task(
 
         # Check if cancelled during processing
         if await job_manager.is_cancelled(task_params.tenant_id, job_uuid):
-            await job_manager.mark_cancelled(task_params.tenant_id, job_uuid)
-            # Clean up partial file
-            if file_path.exists():
-                os.remove(file_path)
-            return {
-                "job_id": str(job_id),
-                "status": "cancelled",
-                "processed_records": total_records,
-            }
+            return cancelled(total_records)
 
         # Get file size
         file_size = file_path.stat().st_size
 
         # Mark job as completed
-        await job_manager.complete_job(
+        finished = await job_manager.complete_job(
             tenant_id=task_params.tenant_id,
             job_id=job_uuid,
             file_path=str(file_path),
             file_size_bytes=file_size,
             total_records=total_records,
         )
-
-        return {
-            "job_id": str(job_id),
-            "status": "completed",
-            "file_path": str(file_path),
-            "file_size_bytes": file_size,
-            "total_records": total_records,
-        }
 
     except Exception as e:
         error_message = str(e)
@@ -160,19 +152,32 @@ async def export_audit_logs_task(
             extra={"job_id": job_id, "tenant_id": str(task_params.tenant_id)},
         )
 
-        # Mark job as failed
-        await job_manager.fail_job(
+        finished = await job_manager.fail_job(
             tenant_id=task_params.tenant_id,
             job_id=job_uuid,
             error_message=error_message,
         )
 
-        # Clean up partial file
-        if file_path.exists():
-            os.remove(file_path)
-
+    # The committed state wins. An accepted cancellation can beat the last
+    # write, and a successful completion can lose its Redis acknowledgement.
+    if finished is None or finished.status is ExportJobStatus.CANCELLED:
+        return cancelled(finished.processed_records if finished else 0)
+    if finished.status is ExportJobStatus.COMPLETED:
+        logger.info(
+            "Export job completed",
+            extra={"job_id": str(job_id), "tenant_id": str(task_params.tenant_id)},
+        )
         return {
             "job_id": str(job_id),
-            "status": "failed",
-            "error_message": error_message,
+            "status": "completed",
+            "file_path": str(file_path),
+            "file_size_bytes": finished.file_size_bytes or 0,
+            "total_records": finished.total_records,
         }
+
+    file_path.unlink(missing_ok=True)
+    return {
+        "job_id": str(job_id),
+        "status": "failed",
+        "error_message": finished.error_message or "Export failed",
+    }

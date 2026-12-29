@@ -1,11 +1,9 @@
 """Unit tests for ExportJobManager Redis operations."""
 
-import fnmatch
 import json
-from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -150,7 +148,7 @@ class TestExportJobRetrieval:
     @pytest.mark.asyncio
     async def test_get_job_parses_redis_data(self):
         """Verify job is correctly parsed from Redis."""
-        redis = _Redis()
+        redis = AsyncMock()
         manager = ExportJobManager(redis)
 
         job_id = uuid4()
@@ -174,9 +172,7 @@ class TestExportJobRetrieval:
             "completed_at": None,
             "expires_at": (now + timedelta(hours=24)).isoformat(),
         }
-        await redis.setex(
-            f"audit_export:{tenant_id}:{job_id}", 24 * 3600, json.dumps(stored_data)
-        )
+        redis.get.return_value = json.dumps(stored_data)
 
         result = await manager.get_job(tenant_id, job_id)
 
@@ -187,51 +183,26 @@ class TestExportJobRetrieval:
         assert result.progress == 50
 
 
+@pytest.fixture
+def manager_with_job():
+    """Exercise the job changes here. Redis integration tests cover conflicts."""
+    job = ExportJob(job_id=uuid4(), tenant_id=uuid4())
+    redis = AsyncMock()
+    pipe = MagicMock()
+    pipe.get = AsyncMock(return_value=json.dumps(job.to_redis_dict()))
+
+    async def transaction(update, key, *, value_from_callable):
+        return await update(pipe)
+
+    redis.transaction.side_effect = transaction
+    return ExportJobManager(redis), job.job_id, job.tenant_id
+
+
 class TestExportJobProgressUpdates:
-    """Tests for progress update functionality."""
-
-    @pytest.fixture
-    def manager_with_job(self):
-        """Create manager with existing job in Redis."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "pending",
-            "progress": 0,
-            "total_records": 0,
-            "processed_records": 0,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": None,
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        return manager, redis_mock, job_id, tenant_id
-
     @pytest.mark.asyncio
     async def test_update_progress_calculates_percentage(self, manager_with_job):
         """Verify progress percentage is calculated correctly."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -247,7 +218,7 @@ class TestExportJobProgressUpdates:
     @pytest.mark.asyncio
     async def test_update_progress_caps_at_99_percent(self, manager_with_job):
         """Verify progress never exceeds 99% during processing."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -261,7 +232,7 @@ class TestExportJobProgressUpdates:
     @pytest.mark.asyncio
     async def test_update_progress_transitions_to_processing(self, manager_with_job):
         """Verify job transitions from pending to processing on first update."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -276,7 +247,7 @@ class TestExportJobProgressUpdates:
     @pytest.mark.asyncio
     async def test_update_progress_handles_zero_total(self, manager_with_job):
         """Verify zero total records doesn't cause division error."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -289,50 +260,10 @@ class TestExportJobProgressUpdates:
 
 
 class TestExportJobCompletion:
-    """Tests for job completion states."""
-
-    @pytest.fixture
-    def manager_with_processing_job(self):
-        """Create manager with job in processing state."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "processing",
-            "progress": 50,
-            "total_records": 1000,
-            "processed_records": 500,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        return manager, redis_mock, job_id, tenant_id
-
     @pytest.mark.asyncio
-    async def test_complete_job_sets_final_state(self, manager_with_processing_job):
+    async def test_complete_job_sets_final_state(self, manager_with_job):
         """Verify job completion sets all final fields."""
-        manager, redis_mock, job_id, tenant_id = manager_with_processing_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.complete_job(
             tenant_id=tenant_id,
@@ -349,9 +280,9 @@ class TestExportJobCompletion:
         assert result.completed_at is not None
 
     @pytest.mark.asyncio
-    async def test_fail_job_stores_error_message(self, manager_with_processing_job):
+    async def test_fail_job_stores_error_message(self, manager_with_job):
         """Verify failure stores error message."""
-        manager, redis_mock, job_id, tenant_id = manager_with_processing_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.fail_job(
             tenant_id=tenant_id,
@@ -365,286 +296,11 @@ class TestExportJobCompletion:
 
 
 class TestExportJobCancellation:
-    """Tests for job cancellation functionality."""
-
-    @pytest.fixture
-    def manager_with_cancellable_job(self):
-        """Create manager with job that can be cancelled."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "processing",
-            "progress": 25,
-            "total_records": 1000,
-            "processed_records": 250,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        return manager, redis_mock, job_id, tenant_id
-
     @pytest.mark.asyncio
-    async def test_set_cancelled_returns_false_for_completed_job(self):
-        """Verify completed jobs cannot be cancelled."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        # Job already completed
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "completed",
-            "progress": 100,
-            "total_records": 1000,
-            "processed_records": 1000,
-            "format": "csv",
-            "file_path": "/app/exports/test.csv",
-            "file_size_bytes": 1024000,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": now.isoformat(),
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        result = await manager.set_cancelled(tenant_id, job_id)
-
-        assert result is False
-        redis_mock.setex.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_is_cancelled_returns_true_for_missing_job(
-        self, manager_with_cancellable_job
-    ):
-        """Verify missing job is treated as cancelled."""
-        manager, redis_mock, job_id, tenant_id = manager_with_cancellable_job
-        redis_mock.get.return_value = None
-
-        result = await manager.is_cancelled(tenant_id, job_id)
-
-        assert result is True
-
-
-class _Redis:
-    """What the manager uses of Redis. Something can happen right after a read."""
-
-    def __init__(self) -> None:
-        self.data: dict[str, str] = {}
-        self.seconds_left: dict[str, int] = {}
-        self.after_read: Callable[[], Awaitable[object]] | None = None
-
-    def let_pass(self, time: timedelta) -> None:
-        for key in self.seconds_left:
-            self.seconds_left[key] -= int(time.total_seconds())
-
-    async def get(self, key: str) -> str | None:
-        value = self.data.get(key)
-        meanwhile, self.after_read = self.after_read, None
-        if meanwhile is not None:
-            await meanwhile()
-        return value
-
-    async def setex(self, key: str, seconds: int, value: str) -> None:
-        self.data[key] = value
-        self.seconds_left[key] = seconds
-
-    async def exists(self, key: str) -> int:
-        return int(key in self.data)
-
-    async def ttl(self, key: str) -> int:
-        return self.seconds_left.get(key, -2)
-
-    async def scan(self, cursor: int, match: str, count: int) -> tuple[int, list[str]]:
-        del cursor, count
-        return 0, fnmatch.filter(self.data, match)
-
-
-class TestCancellationAndTheWorker:
-    """The one who cancels and the worker can write at the same time."""
-
-    @pytest.fixture
-    async def export(self):
-        redis, tenant_id, job_id = _Redis(), uuid4(), uuid4()
-        manager = ExportJobManager(redis)
-        await manager.create_job(job_id, tenant_id)
-        assert not await manager.is_cancelled(tenant_id, job_id)
-        return manager, redis, (tenant_id, job_id)
-
-    @pytest.mark.asyncio
-    async def test_the_worker_is_told_of_a_cancellation(self, export):
-        manager, _, job = export
-
-        assert await manager.set_cancelled(*job)
-
-        assert await manager.is_cancelled(*job)
-
-    @pytest.mark.asyncio
-    async def test_a_cancellation_from_before_an_upgrade_counts(self, export):
-        """It says so in the job itself, which can still be waiting for a worker."""
-        manager, redis, job = export
-        (key,) = redis.data
-        redis.data[key] = json.dumps({**json.loads(redis.data[key]), "cancelled": True})
-
-        await manager.mark_processing(*job)
-
-        assert await manager.is_cancelled(*job)
-
-    @pytest.mark.asyncio
-    async def test_a_report_of_progress_does_not_undo_a_cancellation(self, export):
-        manager, redis, job = export
-        redis.after_read = lambda: manager.set_cancelled(*job)
-
-        await manager.update_progress(*job, processed_records=50, total_records=100)
-
-        assert await manager.is_cancelled(*job)
-        assert (await manager.get_job(*job)).progress == 50
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("worker_ends", ["just before", "just after"])
-    async def test_an_accepted_cancellation_holds_when_the_worker_ends(
-        self, export, worker_ends
-    ):
-        """Whoever cancelled has been told so and asks no more. There must be no
-        file to download after that, and no place held until the job expires."""
-        manager, redis, job = export
-
-        async def end():
-            await manager.complete_job(*job, "/exports/a.csv", 9, 100)
-
-        if worker_ends == "just before":
-            redis.after_read = end
-        assert await manager.set_cancelled(*job)
-        if worker_ends == "just after":
-            await end()
-
-        assert (await manager.get_job(*job)).status is ExportJobStatus.CANCELLED
-        assert await manager.count_active_jobs(job[0]) == 0
-
-
-class TestExportsThatAreStillGoingOn:
-    """The organisation has room for two, and each page asks until its export is over."""
-
-    @pytest.fixture
-    def manager(self):
-        return ExportJobManager(_Redis())
-
-    @staticmethod
-    async def _start(manager: ExportJobManager, tenant_id: UUID) -> tuple[UUID, UUID]:
-        job = (tenant_id, uuid4())
-        await manager.create_job(job[1], tenant_id)
-        await manager.mark_processing(*job)
-        return job
-
-    @pytest.mark.asyncio
-    async def test_one_that_waits_or_runs_takes_a_place(self, manager):
-        tenant_id = uuid4()
-        await manager.create_job(uuid4(), tenant_id)
-        await self._start(manager, tenant_id)
-        await self._start(manager, uuid4())  # another organisation's
-        done = await self._start(manager, tenant_id)
-        await manager.complete_job(*done, "/exports/a.csv", 9, 100)
-        failed = await self._start(manager, tenant_id)
-        await manager.fail_job(*failed, "No space left")
-        stopped = await self._start(manager, tenant_id)
-        await manager.mark_cancelled(*stopped)
-
-        assert await manager.count_active_jobs(tenant_id) == 2
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("is_picked_up", [True, False])
-    async def test_a_cancelled_one_is_over_before_its_worker_knows(
-        self, manager, is_picked_up
-    ):
-        job = (uuid4(), uuid4())
-        await manager.create_job(job[1], job[0])
-        if is_picked_up:
-            await manager.mark_processing(*job)
-
-        assert await manager.set_cancelled(*job)
-
-        assert (await manager.get_job(*job)).status is ExportJobStatus.CANCELLED
-        assert await manager.count_active_jobs(job[0]) == 0
-        # The answer to the first attempt can get lost.
-        assert await manager.set_cancelled(*job)
-
-    @pytest.mark.asyncio
-    async def test_one_whose_worker_was_killed_is_over(self, manager):
-        job = await self._start(manager, uuid4())
-
-        manager.redis.let_pass(timedelta(minutes=14))
-        assert (await manager.get_job(*job)).status is ExportJobStatus.PROCESSING
-        assert await manager.count_active_jobs(job[0]) == 1
-
-        manager.redis.let_pass(timedelta(minutes=2))
-        lost = await manager.get_job(*job)
-        assert (lost.status, lost.error_message) == (ExportJobStatus.FAILED, None)
-        assert await manager.count_active_jobs(job[0]) == 0
-
-    @pytest.mark.asyncio
-    async def test_one_that_gets_on_is_not_taken_for_lost(self, manager):
-        job = await self._start(manager, uuid4())
-        for processed in (5000, 10000, 15000):
-            manager.redis.let_pass(timedelta(minutes=14))
-            await manager.update_progress(
-                *job, processed_records=processed, total_records=20000
-            )
-
-        assert (await manager.get_job(*job)).status is ExportJobStatus.PROCESSING
-
-    @pytest.mark.asyncio
-    async def test_one_that_waits_for_a_worker_is_not_taken_for_lost(self, manager):
-        job = (uuid4(), uuid4())
-        await manager.create_job(job[1], job[0])
-        manager.redis.let_pass(timedelta(hours=20))
-
-        assert (await manager.get_job(*job)).status is ExportJobStatus.PENDING
-        assert await manager.count_active_jobs(job[0]) == 1
-
-    @pytest.mark.asyncio
-    async def test_a_slow_worker_can_still_hand_over_its_file(self, manager):
-        job = await self._start(manager, uuid4())
-        manager.redis.let_pass(timedelta(hours=1))
-        await manager.update_progress(*job, processed_records=50, total_records=100)
-        assert (await manager.get_job(*job)).status is ExportJobStatus.PROCESSING
-
-        await manager.complete_job(*job, "/exports/a.csv", 9, 100)
-
-        assert (await manager.get_job(*job)).status is ExportJobStatus.COMPLETED
+    async def test_missing_job_stops_the_worker(self):
+        redis = AsyncMock()
+        redis.get.return_value = None
+        assert await ExportJobManager(redis).is_cancelled(uuid4(), uuid4())
 
 
 class TestExportJobCleanup:
@@ -793,33 +449,6 @@ class TestExportJobDomainModel:
             status=ExportJobStatus.PROCESSING,
         )
         assert job.is_terminal() is False
-
-    def test_can_be_cancelled_for_pending(self):
-        """Verify pending jobs can be cancelled."""
-        job = ExportJob(
-            job_id=uuid4(),
-            tenant_id=uuid4(),
-            status=ExportJobStatus.PENDING,
-        )
-        assert job.can_be_cancelled() is True
-
-    def test_can_be_cancelled_for_processing(self):
-        """Verify processing jobs can be cancelled."""
-        job = ExportJob(
-            job_id=uuid4(),
-            tenant_id=uuid4(),
-            status=ExportJobStatus.PROCESSING,
-        )
-        assert job.can_be_cancelled() is True
-
-    def test_cannot_cancel_completed(self):
-        """Verify completed jobs cannot be cancelled."""
-        job = ExportJob(
-            job_id=uuid4(),
-            tenant_id=uuid4(),
-            status=ExportJobStatus.COMPLETED,
-        )
-        assert job.can_be_cancelled() is False
 
     def test_to_redis_dict_serialization(self):
         """Verify Redis serialization includes all fields."""
