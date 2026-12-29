@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import BROKEN_CITATIONS from "../../../../../../../backend/tests/fixtures/broken_citations.json";
+import CITATION_FORMS from "../../../../../../../backend/tests/fixtures/citation_forms.json";
 import UNFINISHED_CITATIONS from "../../../../../../../backend/tests/fixtures/unfinished_citations.json";
 import { splitPendingInref, stripInrefs, withoutCutOffInref } from "./inrefBuffer";
 
@@ -33,6 +35,16 @@ describe("splitPendingInref", () => {
   it("releases a complete tag", () => {
     expect(splitPendingInref(`Se ${A} mer`)).toEqual([`Se ${A} mer`, ""]);
     expect(splitPendingInref('<inref id="x"></inref>')).toEqual(['<inref id="x"></inref>', ""]);
+  });
+
+  it.each(CITATION_FORMS)("keeps %j intact through every split", (form) => {
+    const tag = form.replace("{}", "A5477f85");
+    for (let cut = 0; cut <= tag.length; cut++) {
+      const [first, held] = splitPendingInref(tag.slice(0, cut));
+      const [rest, pending] = splitPendingInref(held + tag.slice(cut));
+      expect(first === "" || first.endsWith(">")).toBe(true);
+      expect([first + rest, pending]).toEqual([tag, ""]);
+    }
   });
 
   it("releases earlier complete citations but not a trailing unfinished one", () => {
@@ -102,8 +114,21 @@ describe("a stream with a citation that is never finished", () => {
     }
   });
 
-  it("waits for a quote that can still be closed", () => {
-    expect(splitPendingInref('Se <inref id="Taxa 20')).toEqual(["Se ", '<inref id="Taxa 20']);
+  it.each(BROKEN_CITATIONS)("releases %j at every chunk boundary", (broken) => {
+    const answer = `Ansök ${broken}`;
+    for (let cut = 0; cut <= answer.length; cut++) {
+      const [first, held] = splitPendingInref(answer.slice(0, cut));
+      const [rest, pending] = splitPendingInref(held + answer.slice(cut));
+      expect([first + rest, pending]).toEqual([answer, ""]);
+    }
+    expect(stripInrefs(answer)).toBe(answer);
+    expect(withoutCutOffInref(answer)).toBe(answer);
+  });
+
+  it("releases a non-hex id but removes a complete unknown tag from a copy", () => {
+    const text = 'Se <inref id="Taxa 20';
+    expect(splitPendingInref(text)).toEqual([text, ""]);
+    expect(stripInrefs(`${text}"/><inref id="doc-z"/>.`)).toBe("Se.");
   });
 });
 

@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { answerText } from "./answerText";
 
 describe("answerText", () => {
+  it("reads a date after a broken citation", () => {
+    expect(answerText('Ansök <inref id="a5477f85.31/03.')).toContain("31/03.");
+  });
+
   it("reads the words without Markdown syntax or citation markers", () => {
     expect(
       answerText(
@@ -51,6 +55,11 @@ describe("answerText", () => {
   });
 
   it("does not read out a reference that the answer was stopped in", () => {
-    expect(answerText('Öppet 9–17 <inref id="doc')).toBe("Öppet 9–17");
+    expect(answerText('Öppet 9–17 <inref id="a54')).toBe("Öppet 9–17");
+  });
+
+  it("keeps ordinary text once it cannot be a source id", () => {
+    const text = 'Öppet 9–17 <inref id="doc';
+    expect(answerText(text)).toBe(text);
   });
 });

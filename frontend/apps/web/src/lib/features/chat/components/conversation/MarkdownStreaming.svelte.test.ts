@@ -64,6 +64,14 @@ describe("Markdown while streaming", () => {
     expect(container.textContent?.trim()).toBe("Se <inref");
   });
 
+  it("keeps a date that starts inside an unclosed quote", () => {
+    const { container } = render(Markdown, {
+      source: 'Ansök <inref id="a5477f85.31/03.',
+      customRenderers: { inref: InrefProbe }
+    });
+    expect(container.textContent).toContain("31/03.");
+  });
+
   it("keeps the text after a citation that is never finished", async () => {
     const { container } = render(Markdown, {
       source: 'Ansök <inref id="aaaaaaaa"/\n\nSista dagen är **31 mars**.',

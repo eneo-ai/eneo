@@ -1,3 +1,4 @@
+import { COMPLETE_INREF } from "@eneo/eneo-js/assistants/inline-references";
 import { Lexer, Marked, Tokenizer, type Token, type TokenizerAndRendererExtension } from "marked";
 import type { EneoFileToken, EneoInrefToken, EneoMentionToken } from "./CustomComponents";
 import { hideMathDelimiters, mathExtensions, promoteDisplayMath, startsMathFence } from "./math.js";
@@ -13,6 +14,9 @@ export {
 } from "./CustomComponents";
 
 const blankLine = / *(?:\n|$)/y;
+const eneoInrefRule = new RegExp(`^${COMPLETE_INREF.source}`);
+// A reference on its own line is a block.
+const eneoInrefBlockRule = new RegExp(`^\\s+${COMPLETE_INREF.source}`);
 
 /**
  * Where the next block of an extension starts, for marked to end the paragraph
@@ -61,10 +65,6 @@ export function eneoMarkdownLexer({
   /** Names of the conversation's files; each mention of one becomes a file token. */
   fileNames?: string[];
 } = {}) {
-  const eneoInrefRule = /^<inref\s+id="([^"]+)"\s*(?:\/>|>(?:\s*<\/inref>)?)/;
-  // Sometimes the llm returns references on their own line with whitespaces before
-  //  -> In that case we render as a block like element
-  const eneoInrefBlockRule = /^[\n\r\s]+<inref\s+id="([^"]+)"\s*(?:\/>|>(?:\s*<\/inref>)?)/;
   // Mention rule for [[@something]] pattern
   const eneoMentionRule = /^\[\[@(.*?)\]\]/;
 
@@ -75,7 +75,7 @@ export function eneoMarkdownLexer({
     tokenizer(src: string): EneoInrefToken | undefined {
       const match = src.match(eneoInrefRule);
 
-      if (match) {
+      if (match?.[1]) {
         const id = match[1].toLowerCase();
 
         return {
@@ -95,7 +95,7 @@ export function eneoMarkdownLexer({
     tokenizer(src: string): EneoInrefToken | undefined {
       const match = src.match(eneoInrefBlockRule);
 
-      if (match) {
+      if (match?.[1]) {
         const id = match[1].toLowerCase();
 
         return {
