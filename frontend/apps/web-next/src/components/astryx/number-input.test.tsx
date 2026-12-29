@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +9,10 @@ import { NumberInput } from "./number-input";
 
 // Guards frontend/patches/@astryxdesign%2Fcore@0.7.17.patch: without it Astryx
 // commits the nearest bound of a number outside the range.
-function renderField(initial: { min?: number; max?: number } = { min: 1000, max: 2_000_000 }) {
+function renderField(
+  initial: { min?: number; max?: number } = { min: 1000, max: 2_000_000 },
+  locale?: string
+) {
   const onChange = vi.fn();
   const onEntryErrorChange = vi.fn();
   let setRange: (range: typeof initial) => void = () => {};
@@ -30,7 +34,15 @@ function renderField(initial: { min?: number; max?: number } = { min: 1000, max:
       />
     );
   }
-  renderInApp(<Budget />);
+  renderInApp(
+    locale ? (
+      <InternationalizationProvider locale={locale}>
+        <Budget />
+      </InternationalizationProvider>
+    ) : (
+      <Budget />
+    )
+  );
   const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Daglig budget" });
   const write = (text: string) => {
     act(() => field.focus());
@@ -98,6 +110,106 @@ describe("NumberInput", () => {
       expect(onChange).not.toHaveBeenCalled();
     }
   );
+
+  // Decimal notation can disappear when the value is rounded or the exponent applied.
+  // Keep the result in range, even for accounting negatives.
+  it.each([
+    ["sv", "128,000e0"],
+    ["sv", "1,0e3"],
+    ["sv", "128,0000000000000000"],
+    ["sv", "(128,000 €)"],
+    ["sv", "15e-1"],
+    ["en-US", "+128.000e0"],
+    ["de-DE", "128,000e0 €"]
+  ])("rejects %s input %s on Enter and blur", (locale, text) => {
+    const { field, onChange, onEntryErrorChange, write, leave } = renderField(
+      { min: -1000 },
+      locale
+    );
+    write(text);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(problem(field)).not.toBeNull();
+    expect(onEntryErrorChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "fractional" })
+    );
+    leave();
+    expect(field.value).toBe(text);
+    expect(problem(field)).not.toBeNull();
+    expect(field.getAttribute("aria-valuenow")).toBe("50000");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sv", "128 000", 128_000],
+    ["sv", "1e3", 1000],
+    ["sv", "1000e-1", 100],
+    ["en-US", "128,000+", 128_000],
+    ["de-DE", "(128.000 €)", -128_000]
+  ] as const)("reads %s input %s as a whole number", (locale, text, value) => {
+    const { field, onChange, write, leave } = renderField({ min: -200_000 }, locale);
+    write(text);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onChange.mock.calls).toEqual([[value]]);
+    leave();
+    expect(problem(field)).toBeNull();
+    expect(onChange.mock.calls).toEqual([[value]]);
+  });
+
+  it.each([
+    "9007199254740992",
+    "9007199254740993",
+    "9 007 199 254 740 993",
+    "9007199254740991,1",
+    "90071992547409930e-1",
+    "10000000000000001e-1",
+    "1e-400",
+    "1e400"
+  ])("keeps %s uncommitted even without a maximum", (text) => {
+    const { field, onChange, onEntryErrorChange, write, leave } = renderField({ min: 0 });
+    write(text);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(problem(field)).not.toBeNull();
+    expect(onEntryErrorChange).toHaveBeenLastCalledWith(expect.objectContaining({ text }));
+    expect(onChange).not.toHaveBeenCalled();
+    leave();
+    expect(field.value).toBe(text);
+    expect(problem(field)).not.toBeNull();
+    expect(field.getAttribute("aria-valuenow")).toBe("50000");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each([String(Number.MAX_SAFE_INTEGER), "90071992547409910e-1"])(
+    "accepts the largest safe integer %s without a maximum",
+    (text) => {
+      const { field, onChange, write, leave } = renderField({ min: 1 });
+      write(text);
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(onChange.mock.calls).toEqual([[Number.MAX_SAFE_INTEGER]]);
+      leave();
+      expect(problem(field)).toBeNull();
+      expect(onChange.mock.calls).toEqual([[Number.MAX_SAFE_INTEGER]]);
+    }
+  );
+
+  it("still clamps to the upper bound when the field requests clamping", () => {
+    const onChange = vi.fn();
+    renderInApp(
+      <NumberInput
+        label="Daglig budget"
+        value={50_000}
+        max={100_000}
+        isIntegerOnly
+        outOfRange="clamp"
+        onChange={onChange}
+      />
+    );
+    const field = screen.getByRole("spinbutton", { name: "Daglig budget" });
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "9007199254740993" } });
+    act(() => field.blur());
+    expect(onChange.mock.calls).toEqual([[100_000]]);
+    expect(problem(field)).toBeNull();
+  });
 
   it("does not change when the page is scrolled with the pointer over it", () => {
     const { field, onChange } = renderField();

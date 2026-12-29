@@ -186,26 +186,53 @@ index 9a613d4fcd2eccb9961f6028e70ff391e6a1020f..8756c5d648e05643d5ae44195c65ee33
  export declare function getNumberInputRejection(input: string, options: NumberInputValidationOptions): NumberInputRejection | null;
  export declare function resolveNumberInputCommit(input: string, options: NumberInputValidationOptions & {
 diff --git a/dist/NumberInput/numberInputCommit.js b/dist/NumberInput/numberInputCommit.js
-index 492403b6a1606da8eecfe546d842a44a0f026bed..73c59abedd5ebe41e3496a76f899992c47fa06bf 100644
+index 492403b6a1606da8eecfe546d842a44a0f026bed..299b98d1abcb4ba10c02ce9504bf6fcb86df57ff 100644
 --- a/dist/NumberInput/numberInputCommit.js
 +++ b/dist/NumberInput/numberInputCommit.js
-@@ -59,10 +59,23 @@ function resolveCommitRange(options) {
-   };
+@@ -14,7 +14,7 @@
+  * - /packages/core/src/PowerSearch/PowerSearchValueEditor.tsx
+  */
+
+-import { parseLocaleNumber } from "./numberParser.js";
++import { parseLocaleNumberParts } from "./numberParser.js";
+
+ /**
+  * Why a draft cannot commit: text that is not a number, a fraction in an
+@@ -22,22 +22,24 @@ import { parseLocaleNumber } from "./numberParser.js";
+  */
+
+ function parseNumericInput(input, options) {
+-  const trimmed = input.trim();
+-  if (trimmed === '') {
+-    return null;
++  const strictInteger = options.isIntegerOnly === true && options.outOfRange === 'reject';
++  const parsed = parseLocaleNumberParts(input.trim(), options.locale, strictInteger);
++  if (parsed == null) {
++    return {kind: 'unreadable'};
+   }
+-  const value = parseLocaleNumber(trimmed, options.locale);
+-  if (value == null || !Number.isFinite(value)) {
+-    return null;
++  const {value, hasDecimal} = parsed;
++  if (options.isIntegerOnly && (!Number.isInteger(value) || (strictInteger && hasDecimal))) {
++    return {kind: 'fractional', value};
+   }
+-  if (options.isIntegerOnly && !Number.isInteger(value)) {
+-    return null;
++  if (strictInteger && !Number.isSafeInteger(value)) {
++    return {kind: 'unreadable'};
+   }
+   return value;
  }
- 
-+// Eneo patch: a currency, a sign or a parenthesis after the number. Built at
-+// runtime like the ones in numberParser.ts.
-+const AFTER_NUMBER = new RegExp('[^\\p{Nd},.\\u066B]*$', 'u');
 +
-+/**
-+ * Eneo patch: whether the text has decimals, zeros included. One more digit is
-+ * a decimal after a decimal sign, and belongs to the whole number elsewhere.
-+ */
-+function hasDecimals(text, locale) {
-+  const longer = parseLocaleNumber(text.replace(AFTER_NUMBER, '1$&'), locale);
-+  return longer != null && !Number.isInteger(longer);
-+}
-+
+ export function parseNumberInput(input, options) {
+   const value = parseNumericInput(input, options);
+-  if (value === null) {
++  if (typeof value !== 'number') {
+     return null;
+   }
+   if (options.min != null && value < options.min) {
+@@ -62,30 +64,23 @@ function resolveCommitRange(options) {
  /**
   * The rejection of a draft that cannot commit, or null for a draft that can,
   * an empty draft included. A number outside an ordinary range clamps, so it
@@ -214,16 +241,25 @@ index 492403b6a1606da8eecfe546d842a44a0f026bed..73c59abedd5ebe41e3496a76f899992c
   */
  export function getNumberInputRejection(input, options) {
    const trimmed = input.trim();
-@@ -75,7 +88,7 @@ export function getNumberInputRejection(input, options) {
-       kind: 'unreadable'
-     };
+   if (trimmed === '') {
+     return null;
    }
+-  const value = parseLocaleNumber(trimmed, options.locale);
+-  if (value == null || !Number.isFinite(value)) {
+-    return {
+-      kind: 'unreadable'
+-    };
+-  }
 -  if (options.isIntegerOnly && !Number.isInteger(value)) {
-+  if (options.isIntegerOnly && (!Number.isInteger(value) || options.outOfRange === 'reject' && hasDecimals(trimmed, options.locale))) {
-     return {
-       kind: 'fractional',
-       value
-@@ -85,7 +98,8 @@ export function getNumberInputRejection(input, options) {
+-    return {
+-      kind: 'fractional',
+-      value
+-    };
++  const value = parseNumericInput(trimmed, options);
++  if (typeof value !== 'number') {
++    return value;
+   }
+   const {
      min,
      max
    } = resolveCommitRange(options);
@@ -233,6 +269,80 @@ index 492403b6a1606da8eecfe546d842a44a0f026bed..73c59abedd5ebe41e3496a76f899992c
      return {
        kind: 'outOfRange',
        value
+@@ -102,7 +97,7 @@ export function resolveNumberInputCommit(input, options) {
+     };
+   }
+   const value = parseNumericInput(input, options);
+-  if (value === null) {
++  if (typeof value !== 'number') {
+     return {
+       type: 'revert'
+     };
+diff --git a/dist/NumberInput/numberParser.d.ts b/dist/NumberInput/numberParser.d.ts
+index 614700757245a6a4b463c0d3efecb41deefb9472..5fc395f698a997ea73f63046a6ef0efed3621b66 100644
+--- a/dist/NumberInput/numberParser.d.ts
++++ b/dist/NumberInput/numberParser.d.ts
+@@ -58,6 +58,10 @@ import type { Locale } from '../i18n/index.js';
+  * ```
+  */
+ export declare function parseLocaleNumber(text: string, locale?: Locale): number | null;
++export declare function parseLocaleNumberParts(text: string, locale?: Locale, strictInteger?: boolean): {
++    value: number;
++    hasDecimal: boolean;
++} | null;
+ /**
+  * The text shown while the field is focused: the plain machine number in the
+  * locale's decimal separator, so what a person sees mid-edit is what the
+diff --git a/dist/NumberInput/numberParser.js b/dist/NumberInput/numberParser.js
+index 4e1f2fbf76ac49ae00fc9a3b3966d7bf0bb63079..5fa15dd130617941c8b64affe52378b35929e609 100644
+--- a/dist/NumberInput/numberParser.js
++++ b/dist/NumberInput/numberParser.js
+@@ -222,6 +222,12 @@ function toPlainNumber(core, locale) {
+  * ```
+  */
+ export function parseLocaleNumber(text, locale) {
++  return parseLocaleNumberParts(text, locale)?.value ?? null;
++}
++
++// Eneo patch: keep the decimal point that the parser distinguished from
++// grouping, even when rounding or an exponent leaves a whole number.
++export function parseLocaleNumberParts(text, locale, strictInteger = false) {
+   const normalized = toAsciiDigits(text.normalize('NFKC').replace(INVISIBLE_CHARS, ''));
+   if (normalized == null) {
+     return null;
+@@ -274,11 +280,20 @@ export function parseLocaleNumber(text, locale) {
+   if (plain == null) {
+     return null;
+   }
+-  const magnitude = Number(plain);
+-  if (!Number.isFinite(magnitude)) {
++  const hasDecimal = plain.includes('.');
++  // A negative exponent may remove only zeros from an integer. Check the
++  // digits before conversion: 1e-400 becomes 0 and a large fraction may round
++  // to a safe integer. Read the exponent together with the digits to avoid
++  // rounding the significand or reducing the result to 15 significant digits.
++  const losesDigits = strictInteger && !hasDecimal && exponent < 0 &&
++    /[1-9]/.test(plain.slice(exponent));
++  const magnitude = Number(strictInteger && exponentMatch
++    ? `${plain}e${exponentMatch[1]}`
++    : plain);
++  if (!Number.isFinite(magnitude) || (losesDigits && Number.isInteger(magnitude))) {
+     return null;
+   }
+-  const scaled = exponent === 0 ? magnitude :
++  const scaled = strictInteger || exponent === 0 ? magnitude :
+   // 1.23 * 1e3 is 1229.9999999999998 in binary floating point, and a
+   // field that commits that instead of 1230 has not round-tripped.
+   Number((magnitude * 10 ** exponent).toPrecision(15));
+@@ -286,7 +301,7 @@ export function parseLocaleNumber(text, locale) {
+     return null;
+   }
+   const result = sign * scaled;
+-  return Object.is(result, -0) ? 0 : result;
++  return {value: Object.is(result, -0) ? 0 : result, hasDecimal};
+ }
+ function stripCurrency(text) {
+   let out = text.trim();
 diff --git a/src/CommandPalette/CommandPaletteItem.tsx b/src/CommandPalette/CommandPaletteItem.tsx
 index 7afe8def723f6658ca52701e20ccf5dd8ab184df..aab710eb4c69c209099ab745c83e1c49876655f4 100644
 --- a/src/CommandPalette/CommandPaletteItem.tsx
@@ -404,17 +514,25 @@ index b4efc7082161077b9c1eba16e1ac4666122be200..fb5da9cecc2351fce1222b803b27ed4b
    const getNextValue = useCallback(
      (direction: StepDirection) =>
 diff --git a/src/NumberInput/numberInputCommit.ts b/src/NumberInput/numberInputCommit.ts
-index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..caf58ddac45891bb97ab47dd0c7ca2ae596c47c5 100644
+index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..ec0df6c6be5cfec8ab066c4b759747ca2f027471 100644
 --- a/src/NumberInput/numberInputCommit.ts
 +++ b/src/NumberInput/numberInputCommit.ts
-@@ -22,11 +22,14 @@ interface NumberInputValidationOptions {
+@@ -15,18 +15,21 @@
+  */
+
+ import type {Locale} from '../i18n';
+-import {parseLocaleNumber} from './numberParser';
++import {parseLocaleNumberParts} from './numberParser';
+
+ interface NumberInputValidationOptions {
+   min?: number | null;
    max?: number | null;
    isIntegerOnly?: boolean;
    locale?: Locale;
 +  // Eneo patch: 'reject' makes a number outside the range a rejection.
 +  outOfRange?: 'clamp' | 'reject';
  }
- 
+
  /**
   * Why a draft cannot commit: text that is not a number, a fraction in an
 - * integer-only field, or any number while no number fits the range.
@@ -423,23 +541,47 @@ index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..caf58ddac45891bb97ab47dd0c7ca2ae
   */
  export type NumberInputRejection =
    {kind: 'unreadable'} | {kind: 'fractional' | 'outOfRange'; value: number};
-@@ -92,10 +95,23 @@ function resolveCommitRange(options: NumberInputValidationOptions): {
-   return {min, max};
+@@ -38,19 +41,19 @@ export type NumberInputCommitDecision =
+
+ function parseNumericInput(
+   input: string,
+-  options: Pick<NumberInputValidationOptions, 'isIntegerOnly' | 'locale'>,
+-): number | null {
+-  const trimmed = input.trim();
+-  if (trimmed === '') {
+-    return null;
++  options: NumberInputValidationOptions,
++): number | NumberInputRejection {
++  const strictInteger = options.isIntegerOnly === true && options.outOfRange === 'reject';
++  const parsed = parseLocaleNumberParts(input.trim(), options.locale, strictInteger);
++  if (parsed == null) {
++    return {kind: 'unreadable'};
+   }
+-
+-  const value = parseLocaleNumber(trimmed, options.locale);
+-  if (value == null || !Number.isFinite(value)) {
+-    return null;
++  const {value, hasDecimal} = parsed;
++  if (options.isIntegerOnly && (!Number.isInteger(value) || (strictInteger && hasDecimal))) {
++    return {kind: 'fractional', value};
+   }
+-  if (options.isIntegerOnly && !Number.isInteger(value)) {
+-    return null;
++  if (strictInteger && !Number.isSafeInteger(value)) {
++    return {kind: 'unreadable'};
+   }
+   return value;
  }
- 
-+// Eneo patch: a currency, a sign or a parenthesis after the number. Built at
-+// runtime like the ones in numberParser.ts.
-+const AFTER_NUMBER = new RegExp('[^\\p{Nd},.\\u066B]*$', 'u');
-+
-+/**
-+ * Eneo patch: whether the text has decimals, zeros included. One more digit is
-+ * a decimal after a decimal sign, and belongs to the whole number elsewhere.
-+ */
-+function hasDecimals(text: string, locale?: Locale): boolean {
-+  const longer = parseLocaleNumber(text.replace(AFTER_NUMBER, '1$&'), locale);
-+  return longer != null && !Number.isInteger(longer);
-+}
-+
+@@ -60,7 +63,7 @@ export function parseNumberInput(
+   options: NumberInputValidationOptions,
+ ): number | null {
+   const value = parseNumericInput(input, options);
+-  if (value === null) {
++  if (typeof value !== 'number') {
+     return null;
+   }
+   if (options.min != null && value < options.min) {
+@@ -95,7 +98,7 @@ function resolveCommitRange(options: NumberInputValidationOptions): {
  /**
   * The rejection of a draft that cannot commit, or null for a draft that can,
   * an empty draft included. A number outside an ordinary range clamps, so it
@@ -448,17 +590,19 @@ index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..caf58ddac45891bb97ab47dd0c7ca2ae
   */
  export function getNumberInputRejection(
    input: string,
-@@ -109,11 +125,19 @@ export function getNumberInputRejection(
-   if (value == null || !Number.isFinite(value)) {
-     return {kind: 'unreadable'};
+@@ -105,15 +108,16 @@ export function getNumberInputRejection(
+   if (trimmed === '') {
+     return null;
    }
+-  const value = parseLocaleNumber(trimmed, options.locale);
+-  if (value == null || !Number.isFinite(value)) {
+-    return {kind: 'unreadable'};
+-  }
 -  if (options.isIntegerOnly && !Number.isInteger(value)) {
-+  if (
-+    options.isIntegerOnly &&
-+    (!Number.isInteger(value) ||
-+      (options.outOfRange === 'reject' && hasDecimals(trimmed, options.locale)))
-+  ) {
-     return {kind: 'fractional', value};
+-    return {kind: 'fractional', value};
++  const value = parseNumericInput(trimmed, options);
++  if (typeof value !== 'number') {
++    return value;
    }
    const {min, max} = resolveCommitRange(options);
 -  if (min != null && max != null && min > max) {
@@ -470,3 +614,68 @@ index eb552aaaa41d583fe21fa104a60d0b2e1f3d28b1..caf58ddac45891bb97ab47dd0c7ca2ae
      return {kind: 'outOfRange', value};
    }
    return null;
+@@ -128,7 +132,7 @@ export function resolveNumberInputCommit(
+   }
+
+   const value = parseNumericInput(input, options);
+-  if (value === null) {
++  if (typeof value !== 'number') {
+     return {type: 'revert'};
+   }
+
+diff --git a/src/NumberInput/numberParser.ts b/src/NumberInput/numberParser.ts
+index 3a6bcca91e3b3f9f64eafc86e162e6c3b9381f3b..27fd9b9a413935465ce8795ed9259c36b8280702 100644
+--- a/src/NumberInput/numberParser.ts
++++ b/src/NumberInput/numberParser.ts
+@@ -263,6 +263,16 @@ export function parseLocaleNumber(
+   text: string,
+   locale?: Locale,
+ ): number | null {
++  return parseLocaleNumberParts(text, locale)?.value ?? null;
++}
++
++// Eneo patch: keep the decimal point that the parser distinguished from
++// grouping, even when rounding or an exponent leaves a whole number.
++export function parseLocaleNumberParts(
++  text: string,
++  locale?: Locale,
++  strictInteger = false,
++): {value: number; hasDecimal: boolean} | null {
+   const normalized = toAsciiDigits(
+     text.normalize('NFKC').replace(INVISIBLE_CHARS, ''),
+   );
+@@ -324,13 +334,22 @@ export function parseLocaleNumber(
+     return null;
+   }
+
+-  const magnitude = Number(plain);
+-  if (!Number.isFinite(magnitude)) {
++  const hasDecimal = plain.includes('.');
++  // A negative exponent may remove only zeros from an integer. Check the
++  // digits before conversion: 1e-400 becomes 0 and a large fraction may round
++  // to a safe integer. Read the exponent together with the digits to avoid
++  // rounding the significand or reducing the result to 15 significant digits.
++  const losesDigits = strictInteger && !hasDecimal && exponent < 0 &&
++    /[1-9]/.test(plain.slice(exponent));
++  const magnitude = Number(strictInteger && exponentMatch
++    ? `${plain}e${exponentMatch[1]}`
++    : plain);
++  if (!Number.isFinite(magnitude) || (losesDigits && Number.isInteger(magnitude))) {
+     return null;
+   }
+
+   const scaled =
+-    exponent === 0
++    strictInteger || exponent === 0
+       ? magnitude
+       : // 1.23 * 1e3 is 1229.9999999999998 in binary floating point, and a
+         // field that commits that instead of 1230 has not round-tripped.
+@@ -339,7 +358,7 @@ export function parseLocaleNumber(
+     return null;
+   }
+   const result = sign * scaled;
+-  return Object.is(result, -0) ? 0 : result;
++  return {value: Object.is(result, -0) ? 0 : result, hasDecimal};
+ }
+
+ function stripCurrency(text: string): string {
