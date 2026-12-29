@@ -358,19 +358,32 @@ export class PartialError extends Error {
   }
 }
 
-/**
- * Why a request got no answer, for a log: "connect ECONNREFUSED 127.0.0.1:8123". In words, and
- * not as the error itself: another implementation of `fetch` can keep the request in it.
- * @param {Error} error
- * @returns {string | undefined}
- */
-function whyNoAnswer(error) {
-  const cause = /** @type {(Error & {code?: string}) | undefined} */ (error.cause);
-  return cause?.message || cause?.code;
-}
+// A fetch adapter can include the request in either the message or the code.
+// Only these exact codes may cross the transport boundary into diagnostics.
+const NETWORK_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT"
+]);
 
 /** An error thrown by the eneo.js client */
 export class EneoError extends Error {
+  /** @type {string | undefined} */
+  #networkCode;
+
+  get networkCode() {
+    return this.#networkCode;
+  }
+
   /**
    * Construct a new EneoError
    * @param {string} message Error message
@@ -448,14 +461,18 @@ export class EneoError extends Error {
       );
     } else if (error instanceof Error) {
       normalized = new EneoError(
-        error.message,
+        "Connection failed",
         "CONNECTION",
         0,
         0,
         "No response text",
         requestInfo
       );
-      normalized.cause = whyNoAnswer(error);
+      const { cause } = error;
+      if (cause && typeof cause === "object" && "code" in cause) {
+        const { code } = cause;
+        if (typeof code === "string" && NETWORK_CODES.has(code)) normalized.#networkCode = code;
+      }
     } else {
       normalized = new EneoError("UNKNOWN ERROR", "UNKNOWN", 0, 0, "No response text", requestInfo);
     }

@@ -15,7 +15,10 @@ describe("client error privacy", () => {
           assert.deepEqual(JSON.parse(init.body), { password });
           // Some implementations of `fetch` put the request in their errors.
           if (failure === "connection") {
-            throw Object.assign(new TypeError("Failed to fetch"), { request: init });
+            const cause = Object.assign(new Error(init.body), { code: "ECONNREFUSED" });
+            throw Object.assign(new TypeError(`Failed to fetch ${init.body}`, { cause }), {
+              request: init
+            });
           }
           return Response.json(
             { message: "Password rejected", eneo_error_code: 0 },

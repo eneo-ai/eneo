@@ -1,4 +1,4 @@
-import { EneoError } from "@eneo/eneo-js";
+import { createEneo, EneoError } from "@eneo/eneo-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -128,20 +128,33 @@ describe("init", () => {
     expect(JSON.stringify(logged.mock.calls)).not.toContain(PRIVATE);
   });
 
-  it("logs why the backend could not be reached", async () => {
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    await init();
-    const cause = "connect ECONNREFUSED 127.0.0.1:8123";
-    const failure = new EneoError("fetch failed", "CONNECTION", 0, 0);
+  it.each([
+    ["ECONNREFUSED", "ECONNREFUSED"],
+    [`ECONNREFUSED ${PRIVATE}`, undefined],
+    [undefined, undefined]
+  ])(
+    "logs only a recognised connection code (%s) from a custom transport",
+    async (code, expected) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      await init();
+      const eneo = createEneo({
+        baseUrl: "https://eneo.example.com",
+        fetch: async (_url, init) => {
+          const cause = Object.assign(new Error(String(init?.body)), { code });
+          throw new TypeError("fetch failed", { cause });
+        }
+      });
 
-    void Promise.reject(Object.assign(failure, { cause }));
+      void eneo.apps.runs.create({ app: { id: "a1" }, inputs: { text: PRIVATE, files: [] } });
 
-    expect(await ended()).toBeUndefined();
-    expect(logged).toHaveBeenCalledExactlyOnceWith(
-      "unhandled request failure",
-      expect.objectContaining({ stage: "CONNECTION", cause })
-    );
-  });
+      expect(await ended()).toBeUndefined();
+      expect(logged).toHaveBeenCalledExactlyOnceWith(
+        "unhandled request failure",
+        expect.objectContaining({ stage: "CONNECTION", cause: expected })
+      );
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(PRIVATE);
+    }
+  );
 
   it("ends the server, as Node does, for anything else that nothing handles", async () => {
     await init();
