@@ -57,6 +57,18 @@ function holdNextAnswer(conversations: ReturnType<typeof server>) {
   return { answer: () => answer(), fail: () => fail() };
 }
 
+/** The next deletion takes effect on the server before its acknowledgement arrives. */
+function holdDeletionReceipt(conversations: ReturnType<typeof server>) {
+  let confirm!: () => void;
+  const receipt = new Promise<void>((resolve) => (confirm = resolve));
+  const deleteOnServer = conversations.delete.getMockImplementation()!;
+  conversations.delete.mockImplementationOnce(async (conversation) => {
+    await deleteOnServer(conversation);
+    await receipt;
+  });
+  return confirm;
+}
+
 function open(conversations: ReturnType<typeof server>, id = "assistant-1") {
   return {
     eneo: { conversations } as never,
@@ -253,32 +265,74 @@ describe("ChatService loading more of the history", () => {
   });
 
   it("shows a conversation once that is on two pages", async () => {
-    const conversations = server(3);
+    const conversations = server(5);
     const chat = new ChatService(open(conversations));
     // The server goes on from a time, which the last one shown shares with the next.
     conversations.list.mockResolvedValueOnce({
-      items: [{ id: "2" }, { id: "1" }],
-      total_count: 3,
-      next_cursor: null
+      items: [{ id: "4" }, { id: "3" }],
+      total_count: 5,
+      next_cursor: 2
     });
     await chat.loadMoreConversations();
-    expect(ids(chat)).toBe("3 2 1");
+    expect(ids(chat)).toBe("5 4 3");
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("5 4 3 2 1");
   });
 
-  it("reads the list from the start when one has been started elsewhere meanwhile", async () => {
+  it("counts a new conversation elsewhere on the very next page and includes it at the end", async () => {
     const conversations = server(5);
     const chat = new ChatService(open(conversations));
     conversations.startElsewhere();
 
     await chat.loadMoreConversations();
-    await chat.loadMoreConversations();
-    expect(ids(chat)).toBe("5 4 3 2 1");
+    expect(ids(chat)).toBe("5 4 3 2");
     expect(chat.totalConversations).toBe(6);
     expect(chat.hasMoreConversations).toBe(true);
 
-    // With everything that was shown, however many pages that was.
     await chat.loadMoreConversations();
     expect(ids(chat)).toBe("6 5 4 3 2 1");
+    expect(chat.hasMoreConversations).toBe(false);
+    expect(conversations.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces a deleted row even when a new one elsewhere leaves the same total", async () => {
+    const conversations = server(3);
+    const chat = new ChatService(open(conversations));
+    conversations.startElsewhere();
+    await conversations.delete({ id: "3" });
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("4 2 1");
+    expect(chat.totalConversations).toBe(3);
+    expect(chat.hasMoreConversations).toBe(false);
+  });
+
+  it.each([
+    ["an earlier row disappears", "5", "4 3 2 1"],
+    ["the end comes sooner than expected", "1", "5 4 3 2"]
+  ])("finishes with the server's rows when %s", async (_, removed, expected) => {
+    const conversations = server(5);
+    const chat = new ChatService(open(conversations));
+    await conversations.delete({ id: removed });
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe(expected);
+    expect(chat.totalConversations).toBe(4);
+    expect(chat.hasMoreConversations).toBe(false);
+  });
+
+  it("keeps going if the expected last page no longer fits", async () => {
+    const conversations = server(3);
+    const chat = new ChatService(open(conversations));
+    conversations.startElsewhere();
+    conversations.startElsewhere();
+
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("5 4 3 2");
+    expect(chat.totalConversations).toBe(5);
+    expect(chat.hasMoreConversations).toBe(true);
+    await chat.loadMoreConversations();
+    expect(ids(chat)).toBe("5 4 3 2 1");
     expect(chat.hasMoreConversations).toBe(false);
   });
 
@@ -400,12 +454,7 @@ describe("ChatService deleting from the history", () => {
   ])("counts it once when %s comes before the server's answer to it", async (_, ...expected) => {
     const [count, shown, total] = expected;
     const conversations = server(count);
-    let confirm!: () => void;
-    const deleteOnServer = conversations.delete.getMockImplementation()!;
-    conversations.delete.mockImplementationOnce(async (conversation) => {
-      await deleteOnServer(conversation);
-      await new Promise<void>((resolve) => (confirm = resolve));
-    });
+    const confirm = holdDeletionReceipt(conversations);
     const chat = new ChatService(open(conversations));
 
     const deletion = chat.deleteConversation({ id: String(count) });
@@ -415,6 +464,22 @@ describe("ChatService deleting from the history", () => {
 
     expect(ids(chat)).toBe(shown);
     expect(chat.totalConversations).toBe(total);
+  });
+
+  it("includes the new conversation when the last page beats the deletion acknowledgement", async () => {
+    const conversations = server(3);
+    const chat = new ChatService(open(conversations));
+    conversations.startElsewhere();
+    const confirm = holdDeletionReceipt(conversations);
+
+    const deletion = chat.deleteConversation({ id: "3" });
+    await chat.loadMoreConversations();
+    confirm();
+    await deletion;
+
+    expect(ids(chat)).toBe("4 2 1");
+    expect(chat.totalConversations).toBe(3);
+    expect(chat.hasMoreConversations).toBe(false);
   });
 
   it("shows a page without waiting for the deletions that are under way", async () => {
@@ -486,7 +551,7 @@ describe("ChatService deleting from the history", () => {
       ...open(conversations, "assistant-2"),
       initialHistory: { items: [{ id: "8" }], total_count: 2, next_cursor: 7 } as never
     });
-    conversations.list.mockResolvedValueOnce({ items: [{ id: "7" }], total_count: 2 });
+    conversations.list.mockResolvedValueOnce({ items: [{ id: "8" }, { id: "7" }], total_count: 2 });
     const more = chat.loadMoreConversations();
     await settled();
 
@@ -519,7 +584,7 @@ describe("ChatService deleting from the history", () => {
     await settled();
     changed();
     await asked;
-    answer({ items: [{ id: "7" }], total_count: 2 });
+    answer({ items: [{ id: "8" }, { id: "7" }], total_count: 2 });
     await more;
 
     expect(ids(chat)).toBe("8 7");
@@ -528,12 +593,7 @@ describe("ChatService deleting from the history", () => {
 
   it("is counted once also when its assistant has been left and opened again", async () => {
     const conversations = server(5);
-    let confirm!: () => void;
-    const deleteOnServer = conversations.delete.getMockImplementation()!;
-    conversations.delete.mockImplementationOnce(async (conversation) => {
-      await deleteOnServer(conversation);
-      await new Promise<void>((resolve) => (confirm = resolve));
-    });
+    const confirm = holdDeletionReceipt(conversations);
     const before = open(conversations);
     const chat = new ChatService(before);
 

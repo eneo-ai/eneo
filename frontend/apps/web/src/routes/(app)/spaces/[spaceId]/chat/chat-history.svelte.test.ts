@@ -7,6 +7,10 @@ import { expectNoAxeViolations } from "$lib/test/axe";
 import { addressParams, replaceShallowState, restoreFrameUrl } from "$lib/test/shallowRouting";
 
 const showError = vi.hoisted(() => vi.fn());
+vi.mock("$lib/core/constants", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/core/constants")>()),
+  PAGINATION: { PAGE_SIZE: 2 }
+}));
 vi.mock("$lib/core/errors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/core/errors")>()),
   toastError: showError
@@ -173,27 +177,37 @@ it("loads one page for two quick presses, and keeps the keyboard's place", async
   await expect.element(more).toHaveFocus();
   await expectNoAxeViolations(container);
 
-  answer({ items: [conversation(3), conversation(2)], total_count: 5, next_cursor: "last" });
+  // Another tab has started a conversation since we opened the history.
+  answer({ items: [conversation(3), conversation(2)], total_count: 6, next_cursor: "last" });
   await expect.element(row(2)).toBeInTheDocument();
   await expect
-    .element(count(m.loaded_conversations_count({ loaded: 4, total: 5 })))
+    .element(count(m.loaded_conversations_count({ loaded: 4, total: 6 })))
     .toBeInTheDocument();
   await expect.element(more).toHaveFocus();
   expect(list).toHaveBeenCalledOnce();
 
   // The button goes with the last page, and the keyboard goes on at what came.
-  list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 5, next_cursor: null });
+  list.mockResolvedValueOnce({
+    items: [6, 5, 4, 3, 2, 1].map(conversation),
+    total_count: 6,
+    next_cursor: null
+  });
   await userEvent.keyboard("{Enter}");
-  await expect.element(row(1)).toHaveFocus();
+  await expect.element(row(6)).toHaveFocus();
+  await expect.element(row(1)).toBeInTheDocument();
   await expect.element(more).not.toBeInTheDocument();
-  await expect.element(count(m.loaded_all_conversations({ total: 5 }))).toBeInTheDocument();
+  await expect.element(count(m.loaded_all_conversations({ total: 6 }))).toBeInTheDocument();
 });
 
 it("goes on at the conversation that came, also when the oldest are shown first", async () => {
   openHistory({ total: 3 });
   await page.getByRole("button", { name: m.created() }).click();
   await expect.element(page.getByRole("row").nth(1)).toHaveTextContent("Conversation 2");
-  list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 3, next_cursor: null });
+  list.mockResolvedValueOnce({
+    items: [3, 2, 1].map(conversation),
+    total_count: 3,
+    next_cursor: null
+  });
   await page.getByRole("button", { name: m.load_more_conversations() }).click();
 
   await expect.element(page.getByRole("row").nth(1)).toHaveTextContent("Conversation 1");
@@ -225,7 +239,11 @@ it("goes on at the count when the filter hides what came", async () => {
   openHistory({ total: 3 });
   await page.getByRole("textbox").fill("Conversation 3");
   await expect.element(row(2)).not.toBeInTheDocument();
-  list.mockResolvedValueOnce({ items: [conversation(1)], total_count: 3, next_cursor: null });
+  list.mockResolvedValueOnce({
+    items: [3, 2, 1].map(conversation),
+    total_count: 3,
+    next_cursor: null
+  });
   await page.getByRole("button", { name: m.load_more_conversations() }).click();
   await expect.element(count(m.loaded_all_conversations({ total: 3 }))).toHaveFocus();
 });
