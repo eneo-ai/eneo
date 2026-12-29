@@ -11,9 +11,12 @@ useDefault = true
 id = "generic-api-key"
 
 [[rules.allowlists]]
-description = "Python model import misidentified as a credential in the API-key limiter"
+description = "Public Python model name in API-key imports and type annotations"
 condition = "AND"
-paths = ['''^backend/src/eneo/authentication/api_key_rate_limiter\.py$''']
+paths = [
+  '''^backend/src/eneo/authentication/api_key_rate_limiter\.py$''',
+  '''^backend/src/eneo/authentication/api_key_resolver\.py$''',
+]
 regexTarget = "secret"
 regexes = ['''^ApiKeyV2InDB$''']
 
