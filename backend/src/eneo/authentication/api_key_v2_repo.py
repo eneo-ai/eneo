@@ -24,6 +24,7 @@ from eneo.database.tables.api_keys_v2_table import ApiKeysV2
 from eneo.database.tables.service_principals_table import ServicePrincipals
 from eneo.database.tables.tenant_table import Tenants
 from eneo.database.tables.users_table import Users
+from eneo.tenants.tenant import TenantState
 
 
 class ApiKeysV2Repository:
@@ -85,6 +86,21 @@ class ApiKeysV2Repository:
             return None
 
         return ServicePrincipalInDB.model_validate(record)
+
+    async def tenant_still_admits(
+        self, *, tenant_id: UUID, security_enabled: bool
+    ) -> bool:
+        # Read columns directly so a tenant cached at sign-in cannot mask
+        # a policy change between two specialist calls.
+        return bool(
+            await self.session.scalar(
+                sa.select(Tenants.id).where(
+                    Tenants.id == tenant_id,
+                    Tenants.state == TenantState.ACTIVE.value,
+                    Tenants.security_enabled == security_enabled,
+                )
+            )
+        )
 
     async def get_service_principal(
         self,

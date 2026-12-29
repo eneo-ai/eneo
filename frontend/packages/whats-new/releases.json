@@ -32,8 +32,8 @@
             "sv": "Låt en assistent rådfråga specialister"
           },
           "body": {
-            "en": "Under Specialists, select assistants from the same space and describe when to consult them. With a model that supports tools, your assistant can ask follow-up questions and compare sources before answering. Open View steps to review replies or, as an editor, test a draft in a separate chat.",
-            "sv": "Välj assistenter i samma yta under Specialister och beskriv när de ska rådfrågas. Med en modell som stöder verktyg kan assistenten ställa följdfrågor och jämföra källor innan den svarar. Granska svaren under Visa steg eller testa ett utkast i en separat chatt om du är redaktör."
+            "en": "Under Specialists, select assistants from the same space and describe when to consult them. With a model that supports tools, your assistant can ask follow-up questions and compare sources before answering, also when you ask through an integration with an API key. Open View steps to review replies or, as an editor, test a draft in a separate chat.",
+            "sv": "Välj assistenter i samma yta under Specialister och beskriv när de ska rådfrågas. Med en modell som stöder verktyg kan assistenten ställa följdfrågor och jämföra källor innan den svarar, även när du frågar via en integration med API-nyckel. Granska svaren under Visa steg eller testa ett utkast i en separat chatt om du är redaktör."
           }
         },
         {
