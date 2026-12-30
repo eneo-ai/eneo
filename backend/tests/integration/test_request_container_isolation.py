@@ -368,10 +368,18 @@ async def test_hot_reads_answer_alike_when_their_authentication_interleaves(
     }
 
 
+# An API key signs in on a connection of its own and returns it before the route.
+@pytest.mark.parametrize(
+    ("principal", "while_waiting"), [("A-admin-jwt", 1), ("A-admin-key", 0)]
+)
 async def test_a_cancelled_request_returns_its_connection_and_the_next_is_clean(
-    client, principals: dict[str, _Principal], points: _Checkpoints
+    client,
+    principals: dict[str, _Principal],
+    points: _Checkpoints,
+    principal: str,
+    while_waiting: int,
 ) -> None:
-    admin_key = principals["A-admin-key"]
+    headers = principals[principal].headers[0]
     pool = sessionmanager._engine.pool
     reached, never = asyncio.Event(), asyncio.Event()
 
@@ -381,14 +389,14 @@ async def test_a_cancelled_request_returns_its_connection_and_the_next_is_clean(
 
     points.holds = {("after_service", "cancelled"): hold}
     baseline = pool.checkedout()
-    request = asyncio.create_task(_whoami(client, admin_key.headers[0], "cancelled"))
+    request = asyncio.create_task(_whoami(client, headers, "cancelled"))
     await asyncio.wait_for(reached.wait(), 20)
     held = pool.checkedout()
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
         await request
 
-    assert [baseline, held, pool.checkedout()] == [0, 1, 0]
+    assert [baseline, held, pool.checkedout()] == [0, while_waiting, 0]
     assert not points.seen["cancelled"]["session"].in_transaction()
     tenant_b = principals["B-admin-jwt"]
     after = await _whoami(client, tenant_b.headers[0], "after")
