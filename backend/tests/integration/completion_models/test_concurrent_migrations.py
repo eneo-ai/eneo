@@ -11,6 +11,9 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
+from eneo.completion_models.infrastructure.model_cleanup_worker import (
+    cleanup_orphaned_models,
+)
 from eneo.completion_models.presentation.completion_model_models import MigrationResult
 from eneo.database.tables.ai_models_table import CompletionModels, TranscriptionModels
 from eneo.database.tables.app_table import Apps
@@ -26,6 +29,9 @@ from eneo.database.tables.transcription_model_migration_history_table import (
     TranscriptionModelMigrationHistory,
 )
 from eneo.main.exceptions import BadRequestException, ValidationException
+from eneo.transcription_models.infrastructure.transcription_model_cleanup_worker import (
+    cleanup_orphaned_transcription_models,
+)
 from tests.integration.fixtures.locks import settle, waits_for
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -60,6 +66,33 @@ class Models:
             entity_types=types,
             user=user,
             confirm_migration=True,
+        )
+
+    async def retire_target(self, container, destination: UUID) -> None:
+        """Reproduce B's retirement while an older A → B was still open."""
+        session = container.session()
+        await session.execute(
+            sa.update(self.table)
+            .where(self.table.id == self.b)
+            .values(migrated_to_model_id=destination)
+        )
+        await session.execute(
+            sa.update(Apps)
+            .where(Apps.id == self.app_id)
+            .values({self.column: destination})
+        )
+
+    def partial_move(self, user, source: UUID, target: UUID):
+        return self.history(
+            migration_id=uuid4(),
+            tenant_id=user.tenant_id,
+            from_model_id=source,
+            to_model_id=target,
+            status="completed",
+            initiated_by=user.id,
+            entity_types=["apps"],
+            affected_count=1,
+            migrated_count=1,
         )
 
     async def outcome(self, db_container) -> dict[str, Any]:
@@ -376,16 +409,7 @@ async def test_finish_an_old_partial_move_after_its_target_was_retired(
     # Persist the state left by an older server which allowed the second move.
     destination = a if returned else c
     async with db_container() as seed:
-        await seed.session().execute(
-            sa.update(models.table)
-            .where(models.table.id == b)
-            .values(migrated_to_model_id=destination)
-        )
-        await seed.session().execute(
-            sa.update(Apps)
-            .where(Apps.id == models.app_id)
-            .values({models.column: destination})
-        )
+        await models.retire_target(seed, destination)
     if not returned:
         factory = (
             completion_model_factory
@@ -408,6 +432,33 @@ async def test_finish_an_old_partial_move_after_its_target_was_retired(
     assert state["moved"]["A"] == "C"
 
 
+async def test_cleanup_keeps_a_retired_target_until_the_partial_move_finishes(
+    db_container, models, admin_user
+):
+    """Removing B would erase the only link from A's history to C."""
+    a, b, c = models.a, models.b, models.c
+    cleanup = (
+        cleanup_orphaned_models
+        if models.table is CompletionModels
+        else cleanup_orphaned_transcription_models
+    )
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, b, ["apps"])
+    async with db_container() as seed:
+        await models.retire_target(seed, c)
+
+    async with db_container() as worker:
+        result = await cleanup(worker)
+        assert not result["errors"]
+        assert await worker.session().get(models.table, b) is not None
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, c)
+    async with db_container() as worker:
+        result = await cleanup(worker)
+        assert not result["errors"]
+        assert await worker.session().get(models.table, b) is None
+
+
 async def test_opposite_partial_moves_from_an_older_release_can_be_finished(
     db_container, models, admin_user
 ):
@@ -416,19 +467,7 @@ async def test_opposite_partial_moves_from_an_older_release_can_be_finished(
         await models.migrate(mover, admin_user, a, b, ["apps"])
     # Before the guard, an unrelated app could also move B → A.
     async with db_container() as seed:
-        seed.session().add(
-            models.history(
-                migration_id=uuid4(),
-                tenant_id=admin_user.tenant_id,
-                from_model_id=b,
-                to_model_id=a,
-                status="completed",
-                initiated_by=admin_user.id,
-                entity_types=["apps"],
-                affected_count=1,
-                migrated_count=1,
-            )
-        )
+        seed.session().add(models.partial_move(admin_user, b, a))
     async with db_container() as mover:
         await models.migrate(mover, admin_user, a, b)
     async with db_container() as mover:
@@ -438,9 +477,52 @@ async def test_opposite_partial_moves_from_an_older_release_can_be_finished(
     assert state["app"] == "C"
 
 
+async def test_repairing_an_old_cycle_must_wait_for_an_independent_source(
+    db_container, models, admin_user
+):
+    """A and B once exchanged some uses. A new C → A still needs A."""
+    a, b, c = models.a, models.b, models.c
+    async with db_container() as seed:
+        session = seed.session()
+        for source, target in [(a, b), (b, a)]:
+            session.add(models.partial_move(admin_user, source, target))
+        link = (
+            SpacesCompletionModels
+            if models.table is CompletionModels
+            else SpacesTranscriptionModels
+        )
+        session.add(link(space_id=models.space_id, **{models.column: c}))
+        await session.execute(
+            sa.update(Apps).where(Apps.id == models.app_id).values({models.column: c})
+        )
+
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, c, a, ["apps"])
+    with pytest.raises(ValidationException, match=str(c)):
+        async with db_container() as mover:
+            await models.migrate(mover, admin_user, a, b)
+    async with db_container() as reader:
+        with pytest.raises(ValidationException, match=str(c)):
+            await models.service(reader).validate_migration(a, b, admin_user.tenant_id)
+    state = await models.outcome(db_container)
+    assert state["app"] == "A"
+    assert set(state["space"]) == {"A", "C"}
+    assert state["moved"] == {}
+
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, c, a, ["spaces"])
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, b)
+    state = await models.outcome(db_container)
+    assert state["app"] == "B"
+    assert state["space"] == ["B"]
+    assert state["moved"] == {"C": "A", "A": "B"}
+
+
 @pytest.mark.parametrize("models", ["transcription"], indirect=True)
+@pytest.mark.parametrize("in_space", [True, False])
 async def test_resubmitting_the_current_transcription_model_is_not_a_new_assignment(
-    client, db_container, admin_user_api_key, admin_user, models
+    client, db_container, admin_user_api_key, admin_user, models, in_space
 ):
     """A PATCH may echo the old model but may never restore it after a change."""
     async with db_container() as seed:
@@ -459,6 +541,14 @@ async def test_resubmitting_the_current_transcription_model_is_not_a_new_assignm
             .values(migrated_to_model_id=models.b)
         )
 
+        if not in_space:
+            await session.execute(
+                sa.delete(SpacesTranscriptionModels).where(
+                    SpacesTranscriptionModels.space_id == models.space_id,
+                    SpacesTranscriptionModels.transcription_model_id == models.a,
+                )
+            )
+
     async def patch(name, model_id):
         return await client.patch(
             f"/api/v1/apps/{models.app_id}/",
@@ -467,8 +557,19 @@ async def test_resubmitting_the_current_transcription_model_is_not_a_new_assignm
         )
 
     renamed = await patch("Renamed", models.a)
-    assert renamed.status_code == 200, renamed.text
-    assert renamed.json()["transcription_model"]["id"] == str(models.a)
+    if in_space:
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["transcription_model"]["id"] == str(models.a)
+    else:
+        assert renamed.status_code == 400
+        assert "not enabled in the space" in renamed.text
+        # A name-only edit still works without selecting an unavailable model.
+        renamed = await client.patch(
+            f"/api/v1/apps/{models.app_id}/",
+            headers={"X-API-Key": admin_user_api_key.key},
+            json={"name": "Renamed"},
+        )
+        assert renamed.status_code == 200, renamed.text
     changed = await patch("Switched", models.b)
     assert changed.status_code == 200, changed.text
     stale = await patch("Stale", models.a)
