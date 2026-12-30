@@ -90,12 +90,14 @@ from eneo.internal_mcp import (
 from eneo.internal_mcp.builtin_tools import with_live_builtin_tools
 from eneo.main.config import get_settings
 from eneo.main.exceptions import (
+    EXCEPTION_MAP,
     BadRequestException,
     FileTooLargeException,
     KnowledgeModelUnavailableException,
     ModelNotAvailableException,
     NoModelSelectedException,
     NotFoundException,
+    OpenAIException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
 )
@@ -481,6 +483,15 @@ def _injected_blob_reference_id(blob_id: UUID) -> UUID:
     # cited by many questions, but the specialist cites the blob's own 8-char
     # prefix, so the reference keeps it.
     return UUID(hex=blob_id.hex[:8] + uuid4().hex[8:])
+
+
+def _http_status(
+    exc: BadRequestException | NotFoundException | OpenAIException,
+) -> int:
+    """The status that ``exc`` gives a response that has not started."""
+    return next(
+        EXCEPTION_MAP[kind][0] for kind in type(exc).__mro__ if kind in EXCEPTION_MAP
+    )
 
 
 TReference = TypeVar("TReference")
@@ -4857,16 +4868,19 @@ class AssistantService:
                             error_reason="assistant_access_changed",
                             stop=True,
                         )
-                    except (BadRequestException, NotFoundException) as exc:
+                    except (
+                        BadRequestException,
+                        NotFoundException,
+                        OpenAIException,
+                    ) as exc:
                         # The legacy path raises these before the response
-                        # starts; here the headers are already sent, so the
-                        # refusal travels as the stream's error event.
+                        # starts; here the headers are already sent, so what
+                        # Eneo or the AI provider refused, or an outage of the
+                        # provider, travels as the stream's error event.
                         yield Completion(
                             response_type=ResponseType.ERROR,
                             error=str(exc) or "The assistant execution failed.",
-                            error_code=(
-                                404 if isinstance(exc, NotFoundException) else 400
-                            ),
+                            error_code=_http_status(exc),
                             error_reason=getattr(exc, "code", None)
                             or "assistant_execution_failed",
                             stop=True,

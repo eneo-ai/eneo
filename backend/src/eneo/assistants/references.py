@@ -57,7 +57,7 @@ class ReferencesService:
 
     async def _query_datastore_if_groups_or_websites(
         self,
-        input_string: str,
+        question: str,
         collections: list["Collection"],
         websites: list["Website"],
         integration_knowledge_list: Sequence["IntegrationKnowledge"] | None = None,
@@ -65,9 +65,12 @@ class ReferencesService:
         version: int = 1,
         num_chunks_override: int | None = None,
         rerank: Optional["RerankSpec"] = None,
+        *,
+        session: Optional["SessionInDB"] = None,
+        files: list["File"] | None = None,
     ) -> list["InfoBlobChunkInDBWithScore"]:
         integration_knowledge_list = list(integration_knowledge_list or [])
-        if (collections or websites or integration_knowledge_list) and input_string:
+        if collections or websites or integration_knowledge_list:
             embedding_model = None
             if collections:
                 embedding_model = collections[0].embedding_model
@@ -80,6 +83,11 @@ class ReferencesService:
             assert embedding_model is not None, (
                 "embedding_model must be set when knowledge sources are present"
             )
+            input_string = self._concatenate_conversation(
+                question, session, files, max_input=embedding_model.max_input
+            )
+            if not input_string:
+                return []
 
             # Named rather than splatted from a dict: a homogeneously typed
             # **kwargs would silently bind to any parameter semantic_search
@@ -161,30 +169,61 @@ class ReferencesService:
         question: str,
         session: Optional["SessionInDB"] = None,
         files: list["File"] | None = None,
+        *,
+        max_input: int | None = None,
     ) -> str:
-        files = files or []
-        if files:
-            text_parts: list[str] = [
-                file.text
-                for file in files
-                if file.file_type == FileType.TEXT and file.text is not None
-            ]
-            files_text: str = "\n".join(text_parts) + "\n" if text_parts else ""
-        else:
-            files_text = ""
+        """Keep the current question inside the embedding adapter's character slice.
 
-        if session is not None:
-            session_text = (
-                "\n".join(
-                    "\n".join((question.question, question.answer))
-                    for question in session.questions
-                )
-                + "\n"
-            )
-        else:
-            session_text = ""
+        The adapter keeps the beginning of a query. Reserve the current question
+        and its files first. A follow-up like "what does it cost?" still needs
+        the previous topic, even when the answer was longer than the limit.
+        """
+        question = question.strip()
+        files_text = "\n".join(
+            file.text
+            for file in files or []
+            if file.file_type == FileType.TEXT and file.text is not None
+        ).strip()
+        if files_text and max_input is not None:
+            separator = 1 if question else 0
+            files_text = files_text[: max(0, max_input - len(question) - separator)]
 
-        return f"{files_text}{session_text}{question}".strip()
+        used = len(question) + len(files_text)
+        if files_text and question:
+            used += 1
+        turns = session.questions if session is not None else []
+        # Reserve the recent questions before spending the rest on answers.
+        # Even two short follow-ups may refer to a topic named only once.
+        recent: list[tuple[str, str]] = []
+        for turn in reversed(turns):
+            asked = turn.question.strip()
+            reply = turn.answer
+            if not asked:  # A question may have consisted entirely of files.
+                asked, reply = reply.strip(), ""
+            separator = 1 if used else 0
+            room = None if max_input is None else max_input - used - separator
+            if room is not None and room <= 0:
+                break
+            if room is not None and len(asked) > room:
+                if not turn.answer:
+                    continue  # Look past an unanswered paste for the topic.
+                if recent:
+                    break
+                asked = asked[:room]
+            if asked:
+                recent.append((asked, reply))
+                used += len(asked) + separator
+
+        # The newest answer gets first use of any remaining space. Render
+        # the selected exchanges in their original conversation order.
+        history: list[str] = []
+        for asked, answer in recent:
+            room = None if max_input is None else max(0, max_input - used - 1)
+            reply = answer[:room].rstrip()
+            history.append(f"{asked}\n{reply}" if reply else asked)
+            if reply:
+                used += len(reply) + 1
+        return "\n".join(filter(None, (files_text, *reversed(history), question)))
 
     async def get_references(
         self,
@@ -200,21 +239,15 @@ class ReferencesService:
         num_chunks_override: int | None = None,
         rerank: Optional["RerankSpec"] = None,
     ) -> "DatastoreResult":
-        files = files or []
         collections = collections or []
         websites = websites or []
         integration_knowledge_list = integration_knowledge_list or []
 
-        if embed_method == EmbedMethod.CONCATENATE:
-            input_string = self._concatenate_conversation(
-                question=question, session=session, files=files
-            )
-        else:
-            # EmbedMethod.LAST_QUESTION or any future variant
-            input_string = question
-
+        include_context = embed_method == EmbedMethod.CONCATENATE
         chunks = await self._query_datastore_if_groups_or_websites(
-            input_string,
+            question,
+            session=session if include_context else None,
+            files=files if include_context else None,
             collections=collections,
             websites=websites,
             integration_knowledge_list=integration_knowledge_list,

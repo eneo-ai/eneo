@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from eneo.assistants.references import ReferencesService
+from eneo.assistants.references import EmbedMethod, ReferencesService
+from eneo.files.file_models import FileType
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore, InfoBlobInDB
 from tests.fixtures import TEST_UUID
 
@@ -105,6 +106,108 @@ def _embedding_model(max_input: int | None = 8191) -> MagicMock:
     embedding_model = MagicMock(max_input=max_input)
     embedding_model.name = "model"
     return embedding_model
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [
+        (None, "older question\nanswer\nnew\nreply\nnow"),
+        (len("new\nreply\nnow"), "new\nreply\nnow"),
+        (len("new\nreply\nnow") - 1, "new\nrepl\nnow"),
+        (len("now"), "now"),
+    ],
+)
+async def test_search_keeps_the_question_and_recent_context(limit, expected):
+    service, datastore = _service_with_datastore()
+    session = MagicMock(
+        questions=[
+            MagicMock(question="older question", answer="answer"),
+            MagicMock(question="new", answer="reply"),
+        ]
+    )
+    await service.get_references(
+        question="now",
+        session=session,
+        websites=[MagicMock(embedding_model=_embedding_model(limit))],
+    )
+    assert datastore.semantic_search.await_args.args[0] == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [("now", "ab\nnow"), ("", "abcdef"), ("longer question", "longer question")],
+)
+async def test_attachment_uses_only_the_space_left_by_the_question(question, expected):
+    service, datastore = _service_with_datastore()
+    await service.get_references(
+        question=question,
+        files=[MagicMock(file_type=FileType.TEXT, text="abcdefg")],
+        integration_knowledge_list=[MagicMock(embedding_model=_embedding_model(6))],
+    )
+    assert datastore.semantic_search.await_args.args[0] == expected
+
+
+@pytest.mark.parametrize("refused_paste", [False, True])
+async def test_a_short_follow_up_keeps_its_topic_across_a_long_answer_or_refusal(
+    refused_paste,
+):
+    service, datastore = _service_with_datastore()
+    turns = [MagicMock(question="Hur söker jag bygglov?", answer="Ansökan " * 100)]
+    if refused_paste:
+        turns.append(MagicMock(question="protokoll " * 500, answer=""))
+    await service.get_references(
+        question="Vad kostar det?",
+        session=MagicMock(questions=turns),
+        collections=[MagicMock(embedding_model=_embedding_model(512))],
+    )
+    query = datastore.semantic_search.await_args.args[0]
+    assert len(query) <= 512
+    assert query.startswith("Hur söker jag bygglov?\nAnsökan ")
+    assert query.endswith("Vad kostar det?")
+    assert "protokoll" not in query
+
+
+async def test_the_topic_survives_two_short_follow_ups_to_long_answers():
+    service, datastore = _service_with_datastore()
+    turns = [
+        MagicMock(question="Hur söker jag bygglov?", answer="Ansökan " * 100),
+        MagicMock(question="Vad kostar det?", answer="Avgiften " * 100),
+    ]
+    await service.get_references(
+        question="Hur lång tid tar det?",
+        session=MagicMock(questions=turns),
+        collections=[MagicMock(embedding_model=_embedding_model(512))],
+    )
+    query = datastore.semantic_search.await_args.args[0]
+    assert len(query) <= 512
+    assert query.startswith("Hur söker jag bygglov?")
+    assert "Vad kostar det?\nAvgiften " in query
+    assert query.endswith("Hur lång tid tar det?")
+
+
+async def test_search_reserves_the_current_attachment_before_history():
+    service, datastore = _service_with_datastore()
+    await service.get_references(
+        question="Vad gäller?",
+        session=MagicMock(questions=[MagicMock(question="Möte", answer="I maj")]),
+        files=[MagicMock(file_type=FileType.TEXT, text="Ansökan om bygglov")],
+        collections=[MagicMock(embedding_model=_embedding_model(30))],
+    )
+    assert (
+        datastore.semantic_search.await_args.args[0]
+        == "Ansökan om bygglov\nVad gäller?"
+    )
+
+
+async def test_last_question_search_still_ignores_history_that_fits():
+    service, datastore = _service_with_datastore()
+    await service.get_references(
+        question="now",
+        session=MagicMock(questions=[MagicMock(question="old", answer="reply")]),
+        collections=[MagicMock(embedding_model=_embedding_model())],
+        embed_method=EmbedMethod.LAST_QUESTION,
+    )
+    assert datastore.semantic_search.await_args.args[0] == "now"
 
 
 def _patch_min_score(monkeypatch, min_score):
