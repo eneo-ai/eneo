@@ -428,7 +428,13 @@ Check your usage regularly:
 
 ### When a provider fails
 
-When a call to a model provider fails, chat users see a message that names the cause instead of a general error. The message says whether the provider or Eneo is at fault and whether trying again can help. API clients get the same reason as `code` in the error body or in the stream's `error` event.
+When a call to a model provider fails, chat users see a message that names the cause instead of a general error. The message says whether the provider or Eneo is at fault and whether trying again can help.
+
+API clients can read the reason from `code` in the HTTP error body. If the [response stream](/docs/api#streaming-response-server-sent-events) is already open, the endpoint determines what the client receives.
+
+- On `/api/v1/conversations/` with version 1 or 2, read `code` on the `error` event.
+- On the same endpoint with version 3, read `data.reason` on the `data-error` event. The following `error` event carries the message.
+- Assistant session streams send answer text only. If the provider refuses the question after the stream opens, it can end without an answer or a reason code.
 
 | Reason code | When | Where the fault is | Does retrying help |
 |-------------|------|--------------------|--------------------|
@@ -448,9 +454,11 @@ The four outage reasons (`provider_unavailable`, `provider_timeout`, `provider_u
 
 ### Question Too Long for the Model
 
-**Symptoms**: Chat users see that what they sent is more than the model can handle. API clients get `provider_context_window_exceeded`, with HTTP status 400 or, in a stream that is already open, as the `code` of its [`error` event](/docs/api#streaming-response-server-sent-events).
+Chat users see that what they sent is more than the model can handle. The reason is `provider_context_window_exceeded`. A refusal before streaming begins returns HTTP 400. For an open stream, see [When a provider fails](#when-a-provider-fails).
 
 The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The refused question stays in the conversation, and the conversation can go on with another one.
+
+When an assistant automatically searches its knowledge, Eneo makes room for the new question first and includes the most recent complete turns that fit the embedding model's input limit. A long earlier question can therefore stay visible in the conversation without crowding the new question out of the search.
 
 **What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. What was written and attached in questions that never got an answer goes first, apart from what is short, then the oldest part of the conversation and some of the knowledge. The answer can therefore miss something that was said or attached earlier.
 

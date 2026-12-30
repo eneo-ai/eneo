@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from eneo.assistants.references import ReferencesService
+from eneo.assistants.references import EmbedMethod, ReferencesService
+from eneo.files.file_models import FileType
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore, InfoBlobInDB
 from tests.fixtures import TEST_UUID
 
@@ -105,6 +106,56 @@ def _embedding_model(max_input: int | None = 8191) -> MagicMock:
     embedding_model = MagicMock(max_input=max_input)
     embedding_model.name = "model"
     return embedding_model
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [
+        (None, "old\nanswer\nnew\nreply\nnow"),
+        (len("new\nreply\nnow"), "new\nreply\nnow"),
+        (len("new\nreply\nnow") - 1, "now"),
+        (len("now"), "now"),
+    ],
+)
+async def test_search_keeps_the_question_and_recent_whole_turns(limit, expected):
+    service, datastore = _service_with_datastore()
+    session = MagicMock(
+        questions=[
+            MagicMock(question="old", answer="answer"),
+            MagicMock(question="new", answer="reply"),
+        ]
+    )
+    await service.get_references(
+        question="now",
+        session=session,
+        websites=[MagicMock(embedding_model=_embedding_model(limit))],
+    )
+    assert datastore.semantic_search.await_args.args[0] == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [("now", "ab\nnow"), ("", "abcdef"), ("longer question", "longer question")],
+)
+async def test_attachment_uses_only_the_space_left_by_the_question(question, expected):
+    service, datastore = _service_with_datastore()
+    await service.get_references(
+        question=question,
+        files=[MagicMock(file_type=FileType.TEXT, text="abcdefg")],
+        integration_knowledge_list=[MagicMock(embedding_model=_embedding_model(6))],
+    )
+    assert datastore.semantic_search.await_args.args[0] == expected
+
+
+async def test_last_question_search_still_ignores_history_that_fits():
+    service, datastore = _service_with_datastore()
+    await service.get_references(
+        question="now",
+        session=MagicMock(questions=[MagicMock(question="old", answer="reply")]),
+        collections=[MagicMock(embedding_model=_embedding_model())],
+        embed_method=EmbedMethod.LAST_QUESTION,
+    )
+    assert datastore.semantic_search.await_args.args[0] == "now"
 
 
 def _patch_min_score(monkeypatch, min_score):

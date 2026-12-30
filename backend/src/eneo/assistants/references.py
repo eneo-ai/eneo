@@ -57,7 +57,7 @@ class ReferencesService:
 
     async def _query_datastore_if_groups_or_websites(
         self,
-        input_string: str,
+        question: str,
         collections: list["Collection"],
         websites: list["Website"],
         integration_knowledge_list: Sequence["IntegrationKnowledge"] | None = None,
@@ -65,9 +65,12 @@ class ReferencesService:
         version: int = 1,
         num_chunks_override: int | None = None,
         rerank: Optional["RerankSpec"] = None,
+        *,
+        session: Optional["SessionInDB"] = None,
+        files: list["File"] | None = None,
     ) -> list["InfoBlobChunkInDBWithScore"]:
         integration_knowledge_list = list(integration_knowledge_list or [])
-        if (collections or websites or integration_knowledge_list) and input_string:
+        if collections or websites or integration_knowledge_list:
             embedding_model = None
             if collections:
                 embedding_model = collections[0].embedding_model
@@ -80,6 +83,11 @@ class ReferencesService:
             assert embedding_model is not None, (
                 "embedding_model must be set when knowledge sources are present"
             )
+            input_string = self._concatenate_conversation(
+                question, session, files, max_input=embedding_model.max_input
+            )
+            if not input_string:
+                return []
 
             # Named rather than splatted from a dict: a homogeneously typed
             # **kwargs would silently bind to any parameter semantic_search
@@ -161,30 +169,37 @@ class ReferencesService:
         question: str,
         session: Optional["SessionInDB"] = None,
         files: list["File"] | None = None,
+        *,
+        max_input: int | None = None,
     ) -> str:
-        files = files or []
-        if files:
-            text_parts: list[str] = [
-                file.text
-                for file in files
-                if file.file_type == FileType.TEXT and file.text is not None
-            ]
-            files_text: str = "\n".join(text_parts) + "\n" if text_parts else ""
-        else:
-            files_text = ""
+        """Keep the current question inside the embedding adapter's character slice.
 
+        The adapter keeps the beginning of a query. Reserve the question first,
+        then take as many recent whole turns as fit, in conversation order.
+        """
+        question = question.strip()
+        parts = [question] if question else []
+        used = len(question)
         if session is not None:
-            session_text = (
-                "\n".join(
-                    "\n".join((question.question, question.answer))
-                    for question in session.questions
-                )
-                + "\n"
-            )
-        else:
-            session_text = ""
+            for turn in reversed(session.questions):
+                length = len(turn.question) + 1 + len(turn.answer)
+                if parts:
+                    length += 1  # newline before the following turn
+                if max_input is not None and used + length > max_input:
+                    break
+                parts.append(f"{turn.question}\n{turn.answer}")
+                used += length
 
-        return f"{files_text}{session_text}{question}".strip()
+        files_text = "\n".join(
+            file.text
+            for file in files or []
+            if file.file_type == FileType.TEXT and file.text is not None
+        )
+        if files_text:
+            separator = 1 if parts else 0
+            room = None if max_input is None else max(0, max_input - used - separator)
+            parts.append(files_text[:room])
+        return "\n".join(reversed(parts)).strip()
 
     async def get_references(
         self,
@@ -200,21 +215,15 @@ class ReferencesService:
         num_chunks_override: int | None = None,
         rerank: Optional["RerankSpec"] = None,
     ) -> "DatastoreResult":
-        files = files or []
         collections = collections or []
         websites = websites or []
         integration_knowledge_list = integration_knowledge_list or []
 
-        if embed_method == EmbedMethod.CONCATENATE:
-            input_string = self._concatenate_conversation(
-                question=question, session=session, files=files
-            )
-        else:
-            # EmbedMethod.LAST_QUESTION or any future variant
-            input_string = question
-
+        include_context = embed_method == EmbedMethod.CONCATENATE
         chunks = await self._query_datastore_if_groups_or_websites(
-            input_string,
+            question,
+            session=session if include_context else None,
+            files=files if include_context else None,
             collections=collections,
             websites=websites,
             integration_knowledge_list=integration_knowledge_list,
