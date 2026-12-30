@@ -111,7 +111,7 @@ def _embedding_model(max_input: int | None = 8191) -> MagicMock:
 @pytest.mark.parametrize(
     ("limit", "expected"),
     [
-        (None, "old\nanswer\nnew\nreply\nnow"),
+        (None, "older question\nanswer\nnew\nreply\nnow"),
         (len("new\nreply\nnow"), "new\nreply\nnow"),
         (len("new\nreply\nnow") - 1, "new\nrepl\nnow"),
         (len("now"), "now"),
@@ -121,7 +121,7 @@ async def test_search_keeps_the_question_and_recent_context(limit, expected):
     service, datastore = _service_with_datastore()
     session = MagicMock(
         questions=[
-            MagicMock(question="old", answer="answer"),
+            MagicMock(question="older question", answer="answer"),
             MagicMock(question="new", answer="reply"),
         ]
     )
@@ -165,6 +165,24 @@ async def test_a_short_follow_up_keeps_its_topic_across_a_long_answer_or_refusal
     assert query.startswith("Hur söker jag bygglov?\nAnsökan ")
     assert query.endswith("Vad kostar det?")
     assert "protokoll" not in query
+
+
+async def test_the_topic_survives_two_short_follow_ups_to_long_answers():
+    service, datastore = _service_with_datastore()
+    turns = [
+        MagicMock(question="Hur söker jag bygglov?", answer="Ansökan " * 100),
+        MagicMock(question="Vad kostar det?", answer="Avgiften " * 100),
+    ]
+    await service.get_references(
+        question="Hur lång tid tar det?",
+        session=MagicMock(questions=turns),
+        collections=[MagicMock(embedding_model=_embedding_model(512))],
+    )
+    query = datastore.semantic_search.await_args.args[0]
+    assert len(query) <= 512
+    assert query.startswith("Hur söker jag bygglov?")
+    assert "Vad kostar det?\nAvgiften " in query
+    assert query.endswith("Hur lång tid tar det?")
 
 
 async def test_search_reserves_the_current_attachment_before_history():

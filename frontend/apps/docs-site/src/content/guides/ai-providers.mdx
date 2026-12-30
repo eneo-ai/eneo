@@ -458,7 +458,7 @@ Chat users see that what they sent is more than the model can handle. The reason
 
 The person can shorten the question, attach fewer files, start a new conversation or choose a model with a larger context window. The refused question stays in the conversation, and the conversation can go on with another one.
 
-When an assistant automatically searches its knowledge, Eneo reserves room for the new question first. It uses the remaining space for recent conversation, starting with the question that led to each answer. If an unanswered question is too long to fit, Eneo skips it and looks further back for context. The question stays visible in the conversation.
+When an assistant automatically searches its knowledge, Eneo reserves room for the new question first, then for recent questions and finally for their answers. This helps the search remember the topic of a short follow-up. If an unanswered question is too long to fit, Eneo skips it and looks further back for context. The question stays visible in the conversation.
 
 **What Eneo does first**: Before anyone sees the message, Eneo sends the question again with less of the earlier conversation and the knowledge, up to three times. Each time it aims for half as much of them. What was written and attached in questions that never got an answer goes first, apart from what is short, then the oldest part of the conversation and some of the knowledge. The answer can therefore miss something that was said or attached earlier.
 

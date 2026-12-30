@@ -191,21 +191,38 @@ class ReferencesService:
         used = len(question) + len(files_text)
         if files_text and question:
             used += 1
-        history: list[str] = []
-        if session is not None:
-            for turn in reversed(session.questions):
-                separator = 1 if used else 0
-                room = None if max_input is None else max_input - used - separator
-                if room is not None and room <= 0:
+        turns = session.questions if session is not None else []
+        # Reserve the recent questions before spending the rest on answers.
+        # Even two short follow-ups may refer to a topic named only once.
+        recent: list[tuple[str, str]] = []
+        for turn in reversed(turns):
+            asked = turn.question.strip()
+            reply = turn.answer
+            if not asked:  # A question may have consisted entirely of files.
+                asked, reply = reply.strip(), ""
+            separator = 1 if used else 0
+            room = None if max_input is None else max_input - used - separator
+            if room is not None and room <= 0:
+                break
+            if room is not None and len(asked) > room:
+                if not turn.answer:
+                    continue  # Look past an unanswered paste for the topic.
+                if recent:
                     break
-                # An oversized unanswered paste is no reason to drop the
-                # earlier exchange that the new question can still refer to.
-                if not turn.answer and room is not None and len(turn.question) > room:
-                    continue
-                text = f"{turn.question}\n{turn.answer}"[:room].rstrip()
-                if text:
-                    history.append(text)
-                    used += len(text) + separator
+                asked = asked[:room]
+            if asked:
+                recent.append((asked, reply))
+                used += len(asked) + separator
+
+        # The newest answer gets first use of any remaining space. Render
+        # the selected exchanges in their original conversation order.
+        history: list[str] = []
+        for asked, answer in recent:
+            room = None if max_input is None else max(0, max_input - used - 1)
+            reply = answer[:room].rstrip()
+            history.append(f"{asked}\n{reply}" if reply else asked)
+            if reply:
+                used += len(reply) + 1
         return "\n".join(filter(None, (files_text, *reversed(history), question)))
 
     async def get_references(
