@@ -66,7 +66,7 @@ import { disabledCapabilitiesForRequest } from "./chat-capabilities";
 import { matchesUpload } from "./chat-attachment-plan";
 import { ChatMessage, PendingAnswer, PendingQuestion, type ActivityRequest } from "./chat-message";
 import { Composer } from "./composer";
-import { ComposerDock, ConversationLayout } from "./conversation-layout";
+import { ConversationLayout, StartLayout } from "./conversation-layout";
 import {
   approvalForPart,
   pendingTools,
@@ -1202,7 +1202,22 @@ function ConversationView({
     return (
       <>
         {leaveConfirmation}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+        <StartLayout
+          composer={
+            startDocked && (
+              // Docked from the first frame where it stays once the conversation
+              // starts, so nothing moves when the question is sent.
+              <div
+                data-start-composer=""
+                {...trackStartFocus}
+                className="mx-auto flex w-full max-w-[680px] flex-col gap-3"
+              >
+                {errorNotice}
+                <Composer {...composerProps} beforeAnswer textareaRef={startDockTextareaRef} />
+              </div>
+            )
+          }
+        >
           {groupChatNotice}
           <StartState
             partner={partner}
@@ -1220,21 +1235,7 @@ function ConversationView({
               )
             }
           />
-        </div>
-        {startDocked && (
-          // Docked from the first frame where it stays once the conversation
-          // starts, so nothing moves when the question is sent.
-          <ComposerDock>
-            <div
-              data-start-composer=""
-              {...trackStartFocus}
-              className="mx-auto flex w-full max-w-[680px] flex-col gap-3"
-            >
-              {errorNotice}
-              <Composer {...composerProps} beforeAnswer textareaRef={startDockTextareaRef} />
-            </div>
-          </ComposerDock>
-        )}
+        </StartLayout>
         {/* One file input for the view's lifetime (same position in both layouts). */}
         {fileInputElement}
       </>
