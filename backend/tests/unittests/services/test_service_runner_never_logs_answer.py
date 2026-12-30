@@ -47,6 +47,7 @@ async def test_a_service_run_never_logs_its_answer(
         file_service=cast(
             Any, SimpleNamespace(get_files_by_ids=AsyncMock(return_value=[]))
         ),
+        file_homes=AsyncMock(),
         output_parser=cast(Any, SimpleNamespace(parse=lambda _: output)),
         references_service=cast(
             Any,

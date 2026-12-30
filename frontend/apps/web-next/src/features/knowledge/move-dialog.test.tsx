@@ -2,6 +2,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { expectNoAxeViolations } from "@/test/axe";
+import { EneoApiError } from "@/lib/api/errors";
 import { renderInApp } from "@/test/render";
 import type { Space } from "@/features/spaces/space";
 
@@ -86,4 +87,38 @@ it("offers shared and personal destinations while excluding current and organiza
   fireEvent.click(personal);
   fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
   expect(onMove).toHaveBeenCalledExactlyOnceWith("personal");
+});
+
+it("keeps a file conflict in the dialog and clears it on a new selection", async () => {
+  const onMove = vi.fn().mockRejectedValue(
+    new EneoApiError("Conflict", {
+      status: 409,
+      reason: "file_in_use_elsewhere",
+      details: {
+        files: 1,
+        blockers: { assistants: [{ id: "a", name: "Budget" }], other_conversations: 2 }
+      }
+    })
+  );
+  renderInApp(
+    <MoveResourceDialog
+      open
+      onOpenChange={() => {}}
+      title="Flytta assistent"
+      confirmLabel="Flytta"
+      pending={false}
+      onMove={onMove}
+    />
+  );
+  const destination = screen.getByRole("combobox", { name: "Destination" });
+  fireEvent.keyDown(destination, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "HR" }));
+  fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
+  const dialog = screen.getByRole("dialog");
+  expect(await within(dialog).findByText(/Budget/)).toBeTruthy();
+  expect(within(dialog).getByText(/2 konversationer/)).toBeTruthy();
+  await expectNoAxeViolations(dialog);
+  fireEvent.keyDown(destination, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "Personlig" }));
+  expect(within(dialog).queryByText(/Budget/)).toBeNull();
 });
