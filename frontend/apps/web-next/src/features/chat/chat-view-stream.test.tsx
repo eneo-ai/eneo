@@ -888,23 +888,23 @@ describe("ChatView with nobody to answer", () => {
   );
 });
 
-const TEXT_KEPT = "Det du skrev finns kvar i textfältet.";
-
-/** Once the answer has begun, the provider finds the question too long. */
-async function refuseAsTooLong() {
-  await waitFor(() => expect(spies.contextStream).not.toBeNull());
-  await act(async () => {
-    spies.contextStream!.enqueue({
-      type: "data-error",
-      data: { code: 400, reason: "provider_context_window_exceeded" }
-    });
-    spies.contextStream!.enqueue({ type: "error", errorText: "Backend text" });
-    spies.contextStream!.close();
-  });
-  await screen.findByText(/^Det här är mer än modellen klarar/);
-}
-
 describe("ChatView when generation fails", () => {
+  const TEXT_KEPT = "Det du skrev finns kvar i textfältet.";
+
+  /** Once the answer has begun, the provider finds the question too long. */
+  async function refuseAsTooLong() {
+    await waitFor(() => expect(spies.contextStream).not.toBeNull());
+    await act(async () => {
+      spies.contextStream!.enqueue({
+        type: "data-error",
+        data: { code: 400, reason: "provider_context_window_exceeded" }
+      });
+      spies.contextStream!.enqueue({ type: "error", errorText: "Backend text" });
+      spies.contextStream!.close();
+    });
+    await screen.findByText(/^Det här är mer än modellen klarar/);
+  }
+
   it("says the session expired when the request is refused, with status and trace id for support", async () => {
     spies.mode = "refused";
     renderInApp(<Harness />);
