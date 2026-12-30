@@ -526,6 +526,56 @@ describe("UsagePage", () => {
     expect(within(panel.getByRole("table")).getAllByRole("row")).toHaveLength(25);
   });
 
+  it("does not report a cached empty search after another order found users", async () => {
+    apiState.users = 1;
+    await openUsers();
+    const panel = screen.getByRole("tabpanel");
+    const empty = "Ingen användarens tokenanvändningsdata tillgänglig för denna period.";
+    function search() {
+      fireEvent.change(screen.getByRole("textbox", { name: /Sök användarnamn/ }), {
+        target: { value: "user" }
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sök" }));
+    }
+    search();
+    await screen.findByText(empty);
+    fireEvent.click(screen.getByRole("button", { name: "Rensa filter" }));
+    const table = await screen.findByRole("table", { name: "Användning per användare" });
+    apiState.users = 27;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    await screen.findByText("1–25 av 27");
+    search();
+    await screen.findByText("1–25 av 26");
+
+    const refresh = Promise.withResolvers<void>();
+    apiState.held = refresh.promise;
+    const sort = within(table).getByRole("button", { name: "Totalt tokens" });
+    sort.focus();
+    fireEvent.click(sort);
+    await waitFor(() =>
+      expect(usersCalls().at(-1)?.query).toMatchObject({ search: "user", sort_by: "total_tokens" })
+    );
+    expect(screen.queryByText(empty)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(screen.queryByText("Laddar...")).toBeNull();
+    expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+
+    const retried = Promise.withResolvers<void>();
+    apiState.held = retried.promise;
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByText(empty)).toBeNull();
+    retried.resolve();
+    await within(panel).findByText("1–25 av 26");
+    expect(within(panel).getByRole("table")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+  });
+
   it("reads an order from before the last answer again, and says which users are shown", async () => {
     apiState.users = 24;
     const { table } = await openUsers();

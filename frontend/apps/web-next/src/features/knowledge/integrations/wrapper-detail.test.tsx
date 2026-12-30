@@ -1156,6 +1156,86 @@ describe("WrapperDetail documents", () => {
     expect(screen.queryByRole("button", { name: /Dokument 41\.docx/ })).toBeNull();
   });
 
+  it("does not report a cached empty search after another order found documents", async () => {
+    let matches = 0;
+    state.documents.i1 = (query: Query & { q?: string }) =>
+      documentPages(() => (query.q ? matches : 10))(query);
+    show([mall, protokoll], `${WRAPPER_PAGE}?folder=i1`);
+    function search(value: string) {
+      fireEvent.change(screen.getByLabelText("Sök dokument på namn eller sökväg"), {
+        target: { value }
+      });
+    }
+    function sortBy(name: string) {
+      return within(screen.getByRole("columnheader", { name })).getByRole("button", { name });
+    }
+    await screen.findByText(/^Visar 1–10 av 10/);
+    search("dokument");
+    await screen.findByText("Inga resultat hittades");
+    search("");
+    await screen.findByText(/^Visar 1–10 av 10/);
+    fireEvent.click(sortBy("Storlek"));
+    matches = 60;
+    search("dokument");
+    await screen.findByText(/^Visar 1–50 av 60/);
+
+    state.documents.i1 = () => Promise.reject(new Error("offline"));
+    const sort = sortBy("Sökväg");
+    const section = sort.closest("section");
+    sort.focus();
+    fireEvent.click(sort);
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expect(screen.queryByText("Inga resultat hittades")).toBeNull();
+    expect(screen.queryByText("Läser in dokument...")).toBeNull();
+    expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(section));
+    state.documents.i1 = documentPages(() => matches);
+    fireEvent.click(retry);
+    await screen.findByText("Visar 1–50 av 60 · Total storlek 60 kB");
+  });
+
+  it("stops loading when a page that used to be past the end fails to refresh", async () => {
+    let total = 60;
+    const pages = documentPages(() => total);
+    state.documents.i1 = pages;
+    const { queryClient } = show([mall, protokoll], `${WRAPPER_PAGE}?folder=i1`);
+    await screen.findByText(/^Visar 1–50 av 60/);
+    const next = screen.getByRole("button", { name: "Gå till nästa sida" });
+
+    // Leave before the empty second page arrives. Its answer only reaches the cache.
+    const late = Promise.withResolvers<void>();
+    total = 50;
+    state.documents.i1 = (query: Query) => late.promise.then(() => pages(query));
+    fireEvent.click(next);
+    await waitFor(() => expect(state.requests).toContain("documents i1 50"));
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    await screen.findByText(/^Visar 1–50 av 60/);
+    late.resolve();
+    await waitFor(() =>
+      expect(queryClient.isFetching({ queryKey: ["integrations", "documents"] })).toBe(0)
+    );
+
+    // A sync adds documents again. The earlier, empty answer cannot describe page two.
+    total = 61;
+    state.documents.i1 = pages;
+    await act(() =>
+      queryClient.refetchQueries({ queryKey: ["integrations", "documents"], type: "active" })
+    );
+    await screen.findByText(/^Visar 1–50 av 61/);
+    const refresh = Promise.withResolvers<never>();
+    state.documents.i1 = () => refresh.promise;
+    next.focus();
+    fireEvent.click(next);
+    await screen.findByText("Läser in dokument...");
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expect(screen.queryByText("Läser in dokument...")).toBeNull();
+    expect(document.activeElement).toBe(next);
+    state.documents.i1 = pages;
+    fireEvent.click(retry);
+    await screen.findByText(/^Visar 51–61 av 61/);
+  });
+
   it("shows the documents loading, not an empty folder, while it moves back from past the end", async () => {
     let total = 60;
     let release: () => void = () => {};
