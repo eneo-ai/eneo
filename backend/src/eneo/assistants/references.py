@@ -174,32 +174,39 @@ class ReferencesService:
     ) -> str:
         """Keep the current question inside the embedding adapter's character slice.
 
-        The adapter keeps the beginning of a query. Reserve the question first,
-        then take as many recent whole turns as fit, in conversation order.
+        The adapter keeps the beginning of a query. Reserve the current question
+        and its files first. A follow-up like "what does it cost?" still needs
+        the previous topic, even when the answer was longer than the limit.
         """
         question = question.strip()
-        parts = [question] if question else []
-        used = len(question)
-        if session is not None:
-            for turn in reversed(session.questions):
-                length = len(turn.question) + 1 + len(turn.answer)
-                if parts:
-                    length += 1  # newline before the following turn
-                if max_input is not None and used + length > max_input:
-                    break
-                parts.append(f"{turn.question}\n{turn.answer}")
-                used += length
-
         files_text = "\n".join(
             file.text
             for file in files or []
             if file.file_type == FileType.TEXT and file.text is not None
-        )
-        if files_text:
-            separator = 1 if parts else 0
-            room = None if max_input is None else max(0, max_input - used - separator)
-            parts.append(files_text[:room])
-        return "\n".join(reversed(parts)).strip()
+        ).strip()
+        if files_text and max_input is not None:
+            separator = 1 if question else 0
+            files_text = files_text[: max(0, max_input - len(question) - separator)]
+
+        used = len(question) + len(files_text)
+        if files_text and question:
+            used += 1
+        history: list[str] = []
+        if session is not None:
+            for turn in reversed(session.questions):
+                separator = 1 if used else 0
+                room = None if max_input is None else max_input - used - separator
+                if room is not None and room <= 0:
+                    break
+                # An oversized unanswered paste is no reason to drop the
+                # earlier exchange that the new question can still refer to.
+                if not turn.answer and room is not None and len(turn.question) > room:
+                    continue
+                text = f"{turn.question}\n{turn.answer}"[:room].rstrip()
+                if text:
+                    history.append(text)
+                    used += len(text) + separator
+        return "\n".join(filter(None, (files_text, *reversed(history), question)))
 
     async def get_references(
         self,
