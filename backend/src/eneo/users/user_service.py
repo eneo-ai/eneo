@@ -1318,8 +1318,8 @@ class UserService:
             try:
                 yield _user_service_on(session)
             except ApiKeyValidationError as exc:
-                # A refusal does not undo a hash upgrade, or a use recorded
-                # after authentication but before route authorization.
+                # A late permission denial still counts as a use. Commit
+                # before surfacing it. Other exceptions roll back normally.
                 refusal = exc
         if refusal is not None:
             raise refusal
@@ -1332,9 +1332,7 @@ class UserService:
     ) -> tuple["UserInDB", ApiKeyV2InDB]:
         previous_key = _authenticated_request_key(request)
         resolved = await self.api_key_auth_resolver.resolve(
-            api_key,
-            expected_tenant_id=expected_tenant_id,
-            upgrade_hash=previous_key is None,
+            api_key, expected_tenant_id=expected_tenant_id
         )
         if previous_key is not None and previous_key.id != resolved.key.id:
             # A second guard must validate the same principal as the first.
@@ -1434,10 +1432,8 @@ class UserService:
         )
         origin = request.headers.get("origin") if request else None
         client_ip = get_request_context().get("ip_address")
-        # Permission check runs after rate-limiting and last_used_at intentionally:
-        # 1. Guardrails (IP/origin/expiry) block stolen keys before any logic
-        # 2. Rate limiting before authz prevents permission-probing resource exhaustion
-        # 3. last_used_at records all access attempts for security forensics
+        # Apply the quota before authorization, without holding the key in
+        # PostgreSQL while Redis decides which requests may proceed.
         try:
             await policy_service.enforce_guardrails(
                 key=resolved.key,
@@ -1462,28 +1458,21 @@ class UserService:
                 message="API key authentication requires request context.",
             )
 
-        if previous_key is None:
-            await self.api_key_auth_resolver.record_use(resolved.key)
-
         request.state.api_key = resolved.key
         request.state.api_key_permission = resolved.key.permission
         request.state.api_key_scope_type = resolved.key.scope_type
         request.state.api_key_scope_id = resolved.key.scope_id
         request.state.api_key_resource_permissions = resolved.key.resource_permissions
 
-        # File DELETE scope guard (stashed by router-level dep). User-owned
-        # scoped keys continue to FileService, where delete_by_owner enforces
-        # tenant and file ownership in SQL. Service keys have no real users.id
-        # owner, so they cannot delete user-owned files until files support
-        # service-principal ownership.
-        if getattr(request.state, "_require_file_delete_scope_guard", False):
-            if ownership == ApiKeyOwnership.SERVICE:
-                scope_type_str = (
-                    resolved.key.scope_type.value
-                    if hasattr(resolved.key.scope_type, "value")
-                    else str(resolved.key.scope_type)
-                )
-                exc = ApiKeyValidationError(
+        # Only a key that passed the guardrails and quota counts as used,
+        # even when the route denies the requested operation.
+        refusal = None
+        try:
+            # Service keys have no users.id for the file ownership check.
+            if ownership == ApiKeyOwnership.SERVICE and getattr(
+                request.state, "_require_file_delete_scope_guard", False
+            ):
+                raise ApiKeyValidationError(
                     status_code=403,
                     code="service_key_cannot_delete_files",
                     message=(
@@ -1496,87 +1485,39 @@ class UserService:
                         "action": "delete",
                         "auth_layer": "api_key_scope",
                         "required_capability": "user_owned_api_key",
-                        "scope_type": scope_type_str,
+                        "scope_type": resolved.key.scope_type.value,
                         "ownership": "service",
                     },
                 )
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise exc
 
-        # Method-level permission: ALWAYS enforced (not gated by flag).
-        # Routes with resource guards use read-overrides; others use basic check.
-        # Fine-grained resource permission check inside _check_method_resource_permission
-        # is self-gated by the flag via check_resource_permission().
-        perm_configs = getattr(request.state, "_resource_perm_configs", None)
-        if perm_configs is None:
-            perm_config = getattr(request.state, "_resource_perm_config", None)
-            perm_configs = [] if perm_config is None else [perm_config]
-        if perm_configs:
-            # Route has resource guard — method check with read-overrides + resource check
-            try:
+            # Resource guards apply their own method overrides. Routes without
+            # one still enforce the basic method permission.
+            perm_configs = getattr(request.state, "_resource_perm_configs", None)
+            if perm_configs is None:
+                perm_config = getattr(request.state, "_resource_perm_config", None)
+                perm_configs = [] if perm_config is None else [perm_config]
+            if perm_configs:
                 for perm_config in perm_configs:
                     _check_method_resource_permission(
                         request, resolved.key, perm_config
                     )
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
-        else:
-            # No resource guard — basic method→permission check
-            try:
+            else:
                 _check_basic_method_permission(request, resolved.key)
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
 
-        # Management endpoint guard (NOT gated by feature flag)
-        required_perm = getattr(request.state, "_required_api_key_permission", None)
-        if required_perm is not None:
-            try:
+            required_perm = getattr(request.state, "_required_api_key_permission", None)
+            if required_perm is not None:
                 _check_management_permission(resolved.key, required_perm)
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
 
-        # Scope enforcement (always active, for every scope type)
-        scope_config = getattr(request.state, "_scope_check_config", None)
-        if scope_config is not None:
-            try:
-                await self._enforce_api_key_scope(
-                    request,
-                    resolved.key,
-                    scope_config,
-                )
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
+            scope_config = getattr(request.state, "_scope_check_config", None)
+            if scope_config is not None:
+                await self._enforce_api_key_scope(request, resolved.key, scope_config)
+        except ApiKeyValidationError as exc:
+            await self._log_api_key_auth_failed(
+                user, resolved.key, exc, request=request
+            )
+            refusal = exc
 
-        if previous_key is None:
+        if previous_key is None and refusal is None:
             await self._maybe_log_api_key_used(
                 user,
                 resolved.key,
@@ -1598,6 +1539,12 @@ class UserService:
                 },
             )
 
+        # Keep all authorization and audit I/O outside the row lock. Only
+        # the first guard writes, immediately before the admission commit.
+        if previous_key is None:
+            await self.api_key_auth_resolver.record_use(resolved)
+        if refusal is not None:
+            raise refusal
         return user, resolved.key
 
     async def _get_assistant_scope_context(

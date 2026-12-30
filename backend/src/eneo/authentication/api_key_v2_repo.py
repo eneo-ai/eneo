@@ -113,6 +113,23 @@ class ApiKeysV2Repository:
             return True
         return policy.get("require_tenant_allowed_origin", True) is not False
 
+    def _effectively_active(
+        self, at: sa.ColumnElement[datetime]
+    ) -> sa.ColumnElement[bool]:
+        """Match compute_effective_state at the time of the check."""
+        return sa.and_(
+            self.table.revoked_at.is_(None),
+            self.table.suspended_at.is_(None),
+            sa.or_(
+                self.table.expires_at.is_(None),
+                self.table.expires_at >= at,
+            ),
+            sa.or_(
+                self.table.rotation_grace_until.is_(None),
+                self.table.rotation_grace_until > at,
+            ),
+        )
+
     async def list_relaxed_tenant_public_key_origin_patterns(self) -> list[str]:
         """Return active public-key CORS patterns for tenants that opted in."""
         query = (
@@ -124,20 +141,7 @@ class ApiKeysV2Repository:
                 .is_(False)
             )
             .where(self.table.key_type == ApiKeyType.PK.value)
-            .where(self.table.revoked_at.is_(None))
-            .where(self.table.suspended_at.is_(None))
-            .where(
-                sa.or_(
-                    self.table.expires_at.is_(None),
-                    self.table.expires_at >= sa.func.now(),
-                )
-            )
-            .where(
-                sa.or_(
-                    self.table.rotation_grace_until.is_(None),
-                    self.table.rotation_grace_until > sa.func.now(),
-                )
-            )
+            .where(self._effectively_active(sa.func.now()))
             .where(self.table.allowed_origins.is_not(None))
         )
         records = await self.session.scalars(query)
@@ -324,18 +328,6 @@ class ApiKeysV2Repository:
         min_permission: str | None = None,
         eligible_for_module_binding: bool = False,
     ) -> Select[Any]:
-        effectively_active = sa.and_(
-            self.table.revoked_at.is_(None),
-            self.table.suspended_at.is_(None),
-            sa.or_(
-                self.table.expires_at.is_(None),
-                self.table.expires_at >= sa.func.now(),
-            ),
-            sa.or_(
-                self.table.rotation_grace_until.is_(None),
-                self.table.rotation_grace_until > sa.func.now(),
-            ),
-        )
         if eligible_for_module_binding:
             required = PERMISSION_LEVEL_ORDER[ApiKeyPermission.WRITE.value]
             allowed = [
@@ -347,7 +339,7 @@ class ApiKeysV2Repository:
                 self.table.ownership == ApiKeyOwnership.SERVICE.value,
                 self.table.key_type == ApiKeyType.SK.value,
                 self.table.permission.in_(allowed),
-                effectively_active,
+                self._effectively_active(sa.func.now()),
             )
         if ownership is not None:
             query = query.where(self.table.ownership == ownership)
@@ -502,10 +494,10 @@ class ApiKeysV2Repository:
         last_used_at: datetime,
         min_interval_seconds: int,
     ) -> Optional[ApiKeyV2InDB]:
-        """Record a use of ``key``; None when one is recorded within the
-        interval, or another transaction holds the row."""
+        """None if locked, no longer active or already recorded in the interval."""
         cutoff = last_used_at - timedelta(seconds=min_interval_seconds)
         return await self._update_matching(
+            self._effectively_active(sa.func.statement_timestamp()),
             sa.or_(
                 self.table.last_used_at.is_(None),
                 self.table.last_used_at < cutoff,
@@ -714,9 +706,9 @@ class ApiKeysV2Repository:
     async def replace_hash(
         self, *, key: ApiKeyV2InDB, key_hash: str, hash_version: str
     ) -> Optional[ApiKeyV2InDB]:
-        """Replace the hash ``key`` was read with; None when it has another
-        since, or another transaction holds the row."""
+        """Upgrade only an unlocked, still active key with the original hash."""
         return await self._update_matching(
+            self._effectively_active(sa.func.statement_timestamp()),
             self.table.key_hash == key.key_hash,
             self.table.hash_version == key.hash_version,
             key=key,
