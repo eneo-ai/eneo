@@ -125,7 +125,8 @@ export function SkillRolloutReceipt({ rollout }: { rollout: RolloutProgress }) {
     rollout.apps &&
       `${t("organization_skills_rollout_apps_title")}: ${t("organization_skills_rollout_apps_progress", { updated: String(rollout.apps.updated), total: String(rollout.apps.total) })}`
   ].filter(Boolean);
-  const announcement = rollout.stopRequested
+  const isStopping = rollout.stopRequested && rollout.status === "running";
+  const announcement = isStopping
     ? t("organization_skills_rollout_stop")
     : [...progress, t(`organization_skills_rollout_status_${rollout.status}`)].join(". ");
   useEffect(() => {

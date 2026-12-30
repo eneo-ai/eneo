@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import CITATION_FORMS from "../../../../../../../backend/tests/fixtures/citation_forms.json";
 import { citedTextDocumentReferences, mergeAdjacentCitations } from "./mcpReferenceDocs";
 
 function ref(
@@ -16,6 +17,20 @@ function ref(
 }
 
 const inref = (id: string) => `<inref id="${id.slice(0, 8)}"/>`;
+
+it.each([
+  ...CITATION_FORMS.map((form) => form.replace("{}", "c0ffee01")),
+  '<inref id="C0FFEE01"/>'
+])("reads %j as a citation", (tag) => {
+  const cited = ref("c0ffee01-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  const neighbour = ref("22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb", { uri: cited.uri });
+  const answer = `A fact ${tag} ${inref(neighbour.id)}.`;
+
+  expect(citedTextDocumentReferences([neighbour, cited], answer)).toEqual([cited, neighbour]);
+  expect(mergeAdjacentCitations([neighbour, cited], answer).absorbedBy).toEqual(
+    new Map([["c0ffee01", [neighbour]]])
+  );
+});
 
 describe("citedTextDocumentReferences", () => {
   it("keeps only references cited inline in the answer", () => {

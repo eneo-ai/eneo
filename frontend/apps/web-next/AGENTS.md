@@ -169,6 +169,14 @@ ships must be release-ready: correct, accessible, tested and without dead ends.
     unless it is told `presentation="popover"` (the sheet takes no keyboard
     preset, draws no `hasEntriesOnFocus` and reports changes only at its
     Save): use the wrappers in `@/components/astryx/`.
+  - NumberInput saves the nearest bound of a number outside `min` and `max`,
+    so a mistyped limit became another number than the one typed: the wrapper
+    in `@/components/astryx/number-input` keeps it in the field, unsaved, and
+    says what it takes (`outOfRange="reject"`, from our patch). So does
+    "128,000" in a whole-number field, which is 128 in Swedish. `value` is
+    still the last committed number then, so a form holds its save on
+    `onEntryErrorChange`. The wheel does not step the number: it also scrolls
+    the page.
   - A `Collapsible` jumps open and shut unless it is given a
     `useAnimatedLayout` handle: the wrapper in `@/components/astryx/collapsible`
     takes the one the page panel provides (`AnimatedLayoutScope`). The chat
@@ -269,8 +277,10 @@ open), so the index has no bar of its own and names itself with a heading.
   `@astryxdesign/cli`. bun installs only releases at least 7 days old
   (`frontend/bunfig.toml`), so the newest Astryx may have to wait.
   `frontend/patches/@astryxdesign%2Fcore@0.7.17.patch`
-  makes CommandPalette mark the highlighted option as selected, and gives
-  the layers' slide-rule `<style>` the page's CSP nonce. After an upgrade bun silently skips
+  makes CommandPalette mark the highlighted option as selected, gives
+  the layers' slide-rule `<style>` the page's CSP nonce, gives NumberInput
+  `outOfRange`, and exports ChatLayout's keyboard hook (`useChatKeyboard`,
+  `KeyboardSurfaceContext`) for `ConversationLayout`. After an upgrade bun silently skips
   the stale patch and the guard tests in `src/components/astryx/` fail:
   recreate it with `bun patch @astryxdesign/core` (keep the diff free of bun's
   `.bun-tag-*` file), or drop a part Astryx has fixed.
@@ -340,7 +350,10 @@ open), so the index has no bar of its own and names itself with a heading.
   (`src/components/shell/routes.ts`).
 - **Phones and tablets**: `index.html` runs the page edge to
   edge (`viewport-fit=cover`), lets the Android keyboard resize the layout
-  (`interactive-widget=resizes-content`) and colours the status bar with the
+  (`interactive-widget=resizes-content`; Safari from iOS 27.3, and only for
+  `dvh`, so the shell is `h-dvh`; before that the chat's composer is lifted
+  over the keyboard by `useChatKeyboard`; on a phone it is one row while the
+  reader scrolls back in the conversation, `ReadingContext`) and colours the status bar with the
   surface token (`ThemeColor` follows an explicit Tema). Each safe-area inset
   has one owner: the shell frame pads the top and sides, `main#main-content`
   the bottom, the drawer's panel pads itself (`globals.css` section 14), and
@@ -602,6 +615,18 @@ Shared behaviour outside `composites`:
   The scope owns that rescue (`useFocusRescue`, `src/lib/focus-rescue.ts`);
   other actions that may remove the focused element call the hook in the
   list or page that survives the change, never in the row.
+- Turning the pages of a cursor-paged list: Astryx's `Pagination` on
+  `usePaginatedQuery`, or on `useCursorPages` where the answer holds more than
+  the list (`src/lib/hooks/use-paginated-query.ts`). They keep the pager, and
+  the focus in it, while a page loads, when it cannot be read and when a refresh
+  leaves a single page; don't keep a stack of cursors by hand.
+- Turning the pages of a list with page numbers: Astryx's `Pagination` outside
+  the list's `QueryStateBoundary`, so that it also stays when a page cannot be
+  read, on `useNumberedPages` (`src/lib/hooks/use-numbered-pages.ts`). It counts
+  the pages and goes from a page past the end to the last one. Pass its
+  `hideData` to the boundary so an unusable cached page gets the usual loading
+  and error states. Use its `summary` and `range` for counts beside the rows,
+  and `lastPage` for the pager even when the counts are hidden.
 - Settings switches that save on toggle: `useSettingSwitch`
   (`src/features/admin/use-setting-switch.ts`) — optimistic, reverts on error,
   queues a press made during a save.
@@ -800,9 +825,10 @@ and with the text size at 130 %.
   app has mounted.
   Successful authenticated API fixtures use `sessionResponseHeaders(route)`
   from `tests/helpers.ts` to preserve the requesting document's session.
-  Local runs and CI use the complete suite against FastAPI. `E2E_BASE_URL` is
-  required; copy the asset map from the running backend image before testing.
-  Follow `frontend/TESTING.md` for the isolated stack. Vite development does not
+  The merge queue runs the complete suite against FastAPI. Develop PRs can run
+  a smaller sample. See `frontend/TESTING.md` for selection and the isolated stack.
+  Set `E2E_BASE_URL` and copy the asset map from the running backend image.
+  Vite development does not
   satisfy the suite's production CSP and built-asset contracts.
 - Check new UI in light and dark mode, with the keyboard, and at phone width
   (the full manual protocol is in ACCESSIBILITY.md).

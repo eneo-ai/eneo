@@ -13,10 +13,10 @@
   import type { CostRateMap } from "$lib/features/ai-models/costRates";
   import EstimatedCostCell from "./EstimatedCostCell.svelte";
 
-  export let tokenStats: TokenUsageSummary;
+  export let tokenStats: TokenUsageSummary | undefined;
   export let costRates: CostRateMap;
 
-  $: models = tokenStats.models.toSorted((a, b) =>
+  $: models = (tokenStats?.models ?? []).toSorted((a, b) =>
     (a.model_org ?? "").localeCompare(b.model_org ?? "")
   );
 

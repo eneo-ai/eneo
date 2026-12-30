@@ -146,9 +146,10 @@ class TestExportJobRetrieval:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_get_job_parses_redis_data(self, manager_with_mocks):
+    async def test_get_job_parses_redis_data(self):
         """Verify job is correctly parsed from Redis."""
-        manager, redis_mock = manager_with_mocks
+        redis = AsyncMock()
+        manager = ExportJobManager(redis)
 
         job_id = uuid4()
         tenant_id = uuid4()
@@ -171,7 +172,7 @@ class TestExportJobRetrieval:
             "completed_at": None,
             "expires_at": (now + timedelta(hours=24)).isoformat(),
         }
-        redis_mock.get.return_value = json.dumps(stored_data)
+        redis.get.return_value = json.dumps(stored_data)
 
         result = await manager.get_job(tenant_id, job_id)
 
@@ -182,51 +183,26 @@ class TestExportJobRetrieval:
         assert result.progress == 50
 
 
+@pytest.fixture
+def manager_with_job():
+    """Exercise the job changes here. Redis integration tests cover conflicts."""
+    job = ExportJob(job_id=uuid4(), tenant_id=uuid4())
+    redis = AsyncMock()
+    pipe = MagicMock()
+    pipe.get = AsyncMock(return_value=json.dumps(job.to_redis_dict()))
+
+    async def transaction(update, key, *, value_from_callable):
+        return await update(pipe)
+
+    redis.transaction.side_effect = transaction
+    return ExportJobManager(redis), job.job_id, job.tenant_id
+
+
 class TestExportJobProgressUpdates:
-    """Tests for progress update functionality."""
-
-    @pytest.fixture
-    def manager_with_job(self):
-        """Create manager with existing job in Redis."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "pending",
-            "progress": 0,
-            "total_records": 0,
-            "processed_records": 0,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": None,
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        return manager, redis_mock, job_id, tenant_id
-
     @pytest.mark.asyncio
     async def test_update_progress_calculates_percentage(self, manager_with_job):
         """Verify progress percentage is calculated correctly."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -242,7 +218,7 @@ class TestExportJobProgressUpdates:
     @pytest.mark.asyncio
     async def test_update_progress_caps_at_99_percent(self, manager_with_job):
         """Verify progress never exceeds 99% during processing."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -256,7 +232,7 @@ class TestExportJobProgressUpdates:
     @pytest.mark.asyncio
     async def test_update_progress_transitions_to_processing(self, manager_with_job):
         """Verify job transitions from pending to processing on first update."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -271,7 +247,7 @@ class TestExportJobProgressUpdates:
     @pytest.mark.asyncio
     async def test_update_progress_handles_zero_total(self, manager_with_job):
         """Verify zero total records doesn't cause division error."""
-        manager, redis_mock, job_id, tenant_id = manager_with_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.update_progress(
             tenant_id=tenant_id,
@@ -284,50 +260,10 @@ class TestExportJobProgressUpdates:
 
 
 class TestExportJobCompletion:
-    """Tests for job completion states."""
-
-    @pytest.fixture
-    def manager_with_processing_job(self):
-        """Create manager with job in processing state."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "processing",
-            "progress": 50,
-            "total_records": 1000,
-            "processed_records": 500,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        return manager, redis_mock, job_id, tenant_id
-
     @pytest.mark.asyncio
-    async def test_complete_job_sets_final_state(self, manager_with_processing_job):
+    async def test_complete_job_sets_final_state(self, manager_with_job):
         """Verify job completion sets all final fields."""
-        manager, redis_mock, job_id, tenant_id = manager_with_processing_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.complete_job(
             tenant_id=tenant_id,
@@ -344,9 +280,9 @@ class TestExportJobCompletion:
         assert result.completed_at is not None
 
     @pytest.mark.asyncio
-    async def test_fail_job_stores_error_message(self, manager_with_processing_job):
+    async def test_fail_job_stores_error_message(self, manager_with_job):
         """Verify failure stores error message."""
-        manager, redis_mock, job_id, tenant_id = manager_with_processing_job
+        manager, job_id, tenant_id = manager_with_job
 
         result = await manager.fail_job(
             tenant_id=tenant_id,
@@ -360,270 +296,11 @@ class TestExportJobCompletion:
 
 
 class TestExportJobCancellation:
-    """Tests for job cancellation functionality."""
-
-    @pytest.fixture
-    def manager_with_cancellable_job(self):
-        """Create manager with job that can be cancelled."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "processing",
-            "progress": 25,
-            "total_records": 1000,
-            "processed_records": 250,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        return manager, redis_mock, job_id, tenant_id
-
     @pytest.mark.asyncio
-    async def test_set_cancelled_flags_job(self, manager_with_cancellable_job):
-        """Verify cancellation sets the cancelled flag."""
-        manager, redis_mock, job_id, tenant_id = manager_with_cancellable_job
-
-        result = await manager.set_cancelled(tenant_id, job_id)
-
-        assert result is True
-
-        # Verify Redis was updated with cancelled flag
-        call_args = redis_mock.setex.call_args
-        stored_data = json.loads(call_args[0][2])
-        assert stored_data["cancelled"] is True
-
-    @pytest.mark.asyncio
-    async def test_set_cancelled_returns_false_for_completed_job(self):
-        """Verify completed jobs cannot be cancelled."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        job_id = uuid4()
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        # Job already completed
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "completed",
-            "progress": 100,
-            "total_records": 1000,
-            "processed_records": 1000,
-            "format": "csv",
-            "file_path": "/app/exports/test.csv",
-            "file_size_bytes": 1024000,
-            "error_message": None,
-            "cancelled": False,
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": now.isoformat(),
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        result = await manager.set_cancelled(tenant_id, job_id)
-
-        assert result is False
-        redis_mock.setex.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_is_cancelled_returns_true_when_flagged(
-        self, manager_with_cancellable_job
-    ):
-        """Verify is_cancelled detects cancellation flag."""
-        manager, redis_mock, job_id, tenant_id = manager_with_cancellable_job
-
-        # Update mock to return cancelled job
-        now = datetime.now(timezone.utc)
-        job_data = {
-            "job_id": str(job_id),
-            "tenant_id": str(tenant_id),
-            "status": "processing",
-            "progress": 25,
-            "total_records": 1000,
-            "processed_records": 250,
-            "format": "csv",
-            "file_path": None,
-            "file_size_bytes": None,
-            "error_message": None,
-            "cancelled": True,  # Flag set
-            "created_at": now.isoformat(),
-            "started_at": now.isoformat(),
-            "completed_at": None,
-            "expires_at": (now + timedelta(hours=24)).isoformat(),
-        }
-        redis_mock.get.return_value = json.dumps(job_data)
-
-        result = await manager.is_cancelled(tenant_id, job_id)
-
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_is_cancelled_returns_true_for_missing_job(
-        self, manager_with_cancellable_job
-    ):
-        """Verify missing job is treated as cancelled."""
-        manager, redis_mock, job_id, tenant_id = manager_with_cancellable_job
-        redis_mock.get.return_value = None
-
-        result = await manager.is_cancelled(tenant_id, job_id)
-
-        assert result is True
-
-
-class TestExportJobConcurrencyLimit:
-    """Tests for concurrent job limiting."""
-
-    @pytest.fixture
-    def manager_with_active_jobs(self):
-        """Create manager with multiple active jobs."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        # Create mock for scan to return multiple keys
-        redis_mock.scan.return_value = (
-            0,  # cursor = 0 means done
-            [
-                f"audit_export:{tenant_id}:{uuid4()}".encode(),
-                f"audit_export:{tenant_id}:{uuid4()}".encode(),
-            ],
-        )
-
-        # Create job data for active jobs
-        def get_side_effect(key):
-            job_data = {
-                "job_id": str(uuid4()),
-                "tenant_id": str(tenant_id),
-                "status": "processing",
-                "progress": 50,
-                "total_records": 1000,
-                "processed_records": 500,
-                "format": "csv",
-                "file_path": None,
-                "file_size_bytes": None,
-                "error_message": None,
-                "cancelled": False,
-                "created_at": now.isoformat(),
-                "started_at": now.isoformat(),
-                "completed_at": None,
-                "expires_at": (now + timedelta(hours=24)).isoformat(),
-            }
-            return json.dumps(job_data)
-
-        redis_mock.get.side_effect = get_side_effect
-
-        return manager, redis_mock, tenant_id
-
-    @pytest.mark.asyncio
-    async def test_count_active_jobs_scans_redis(self, manager_with_active_jobs):
-        """Verify active job counting uses Redis scan."""
-        manager, redis_mock, tenant_id = manager_with_active_jobs
-
-        count = await manager.count_active_jobs(tenant_id)
-
-        # Should find 2 active jobs
-        assert count == 2
-
-    @pytest.mark.asyncio
-    async def test_count_active_jobs_ignores_terminal_jobs(self):
-        """Verify completed/failed jobs are not counted."""
-        redis_mock = AsyncMock()
-        settings_mock = MagicMock()
-        settings_mock.export_max_age_hours = 24
-
-        with patch(
-            "eneo.audit.infrastructure.export_job_manager.get_settings",
-            return_value=settings_mock,
-        ):
-            manager = ExportJobManager(redis_mock)
-
-        tenant_id = uuid4()
-        now = datetime.now(timezone.utc)
-
-        # Return keys for both active and terminal jobs
-        redis_mock.scan.return_value = (
-            0,
-            [
-                f"audit_export:{tenant_id}:active".encode(),
-                f"audit_export:{tenant_id}:completed".encode(),
-            ],
-        )
-
-        # First call returns processing job, second returns completed
-        call_count = [0]
-
-        def get_side_effect(key):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                status = "processing"
-            else:
-                status = "completed"
-
-            job_data = {
-                "job_id": str(uuid4()),
-                "tenant_id": str(tenant_id),
-                "status": status,
-                "progress": 50 if status == "processing" else 100,
-                "total_records": 1000,
-                "processed_records": 500 if status == "processing" else 1000,
-                "format": "csv",
-                "file_path": None if status == "processing" else "/path/file.csv",
-                "file_size_bytes": None if status == "processing" else 1024,
-                "error_message": None,
-                "cancelled": False,
-                "created_at": now.isoformat(),
-                "started_at": now.isoformat(),
-                "completed_at": now.isoformat() if status == "completed" else None,
-                "expires_at": (now + timedelta(hours=24)).isoformat(),
-            }
-            return json.dumps(job_data)
-
-        redis_mock.get.side_effect = get_side_effect
-
-        count = await manager.count_active_jobs(tenant_id)
-
-        # Only 1 active job (the processing one)
-        assert count == 1
+    async def test_missing_job_stops_the_worker(self):
+        redis = AsyncMock()
+        redis.get.return_value = None
+        assert await ExportJobManager(redis).is_cancelled(uuid4(), uuid4())
 
 
 class TestExportJobCleanup:
@@ -772,33 +449,6 @@ class TestExportJobDomainModel:
             status=ExportJobStatus.PROCESSING,
         )
         assert job.is_terminal() is False
-
-    def test_can_be_cancelled_for_pending(self):
-        """Verify pending jobs can be cancelled."""
-        job = ExportJob(
-            job_id=uuid4(),
-            tenant_id=uuid4(),
-            status=ExportJobStatus.PENDING,
-        )
-        assert job.can_be_cancelled() is True
-
-    def test_can_be_cancelled_for_processing(self):
-        """Verify processing jobs can be cancelled."""
-        job = ExportJob(
-            job_id=uuid4(),
-            tenant_id=uuid4(),
-            status=ExportJobStatus.PROCESSING,
-        )
-        assert job.can_be_cancelled() is True
-
-    def test_cannot_cancel_completed(self):
-        """Verify completed jobs cannot be cancelled."""
-        job = ExportJob(
-            job_id=uuid4(),
-            tenant_id=uuid4(),
-            status=ExportJobStatus.COMPLETED,
-        )
-        assert job.can_be_cancelled() is False
 
     def test_to_redis_dict_serialization(self):
         """Verify Redis serialization includes all fields."""

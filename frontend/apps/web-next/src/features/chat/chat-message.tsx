@@ -623,6 +623,7 @@ function AssistantMessage({
   documents: ConversationDocument[];
   draft: DocumentDraft | null;
 }) {
+  const t = useTranslations();
   // Only a document link's click reads the panel; its document lines follow it themselves.
   const panel = useSidePanelStore();
   const text = messageText(message);
@@ -744,6 +745,9 @@ function AssistantMessage({
           }
           return null;
         })}
+        {message.metadata?.answerStatus === "incomplete" && (
+          <p className="text-muted-foreground text-sm">{t("chat_answer_incomplete")}</p>
+        )}
         <McpImageStrip references={mcpReferences} />
         <ConsultationTrace
           parts={message.parts}

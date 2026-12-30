@@ -38,11 +38,14 @@ const notFound = () =>
     response: new Response("{}", { status: 404 })
   });
 
-function serve() {
-  api.GET.mockImplementation((path: string) => {
-    if (path === "/api/v1/admin/api-keys") {
-      return ok({ items: [apiKey], next_cursor: null, total_count: 7 });
-    }
+type ListPage = (cursor?: string) => Promise<unknown>;
+type ListOptions = { params?: { query?: { cursor?: string } } };
+
+const oneKey: ListPage = () => ok({ items: [apiKey], next_cursor: null, total_count: 7 });
+
+function serve(listPage = oneKey) {
+  api.GET.mockImplementation((path: string, options?: ListOptions) => {
+    if (path === "/api/v1/admin/api-keys") return listPage(options?.params?.query?.cursor);
     if (path === "/api/v1/admin/api-keys/{id}") return ok({ ...apiKey, name: "Hittad nyckel" });
     if (path === "/api/v1/spaces/") {
       return ok({ items: [{ id: "space-1", name: "Upphandling", applications: null }] });
@@ -69,8 +72,8 @@ const listQueries = () =>
     .filter(([path]) => path === "/api/v1/admin/api-keys")
     .map(([, options]) => (options as { params: { query: Record<string, unknown> } }).params.query);
 
-function show() {
-  serve();
+function show(listPage?: ListPage) {
+  serve(listPage);
   return renderInApp(<OrgApiKeysPage />, {
     appContext: testAppContext({
       permissions: ["admin"],
@@ -147,6 +150,67 @@ describe("OrgApiKeysPage", () => {
 
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
     expect(listQueries().every((query) => query.expires_within_days === undefined)).toBe(true);
+  });
+
+  it("keeps the keyboard's place at the last page and the first, and waits for a page's cursor", async () => {
+    let deliver: (() => void) | undefined;
+    show(async (cursor) => {
+      if (!cursor) return ok({ items: [apiKey], next_cursor: "second", total_count: 2 });
+      await new Promise<void>((resolve) => {
+        deliver = resolve;
+      });
+      const other = { ...apiKey, id: "key-2", name: "Diariet" };
+      return ok({ items: [other], next_cursor: null, total_count: 2 });
+    });
+    const pages = within(await screen.findByRole("navigation", { name: "Sidnumrering" }));
+    const next = pages.getByRole("button", { name: "Gå till nästa sida" });
+    const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
+
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(deliver).toBeDefined());
+    // Where the page after starts is not known yet: a second press does nothing.
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(next);
+    deliver!();
+    expect(await screen.findByText("Diariet")).toBeTruthy();
+    expect(listQueries().map((query) => query.cursor)).toEqual([undefined, "second"]);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+
+    previous.focus();
+    fireEvent.click(previous);
+    expect(await screen.findByText("Ärendesystemet")).toBeTruthy();
+    expect(previous.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(previous);
+  });
+
+  it("keeps the pager, and the keyboard's place, while the first page is read again", async () => {
+    let held: Promise<unknown> = Promise.resolve();
+    const { queryClient } = show(async (cursor) => {
+      await held;
+      return cursor
+        ? ok({ items: [{ ...apiKey, name: "Diariet" }], next_cursor: null, total_count: 2 })
+        : ok({ items: [apiKey], next_cursor: "second", total_count: 2 });
+    });
+    const pages = within(await screen.findByRole("navigation", { name: "Sidnumrering" }));
+    fireEvent.click(pages.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("Diariet")).toBeTruthy();
+    // The first page has been out of view for so long that it is no longer kept.
+    queryClient.removeQueries({ type: "inactive" });
+    let deliver!: (value: unknown) => void;
+    held = new Promise((resolve) => (deliver = resolve));
+
+    const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
+    previous.focus();
+    fireEvent.click(previous);
+    await waitFor(() => expect(listQueries().at(-1)?.cursor).toBeUndefined());
+    expect(previous.isConnected).toBe(true);
+    expect(document.activeElement).toBe(previous);
+    deliver(null);
+    expect(await screen.findByText("Ärendesystemet")).toBeTruthy();
+    expect(previous.isConnected).toBe(true);
+    expect(document.activeElement).toBe(previous);
   });
 
   it("applies the filters together: search, expiry window and page size", async () => {

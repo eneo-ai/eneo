@@ -2,10 +2,10 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { browserApi } from "@/lib/api/browser";
-import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { useFormatter, useLocale, useTranslations } from "use-intl";
+import { useFormatter, useTranslations } from "use-intl";
 import { useEffect, useState } from "react";
 import { Switch } from "@astryxdesign/core/Switch";
+import { NumberInput } from "@/components/astryx/number-input";
 import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog";
 import { SettingsGroup } from "@/components/composites/settings-rows";
 import { Autosave } from "../autosave";
@@ -27,11 +27,11 @@ type Status = { type: "error"; message: string } | undefined;
 
 /**
  * The organisation's limits for every widget, saved as they are edited.
- * The number fields commit when left and clamp to their bounds, so what is
- * sent is always within range; the retention window is saved as a pair,
- * because the API refuses a minimum above the maximum, so a bound that
- * crosses the other stays in its field with an error until the pair is
- * valid, and fixing either bound settles both.
+ * The number fields commit when left; one that rejects its text keeps it,
+ * unsaved. The retention window is saved as a pair, because the API refuses
+ * a minimum above the maximum, so a bound that crosses the other stays in
+ * its field with an error until the pair is valid, and fixing either bound
+ * settles both.
  */
 export function WidgetPolicyForm({
   policy: initial,
@@ -42,8 +42,6 @@ export function WidgetPolicyForm({
 }) {
   const t = useTranslations();
   const queryClient = useQueryClient();
-  const locale = useLocale();
-  const number = new Intl.NumberFormat(locale === "sv" ? "sv-SE" : "en-US");
   const { autosave, state } = useAutosave(
     () =>
       new Autosave<WidgetPolicy, WidgetPolicyUpdate>(initial, async (update) => {
@@ -67,8 +65,8 @@ export function WidgetPolicyForm({
     "widget-policy"
   );
   const policy = state.widget;
-  const outOfRange = (min: number, max: number) =>
-    t("widget_admin_value_out_of_range", { min: number.format(min), max: number.format(max) });
+  // Each number field reports whether it holds text it rejects.
+  const holds = (key: string, held: boolean) => autosave.markDraft(`policy-${key}`, held);
 
   // Both retention bounds are kept as typed until the pair is valid, then
   // saved together; null means "as saved".
@@ -76,17 +74,10 @@ export function WidgetPolicyForm({
     min: null,
     max: null
   });
-  const [typedInvalid, setTypedInvalid] = useState<{ min: boolean; max: boolean }>({
-    min: false,
-    max: false
-  });
   const bound = (side: "min" | "max") =>
     typed[side] ?? (side === "min" ? policy.min_retention_days : policy.max_retention_days);
   const retentionErrors: { min?: string; max?: string } = {};
-  for (const side of ["min", "max"] as const) {
-    if (typedInvalid[side]) retentionErrors[side] = outOfRange(0, MAX_RETENTION_DAYS);
-  }
-  if (!retentionErrors.min && !retentionErrors.max && bound("min") > bound("max")) {
+  if (bound("min") > bound("max")) {
     if (typed.min !== null && typed.max === null) {
       retentionErrors.min = t("widget_admin_retention_window_min", { max: String(bound("max")) });
     } else {
@@ -95,14 +86,10 @@ export function WidgetPolicyForm({
   }
   const retentionHeld = !!retentionErrors.min || !!retentionErrors.max;
 
+  /** `null` puts a bound back to its saved value, for a field that rejects its text. */
   function commitRetention(side: "min" | "max", value: number | null) {
-    const invalid =
-      value === null || !Number.isInteger(value) || value < 0 || value > MAX_RETENTION_DAYS;
     const nextTyped = { ...typed, [side]: value };
-    const nextInvalid = { ...typedInvalid, [side]: invalid };
     setTyped(nextTyped);
-    setTypedInvalid(nextInvalid);
-    if (nextInvalid.min || nextInvalid.max) return;
     const min = nextTyped.min ?? policy.min_retention_days;
     const max = nextTyped.max ?? policy.max_retention_days;
     if (min > max) return;
@@ -111,6 +98,13 @@ export function WidgetPolicyForm({
     if (max !== policy.max_retention_days) update.max_retention_days = max;
     setTyped({ min: null, max: null });
     if (Object.keys(update).length > 0) autosave.patch(update);
+  }
+
+  // A number that waited in a field is gone once the field rejects what
+  // replaced it: it must not be sent with the other bound.
+  function rejectRetention(side: "min" | "max", rejected: boolean) {
+    holds(`retention-${side}`, rejected);
+    if (rejected) commitRetention(side, null);
   }
 
   // A crossed retention window stays in its fields; leaving the page asks first.
@@ -136,9 +130,8 @@ export function WidgetPolicyForm({
           step={1000}
           isIntegerOnly
           status={status(state.refusals["max_daily_token_budget"])}
-          onChange={(next) => {
-            if (next !== null) autosave.patch({ max_daily_token_budget: next });
-          }}
+          onEntryErrorChange={(error) => holds("budget", error !== null)}
+          onChange={(next) => autosave.patch({ max_daily_token_budget: next })}
         />
         <NumberInput
           label={t("widget_admin_policy_retention_min")}
@@ -148,6 +141,7 @@ export function WidgetPolicyForm({
           max={MAX_RETENTION_DAYS}
           isIntegerOnly
           status={status(retentionErrors.min ?? state.refusals["min_retention_days"])}
+          onEntryErrorChange={(error) => rejectRetention("min", error !== null)}
           onChange={(next) => commitRetention("min", next)}
         />
         <NumberInput
@@ -158,6 +152,7 @@ export function WidgetPolicyForm({
           max={MAX_RETENTION_DAYS}
           isIntegerOnly
           status={status(retentionErrors.max ?? state.refusals["max_retention_days"])}
+          onEntryErrorChange={(error) => rejectRetention("max", error !== null)}
           onChange={(next) => commitRetention("max", next)}
         />
       </WidgetFieldGrid>

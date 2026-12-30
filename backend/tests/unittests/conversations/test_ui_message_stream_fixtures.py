@@ -55,6 +55,7 @@ MODEL_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 DOCUMENT_FILE_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 VIEW_ID = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
 MCP_SERVER_ID = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+INTEGRATION_KNOWLEDGE_ID = UUID("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")
 BASE_URL = "http://backend:8123/"
 
 
@@ -71,13 +72,16 @@ def _completion_model() -> CompletionModelPublic:
     )
 
 
-def _blob(blob_id: UUID, title: str) -> InfoBlobInDBWithScore:
+def _blob(
+    blob_id: UUID, title: str, integration_knowledge_id: UUID | None = None
+) -> InfoBlobInDBWithScore:
     return InfoBlobInDBWithScore(
         id=blob_id,
         title=title,
         url="https://example.test/handbook",
         text="reference text",
         embedding_model_id=EMBEDDING_MODEL_ID,
+        integration_knowledge_id=integration_knowledge_id,
         source_id=SOURCE_ID,
         version_state="active",
         original_available=True,
@@ -324,7 +328,10 @@ SCENARIOS: dict[
     "sources": lambda: (
         [
             _text("According to", reference_chunks=[_blob(BLOB_A_ID, "Handbook")]),
-            _text(" the handbook", reference_chunks=[_blob(BLOB_B_ID, "Policy")]),
+            _text(
+                " the handbook",
+                reference_chunks=[_blob(BLOB_B_ID, "Policy", INTEGRATION_KNOWLEDGE_ID)],
+            ),
             _text(", yes."),
             _usage(),
         ],

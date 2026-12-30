@@ -9,7 +9,8 @@ response.
 Specialists may not spend the reserves. They keep model requests, output
 characters and time for the orchestrator's final synthesis, so an exhausted
 budget still ends in an answer that names its gaps instead of a failed turn.
-Time spent waiting for a user's tool approval is excluded from the deadlines.
+Time spent waiting for a user's tool approval is excluded from the deadlines, and
+so is what is left to do when the answer has ended, such as saving it.
 """
 
 from __future__ import annotations
@@ -274,6 +275,13 @@ class ExecutionBudget:
             for timeout, when in suspended:
                 if when is not None:
                     timeout.reschedule(when + waited)
+
+    def lift_deadlines(self) -> None:
+        """The answer has ended, whole or broken off, and can no longer run out of
+        time: what is left is to close connections and to save it."""
+        for timeout in self._deadlines:
+            if not timeout.expired():
+                timeout.reschedule(None)
 
 
 _CURRENT_BUDGET: ContextVar[ExecutionBudget | None] = ContextVar(

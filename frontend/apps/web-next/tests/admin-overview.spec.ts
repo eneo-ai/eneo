@@ -41,7 +41,11 @@ test.describe("the admin overview on a tablet", () => {
 
   test("keeps one card per area", async ({ page }) => {
     await page.goto("/admin");
-    await expect(page.getByRole("region", { name: "Aktiva användare" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Läget just nu" })).toBeHidden();
+    const card = page.getByRole("region", { name: "Aktiva användare" });
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      820
+    );
   });
 });

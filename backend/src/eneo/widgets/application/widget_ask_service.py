@@ -5,6 +5,7 @@
 
 import contextlib
 import json
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -40,7 +41,7 @@ from eneo.main.exceptions import (
 )
 from eneo.main.logging import get_logger
 from eneo.main.stream_lifecycle import finalizing
-from eneo.observability.error_log import error_facts
+from eneo.observability.error_log import error_facts, log_error
 from eneo.sessions.session import SessionFeedback, SessionInDB
 from eneo.widgets.application.visitor_view import VisitorView
 from eneo.widgets.application.widget_limits import (
@@ -134,7 +135,11 @@ class WidgetAnswer(AsyncIterator[Completion]):
                     chunk = await anext(self._answer, None)
                 if chunk is None:
                     break
-                failed |= chunk.response_type == ResponseType.ERROR
+                # What an answer has used is known when the provider ended it.
+                failed |= (
+                    chunk.response_type == ResponseType.ERROR
+                    and chunk.finish_reason is None
+                )
                 if self._observer is not None:
                     await self._observer.observe(chunk)
                 for visible in await self._view.stream_events(chunk, self._widget_repo):
@@ -584,8 +589,13 @@ class WidgetAskService:
                         )
                     else:
                         await self.budget.release(reservation)
-                except Exception:
-                    logger.exception("Widget budget release failed")
+                except Exception as error:
+                    log_error(
+                        logger,
+                        logging.ERROR,
+                        "Widget budget release failed",
+                        error=error,
+                    )
             raise
         answer = response.answer
         assert not isinstance(answer, str)
@@ -650,8 +660,11 @@ class WidgetAskService:
                 raise WidgetSpecialistsUnavailableError() from exc
             # Every other failure carries text written for the people running
             # the assistant, with its model, provider or configuration.
-            logger.exception(
+            log_error(
+                logger,
+                logging.ERROR,
                 "Widget turn failed before the answer started",
+                error=exc,
                 extra={"widget_id": str(widget.id)},
             )
             raise WidgetAnswerUnavailableError() from exc
@@ -698,9 +711,12 @@ class WidgetAskService:
                     spent_in,
                     spent_out,
                 )
-        except Exception:
-            logger.exception(
+        except Exception as error:
+            log_error(
+                logger,
+                logging.ERROR,
                 "Widget answer settlement failed",
+                error=error,
                 extra={"widget_id": str(widget.id), "session_id": str(session_id)},
             )
         finally:
@@ -770,9 +786,12 @@ class WidgetAskService:
                     blocked_rate=blocked_rate,
                     blocked_budget=blocked_budget,
                 )
-        except Exception:
-            logger.exception(
+        except Exception as error:
+            log_error(
+                logger,
+                logging.ERROR,
                 "Widget blocked-request accounting failed",
+                error=error,
                 extra={"widget_id": str(widget.id)},
             )
 

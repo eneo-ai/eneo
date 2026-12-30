@@ -143,7 +143,8 @@ describe("launcher", () => {
       await vi.waitFor(() => expect(getComputedStyle(backdrop).opacity).toBe("1"));
       element.closePanel();
       await vi.waitFor(() => expect(getComputedStyle(backdrop).opacity).toBe("0"));
-      expect(getComputedStyle(backdrop).visibility).toBe("hidden");
+      // Its own transition, which can start and end later than the fade.
+      await vi.waitFor(() => expect(getComputedStyle(backdrop).visibility).toBe("hidden"));
     });
   });
 
@@ -205,8 +206,7 @@ describe("launcher", () => {
     // Open, the close icon sits on the plain disc, never over the face
     // (the face cross-fades out; on a wide screen the launcher stays visible).
     element.openPanel();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getComputedStyle(image).opacity).toBe("0");
+    await vi.waitFor(() => expect(getComputedStyle(image).opacity).toBe("0"));
     element.closePanel();
 
     // A host CSP that refuses the image leaves the plain bubble.
@@ -1105,8 +1105,6 @@ describe("small screens", () => {
     };
   }
 
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 250));
-
   it("tucks into the edge while the page scrolls down and comes back on the way up, at rest, on focus, when a reply waits and on open", async () => {
     const scroll = scrollable();
     const element = await mount();
@@ -1120,7 +1118,7 @@ describe("small screens", () => {
         expect(tucked()).toBe(true);
         // Half of it stays in view once the move has played, and it is still
         // the same button.
-        await settled();
+        await Promise.all(launcher.getAnimations().map((move) => move.finished));
         const box = launcher.getBoundingClientRect();
         expect(box.right).toBeGreaterThan(window.innerWidth);
         expect(box.left).toBeLessThan(window.innerWidth);

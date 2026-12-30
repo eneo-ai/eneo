@@ -395,10 +395,14 @@ def to_sse_response(chunk: Completion, session_id: "UUID") -> ServerSentEvent:
 
 
 def _raise_failed_turn(chunk: Completion) -> NoReturn:
-    """The stream's error event, with its status, for a client that does not stream.
+    """The stream's error event, for a client that does not stream.
 
-    Only a provider outage is reported as one: a client may try that again.
+    The exception behind it gets the answer it has everywhere else. Without one,
+    the event's own status decides, and only a provider outage is reported as
+    one: a client may try that again.
     """
+    if chunk.error_cause is not None:
+        raise chunk.error_cause
     message = chunk.error or "The assistant execution failed."
     code = chunk.error_reason or "assistant_execution_failed"
     if chunk.error_code in (None, 503):
@@ -411,18 +415,20 @@ async def _drain_answer(
 ) -> tuple[list[InfoBlobAskAssistantPublic], list[ConsultationInfo]]:
     """Run a turn with specialists to its end for a client that does not stream.
 
-    Such a turn always answers as a stream. Its text, files and MCP references
-    end up on `response`; the cited knowledge and the consultations are returned.
+    The turn saves its files on `response` when it links them to the question.
+    Collect the text, references and consultations from the stream.
+    A failure that the turn reports is raised once the stream has ended.
     """
     if isinstance(response.answer, str):
         return [], []
     consultations: dict["UUID", ConsultationInfo] = {}
     references: dict["UUID", InfoBlobAskAssistantPublic] = {}
     answer_parts: list[str] = []
+    failure: Completion | None = None
     async with closing(response.answer, "answer stream") as answer:
         async for chunk in answer:
-            if chunk.response_type == ResponseType.ERROR:
-                _raise_failed_turn(chunk)
+            if chunk.response_type == ResponseType.ERROR and failure is None:
+                failure = chunk
             if chunk.response_type == ResponseType.TEXT:
                 answer_parts.append(chunk.text or "")
                 for blob in chunk.reference_chunks or []:
@@ -431,8 +437,6 @@ async def _drain_answer(
                         metadata=InfoBlobMetadata(**blob.model_dump()),
                     )
                     references[public.id] = public
-            if chunk.generated_file is not None:
-                response.generated_files.append(chunk.generated_file)
             for reference in chunk.mcp_tool_references or []:
                 if all(ref.id != reference.id for ref in response.mcp_tool_references):
                     response.mcp_tool_references.append(reference)
@@ -440,6 +444,8 @@ async def _drain_answer(
                 consultations[consultation.id] = ConsultationInfo.from_execution(
                     consultation
                 ).public()
+    if failure is not None:
+        _raise_failed_turn(failure)
     response.answer = "".join(answer_parts)
     return list(references.values()), list(consultations.values())
 
@@ -467,6 +473,8 @@ async def to_response(
                             show_pricing=show_pricing,
                             tools=response.tools,
                         ).model_dump_json()
+                    elif chunk.response_type == ResponseType.ERROR:
+                        yield to_sse_response(chunk, session_id=response.session.id)
 
         return ClosingEventSourceResponse(
             event_stream(), ping=15, closes=[response.answer]

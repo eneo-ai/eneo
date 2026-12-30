@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -24,7 +25,9 @@ from eneo.main.exceptions import (
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
 from eneo.questions.question import (
+    AnswerStatus,
     ConsultationInfo,
     MessageFeedback,
     QuestionAdd,
@@ -64,11 +67,13 @@ def safe_count_tokens(text: str, model_name: str | None) -> int:
         return 0
     try:
         return count_tokens(text, model_name)
-    except Exception:
-        logger.warning(
+    except Exception as error:
+        log_error(
+            logger,
+            logging.WARNING,
             "count_tokens failed; falling back to 0",
+            error=error,
             extra={"model": model_name},
-            exc_info=True,
         )
         return 0
 
@@ -123,6 +128,7 @@ async def persist_partial_question_answer(
     question_id: UUID,
     answer: str,
     num_tokens_answer: int,
+    answer_status: AnswerStatus = "incomplete",
     num_tokens_question: int | None = None,
     completion_model_id: UUID | None = None,
     reasoning: str | None = None,
@@ -131,6 +137,8 @@ async def persist_partial_question_answer(
     generated_files: Sequence[File] | None = None,
     tool_calls: list[ToolCallInfo] | None = None,
     consultations: list[ConsultationInfo] | None = None,
+    info_blob_chunks: list[InfoBlobChunkInDBWithScore] | None = None,
+    mcp_tool_references: list["McpToolReference"] | None = None,
 ) -> None:
     """Persist the answer text on a previously-created placeholder question using a fresh
     DB session.
@@ -147,8 +155,9 @@ async def persist_partial_question_answer(
         async with sessionmanager.session() as session, session.begin():
             # Write-only: nothing is read back, so no upload needs to be visible.
             repo = QuestionRepository(session, include_user_uploads=False)
-            await repo.update_with_answer(
+            saved = await repo.update_with_answer(
                 question_id=question_id,
+                answer_status=answer_status,
                 tenant_id=tenant_id,
                 answer=answer,
                 num_tokens_answer=num_tokens_answer,
@@ -160,7 +169,11 @@ async def persist_partial_question_answer(
                 generated_files=list(generated_files) if generated_files else None,
                 tool_calls=tool_calls or None,
                 consultations=consultations,
+                info_blob_chunks=info_blob_chunks,
+                mcp_tool_references=mcp_tool_references,
             )
+        if saved is None:
+            return
         logger.info(
             "Persisted partial chat answer on stream abort",
             extra={
@@ -168,9 +181,12 @@ async def persist_partial_question_answer(
                 "answer_chars": len(answer),
             },
         )
-    except Exception:
-        logger.exception(
+    except Exception as error:
+        log_error(
+            logger,
+            logging.ERROR,
             "Failed to persist partial chat answer on stream abort",
+            error=error,
             extra={"question_id": str(question_id)},
         )
 
@@ -258,6 +274,16 @@ class SessionService:
 
         async with session.begin():
             yield
+
+    async def wait_for_partial_save(self, save: asyncio.Task[None]) -> None:
+        """Wait until what a stopped turn had is saved, for the client that is
+        about to be told of the failure and may read the conversation at once.
+
+        A request that keeps one transaction to its end must not wait: the save
+        may be waiting for a row that this transaction has locked.
+        """
+        if not self.session_repo.session.in_transaction():
+            await asyncio.wait({save})
 
     def _never_persist(self) -> bool:
         if not is_widget_visitor(self.user):
@@ -697,6 +723,7 @@ class SessionService:
         *,
         question_id: UUID,
         answer: str,
+        answer_status: AnswerStatus = "complete",
         num_tokens_question: int,
         num_tokens_answer: int,
         context_prompt_tokens: int | None = None,
@@ -713,8 +740,8 @@ class SessionService:
         reasoning: str | None = None,
         skill_provenance: Sequence[SkillExecutionReference] | None = None,
         skill_activation: SkillActivationEvidence | None = None,
-    ) -> None:
-        """Update a placeholder Question row with the final assistant answer.
+    ) -> tuple[File, ...]:
+        """Save the final answer and return the generated files linked to it.
 
         A log needs `history_revision`, the conversation's revision when the
         answer's history was read. A question removed meanwhile stays removed:
@@ -722,8 +749,9 @@ class SessionService:
         """
         completion_model_id = completion_model.id if completion_model else None
         async with self._write_transaction():
-            await self.question_repo.update_with_answer(
+            linked_files = await self.question_repo.update_with_answer(
                 question_id=question_id,
+                answer_status=answer_status,
                 tenant_id=self.user.tenant_id,
                 answer=answer,
                 num_tokens_question=num_tokens_question,
@@ -743,6 +771,7 @@ class SessionService:
                 skill_provenance=skill_provenance,
                 skill_activation=skill_activation,
             )
+        return linked_files or ()
 
     async def leave_feedback(
         self,

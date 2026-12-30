@@ -106,7 +106,7 @@ export function ImportKnowledgeDialog({
   return (
     <>
       <Dialog open={open && !importing} onOpenChange={onOpenChange}>
-        <DialogContent className="grid-cols-[minmax(0,1fr)]">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("import_choose_connection")}</DialogTitle>
           </DialogHeader>

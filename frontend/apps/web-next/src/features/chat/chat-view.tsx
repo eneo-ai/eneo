@@ -66,7 +66,7 @@ import { disabledCapabilitiesForRequest } from "./chat-capabilities";
 import { matchesUpload } from "./chat-attachment-plan";
 import { ChatMessage, PendingAnswer, PendingQuestion, type ActivityRequest } from "./chat-message";
 import { Composer } from "./composer";
-import { ComposerDock, ConversationLayout } from "./conversation-layout";
+import { ConversationLayout, StartLayout } from "./conversation-layout";
 import {
   approvalForPart,
   pendingTools,
@@ -334,6 +334,9 @@ function ConversationView({
   const pendingAbort = useRef<AbortController | null>(null);
   // The last question and its files, for "Försök igen" after an error.
   const [lastQuestion, setLastQuestion] = useState<{ text: string; files: SentFiles } | null>(null);
+  // Whether its text went back to the composer when it failed. A question of
+  // only files has none, and a newer draft is left as it is.
+  const [questionIsBack, setQuestionIsBack] = useState(false);
   const isNewSession = useRef(initialSessionId === null);
   // False once the view unmounted: its stream may still be running.
   const mounted = useRef(false);
@@ -452,6 +455,7 @@ function ConversationView({
         const described = describeChatFailure(failure, streamErrorRef.current, t);
         announce(described.message);
         if (!pending) return;
+        setQuestionIsBack(pending.text !== "" && !input.trim());
         if (streamStartedRef.current) {
           // The accepted turn keeps its server-owned files and history. Only
           // the rejected question text returns, without replacing a newer draft.
@@ -765,7 +769,8 @@ function ConversationView({
    */
   function sendQuestion(question: string, resendFiles?: SentFiles, fromComposer = false) {
     // The composer validates new drafts. A retry already has the original text and files.
-    if (sending || usage.willExceedContext) return;
+    // The context estimate stops neither: only the provider knows what fits.
+    if (sending) return;
     if (partnerCannotAnswer(partner)) {
       // A retry after the partner lost its model or members: said at the
       // composer as its own send says it, the draft and files left there.
@@ -941,11 +946,7 @@ function ConversationView({
 
   // Attachments still uploading do not block: the question waits for them in
   // the conversation. An empty draft is the composer's to explain.
-  const sendBlocked = !online
-    ? t("chat_send_offline")
-    : usage.willExceedContext
-      ? t("context_usage_will_exceed_estimate")
-      : null;
+  const sendBlocked = online ? null : t("chat_send_offline");
   const quote = panel.quote;
   const composerQuote = quote
     ? { text: quote.text, source: quote.fileName, onRemove: () => panel.clearQuote() }
@@ -1075,7 +1076,11 @@ function ConversationView({
   const composerLabel = t("chat_composer_label", { name: partnerName });
   const composerProps = {
     value: input,
-    onChange: setInput,
+    onChange: (text: string) => {
+      setInput(text);
+      // What is written after the text was cleared is something else.
+      if (!text.trim()) setQuestionIsBack(false);
+    },
     onSubmit: () => sendQuestion(input.trim(), undefined, true),
     sendBlocked,
     unavailable: partnerCannotAnswer(partner) ? t("no_completion_model_description") : null,
@@ -1119,6 +1124,22 @@ function ConversationView({
       />
     ) : null;
 
+  const contextFacts: string[] = [];
+  if (failure?.context) {
+    const { used, limit } = failure.context;
+    const count = new Intl.NumberFormat(locale);
+    if (used !== undefined && limit !== undefined) {
+      contextFacts.push(
+        t("chat_context_rejection_counts", {
+          used: count.format(used),
+          limit: count.format(limit),
+          excess: count.format(used - limit)
+        })
+      );
+    }
+    if (questionIsBack && input.trim()) contextFacts.push(t("chat_context_draft_preserved"));
+  }
+
   // Generation failed: one sentence, a retry of the same question and, for
   // support, the technical facts behind "Visa detaljer". `onError` announces
   // the sentence, so the banner has no live region. Shown in both layouts: a
@@ -1129,24 +1150,7 @@ function ConversationView({
       status="error"
       title={failure.message}
       collapsible={false}
-      description={
-        failure.context ? (
-          <>
-            {failure.context.used !== undefined && failure.context.limit !== undefined && (
-              <>
-                {t("chat_context_rejection_counts", {
-                  used: new Intl.NumberFormat(locale).format(failure.context.used),
-                  limit: new Intl.NumberFormat(locale).format(failure.context.limit),
-                  excess: new Intl.NumberFormat(locale).format(
-                    failure.context.used - failure.context.limit
-                  )
-                })}{" "}
-              </>
-            )}
-            {t("chat_context_draft_preserved")}
-          </>
-        ) : undefined
-      }
+      description={contextFacts.join(" ") || undefined}
       endContent={
         sending ? undefined : (
           <>
@@ -1157,7 +1161,12 @@ function ConversationView({
               <Button
                 label={t("chat_retry")}
                 size="sm"
-                onClick={() => sendQuestion(lastQuestion.text, lastQuestion.files)}
+                onClick={(event) => {
+                  const hadFocus = event.currentTarget.contains(document.activeElement);
+                  sendQuestion(lastQuestion.text, lastQuestion.files);
+                  // The button goes once the question is on its way.
+                  if (hadFocus) rescue(() => dockTextareaRef.current);
+                }}
               />
             )}
           </>
@@ -1202,7 +1211,22 @@ function ConversationView({
     return (
       <>
         {leaveConfirmation}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+        <StartLayout
+          composer={
+            startDocked && (
+              // Docked from the first frame where it stays once the conversation
+              // starts, so nothing moves when the question is sent.
+              <div
+                data-start-composer=""
+                {...trackStartFocus}
+                className="mx-auto flex w-full max-w-[680px] flex-col gap-3"
+              >
+                {errorNotice}
+                <Composer {...composerProps} beforeAnswer textareaRef={startDockTextareaRef} />
+              </div>
+            )
+          }
+        >
           {groupChatNotice}
           <StartState
             partner={partner}
@@ -1220,21 +1244,7 @@ function ConversationView({
               )
             }
           />
-        </div>
-        {startDocked && (
-          // Docked from the first frame where it stays once the conversation
-          // starts, so nothing moves when the question is sent.
-          <ComposerDock>
-            <div
-              data-start-composer=""
-              {...trackStartFocus}
-              className="mx-auto flex w-full max-w-[680px] flex-col gap-3"
-            >
-              {errorNotice}
-              <Composer {...composerProps} beforeAnswer textareaRef={startDockTextareaRef} />
-            </div>
-          </ComposerDock>
-        )}
+        </StartLayout>
         {/* One file input for the view's lifetime (same position in both layouts). */}
         {fileInputElement}
       </>

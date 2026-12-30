@@ -8,8 +8,6 @@ import {
   BookOpen,
   ChevronDown,
   CircleAlert,
-  Folder,
-  Globe,
   Paperclip,
   Square,
   TextQuote,
@@ -19,19 +17,25 @@ import {
 import { clipboardHasFormattedText, clipboardMarkdown } from "@eneo/rich-paste";
 import { useTranslations } from "use-intl";
 import {
+  use,
+  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
-  type Ref
+  type Ref,
+  type RefObject
 } from "react";
 import { useFileDrop } from "@/features/files/use-file-drop";
 import { revealProblems } from "@/components/composites/field-problem";
 import type { ChatPartner, KnowledgeOrigin } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import { ComposerAttachments } from "./attachments";
+import { KnowledgeOriginLabel } from "./knowledge-origin-label";
+import { ReadingContext } from "./reading-context";
 import { tableQuoteSummary } from "./side-panel/question-quote";
 import type { useAttachments } from "./use-attachments";
 
@@ -61,6 +65,7 @@ function ComposerTextarea({
   onPasteFiles,
   onBackspaceEmpty,
   rows,
+  oneRow,
   returnSends,
   ref
 }: {
@@ -72,6 +77,8 @@ function ComposerTextarea({
   onPasteFiles: (files: File[]) => void;
   onBackspaceEmpty: () => void;
   rows: number;
+  /** On a phone: the draft's start on a single line, however long it is. */
+  oneRow: boolean;
   returnSends: boolean;
   ref?: Ref<HTMLTextAreaElement>;
 }) {
@@ -90,7 +97,8 @@ function ComposerTextarea({
       // keyCode 229: Safari's Return that commits a word, after compositionend.
       if (composing || isImeKeyEvent(event.nativeEvent)) return;
       event.preventDefault();
-      onSend();
+      // A key held down sends once: a question refused at once is back in the field.
+      if (!event.repeat) onSend();
       return;
     }
     if (event.key === "Backspace" && event.currentTarget.value === "") {
@@ -145,8 +153,12 @@ function ComposerTextarea({
       placeholder={placeholder}
       // The Astryx ChatComposer around this textarea draws the 3:1 focus ring
       // (focus-within), so the field itself has none.
-      // eslint-disable-next-line eneo/no-weak-focus-indicator -- ring drawn by ChatComposer
-      className="text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none"
+      className={cn(
+        // eslint-disable-next-line eneo/no-weak-focus-indicator -- ring drawn by ChatComposer
+        "text-ax-text placeholder:text-ax-text-secondary block [field-sizing:content] max-h-[min(12rem,30dvh)] min-h-[46px] w-full resize-none bg-transparent px-1.5 py-0.5 text-base leading-normal focus:outline-none",
+        oneRow &&
+          "phone:my-2 phone:h-7 phone:min-h-0 phone:overflow-hidden phone:ps-3 phone:text-ellipsis phone:whitespace-nowrap"
+      )}
     />
   );
 }
@@ -154,7 +166,7 @@ function ComposerTextarea({
 /**
  * "Kunskap: <källa>" pill for partners with knowledge attached. Knowledge is
  * read-only per conversation: the popover explains the configured search
- * timing and lists the collections and websites the assistant can use.
+ * timing and lists what the assistant can use, each by its full name.
  */
 function KnowledgePill({
   knowledge,
@@ -188,17 +200,16 @@ function KnowledgePill({
             )}
           </p>
           <ul className="flex flex-col gap-1">
-            {knowledge.map((origin) => {
-              const Icon = origin.kind === "website" ? Globe : Folder;
-              return (
-                <li key={origin.id} className="flex min-w-0 items-center gap-2 text-[13px]">
-                  <Icon aria-hidden="true" className="text-ax-text-secondary size-3.5 shrink-0" />
-                  <span className="truncate pointer-coarse:break-words pointer-coarse:whitespace-normal">
-                    {origin.name}
-                  </span>
-                </li>
-              );
-            })}
+            {knowledge.map((origin) => (
+              <li key={origin.id} className="flex min-w-0 gap-2 text-[13px]">
+                <KnowledgeOriginLabel
+                  origin={origin}
+                  iconSize={14}
+                  iconClassName="text-ax-text-secondary"
+                  nameClassName="min-w-0 break-words"
+                />
+              </li>
+            ))}
           </ul>
         </div>
       }
@@ -226,8 +237,8 @@ export type ComposerProps = {
   /** Sends the draft when it has text or attachments. The caller clears it. */
   onSubmit: () => void;
   /**
-   * Why the question cannot be sent now, besides an empty draft (the context
-   * is full). Shown at the field and announced when the user tries; Send
+   * Why the question cannot be sent now, besides an empty draft (no
+   * connection). Shown at the field and announced when the user tries; Send
    * stays enabled (ACCESSIBILITY.md, forms).
    */
   sendBlocked?: string | null;
@@ -316,11 +327,36 @@ function ComposerQuoteCard({ quote }: { quote: ComposerQuote }) {
 }
 
 /**
+ * Whether the reader is writing in `field`, from the focus on it; `onWriting` runs when
+ * they start. It changes after the tap that moved the focus is over: what it moves in the
+ * layout would otherwise slide Send from under the finger between its mousedown and its click.
+ */
+function useWriting(field: RefObject<HTMLTextAreaElement | null>, onWriting: () => void) {
+  const [writing, setWriting] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const update = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const isWriting = field.current !== null && document.activeElement === field.current;
+      setWriting(isWriting);
+      if (isWriting) onWriting();
+    });
+  };
+  return { writing, focusHandlers: { onFocus: update, onBlur: update } };
+}
+
+/**
  * The chat composer (Astryx ChatComposer): drawer with attachment cards,
  * a textarea, and a row with attach, the knowledge pill (accent tint, clearly
  * lighter than Send), tools, the model picker and send/stop. Files
  * can be dropped anywhere on it; the attach button is the non-drag
- * alternative (WCAG 2.5.7). Footer: reminder to check sources.
+ * alternative (WCAG 2.5.7). Footer: reminder to check sources, which gives its
+ * room to the conversation while a phone's keyboard is up.
+ *
+ * On a phone it is one row while the reader is back in the conversation: the field,
+ * attach and send/stop. A tap in the field brings the rest back. It stays whole while it
+ * holds what one row cannot show: a file, a quote, or why a question cannot be sent.
  */
 export function Composer({
   value,
@@ -355,6 +391,8 @@ export function Composer({
   const unavailableId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useMergedRefs(field, textareaRef);
+  const { isReading, stopReading } = use(ReadingContext);
+  const { writing, focusHandlers } = useWriting(field, stopReading);
   const [showProblem, setShowProblem] = useState(false);
   const canAttach = attachments.maxFiles !== 0;
   const { dragging, handlers } = useFileDrop((files) => void attachments.addFiles(files), {
@@ -367,6 +405,19 @@ export function Composer({
       ? t(canAttach ? "chat_composer_empty_with_attachments" : "chat_composer_empty")
       : sendBlocked;
   const problem = showProblem ? blocked : null;
+  const oneRow =
+    coarse &&
+    isReading &&
+    !writing &&
+    !hasAttachments &&
+    !quote &&
+    !problem &&
+    !sendBlocked &&
+    !unavailable;
+  // A long draft is scrolled to where the reader last wrote.
+  useLayoutEffect(() => {
+    if (oneRow && field.current) field.current.scrollTop = 0;
+  }, [oneRow]);
 
   const change = (next: string) => {
     setShowProblem(false);
@@ -402,7 +453,7 @@ export function Composer({
       className="group/composer phone:gap-3 @container/composer flex w-full flex-col gap-2"
       data-clear-of-toasts=""
     >
-      <div className="relative" {...handlers}>
+      <div className="relative" {...handlers} {...focusHandlers}>
         <ChatComposer
           value={value}
           onChange={change}
@@ -417,7 +468,10 @@ export function Composer({
             // On the start page the composer is the only thing on the page: the
             // faintest edge, and the shadow carries its shape.
             variant === "start" &&
-              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]"
+              "[--color-border-emphasized:var(--color-border)] [&>div:has(textarea)]:rounded-[1.375rem]",
+            // Astryx stacks the field over the footer.
+            oneRow &&
+              "phone:[&>div:has(textarea)]:flex-row phone:[&>div:has(textarea)]:items-center phone:[&>div:has(textarea)]:rounded-full phone:[&>div:has(textarea)]:[--_chat-composer-padding:0.375rem] phone:[&_div:has(>textarea)]:min-w-0 phone:[&_div:has(>textarea)]:flex-1"
           )}
           drawer={
             hasAttachments || quote ? (
@@ -439,6 +493,7 @@ export function Composer({
               invalid={problem !== null}
               placeholder={placeholder}
               rows={variant === "start" ? 2 : 1}
+              oneRow={oneRow}
               returnSends={!coarse}
               onSend={send}
               onPasteFiles={(files) => void attachments.addFiles(files)}
@@ -450,10 +505,17 @@ export function Composer({
           }
           footerActions={
             // Named for `composer-crowded:` (globals.css), which counts the panels in it.
-            <div data-composer-tools="" className="flex min-w-0 flex-wrap items-center gap-1">
+            <div
+              data-composer-tools=""
+              className={cn(
+                "flex min-w-0 flex-wrap items-center gap-1",
+                oneRow && "phone:[&>:not([data-composer-attach])]:hidden"
+              )}
+            >
               {canAttach && (
                 <button
                   type="button"
+                  data-composer-attach=""
                   aria-label={t("chat_attach_files")}
                   disabled={!attachments.canAddMore}
                   onClick={onOpenFileDialog}
@@ -472,7 +534,11 @@ export function Composer({
               {mention}
             </div>
           }
-          sendActions={modelSelector}
+          sendActions={
+            modelSelector && (
+              <div className={cn("contents", oneRow && "phone:hidden")}>{modelSelector}</div>
+            )
+          }
           sendButton={
             <Button
               label={busy ? t("stop_generating") : t("send_message")}
@@ -521,14 +587,18 @@ export function Composer({
       <span id={hintId} className="sr-only">
         {t(coarse ? "chat_composer_hint_touch" : "chat_composer_hint")}
       </span>
-      {contextBar}
+      <div className={cn("contents", oneRow && "phone:hidden")}>{contextBar}</div>
       {/* Not shown on the start view, which holds the greeting and the field only. Under a
           docked field (a phone, a tablet) it keeps its room there, so the field stays where
           it is when the conversation starts and the line appears. */}
       {variant === "start" ? null : (
         <p
           aria-hidden={beforeAnswer || undefined}
-          className={cn("text-ax-text-secondary text-center text-xs", beforeAnswer && "invisible")}
+          className={cn(
+            "text-ax-text-secondary text-center text-xs",
+            beforeAnswer && "invisible",
+            (oneRow || (writing && coarse)) && "phone:hidden"
+          )}
         >
           {t("chat_check_sources_hint")}
         </p>

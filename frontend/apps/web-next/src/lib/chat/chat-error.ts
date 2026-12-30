@@ -68,16 +68,19 @@ export function getContextErrorInfo(
 ): ContextErrorInfo | null {
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const parsed = parseJsonMessage(raw);
-  const code = streamError?.code ?? (error instanceof EneoApiError ? error.code : parsed?.code);
+  const refusal = error instanceof EneoApiError ? error : parsed;
+  const code = streamError?.code ?? refusal?.code;
+  const reason = streamError?.reason ?? refusal?.reason;
   const message = parsed?.message ?? raw;
   if (
+    reason !== "provider_context_window_exceeded" &&
     code !== 9003 &&
     !/context window|context length|maximum context|too many tokens|tokens used|too long/i.test(
       message
     )
   )
     return null;
-  const details = error instanceof EneoApiError ? error.details : parsed?.details;
+  const details = refusal?.details;
   const fields =
     details && typeof details === "object" ? (details as Record<string, unknown>) : null;
   const match = message.match(/(\d[\d,]*)\s*tokens?\s*used.*?limit\s*(?:is\s*)?(\d[\d,]*)/i);

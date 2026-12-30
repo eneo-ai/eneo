@@ -3,10 +3,16 @@
 import pytest
 
 from eneo.audit.application.audit_config_service import AuditConfigService
+from eneo.audit.application.audit_service import AuditService
+from eneo.audit.domain.action_types import ActionType
 from eneo.audit.infrastructure.audit_config_repository import (
     AuditConfigRepositoryImpl,
 )
+from eneo.audit.infrastructure.audit_log_repo_impl import AuditLogRepositoryImpl
 from eneo.audit.schemas.audit_config_schemas import CategoryUpdate
+from eneo.database.database import sessionmanager
+from eneo.feature_flag.feature_flag_repo import FeatureFlagRepository
+from eneo.feature_flag.feature_flag_service import FeatureFlagService
 from eneo.worker.redis import get_redis
 from tests.audit_category_counts import EXPECTED_CATEGORY_COUNTS
 
@@ -440,3 +446,33 @@ class TestTenantIsolation:
             # Verify file_operations cache is still present
             cached2_after = await redis.get(cache_key2)
             assert cached2_after is not None
+
+
+@pytest.mark.parametrize("switched_off", ["audit logging", "file operations"])
+async def test_a_switched_off_action_stays_off_outside_a_transaction(
+    db_session, seeded_tenant, switched_off
+):
+    """A streamed answer mints file links after the request's transaction has
+    ended, and a setting that cannot be read counts as switched on."""
+    async with db_session() as session:
+        if switched_off == "audit logging":
+            flags = FeatureFlagRepository(session)
+            flag = await flags.one(name="audit_logging_enabled")
+            flag.disable_tenant(seeded_tenant.id)
+            await flags.update(flag)
+        else:
+            await AuditConfigRepositoryImpl(session).update(
+                seeded_tenant.id, "file_operations", False
+            )
+
+    async with sessionmanager.session() as session:
+        service = AuditService(
+            AuditLogRepositoryImpl(session),
+            AuditConfigService(AuditConfigRepositoryImpl(session)),
+            FeatureFlagService(FeatureFlagRepository(session)),
+        )
+
+        assert not await service._should_log_action(
+            seeded_tenant.id, ActionType.FILE_SIGNED_URL_MINTED
+        )
+        assert not session.in_transaction()
