@@ -39,7 +39,7 @@ class ExportJob(BaseModel):
         file_path: Path to generated file (set when completed)
         file_size_bytes: Size of generated file in bytes
         error_message: Error details if status is FAILED
-        cancelled: Flag to signal worker to stop processing
+        cancelled: Cancellation flag shared with workers from earlier releases
         created_at: When the job was created
         started_at: When processing started
         completed_at: When processing finished (success, failure, or cancel)
@@ -126,7 +126,3 @@ class ExportJob(BaseModel):
             ExportJobStatus.FAILED,
             ExportJobStatus.CANCELLED,
         )
-
-    def can_be_cancelled(self) -> bool:
-        """Check if job can be cancelled."""
-        return self.status in (ExportJobStatus.PENDING, ExportJobStatus.PROCESSING)

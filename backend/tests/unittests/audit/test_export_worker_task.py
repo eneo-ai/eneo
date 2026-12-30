@@ -28,8 +28,10 @@ async def test_a_failed_export_logs_the_kind_of_error_not_its_text(
         lambda: SimpleNamespace(export_dir=tmp_path),
     )
     monkeypatch.setattr(export_worker_task, "AuditExportService", _FailingExport)
+    job_manager = AsyncMock()
+    job_manager.mark_processing.return_value = MagicMock(is_terminal=lambda: False)
     monkeypatch.setattr(
-        export_worker_task, "ExportJobManager", lambda redis: AsyncMock()
+        export_worker_task, "ExportJobManager", lambda redis: job_manager
     )
 
     with emitted(export_worker_task.logger) as records:

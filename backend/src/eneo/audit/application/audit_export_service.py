@@ -687,6 +687,11 @@ class AuditExportService:
             search=search,
         )
 
+        # Counting can take minutes. Avoid opening a file and launching the
+        # ordered query if the administrator cancelled while we waited.
+        if await cancellation_check():
+            return 0
+
         # Apply max_records limit to total
         if max_records and total_records > max_records:
             total_records = max_records
