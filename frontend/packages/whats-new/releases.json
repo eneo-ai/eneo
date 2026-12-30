@@ -637,6 +637,20 @@
           }
         },
         {
+          "id": "model-provider-first-api-key",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Add an API key to an existing model provider",
+            "sv": "Lägg till en API-nyckel för en befintlig modellleverantör"
+          },
+          "body": {
+            "en": "Under Admin › Models, you can now save an API key for a provider that has none. If you use vLLM without a key, you can leave the field blank when editing the provider.",
+            "sv": "Under Administratör › Modeller kan du nu spara en API-nyckel för en leverantör som saknar en. Om du använder vLLM utan nyckel kan du lämna fältet tomt när du redigerar leverantören."
+          }
+        },
+        {
           "id": "beta-model-limits-keep-what-you-type",
           "type": "fixed",
           "area": "admin",
