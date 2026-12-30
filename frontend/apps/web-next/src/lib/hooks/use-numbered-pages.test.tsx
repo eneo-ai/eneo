@@ -35,8 +35,16 @@ function known(...views: View[]) {
   });
 }
 
-/** A list with two rows to a page, as many as `server.rows` when a page is asked for. */
-function show({ rows, page: opened }: { rows: number; page: number }) {
+/** A list with as many rows as `server.rows` when a page is asked for. */
+function show({
+  rows,
+  page: opened,
+  pageSize = 2
+}: {
+  rows: number;
+  page: number;
+  pageSize?: number;
+}) {
   const server = { rows, asked: [] as number[], fails: false };
   let gate: Promise<unknown> = Promise.resolve();
   const view = renderHookInApp(() => {
@@ -49,19 +57,27 @@ function show({ rows, page: opened }: { rows: number; page: number }) {
         await gate;
         if (server.fails) throw new Error("offline");
         const items = Array.from({ length: count }, (_, index) => index + 1);
-        return { count, items: items.slice((page - 1) * 2, page * 2) };
+        return { count, items: items.slice((page - 1) * pageSize, page * pageSize) };
       },
       placeholderData: keepPreviousData
     });
-    const { lastPage, hideData, isSettled } = useNumberedPages(query, {
+    const { lastPage, hideData, isSettled, summary } = useNumberedPages(query, {
       list: "a",
       page,
       countRows: ({ count }) => count,
-      countPages: ({ count }) => Math.ceil(count / 2),
-      pageRows: ({ items }) => ({ offset: (page - 1) * 2, length: items.length }),
+      countPages: ({ count }) => Math.ceil(count / pageSize),
+      pageRows: ({ items }) => ({ offset: (page - 1) * pageSize, length: items.length }),
       turnTo: setPage
     });
-    return { page, setPage, items: query.data?.items, lastPage, hideData, isSettled };
+    return {
+      page,
+      setPage,
+      items: query.data?.items,
+      lastPage,
+      hideData,
+      isSettled,
+      total: summary?.count
+    };
   });
   return {
     server,
@@ -70,6 +86,7 @@ function show({ rows, page: opened }: { rows: number; page: number }) {
       return { page, items, lastPage, hideData };
     },
     isSettled: () => view.result.current.isSettled,
+    displayedTotal: () => view.result.current.total,
     shows: (items: number[]) => waitFor(() => expect(view.result.current.items).toEqual(items)),
     turnTo: (page: number) => act(() => view.result.current.setPage(page)),
     /** The page is read again while another one may be in view. */
@@ -173,6 +190,28 @@ describe("useNumberedPages", () => {
     expect(list.inView()).toEqual({ page: 2, items: [3, 4], lastPage: 3, hideData: false });
     expect(list.server.asked).toEqual([1, 2, 1, 2]);
   });
+
+  it.each([
+    { page: 1, before: 101, after: 99, remaining: 99 },
+    { page: 2, before: 201, after: 110, remaining: 10 }
+  ])(
+    "withholds the total on a full cached page $page when $before rows shrink to $after",
+    async ({ page, before, after, remaining }) => {
+      const list = show({ rows: before, page, pageSize: 100 });
+      await waitFor(() => expect(list.displayedTotal()).toBe(before));
+      list.server.rows = after;
+      list.turnTo(page + 1);
+      // The next page is gone. Hold the refresh of the one we just left.
+      const release = list.hold();
+      await waitFor(() => expect(list.server.asked).toEqual([page, page + 1, page]));
+      expect(list.inView().items).toHaveLength(100);
+      expect(list.inView().lastPage).toBe(page);
+      expect(list.displayedTotal()).toBeUndefined();
+      await release();
+      await waitFor(() => expect(list.displayedTotal()).toBe(after));
+      expect(list.inView().items).toHaveLength(remaining);
+    }
+  );
 
   it("reads a page again when a later answer counts other rows, on as many pages", async () => {
     const list = show({ rows: 3, page: 1 });
