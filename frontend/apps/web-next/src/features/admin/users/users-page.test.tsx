@@ -57,6 +57,7 @@ type Page = {
   items: unknown[];
   totalPages?: number;
   page?: number;
+  pageSize?: number;
   totalCount?: number;
   active?: number;
 };
@@ -79,6 +80,7 @@ function serve(pages: (query: Record<string, unknown>) => Page) {
         items,
         totalPages = 1,
         page = Number(query.page),
+        pageSize = 100,
         totalCount = items.length,
         active = 1
       } = pages(query);
@@ -86,7 +88,7 @@ function serve(pages: (query: Record<string, unknown>) => Page) {
         items,
         metadata: {
           page,
-          page_size: 100,
+          page_size: pageSize,
           total_pages: totalPages,
           total_count: totalCount,
           counts: { active, inactive: 3 },
@@ -681,24 +683,26 @@ describe("AdminUsersPage paging", () => {
 
   it("withholds both counts when the cached users outnumber the active accounts", async () => {
     searchParams.value = "";
-    let active = 101;
+    const pageSize = 3;
+    let active = 4;
     const accounts = Array.from({ length: active }, (_, i) =>
       user({ id: String(i), email: `user${i}@x.se` })
     );
     serve(({ page }) => {
-      const offset = (Number(page) - 1) * 100;
+      const offset = (Number(page) - 1) * pageSize;
       return {
-        items: accounts.slice(offset, Math.min(offset + 100, active)),
-        totalPages: Math.ceil(active / 100),
+        pageSize,
+        items: accounts.slice(offset, Math.min(offset + pageSize, active)),
+        totalPages: Math.ceil(active / pageSize),
         totalCount: active,
         active
       };
     });
     renderUsers();
-    await screen.findByText("101 användare");
+    await screen.findByText("4 användare");
 
     // Two accounts were deactivated. The second page redirects to a cached, full first page.
-    active = 99;
+    active = 2;
     const refresh = Promise.withResolvers<void>();
     const serveNow = api.GET.getMockImplementation()!;
     api.GET.mockImplementation(
@@ -713,7 +717,7 @@ describe("AdminUsersPage paging", () => {
       expect(api.GET.mock.calls.filter(([path]) => path === "/api/v1/admin/users/")).toHaveLength(3)
     );
     function expectCachedUsers() {
-      expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(100);
+      expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(pageSize);
       expect(screen.queryByText(/^\d+ användare$/)).toBeNull();
       expect(within(screen.getByRole("tablist")).queryByText(/^\d+$/)).toBeNull();
     }
@@ -723,9 +727,9 @@ describe("AdminUsersPage paging", () => {
     expectCachedUsers();
     api.GET.mockImplementation(serveNow);
     fireEvent.click(retry);
-    await screen.findByText("99 användare");
-    expect(within(screen.getByRole("tablist")).getByText("99")).toBeTruthy();
-    expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(99);
+    await screen.findByText("2 användare");
+    expect(within(screen.getByRole("tablist")).getByText("2")).toBeTruthy();
+    expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(2);
   });
 
   it("fits a phone: page x of y instead of page numbers below the sm breakpoint", async () => {

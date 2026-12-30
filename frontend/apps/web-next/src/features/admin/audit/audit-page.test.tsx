@@ -15,7 +15,8 @@ const state = vi.hoisted(() => ({
   requested: [] as string[],
   searches: [] as unknown[],
   total: 1,
-  logsPerPage: 1,
+  /** Most tests only need one example per page. Use small full pages for row counts. */
+  fullPageSize: null as number | null,
   pages: [] as unknown[]
 }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
@@ -44,7 +45,8 @@ vi.mock("@/lib/api/browser", () => ({
       if (path === "/api/v1/audit/logs") {
         const page = options?.params?.query?.page ?? 1;
         const total = state.total;
-        const totalPages = Math.ceil(total / 100);
+        const pageSize = state.fullPageSize ?? 100;
+        const totalPages = Math.ceil(total / pageSize);
         state.searches.push(options?.params?.query?.search);
         state.pages.push(page);
         await state.heldList;
@@ -56,26 +58,29 @@ vi.mock("@/lib/api/browser", () => ({
             })
           );
         }
-        const remaining = Math.max(0, total - (page - 1) * 100);
+        const remaining = Math.max(0, total - (page - 1) * pageSize);
         return Promise.resolve({
           data: {
-            logs: Array.from({ length: Math.min(state.logsPerPage, remaining) }, (_, index) => ({
-              id: `log-${page}-${index}`,
-              tenant_id: "tenant-1",
-              actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
-              actor_type: "user",
-              action: "user_created",
-              entity_type: "user",
-              entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
-              timestamp: "2026-09-25T08:30:00Z",
-              description: `Användaren anna.lind@kommun.se skapades (sida ${page})`,
-              metadata: {},
-              outcome: "success",
-              created_at: "2026-09-25T08:30:00Z",
-              updated_at: "2026-09-25T08:30:00Z"
-            })),
+            logs: Array.from(
+              { length: Math.min(state.fullPageSize ?? 1, remaining) },
+              (_, index) => ({
+                id: `log-${page}-${index}`,
+                tenant_id: "tenant-1",
+                actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
+                actor_type: "user",
+                action: "user_created",
+                entity_type: "user",
+                entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
+                timestamp: "2026-09-25T08:30:00Z",
+                description: `Användaren anna.lind@kommun.se skapades (sida ${page})`,
+                metadata: {},
+                outcome: "success",
+                created_at: "2026-09-25T08:30:00Z",
+                updated_at: "2026-09-25T08:30:00Z"
+              })
+            ),
             page,
-            page_size: 100,
+            page_size: pageSize,
             total_pages: totalPages,
             total_count: total
           },
@@ -108,7 +113,7 @@ beforeEach(() => {
   state.requested = [];
   state.searches = [];
   state.total = 1;
-  state.logsPerPage = 1;
+  state.fullPageSize = null;
   state.pages = [];
   window.history.replaceState(null, "", "/admin/audit");
 });
@@ -182,15 +187,15 @@ describe("AuditPage", () => {
   });
 
   it("keeps the pager without a conflicting total when the cached log page is too long", async () => {
-    state.total = 201;
-    state.logsPerPage = 100;
+    state.total = 7;
+    state.fullPageSize = 3;
     renderInApp(<AuditPage />, { route: "/admin/audit" });
     const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
     fireEvent.click(next);
-    await screen.findByText("Sida 2 / 3 · 201");
+    await screen.findByText("Sida 2 / 3 · 7");
 
-    // Retention removed 91 entries. Page three is gone and page two now has just ten.
-    state.total = 110;
+    // Retention removed three entries. Page three is gone and page two has just one left.
+    state.total = 4;
     const third = Promise.withResolvers<void>();
     state.heldList = third.promise;
     fireEvent.click(next);
@@ -200,7 +205,7 @@ describe("AuditPage", () => {
     third.resolve();
     await waitFor(() => expect(state.pages).toEqual([1, 2, 3, 2]));
     function expectCachedLogs() {
-      expect(screen.getAllByText(/skapades \(sida 2\)/)).toHaveLength(100);
+      expect(screen.getAllByText(/skapades \(sida 2\)/)).toHaveLength(3);
       expect(screen.getByText("Sida 2 / 2")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Gå till föregående sida" })).toBeTruthy();
     }
@@ -210,8 +215,8 @@ describe("AuditPage", () => {
     expectCachedLogs();
     state.heldList = null;
     fireEvent.click(retry);
-    await screen.findByText("Sida 2 / 2 · 110");
-    expect(screen.getAllByText(/skapades \(sida 2\)/)).toHaveLength(10);
+    await screen.findByText("Sida 2 / 2 · 4");
+    expect(screen.getAllByText(/skapades \(sida 2\)/)).toHaveLength(1);
   });
 
   it("offers no pages of another list until that list has been read", async () => {
