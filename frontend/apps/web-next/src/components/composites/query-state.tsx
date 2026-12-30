@@ -2,8 +2,9 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { RefreshCw } from "lucide-react";
 import { useTranslations } from "use-intl";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { EneoApiError, errorReferenceLines, getErrorMessage } from "@/lib/api/errors";
+import { useFocusHandover } from "@/lib/focus-rescue";
 import { LoadingState, type LoadingStateProps } from "./loading-state";
 
 /** The part of a React Query result the boundary reads; any `useQuery` result fits. */
@@ -15,6 +16,10 @@ export type QueryLike<T = unknown> = {
   isFetching: boolean;
   errorUpdatedAt: number;
   dataUpdatedAt: number;
+  /** The query has answered, or failed, since it came into view here. */
+  isFetchedAfterMount: boolean;
+  /** `data` stands in for what is still on its way (React Query's `placeholderData`). */
+  isPlaceholderData?: boolean;
   /** "paused": a request waits offline (React Query's `fetchStatus`). */
   fetchStatus?: "fetching" | "paused" | "idle";
   /** An infinite query's next page failed: `LoadMore` reports that, not the boundary. */
@@ -27,14 +32,25 @@ export type QueryLike<T = unknown> = {
  * it is retrying such a failure. React Query reports that retry as pending
  * (fetching, or paused while offline) and clears isError, so this reads
  * `errorUpdatedAt > dataUpdatedAt` to keep the retry button under the user's
- * focus instead of swapping in a skeleton. A failure with data on screen is
- * not blocking: the data stays.
+ * focus instead of swapping in a skeleton, or the rows of another page, which
+ * come back as placeholder data. A failure from an earlier visit is not being
+ * retried: the content is read anew (`isFetchedAfterMount`). A failure with data
+ * on screen is not blocking: the data stays.
  */
 export function blockingError(
-  query: Pick<QueryLike, "data" | "isError" | "isPending" | "errorUpdatedAt" | "dataUpdatedAt">
+  query: Pick<
+    QueryLike,
+    | "data"
+    | "isError"
+    | "errorUpdatedAt"
+    | "dataUpdatedAt"
+    | "isFetchedAfterMount"
+    | "isPlaceholderData"
+  >,
+  hideData = false
 ): boolean {
-  if (query.data !== undefined) return false;
-  return query.isError || (query.isPending && query.errorUpdatedAt > query.dataUpdatedAt);
+  if (!hideData && query.data !== undefined && !query.isPlaceholderData) return false;
+  return query.isError || (query.isFetchedAfterMount && query.errorUpdatedAt > query.dataUpdatedAt);
 }
 
 export type ListErrorProps = {
@@ -86,6 +102,9 @@ export function ListError({
   className
 }: ListErrorProps) {
   const t = useTranslations();
+  // The button goes once the content has come, and would take the keyboard's place with it.
+  const banner = useRef<HTMLDivElement>(null);
+  useFocusHandover(banner);
   const apiError = error instanceof EneoApiError ? error : null;
   const details = apiError
     ? [
@@ -99,6 +118,7 @@ export function ListError({
 
   return (
     <Banner
+      ref={banner}
       role="alert"
       status="error"
       title={heading}
@@ -142,6 +162,8 @@ type LoadingProps = Pick<LoadingStateProps, "rows" | "variant" | "height"> & {
 type SingleQueryProps<T> = LoadingProps & {
   /** The query the content depends on. */
   query: QueryLike<T>;
+  /** The cached result cannot stand in for the pending read, even if that read fails. */
+  hideData?: boolean;
   /** The content, once the query has data. */
   children: (data: T) => ReactNode;
   queries?: never;
@@ -153,6 +175,7 @@ type ManyQueriesProps = LoadingProps & {
   /** The content, once every query has data (read it from the queries). */
   children: () => ReactNode;
   query?: never;
+  hideData?: never;
 };
 
 export type QueryStateBoundaryProps<T> = SingleQueryProps<T> | ManyQueriesProps;
@@ -177,7 +200,7 @@ export type QueryStateBoundaryProps<T> = SingleQueryProps<T> | ManyQueriesProps;
 export function QueryStateBoundary<T>(props: QueryStateBoundaryProps<T>) {
   const { rows, variant, height, loadingLabel, errorTitle } = props;
   const queries: readonly QueryLike[] = props.queries ?? [props.query];
-  const blocking = queries.filter(blockingError);
+  const blocking = queries.filter((query) => blockingError(query, props.hideData));
   if (blocking.length > 0) {
     return (
       <ListError
@@ -190,7 +213,7 @@ export function QueryStateBoundary<T>(props: QueryStateBoundaryProps<T>) {
       />
     );
   }
-  if (queries.some((query) => query.isPending)) {
+  if (props.hideData || queries.some((query) => query.isPending)) {
     return <LoadingState rows={rows} variant={variant} height={height} label={loadingLabel} />;
   }
   return (
