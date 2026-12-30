@@ -484,7 +484,7 @@ def _make_completion_adapter() -> TenantModelAdapter:
     return adapter
 
 
-async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
+async def _collect(adapter: TenantModelAdapter, stream, *, save_files=False, **kwargs):
     eneo_context = getattr(stream, "_eneo_context", None)
     if eneo_context is not None:
         stream = PreparedModelStream(
@@ -501,6 +501,9 @@ async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
         model_kwargs={},
         **kwargs,
     ):
+        if save_files and chunk.response_type == ResponseType.FILES:
+            # The consumer acknowledges a saved file before the stream resumes.
+            chunk.generated_file = SimpleNamespace(id=uuid4())
         output.append(chunk)
     return output
 
@@ -2259,7 +2262,9 @@ async def test_completion_requests_carry_the_configured_timeout(
     assert transport.await_args.kwargs["timeout"] == 12.5
 
 
-async def _stream_rounds(rounds: list[list[SimpleNamespace]], *, tools=None):
+async def _stream_rounds(
+    rounds: list[list[SimpleNamespace]], *, tools=None, save_files=False
+):
     """Stream scripted provider rounds; every round but the last calls a tool."""
     first_round, *follow_up_rounds = rounds
     stream = _AsyncChunkStream(
@@ -2278,6 +2283,7 @@ async def _stream_rounds(rounds: list[list[SimpleNamespace]], *, tools=None):
         return await _collect(
             _make_adapter(),
             stream,
+            save_files=save_files,
             require_tool_approval=False,
             approval_manager=None,
             approval_context=None,
@@ -2511,13 +2517,47 @@ async def test_a_filter_after_a_tool_keeps_the_answer_already_streamed(image):
     chunks = await _stream_rounds(
         [first, [_text_chunk("", finish_reason="content_filter")]],
         tools=_ImageMCPProxy() if image else _FakeMCPProxy(),
+        save_files=True,
     )
     assert not any(chunk.response_type == ResponseType.ERROR for chunk in chunks)
     assert chunks[-1].finish_reason == "content_filter"
     if image:
-        assert any(chunk.image is not None for chunk in chunks)
+        assert any(chunk.generated_file is not None for chunk in chunks)
     else:
         assert _streamed_texts(chunks) == ["Checking."]
+
+
+async def test_a_filter_after_a_discarded_file_still_reports_the_refusal():
+    chunks = await _stream_rounds(
+        [[_tool_call_chunk()], [_text_chunk("", finish_reason="content_filter")]],
+        tools=_ImageMCPProxy(),
+    )
+    assert any(chunk.image is not None for chunk in chunks)
+    assert chunks[-1].response_type == ResponseType.ERROR
+    assert chunks[-1].error_reason == "provider_rejected_request"
+
+
+async def test_a_tool_follow_up_refused_on_first_read_keeps_completed_usage():
+    tools = _FakeMCPProxy()
+    usage = SimpleNamespace(prompt_tokens=30, completion_tokens=5, total_tokens=35)
+    stream = _AsyncChunkStream(
+        [_tool_call_chunk(), SimpleNamespace(choices=[], usage=usage)],
+        eneo_context={
+            "mcp_proxy": tools,
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    with patch.object(
+        tenant_model_adapter,
+        "_acompletion_call",
+        AsyncMock(return_value=_refused_stream(started=False)),
+    ):
+        chunks = await _collect(_make_adapter(), stream, require_tool_approval=False)
+    assert len(tools.calls) == 1
+    assert chunks[-1].error_reason == "provider_rejected_request"
+    assert chunks[-1].usage.prompt_tokens == 30
 
 
 async def test_iterate_stream_single_round_text_is_unchanged():

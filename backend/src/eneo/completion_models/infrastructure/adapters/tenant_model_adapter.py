@@ -2175,7 +2175,7 @@ class TenantModelAdapter(CompletionModelAdapter):
         # The provider stream currently being read. Each tool round replaces
         # it; whichever one is active when the loop ends is closed below.
         active_provider_stream: AsyncIterator[_LiteLLMStreamChunk] | None = None
-        blocked: Completion | None = None
+        last_usage: Completion | None = None
         try:
             logger.info(
                 f"[TenantModelAdapter] {self.litellm_model}: Starting stream iteration"
@@ -2305,7 +2305,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                 pending step that nothing ever resolves, and that unresolved
                 status would be persisted.
                 """
-                nonlocal blocked
+                nonlocal last_usage
                 buffer = ""
                 inside_thinking = False
                 thinking_stripped = False
@@ -2341,7 +2341,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         if res.has_begun:
                             # The latest request used the model, but its final
                             # usage is unknown. A previous total is incomplete.
-                            blocked = None
+                            last_usage = None
                         if not res.has_begun and _refusal(exc) is not None:
                             # Nothing of the model was used.
                             finish_widget_model_call(s, 0, 0)
@@ -2567,10 +2567,9 @@ class TenantModelAdapter(CompletionModelAdapter):
                 # the final request without tools. Only the initial request
                 # can be retried. Opening a stream is not evidence that the
                 # model ran, so keep known usage until a round has finished.
+                last_usage = res.usage_completion(stop=True)
                 if res.finish_reason == "content_filter" and not res.has_answer:
-                    blocked = res.usage_completion(stop=True)
                     raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
-                blocked = None
                 if current_execution_budget() is not None:
                     # Keep completed model-round usage before a child blocks in
                     # a tool or approval. Cancellation must not erase that work.
@@ -2997,8 +2996,11 @@ class TenantModelAdapter(CompletionModelAdapter):
                             # can pass the file to another tool in this turn.
                             generated = _GeneratedFileChunks(images_for_call)
                             for chunk in generated.chunks:
-                                result.has_answer = True
                                 yield chunk
+                                # The consumer can decline a file (for example
+                                # for a widget visitor). Only a saved file counts.
+                                if chunk.generated_file is not None:
+                                    result.has_answer = True
                             result_status = "succeeded"
                             if result_data.get("is_error"):
                                 error_payload = json.dumps(
@@ -3233,9 +3235,9 @@ class TenantModelAdapter(CompletionModelAdapter):
             )
 
         except Exception as exc:
-            # Nothing came after the blocked request, or only refusals: they use
-            # nothing, so what the question has used is known.
-            used = blocked if blocked and _refusal(exc) else Completion()
+            # A refusal before the model started adds no usage to the last
+            # completed round, whether it was blocked or called a tool.
+            used = last_usage if last_usage and _refusal(exc) else Completion()
             yield self._stream_error(exc, used)
         finally:
             # A finished stream is already exhausted; an aborted one still holds
