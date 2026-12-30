@@ -30,6 +30,7 @@ from eneo.ai_models.completion_models.completion_model import (
     CompletionModel,
     ResponseType,
 )
+from eneo.assistants.references import ReferencesService
 from eneo.completion_models.infrastructure import refused_turn
 from eneo.completion_models.infrastructure.adapters import tenant_model_adapter
 from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
@@ -38,8 +39,11 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
 from eneo.completion_models.infrastructure.completion_service import CompletionService
 from eneo.completion_models.infrastructure.context_builder import ContextBuilder
 from eneo.completion_models.infrastructure.static_prompts import SHOW_REFERENCES_PROMPT
+from eneo.embedding_models.infrastructure.adapters.litellm_embeddings import (
+    LiteLLMEmbeddingAdapter,
+)
 from eneo.files.file_models import File, FileType
-from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
+from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore, InfoBlobInDB
 from eneo.main.exceptions import ProviderRejectedRequestException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
 from eneo.model_providers.infrastructure import litellm_transport
@@ -383,6 +387,55 @@ async def test_a_conversation_goes_on_after_a_question_that_was_too_long(ask) ->
     assert "Ett tillstånd." in provider.last_prompt
     # What is counted is what was answered.
     assert response.total_token_count < 1_000
+
+
+async def test_a_new_topic_after_a_refused_paste_uses_its_own_source(ask) -> None:
+    pasted = _said("protokoll " * 4_000, "")
+    question = "Vad kostar ett bygglov?"
+    model = MagicMock(max_input=128, family="e5")
+    adapter = LiteLLMEmbeddingAdapter(model)
+
+    async def embed(texts: list[str]) -> list[list[float]]:
+        return [[float(question in text)] for text in texts]
+
+    adapter._get_embeddings = embed
+    prices, minutes = _knowledge(2)
+    prices.text = "Bygglov kostar 2 000 kronor."
+    minutes.text = "Mötesprotokoll från april."
+
+    async def search(query: str, **_options: object):
+        [about_prices] = await adapter.get_embedding_for_query(query)
+        return [prices if about_prices else minutes]
+
+    repo = AsyncMock()
+    repo.get_by_ids.return_value = [
+        InfoBlobInDB(
+            id=chunk.info_blob_id,
+            embedding_model_id=uuid4(),
+            user_id=uuid4(),
+            tenant_id=chunk.tenant_id,
+            size=len(chunk.text),
+            source_id=uuid4(),
+            version_state="active",
+            text=chunk.text,
+        )
+        for chunk in (prices, minutes)
+    ]
+    references = ReferencesService(repo, SimpleNamespace(semantic_search=search))
+    result = await references.get_references(
+        question=question,
+        session=SimpleNamespace(questions=[pasted]),
+        collections=[SimpleNamespace(embedding_model=model)],
+    )
+    provider = _Provider(words=3_000)
+    _, answer = await ask(
+        provider, pasted, question=question, info_blob_chunks=result.chunks, version=2
+    )
+    assert answer == _ANSWER
+    assert len(provider.prompts) == 2
+    assert prices.text in provider.last_prompt
+    assert minutes.text not in provider.last_prompt
+    assert "protokoll" not in provider.last_prompt
 
 
 @pytest.mark.parametrize("silent", [False, True], ids=["with an error", "silently"])
