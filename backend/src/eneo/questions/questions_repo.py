@@ -257,18 +257,21 @@ class QuestionRepository:
             )
         )
 
-    async def _add_made_files(self, question_id: UUID, files: Sequence[File]) -> None:
+    async def _add_made_files(
+        self, question_id: UUID, files: Sequence[File]
+    ) -> tuple[File, ...]:
         """Attach the files a turn made that are still there.
 
         The step that made them keeps the ids of the others too: its result
         names each file by its place among them.
         """
         kept = await self._still_there(Files, [file.id for file in files])
-        files = [file for file in files if file.id in kept]
-        if files:
+        linked = tuple(file for file in files if file.id in kept)
+        if linked:
             await self._add_files(
-                question_id=question_id, files=files, file_type="assistant"
+                question_id=question_id, files=linked, file_type="assistant"
             )
+        return linked
 
     async def _drop_made_files(self, files: Sequence[File] | None) -> None:
         """Delete the files a turn made for a question that has been removed.
@@ -280,7 +283,7 @@ class QuestionRepository:
             await delete_unused_root_files(self.session, [file.id for file in files])
 
     async def _add_files(
-        self, question_id: UUID, files: list[File], file_type: str = "user"
+        self, question_id: UUID, files: Sequence[File], file_type: str = "user"
     ):
         stmt = sa.insert(QuestionsFiles).values(
             [
@@ -441,7 +444,7 @@ class QuestionRepository:
         mcp_tool_references: list["McpToolReference"] | None = None,
         skill_provenance: Sequence[SkillExecutionReference] | None = None,
         skill_activation: SkillActivationEvidence | None = None,
-    ) -> bool:
+    ) -> tuple[File, ...] | None:
         """Update an existing placeholder Question row with the final or partial answer.
 
         Used both for normal stream completion (full answer + token counts + late-bound rows)
@@ -450,8 +453,9 @@ class QuestionRepository:
         tenant_id is required in the WHERE clause to defend against cross-tenant writes if a
         caller ever supplies a stale question_id.
 
-        Returns whether this write finalized the placeholder. If the question was
-        removed or another save already finished, discard only unreferenced files.
+        Return the files linked by this write, in generation order. An empty
+        tuple is a saved answer without files. None means the question was
+        removed or already finished, so only unreferenced files were discarded.
         A log is stored only with its question. `history_revision`
         is the conversation's revision when the answer's history was read: if
         it changed, a turn the answer was generated from was removed, and the
@@ -474,7 +478,7 @@ class QuestionRepository:
             )
             if revision is None:
                 await self._drop_made_files(generated_files)
-                return False
+                return None
             if revision != history_revision:
                 logging_details = LoggingDetails(model_kwargs={})
 
@@ -522,7 +526,7 @@ class QuestionRepository:
         )
         if (await self.session.execute(update_stmt)).one_or_none() is None:
             await self._drop_made_files(generated_files)
-            return False
+            return None
 
         if logging_details is not None:
             log_stmt = (  # pyright: ignore[reportUnknownVariableType]  # logging_table is imperatively mapped
@@ -544,14 +548,17 @@ class QuestionRepository:
                 question_id=question_id,  # type: ignore[arg-type]  # helper annotated as int but ID is UUID
                 chunks=info_blob_chunks,
             )
+        linked_files: tuple[File, ...] = ()
         if generated_files:
-            await self._add_made_files(question_id=question_id, files=generated_files)
+            linked_files = await self._add_made_files(
+                question_id=question_id, files=generated_files
+            )
         if mcp_tool_references:
             await self._add_mcp_tool_references(
                 mcp_tool_references=mcp_tool_references,
                 question_id=question_id,
             )
-        return True
+        return linked_files
 
     @staticmethod
     def _serialize_skill_runtime_state(

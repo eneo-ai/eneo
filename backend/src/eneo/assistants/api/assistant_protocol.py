@@ -415,8 +415,8 @@ async def _drain_answer(
 ) -> tuple[list[InfoBlobAskAssistantPublic], list[ConsultationInfo]]:
     """Run a turn with specialists to its end for a client that does not stream.
 
-    Such a turn always answers as a stream. Its text, files and MCP references
-    end up on `response`; the cited knowledge and the consultations are returned.
+    The turn saves its files on `response` when it links them to the question.
+    Collect the text, references and consultations from the stream.
     A failure that the turn reports is raised once the stream has ended.
     """
     if isinstance(response.answer, str):
@@ -437,8 +437,6 @@ async def _drain_answer(
                         metadata=InfoBlobMetadata(**blob.model_dump()),
                     )
                     references[public.id] = public
-            if chunk.generated_file is not None:
-                response.generated_files.append(chunk.generated_file)
             for reference in chunk.mcp_tool_references or []:
                 if all(ref.id != reference.id for ref in response.mcp_tool_references):
                     response.mcp_tool_references.append(reference)

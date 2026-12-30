@@ -445,7 +445,7 @@ async def test_an_answer_is_saved_without_what_was_deleted_meanwhile(
     ]
     if finished:
         async with db_container() as container:
-            await container.session_service().complete_question_with_answer(
+            linked = await container.session_service().complete_question_with_answer(
                 question_id=question_id,
                 answer="We are open 8-16",
                 num_tokens_question=4,
@@ -454,6 +454,7 @@ async def test_an_answer_is_saved_without_what_was_deleted_meanwhile(
                 generated_files=images,
                 tool_calls=[step],
             )
+        assert [file.id for file in linked] == [images[1].id]
     else:
         await persist_partial_question_answer(
             tenant_id=default_user.tenant_id,
@@ -1128,6 +1129,18 @@ async def _ask(
         return await client.post(url, **request)
 
 
+async def _assert_image_downloads(
+    client: AsyncClient, headers: dict[str, str], file_id: str
+) -> None:
+    link = await client.post(
+        f"/api/v1/files/{file_id}/signed-url/",
+        json={"expires_in": 60},
+        headers=headers,
+    )
+    assert link.status_code == 200, link.text
+    assert (await client.get(link.json()["url"])).content == _IMAGE
+
+
 async def _read_last_message(
     client: AsyncClient, assistant_id: str, headers: dict[str, str]
 ) -> dict[str, Any]:
@@ -1249,13 +1262,7 @@ async def test_a_failed_turn_keeps_what_it_had_answered(
     )
     assert len(message["generated_files"]) == file
     for stored in message["generated_files"]:
-        link = await client.post(
-            f"/api/v1/files/{stored['id']}/signed-url/",
-            json={"expires_in": 60},
-            headers=headers,
-        )
-        assert link.status_code == 200, link.text
-        assert (await client.get(link.json()["url"])).content == _IMAGE
+        await _assert_image_downloads(client, headers, stored["id"])
 
 
 @pytest.mark.integration
@@ -1336,7 +1343,15 @@ async def test_a_whole_answer_with_a_character_the_database_refuses_is_stored(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [None, _FAILURE], ids=["success", "failure"])
+@pytest.mark.parametrize(
+    ("stream", "failure", "another_image"),
+    [
+        pytest.param(True, None, False, id="stream"),
+        pytest.param(True, _FAILURE, False, id="stream-failure"),
+        pytest.param(False, None, False, id="json-none-left"),
+        pytest.param(False, None, True, id="json-second-survives"),
+    ],
+)
 @pytest.mark.parametrize("endpoint", ["assistant", "conversation"])
 async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
     client,
@@ -1344,7 +1359,9 @@ async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
     assistant_with_specialist,
     answer,
     endpoint,
+    stream,
     failure,
+    another_image,
 ):
     headers = {"Authorization": f"Bearer {default_user_token}"}
 
@@ -1358,6 +1375,7 @@ async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
         _TEXT,
         _generated_image(),
         delete_image,
+        *([_generated_image()] if another_image else []),
         *([failure] if failure else []),
     ]
     response = await client.post(
@@ -1366,7 +1384,7 @@ async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
         else f"/api/v1/assistants/{assistant_with_specialist}/sessions/",
         json={
             "question": "Draw the chart.",
-            "stream": True,
+            "stream": stream,
             **(
                 {"assistant_id": assistant_with_specialist}
                 if endpoint == "conversation"
@@ -1377,10 +1395,20 @@ async def test_a_client_may_delete_an_image_as_soon_as_it_is_there(
     )
 
     assert response.status_code == 200, response.text
-    assert ("event: error" in response.text) is (failure is not None)
     message = await _read_last_message(client, assistant_with_specialist, headers)
     assert message["answer"] == _TEXT.text
-    assert message["generated_files"] == []
+    stored = message["generated_files"]
+    assert len(stored) == int(another_image)
+    if stream:
+        assert ("event: error" in response.text) is (failure is not None)
+        return
+
+    # A JSON caller only sees the answer once saving is done. All files it
+    # advertises must still be attached when the conversation is opened.
+    returned = response.json()["generated_files"]
+    assert [file["id"] for file in returned] == [file["id"] for file in stored]
+    for file in returned:
+        await _assert_image_downloads(client, headers, file["id"])
 
 
 @pytest.mark.integration
