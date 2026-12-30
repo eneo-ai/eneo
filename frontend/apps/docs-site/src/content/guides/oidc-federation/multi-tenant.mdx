@@ -66,10 +66,10 @@ Generate an encryption key:
 uv run python -m eneo.cli.generate_encryption_key
 ```
 
-Restart the backend:
+Recreate the services with the same files and profiles used for deployment. `docker compose restart` keeps the old values:
 
 ```bash
-docker compose restart backend
+docker compose --env-file .env --env-file release.env up -d
 ```
 
 <Callout type="info">

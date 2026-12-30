@@ -192,7 +192,7 @@ See [Single-Tenant Setup](/guides/oidc-federation/single-tenant#configure-backen
 
 With the settings stored in Eneo (`FEDERATION_ENABLED=true`), the backend ignores these variables. Register the same discovery URL, client ID, secret and allowed domains through the [sysadmin API](/guides/oidc-federation/single-tenant#configure-via-api) instead. The allowed domains below are then the stored list, which administrators [change in Eneo](/guides/oidc-federation/single-tenant#change-the-settings-in-eneo).
 
-**3. Remove both `ZITADEL_*` variables from the frontend and restart it.** While they are set, the login page still sends people to the Zitadel sign-in, even when the OIDC settings are in place.
+**3. Remove both `ZITADEL_*` variables from the frontend and recreate it with `up -d`.** While they are set, the login page still sends people to the Zitadel sign-in, even when the OIDC settings are in place.
 
 The Zitadel sign-in sent Zitadel's ID token to the backend, which accepted it in resource-server mode (`OIDC_RESOURCE_SERVER_ENABLED`, `OIDC_ACCEPTED_ISSUER`, `OIDC_ACCEPTED_AUDIENCE`). After the move, Eneo issues its own token at sign-in. Keep resource-server mode only for other clients that call the API with Zitadel tokens.
 
@@ -204,7 +204,7 @@ The Zitadel sign-in sent Zitadel's ID token to the backend, which accepted it in
 
 The organisation field `zitadel_org_id` in the sysadmin tenant API is not used by any sign-in and is removed in the next release.
 
-**How to check.** Remove the `ZITADEL_*` variables, restart the frontend and sign in. The login page sends you to Zitadel, and after signing in you land in Eneo. The frontend log no longer has the Zitadel warning.
+**How to check.** Remove the `ZITADEL_*` variables, recreate the frontend with `up -d` and sign in. The login page sends you to Zitadel, and after signing in you land in Eneo. The frontend log no longer has the Zitadel warning.
 
 ---
 

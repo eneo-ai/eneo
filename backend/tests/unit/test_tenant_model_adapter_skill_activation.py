@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
+from litellm.exceptions import ContextWindowExceededError
 
 from eneo.ai_models.completion_models.completion_model import ResponseType
 from eneo.completion_models.domain.skill_activation import (
@@ -1320,7 +1324,12 @@ def test_reserved_activation_tool_collision_is_dropped_during_fallback() -> None
 
 
 @pytest.mark.asyncio
-async def test_streaming_reports_always_active_skills_as_steps() -> None:
+@pytest.mark.parametrize("refused_first", [False, True])
+async def test_streaming_reports_always_active_skills_as_steps(
+    refused_first: bool,
+) -> None:
+    # Once, also when the provider refuses the first request in its stream and
+    # the question is asked again.
     adapter = _adapter()
     runtime = SkillActivationRuntime.create(
         base_instructions="Base instructions",
@@ -1365,11 +1374,19 @@ async def test_streaming_reports_always_active_skills_as_steps() -> None:
         has_tools=False,
     )
 
+    async def refused() -> AsyncIterator[Any]:
+        raise ContextWindowExceededError("too long", "test-model", "openai")
+        yield
+
+    opened = replace(prepared, stream=refused()) if refused_first else prepared
     output = [
         completion
-        async for completion in adapter.iterate_stream(stream=prepared, model_kwargs={})
+        async for completion in adapter.iterate_stream(
+            stream=opened, model_kwargs={}, ask_again=AsyncMock(return_value=prepared)
+        )
     ]
 
+    assert "Payroll answer" in [completion.text for completion in output]
     steps = [
         metadata
         for completion in output

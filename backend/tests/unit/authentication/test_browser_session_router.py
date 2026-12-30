@@ -70,6 +70,7 @@ from eneo.users import user_router
 from eneo.users.user import UserInDB, UserState
 from eneo.users.user_service import UserService
 from tests.fixtures import TEST_USER
+from tests.unit.api_key_test_utils import sign_in_without_a_database
 from tests.unit.browser_session_test_utils import expected_set_cookie
 from tests.unit.test_endpoint_access import make_user
 
@@ -1089,6 +1090,7 @@ def test_extend_is_refused_exactly_as_authentication_refuses(
         monkeypatch.setattr(
             UserService, "_resolve_api_key", AsyncMock(return_value=(keyed, None))
         )
+        sign_in_without_a_database(monkeypatch)
         headers[get_settings().api_key_header_name] = "inp_a-valid-key"
         expected = (403, None)
     elif case == "dead cookie":

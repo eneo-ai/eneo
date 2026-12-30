@@ -4,7 +4,7 @@ import { FieldProblem, fieldProblemProps } from "@/components/composites/field-p
 import { SettingsGroup, SettingsRow } from "@/components/composites/settings-rows";
 import { useEditorField } from "@/features/spaces/resource-editor";
 import { Input } from "@/components/ui/input";
-import { parseRetentionDays } from "@/features/spaces/retention-days";
+import { cleanRetentionDays, parseRetentionDays } from "@/features/spaces/retention-days";
 import { useSpace } from "@/features/spaces/use-space";
 import type { Assistant } from "./use-assistant";
 
@@ -23,6 +23,7 @@ export function SecuritySection({ assistant }: { assistant: Assistant }) {
   const days = useEditorField({
     key: "assistant-retention-days",
     value: assistant.data_retention_days?.toString() ?? "",
+    clean: cleanRetentionDays,
     patch: (value) => ({ data_retention_days: parseRetentionDays(value) }),
     problem: (value) =>
       !canEditRetention

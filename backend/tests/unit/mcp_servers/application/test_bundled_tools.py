@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from eneo.main.config import get_settings
 from eneo.main.exceptions import MCPClientError
 from eneo.mcp_servers.application import bundled_tools
 from eneo.mcp_servers.application.bundled_tools import (
@@ -16,6 +17,8 @@ from eneo.mcp_servers.application.bundled_tools import (
     with_live_bundled_tools,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
+from eneo.mcp_servers.infrastructure.client import mcp_client
+from tests.log_capture import SENTINEL, emitted, logged_errors
 
 LIVE = [
     {
@@ -175,6 +178,32 @@ async def test_unreachable_runtime_keeps_the_persisted_snapshot(monkeypatch):
     server = _server()
 
     assert await with_live_bundled_tools(server) is server
+
+
+@pytest.mark.parametrize("configured", [True, False], ids=["configured", "stored"])
+async def test_an_unreachable_runtime_is_logged_by_name_and_not_by_address(
+    monkeypatch, configured
+):
+    """The address can hold a password or a key."""
+    runtime = f"http://eneo:{SENTINEL}@tool-runtime:3010"
+    settings = get_settings().model_copy(
+        update={
+            "tool_runtime_url": runtime if configured else None,
+            "tool_runtime_token": "t" * 40,
+        }
+    )
+    monkeypatch.setattr(mcp_client, "get_settings", lambda: settings)
+    server = _server()
+    if not configured:
+        server.http_url = f"{runtime}/mcp/file-analysis"
+    assert SENTINEL in mcp_client.endpoint_url(server)
+    _runtime(monkeypatch, [MCPClientError("connection refused")])
+
+    with emitted(bundled_tools.logger) as records:
+        await with_live_bundled_tools(server)
+
+    (record,) = logged_errors(records, chain="MCPClientError")
+    assert "'Ask a file'" in record.getMessage()
 
 
 async def test_other_servers_pass_through(monkeypatch):

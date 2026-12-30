@@ -133,6 +133,9 @@ def test_build_or_skip_log_payload_redacts_pydantic_input(caplog, patched_logger
     errors = getattr(record, "validation_errors")
     assert errors and "input" not in errors[0]
     assert "url" not in errors[0]
+    # A traceback ends in the error's own text, which quotes the row too.
+    assert record.exc_info is None
+    assert "do not log this" not in repr(record.__dict__) + caplog.text
 
 
 @pytest.fixture

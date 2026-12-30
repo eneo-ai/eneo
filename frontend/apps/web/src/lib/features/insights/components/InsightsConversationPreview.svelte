@@ -13,7 +13,7 @@
 </script>
 
 <div class="flex flex-col gap-3.5">
-  {#if insights.loadConversationPreview.isLoading}
+  {#if insights.previewLoading}
     <div
       class="text-secondary flex h-full w-full items-center justify-center gap-2"
       role="status"

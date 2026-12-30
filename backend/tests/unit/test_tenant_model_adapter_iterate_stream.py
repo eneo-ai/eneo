@@ -14,6 +14,7 @@ import anyio
 import httpx
 import pytest
 from litellm import AuthenticationError
+from litellm.exceptions import ContextWindowExceededError, Timeout
 
 from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
@@ -36,6 +37,7 @@ from eneo.main.config import get_settings
 from eneo.main.exceptions import (
     APIKeyNotConfiguredException,
     OpenAIException,
+    ProviderRejectedRequestException,
     UnauthorizedException,
 )
 from eneo.mcp_apps.domain.mcp_app_view import McpAppViewInfo
@@ -46,6 +48,7 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
     ToolApprovalWaitResult,
 )
 from eneo.model_providers.infrastructure.litellm_transport import (
+    PROVIDER_REJECTED_REQUEST,
     PROVIDER_UNREACHABLE,
 )
 from eneo.widgets.application import widget_ask_service
@@ -483,7 +486,7 @@ def _make_completion_adapter() -> TenantModelAdapter:
     return adapter
 
 
-async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
+async def _collect(adapter: TenantModelAdapter, stream, *, save_files=False, **kwargs):
     eneo_context = getattr(stream, "_eneo_context", None)
     if eneo_context is not None:
         stream = PreparedModelStream(
@@ -500,6 +503,9 @@ async def _collect(adapter: TenantModelAdapter, stream, **kwargs):
         model_kwargs={},
         **kwargs,
     ):
+        if save_files and chunk.response_type == ResponseType.FILES:
+            # The consumer acknowledges a saved file before the stream resumes.
+            chunk.generated_file = SimpleNamespace(id=uuid4())
         output.append(chunk)
     return output
 
@@ -518,6 +524,64 @@ async def test_last_provider_finish_reason_survives_a_usage_only_chunk(reason):
     assert chunks[-1].stop
     assert chunks[-1].finish_reason == (reason or "unknown")
     assert chunks[-1].usage.completion_tokens == 7
+
+
+async def _refused_stream(*, started: bool):
+    if started:
+        yield _text_chunk("Avgiften ")
+    raise PROVIDER_REJECTED_REQUEST.to_exception()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("asked_again", "reason", "known"),
+    [
+        (PROVIDER_REJECTED_REQUEST.to_exception(), "provider_rejected_request", True),
+        (httpx.ConnectError("refused"), "provider_unreachable", False),
+        (
+            PreparedModelStream(
+                _refused_stream(started=False), [], {}, None, has_tools=False
+            ),
+            "provider_rejected_request",
+            True,
+        ),
+        (
+            PreparedModelStream(
+                _refused_stream(started=True), [], {}, None, has_tools=False
+            ),
+            "provider_rejected_request",
+            False,
+        ),
+    ],
+    ids=[
+        "refused for good",
+        "then unreachable",
+        "refused on first read",
+        "then refused midway",
+    ],
+)
+async def test_a_question_that_was_blocked_tells_what_it_used_when_that_is_known(
+    asked_again, reason, known
+):
+    usage = SimpleNamespace(prompt_tokens=30, completion_tokens=0, total_tokens=30)
+    blocked = _AsyncChunkStream(
+        [
+            _text_chunk("", finish_reason="content_filter"),
+            SimpleNamespace(choices=[], usage=usage),
+        ]
+    )
+
+    *_, error = await _collect(
+        _make_completion_adapter(),
+        blocked,
+        ask_again=AsyncMock(
+            side_effect=[asked_again, PROVIDER_REJECTED_REQUEST.to_exception()]
+        ),
+    )
+
+    assert (error.response_type, error.error_reason) == (ResponseType.ERROR, reason)
+    assert error.finish_reason == ("content_filter" if known else None)
+    assert (error.usage and error.usage.prompt_tokens) == (30 if known else None)
 
 
 @pytest.mark.asyncio
@@ -675,18 +739,35 @@ async def test_unknown_stream_preparation_error_remains_unexpected():
 
 
 @pytest.mark.asyncio
-async def test_revoked_access_before_the_call_is_not_blamed_on_the_provider():
-    adapter = _make_completion_adapter()
-    revoked = UnauthorizedException("The assistant is no longer shared with you.")
+@pytest.mark.parametrize("method_name", ["get_response", "prepare_streaming"])
+async def test_a_turn_that_may_not_go_on_is_not_blamed_on_the_provider(
+    monkeypatch: pytest.MonkeyPatch, method_name: str
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
 
-    with patch(
-        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
-        AsyncMock(side_effect=revoked),
+    # A turn with specialists checks this again before each of its requests.
+    changed = UnauthorizedException("Access or assistant configuration changed.")
+    monkeypatch.setattr(
+        "eneo.assistants.delegation.authorize_current_execution",
+        AsyncMock(side_effect=changed),
+    )
+    provider = AsyncMock()
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion", provider
+    )
+
+    with (
+        emitted(tenant_model_adapter.logger) as records,
+        ExecutionBudget().bind(),
+        pytest.raises(UnauthorizedException) as raised,
     ):
-        with pytest.raises(UnauthorizedException) as exc_info:
-            await adapter.prepare_streaming(context=SimpleNamespace(), model_kwargs={})
+        await getattr(_make_completion_adapter(), method_name)(
+            context=SimpleNamespace(), model_kwargs={}
+        )
 
-    assert exc_info.value is revoked
+    assert raised.value is changed
+    provider.assert_not_awaited()
+    assert [r.getMessage() for r in records if r.levelno >= logging.WARNING] == []
 
 
 @pytest.mark.asyncio
@@ -774,6 +855,62 @@ async def test_non_streaming_supports_multiple_tool_rounds(upload_free):
     assert {ref.uri for ref in completion.mcp_tool_references} == {
         "https://example.test/shared"
     }
+
+
+class _ImageMCPProxy(_FakeMCPProxy):
+    async def call_tools_parallel(self, proxy_calls):
+        image = {"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"}
+        return [{"content": [image], "is_error": False} for _ in proxy_calls]
+
+
+def _blocked_after_a_tool(before: str | None = None) -> list[SimpleNamespace]:
+    return [
+        _response(content=before, tool_calls=[_response_tool_call("call_1", "{}")]),
+        _response(finish_reason="content_filter"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        _blocked_after_a_tool(),
+        [_response(reasoning_content="Hm.", finish_reason="content_filter")],
+    ],
+    ids=["a tool has run", "the model has only reasoned"],
+)
+async def test_a_whole_answer_that_is_blocked_with_nothing_in_it_is_refused(
+    responses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = AsyncMock(side_effect=responses)
+    monkeypatch.setattr(tenant_model_adapter, "_acompletion_call", send)
+
+    with pytest.raises(ProviderRejectedRequestException) as refusal:
+        await _make_completion_adapter().get_response(
+            context=SimpleNamespace(), model_kwargs={}, mcp_proxy=_FakeMCPProxy()
+        )
+
+    assert refusal.value.code == "provider_rejected_request"
+    # The model had begun, so the question is not sent again.
+    assert refusal.value.turn_started
+
+
+@pytest.mark.parametrize(
+    ("before", "tools"),
+    [("Jag letar.", _FakeMCPProxy), (None, _ImageMCPProxy)],
+    ids=["text", "an image"],
+)
+async def test_a_whole_answer_that_is_blocked_keeps_what_is_in_it(
+    before, tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = AsyncMock(side_effect=_blocked_after_a_tool(before))
+    monkeypatch.setattr(tenant_model_adapter, "_acompletion_call", send)
+
+    completion = await _make_completion_adapter().get_response(
+        context=SimpleNamespace(), model_kwargs={}, mcp_proxy=tools()
+    )
+
+    assert completion.text == before
+    assert len(completion.generated_images or []) == (tools is _ImageMCPProxy)
 
 
 async def test_non_streaming_never_logs_the_answer_or_its_reasoning(
@@ -2174,13 +2311,15 @@ async def test_completion_requests_carry_the_configured_timeout(
     assert transport.await_args.kwargs["timeout"] == 12.5
 
 
-async def _stream_rounds(rounds: list[list[SimpleNamespace]]):
+async def _stream_rounds(
+    rounds: list[list[SimpleNamespace]], *, tools=None, save_files=False
+):
     """Stream scripted provider rounds; every round but the last calls a tool."""
     first_round, *follow_up_rounds = rounds
     stream = _AsyncChunkStream(
         first_round,
         eneo_context={
-            "mcp_proxy": _FakeMCPProxy(),
+            "mcp_proxy": tools if tools is not None else _FakeMCPProxy(),
             "messages": [],
             "kwargs": {},
             "has_tools": True,
@@ -2193,6 +2332,7 @@ async def _stream_rounds(rounds: list[list[SimpleNamespace]]):
         return await _collect(
             _make_adapter(),
             stream,
+            save_files=save_files,
             require_tool_approval=False,
             approval_manager=None,
             approval_context=None,
@@ -2404,6 +2544,69 @@ async def test_iterate_stream_leaves_text_within_a_round_unchanged():
     )
     assert completions[pending_at - 1].text == "Let me check"
     assert completions[pending_at + 1].text == " the time."
+
+
+async def test_a_filter_after_only_reasoning_reports_a_refusal_without_restarting():
+    retry = AsyncMock()
+    stream = _AsyncChunkStream(
+        [_reasoning_chunk("Hm."), _text_chunk("", finish_reason="content_filter")]
+    )
+    chunks = await _collect(_make_completion_adapter(), stream, ask_again=retry)
+    assert chunks[-1].response_type == ResponseType.ERROR
+    assert chunks[-1].error_reason == "provider_rejected_request"
+    assert chunks[-1].finish_reason == "content_filter"
+    retry.assert_not_awaited()
+
+
+@pytest.mark.parametrize("image", [False, True], ids=["text", "an image"])
+async def test_a_filter_after_a_tool_keeps_the_answer_already_streamed(image):
+    first = [_tool_call_chunk()]
+    if not image:
+        first.insert(0, _text_chunk("Checking."))
+    chunks = await _stream_rounds(
+        [first, [_text_chunk("", finish_reason="content_filter")]],
+        tools=_ImageMCPProxy() if image else _FakeMCPProxy(),
+        save_files=True,
+    )
+    assert not any(chunk.response_type == ResponseType.ERROR for chunk in chunks)
+    assert chunks[-1].finish_reason == "content_filter"
+    if image:
+        assert any(chunk.generated_file is not None for chunk in chunks)
+    else:
+        assert _streamed_texts(chunks) == ["Checking."]
+
+
+async def test_a_filter_after_a_discarded_file_still_reports_the_refusal():
+    chunks = await _stream_rounds(
+        [[_tool_call_chunk()], [_text_chunk("", finish_reason="content_filter")]],
+        tools=_ImageMCPProxy(),
+    )
+    assert any(chunk.image is not None for chunk in chunks)
+    assert chunks[-1].response_type == ResponseType.ERROR
+    assert chunks[-1].error_reason == "provider_rejected_request"
+
+
+async def test_a_tool_follow_up_refused_on_first_read_keeps_completed_usage():
+    tools = _FakeMCPProxy()
+    usage = SimpleNamespace(prompt_tokens=30, completion_tokens=5, total_tokens=35)
+    stream = _AsyncChunkStream(
+        [_tool_call_chunk(), SimpleNamespace(choices=[], usage=usage)],
+        eneo_context={
+            "mcp_proxy": tools,
+            "messages": [],
+            "kwargs": {},
+            "has_tools": True,
+        },
+    )
+    with patch.object(
+        tenant_model_adapter,
+        "_acompletion_call",
+        AsyncMock(return_value=_refused_stream(started=False)),
+    ):
+        chunks = await _collect(_make_adapter(), stream, require_tool_approval=False)
+    assert len(tools.calls) == 1
+    assert chunks[-1].error_reason == "provider_rejected_request"
+    assert chunks[-1].usage.prompt_tokens == 30
 
 
 async def test_iterate_stream_single_round_text_is_unchanged():
@@ -2755,6 +2958,111 @@ class _ClosableChunkStream(_AsyncChunkStream):
         self.closed = True
 
 
+class _RefusedStream(_ClosableChunkStream):
+    """The provider lets the request in, sends ``chunks`` and then refuses it."""
+
+    async def __anext__(self):
+        try:
+            return await super().__anext__()
+        except StopAsyncIteration:
+            raise ContextWindowExceededError("too long", "gpt-4", "openai") from None
+
+
+def _prepared(stream, messages: list[dict] | None = None) -> PreparedModelStream:
+    return PreparedModelStream(
+        stream=stream,
+        messages=messages or [],
+        kwargs={},
+        mcp_proxy=None,
+        has_tools=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_request_refused_when_its_stream_is_read_is_replaced_by_another():
+    refused = _RefusedStream([])
+    leaner = _prepared(_AsyncChunkStream([_text_chunk("Open", finish_reason="stop")]))
+    ask_again = AsyncMock(return_value=leaner)
+
+    output = await _collect(_make_adapter(), _prepared(refused), ask_again=ask_again)
+
+    assert "".join(chunk.text or "" for chunk in output) == "Open"
+    assert not any(chunk.error for chunk in output)
+    (refusal,) = ask_again.await_args.args
+    assert refusal.code == "provider_context_window_exceeded"
+    assert not refusal.turn_started
+    assert refused.closed
+
+
+@pytest.mark.asyncio
+async def test_closing_a_refused_stream_leaves_the_turn_time_to_clean_up(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # The next stream can take longer to begin than cleaning up may take. The
+    # reader can leave meanwhile.
+    budget = 0.2
+    monkeypatch.setattr(stream_lifecycle, "FINALIZATION_BUDGET_SECONDS", budget)
+    waits_for_the_next = asyncio.Event()
+
+    class SlowStream(_ClosableChunkStream):
+        async def __anext__(self):
+            waits_for_the_next.set()
+            await asyncio.sleep(60)
+
+        async def aclose(self) -> None:
+            await asyncio.sleep(0)
+            await super().aclose()
+
+    slow = SlowStream([])
+    refused = _RefusedStream([])
+    answer = stream_lifecycle.OwnedAsyncGenerator(
+        _make_adapter().iterate_stream(
+            _prepared(refused), ask_again=AsyncMock(return_value=_prepared(slow))
+        ),
+        release=AsyncMock(),
+    )
+
+    reading = asyncio.ensure_future(answer.__anext__())
+    await asyncio.wait_for(waits_for_the_next.wait(), timeout=5)
+    await asyncio.sleep(budget)
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+
+    assert refused.closed
+    assert slow.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("given", "read"),
+    [("The permit", ["The permit", ""]), ("<think>The permit", [""])],
+    ids=["answering", "thinking"],
+)
+async def test_a_question_is_not_asked_again_once_the_model_has_begun(
+    given: str, read: list[str]
+):
+    # The reader would get the beginning of two answers.
+    refused = _RefusedStream([_text_chunk(given)])
+    ask_again = AsyncMock()
+
+    output = await _collect(_make_adapter(), _prepared(refused), ask_again=ask_again)
+
+    ask_again.assert_not_awaited()
+    assert [chunk.text for chunk in output] == read
+    assert output[-1].error_reason == "provider_context_window_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_an_outage_when_the_stream_is_read_is_not_asked_again():
+    ask_again = AsyncMock()
+
+    output = await _collect(_make_adapter(), _FailingStream(), ask_again=ask_again)
+
+    ask_again.assert_not_awaited()
+    assert output[-1].error
+
+
 @pytest.mark.asyncio
 async def test_closing_the_adapter_stream_closes_the_provider_stream():
     """An aborted answer must release the provider's HTTP response at once."""
@@ -2890,6 +3198,117 @@ async def test_widget_provider_rounds_share_admission_and_preserve_the_final_res
         )
         assert all(call.kwargs["num_retries"] == 0 for call in provider.await_args_list)
     assert tokens.charge((2 * measured, 10), completed=True) == (3 * measured, 60)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [
+        (ContextWindowExceededError("too long", "gpt-4", "openai"), 0),
+        (Timeout("no answer", "gpt-4", "openai"), 50),
+    ],
+    ids=["refused", "interrupted"],
+)
+async def test_a_call_that_the_provider_refused_uses_none_of_a_widget_questions_tokens(
+    monkeypatch, error: Exception, kept: int
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(side_effect=error),
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind(), pytest.raises(type(error)):
+        await _acompletion_call(model="gpt-4", messages=messages, max_tokens=50)
+
+    _, output = tokens.charge((0, 0), completed=False)
+    assert output == kept
+
+
+@pytest.mark.asyncio
+async def test_a_call_refused_in_its_stream_uses_none_of_a_widget_questions_tokens(
+    monkeypatch,
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    answer = _AsyncChunkStream([_text_chunk("Open", finish_reason="stop")])
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(side_effect=[_RefusedStream([]), answer]),
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+
+    async def ask(_refusal: Exception | None = None) -> PreparedModelStream:
+        stream = await _acompletion_call(
+            model="gpt-4", messages=messages, max_tokens=50
+        )
+        return _prepared(stream, messages)
+
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind():
+        await _collect(_make_adapter(), await ask(), ask_again=ask)
+
+    refused, answered = tokens.calls
+    assert (refused.input_tokens, refused.output_tokens) == (0, 0)
+    assert answered.input_tokens > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("given", "used_none"),
+    [([], True), (["The permit"], False), (["<think>The"], False)],
+    ids=["before the model began", "after it had begun", "while it was thinking"],
+)
+async def test_a_request_refused_after_a_tool_uses_tokens_only_if_the_model_had_begun(
+    monkeypatch, given: list[str], used_none: bool
+):
+    from eneo.completion_models.domain.execution_budget import ExecutionBudget
+    from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+        _acompletion_call,
+    )
+    from eneo.widgets.application.widget_question_tokens import WidgetQuestionTokens
+
+    monkeypatch.setattr(
+        "eneo.model_providers.infrastructure.litellm_transport.acompletion",
+        AsyncMock(
+            side_effect=[
+                _AsyncChunkStream([_tool_call_chunk()]),
+                _RefusedStream([_text_chunk(text) for text in given]),
+            ]
+        ),
+    )
+    messages = [{"role": "user", "content": "Opening hours?"}]
+    ask_again = AsyncMock()
+    tokens = WidgetQuestionTokens(1000)
+    with tokens.bind(), ExecutionBudget().bind():
+        stream = await _acompletion_call(
+            model="gpt-4", messages=messages, max_tokens=50
+        )
+        prepared = PreparedModelStream(
+            stream=stream,
+            messages=messages,
+            kwargs={"max_tokens": 50},
+            mcp_proxy=_FakeMCPProxy(),
+            has_tools=True,
+        )
+        output = await _collect(_make_adapter(), prepared, ask_again=ask_again)
+
+    assert output[-1].error_reason == "provider_context_window_exceeded"
+    # Its tool has run, so the turn is not started over.
+    ask_again.assert_not_awaited()
+    asked, refused = tokens.calls
+    assert asked.input_tokens > 0
+    assert (refused.input_tokens + refused.output_tokens == 0) is used_none
 
 
 @pytest.mark.asyncio

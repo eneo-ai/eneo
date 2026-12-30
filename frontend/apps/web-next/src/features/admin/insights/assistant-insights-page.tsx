@@ -249,7 +249,9 @@ function AnalysisTab({
           ) : null}
           {current?.status === "error" ? <ListError error={current.error} compact /> : null}
           {answer ? (
-            <MessageResponse className="text-sm leading-7">{answer}</MessageResponse>
+            <MessageResponse className="text-sm leading-7" isAnimating={running}>
+              {answer}
+            </MessageResponse>
           ) : !current ? (
             <p className="text-ax-text-secondary text-sm">
               {t("ask_question_about_conversation_history")}

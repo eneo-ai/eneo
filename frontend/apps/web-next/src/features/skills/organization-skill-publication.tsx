@@ -13,10 +13,12 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ListError } from "@/components/composites/query-state";
+import { blockingError, ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
+import { useFocusRescue } from "@/lib/focus-rescue";
+import { toast } from "@/lib/toast";
 import {
   ORGANIZATION_SKILLS_KEY,
   organizationSkillAdoptionSummaryQuery
@@ -38,6 +40,14 @@ type PublicationAction =
   | { kind: "publish"; revisionId: string; version: number; reviewed?: Adoption | null }
   | { kind: "unpublish" };
 
+/**
+ * Stop and Restart replace each other under the focus. Enter that is held down on the
+ * one must not go on to press the other.
+ */
+function ignoreHeldEnter(event: React.KeyboardEvent) {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+}
+
 export function OrganizationSkillPublication({
   skill,
   unsaved,
@@ -51,15 +61,25 @@ export function OrganizationSkillPublication({
   const locale = useLocale();
   const queryClient = useQueryClient();
   const stop = useRef(false);
+  /** The page is gone, and with it the only place where an update can be followed and stopped. */
+  const hasLeft = useRef(false);
   const [action, setAction] = useState<PublicationAction | null>(null);
   const [selected, setSelected] = useState(publishOnly);
   // What is running: the publication change, or a rollout started from the
   // restart or the recovery button. Busy, a button stays enabled so it keeps
   // focus; a second press is ignored.
   const [running, setRunning] = useState<"publication" | "restart" | "recover" | null>(null);
-  const busy = running !== null;
   const [error, setError] = useState<unknown>(null);
   const [rollout, setRollout] = useState<RolloutProgress | null>(null);
+  // Restart and recovery own the update from the first count. Opening a modal
+  // while it is pending would put Stop behind the dialog when the batches start.
+  const updatingBindings =
+    running === "restart" || running === "recover" || rollout?.status === "running";
+  const publishing = running === "publication";
+  const publicationUnavailable = unsaved || updatingBindings;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const rolloutHeading = useRef<HTMLHeadingElement>(null);
+  const rescueFocus = useFocusRescue();
   const published = useQuery({
     queryKey: [...ORGANIZATION_SKILLS_KEY, skill.id, "published"],
     enabled: skill.published_revision_number !== null,
@@ -73,16 +93,31 @@ export function OrganizationSkillPublication({
   });
   const adoption = useQuery(organizationSkillAdoptionSummaryQuery(skill.id));
 
-  useEffect(
-    () => () => {
-      stop.current = true;
-    },
-    []
-  );
+  useEffect(() => {
+    hasLeft.current = false;
+    return () => {
+      hasLeft.current = true;
+    };
+  }, []);
 
   useEffect(() => {
-    onRolloutRunningChange?.(rollout?.status === "running");
-  }, [rollout?.status, onRolloutRunningChange]);
+    onRolloutRunningChange?.(updatingBindings);
+  }, [updatingBindings, onRolloutRunningChange]);
+
+  /** For what takes the button that was pressed off the page. */
+  function rescueToHeading() {
+    rescueFocus(() => rolloutHeading.current ?? heading.current);
+  }
+
+  /**
+   * What was counted before a change does not say what is left after it. The old
+   * count is dropped, so that it cannot be taken for the new one.
+   */
+  function countAgain() {
+    void queryClient.resetQueries({
+      queryKey: organizationSkillAdoptionSummaryQuery(skill.id).queryKey
+    });
+  }
 
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ORGANIZATION_SKILLS_KEY });
@@ -94,25 +129,31 @@ export function OrganizationSkillPublication({
     reviewed: Adoption | null,
     previous?: RolloutProgress | null
   ) {
+    if (hasLeft.current) return;
     stop.current = false;
     const next = initialRollout(scope, reviewed, revisionId, previous);
     setRollout(next);
+    rescueToHeading();
     await advancePublishedBindings({
       skillId: skill.id,
       revisionId,
       adoption: reviewed,
       scope,
       resume: next,
-      stopped: () => stop.current,
-      onProgress: (update) =>
+      stopped: () => stop.current || hasLeft.current,
+      onProgress: (update) => {
+        // With the same render that says how it ended.
+        if (update.status) countAgain();
         setRollout(
           (current) =>
             current && {
               ...current,
               ...update
             }
-        )
+        );
+      }
     });
+    rescueToHeading();
   }
 
   const reviewed = action?.kind === "publish" ? action.reviewed : null;
@@ -172,7 +213,7 @@ export function OrganizationSkillPublication({
   }
 
   async function changePublication() {
-    if (!action || busy || unsaved || rollout?.status === "running") return;
+    if (!action || publishing || publicationUnavailable) return;
     setRunning("publication");
     setError(null);
     const scope: RolloutScope = { assistants: false, apps: false, personalChat: false };
@@ -196,7 +237,10 @@ export function OrganizationSkillPublication({
       setRunning(null);
       if (action.kind === "publish" && updates.length > 0)
         await beginRollout(action.revisionId, scope, reviewed ?? null);
-      else setRollout(null);
+      else {
+        setRollout(null);
+        countAgain();
+      }
       await refresh();
     } catch (cause) {
       setError(cause);
@@ -223,24 +267,48 @@ export function OrganizationSkillPublication({
   async function retryRollout(control: "restart" | "recover") {
     if (control === "restart" && !canRestart) return;
     const revisionId = control === "restart" ? rollout?.revisionId : publishedRevisionId;
-    const scope =
-      control === "restart" && rollout
-        ? {
-            assistants: rollout.assistants !== null,
-            apps: rollout.apps !== null,
-            personalChat: rollout.personalChat !== "not_applicable"
-          }
-        : { assistants: true, apps: true, personalChat: true };
-    if (!revisionId || rollout?.status === "running" || busy) return;
+    if (!revisionId || action || updatingBindings) return;
     setRunning(control);
     try {
-      const reviewed = await adoption.refetch();
-      await beginRollout(
-        revisionId,
-        scope,
-        reviewed.isSuccess ? reviewed.data : null,
-        control === "restart" ? rollout : null
-      );
+      const usage = await adoption.refetch();
+      if (hasLeft.current) return;
+      const reviewed = usage.isSuccess ? usage.data : null;
+      if (control === "restart" && rollout) {
+        const scope = {
+          assistants: rollout.assistants !== null,
+          apps: rollout.apps !== null,
+          personalChat: rollout.personalChat !== "not_applicable"
+        };
+        await beginRollout(revisionId, scope, reviewed, rollout);
+      } else if (!reviewed?.summary) {
+        // Without counts nobody knows what is left: the last receipt stays, and
+        // the failure shows above the button.
+        if (!usage.error) toast.error(t("organization_skills_adoption_error_title"));
+        return;
+      } else {
+        const left = bindingsToAdvance(reviewed.summary, revisionId);
+        const scope = {
+          assistants: left.assistants > 0,
+          apps: left.apps > 0,
+          personalChat: left.personalChat
+        };
+        // Counted by the server, against the version that is approved now.
+        const isBehind = reviewed.summary.behind_published_count > 0;
+        if (isBehind && (scope.assistants || scope.apps || scope.personalChat)) {
+          await beginRollout(revisionId, scope, reviewed);
+        } else {
+          // Updated since the counts on the page were read, or behind a version that
+          // was approved since: the last receipt still holds.
+          toast.info(
+            t(
+              isBehind
+                ? "skills_rollout_publication_changed"
+                : "organization_skills_rollout_none_left"
+            )
+          );
+          rescueToHeading();
+        }
+      }
     } finally {
       setRunning(null);
     }
@@ -249,14 +317,24 @@ export function OrganizationSkillPublication({
     await refresh();
   }
 
+  const behind = adoption.data?.summary?.behind_published_count ?? 0;
+  const showsWhatIsLeft =
+    skill.published_revision_number !== null &&
+    !skill.execution_blocked &&
+    rollout?.status !== "running" &&
+    (!canRestart || rollout?.personalChat === "changed");
   const status = skill.publication_state;
   const canPublish = status !== "published";
   const canUnpublish = status === "published" || status === "update_pending";
-  const unavailable = unsaved || rollout?.status === "running";
 
   return (
     <section className="space-y-4" aria-labelledby="organization-skill-publication-heading">
-      <h2 id="organization-skill-publication-heading" className="font-semibold">
+      <h2
+        ref={heading}
+        id="organization-skill-publication-heading"
+        tabIndex={-1}
+        className="font-semibold"
+      >
         {t("organization_skills_publication_heading")}
       </h2>
       <Badge variant={status === "published" ? "secondary" : "outline"}>
@@ -286,7 +364,7 @@ export function OrganizationSkillPublication({
       </dl>
       <div className="flex flex-wrap gap-2">
         {canPublish && (
-          <Button disabled={unavailable} onClick={openPublication}>
+          <Button disabled={publicationUnavailable} onClick={openPublication}>
             {t(
               status === "update_pending"
                 ? "organization_skills_publish_update_action"
@@ -297,7 +375,7 @@ export function OrganizationSkillPublication({
         {canUnpublish && (
           <Button
             variant="outline"
-            disabled={unavailable}
+            disabled={publicationUnavailable}
             onClick={() => {
               setError(null);
               setAction({ kind: "unpublish" });
@@ -330,7 +408,9 @@ export function OrganizationSkillPublication({
         )}
       {rollout && (
         <div className="space-y-3 rounded-lg border p-4">
-          <h3 className="font-medium">{t("organization_skills_rollout_title")}</h3>
+          <h3 ref={rolloutHeading} tabIndex={-1} className="font-medium">
+            {t("organization_skills_rollout_title")}
+          </h3>
           <Badge variant={rollout.status === "failed" ? "destructive" : "outline"}>
             {t(`organization_skills_rollout_status_${rollout.status}`)}
           </Badge>
@@ -338,11 +418,14 @@ export function OrganizationSkillPublication({
           {rollout.status === "running" ? (
             <Button
               variant="outline"
+              // Not `disabled`, which would drop the focus: it stays for the button that follows.
+              aria-disabled={rollout.stopRequested || undefined}
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              onKeyDown={ignoreHeldEnter}
               onClick={() => {
                 stop.current = true;
                 setRollout((current) => current && { ...current, stopRequested: true });
               }}
-              disabled={rollout.stopRequested}
             >
               {t("organization_skills_rollout_stop")}
             </Button>
@@ -350,6 +433,7 @@ export function OrganizationSkillPublication({
             <Button
               variant="outline"
               aria-busy={running === "restart" || undefined}
+              onKeyDown={ignoreHeldEnter}
               onClick={() => void retryRollout("restart")}
             >
               {t("organization_skills_rollout_restart")}
@@ -361,32 +445,38 @@ export function OrganizationSkillPublication({
           ) : null}
         </div>
       )}
-      {skill.published_revision_number !== null &&
-        !skill.execution_blocked &&
-        (!canRestart || rollout?.personalChat === "changed") &&
-        adoption.data?.summary &&
-        adoption.data.summary.behind_published_count > 0 &&
-        rollout?.status !== "running" && (
-          <Alert role="note">
-            <AlertTitle>{t("organization_skills_rollout_recovery_title")}</AlertTitle>
-            <AlertDescription>
-              <p>{t("organization_skills_rollout_recovery_description")}</p>
-              <Button
-                className="mt-3"
-                variant="outline"
-                disabled={!publishedRevisionId}
-                aria-busy={running === "recover" || undefined}
-                onClick={() => void retryRollout("recover")}
-              >
-                {t("organization_skills_rollout_recovery_action")}
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
+      {showsWhatIsLeft && (adoption.isError || blockingError(adoption)) && (
+        <ListError
+          error={adoption.error}
+          title={t("organization_skills_rollout_count_error_title")}
+          isRetrying={adoption.isFetching}
+          onRetry={() => {
+            rescueToHeading();
+            void adoption.refetch();
+          }}
+        />
+      )}
+      {showsWhatIsLeft && behind > 0 && (
+        <Alert role="note">
+          <AlertTitle>{t("organization_skills_rollout_recovery_title")}</AlertTitle>
+          <AlertDescription>
+            <p>{t("organization_skills_rollout_recovery_description")}</p>
+            <Button
+              className="mt-3"
+              variant="outline"
+              disabled={!publishedRevisionId}
+              aria-busy={running === "recover" || undefined}
+              onClick={() => void retryRollout("recover")}
+            >
+              {t("organization_skills_rollout_recovery_action")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
       <AlertDialog
         open={action !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setAction(null);
+          if (!open && !publishing) setAction(null);
         }}
       >
         <AlertDialogContent>
@@ -422,7 +512,7 @@ export function OrganizationSkillPublication({
                     type="checkbox"
                     className="accent-primary size-4"
                     checked={selected[key]}
-                    disabled={busy}
+                    disabled={publishing}
                     onChange={(event) => setSelected({ ...selected, [key]: event.target.checked })}
                   />
                   {label}
@@ -439,14 +529,14 @@ export function OrganizationSkillPublication({
             <ListError error={error} title={t("organization_skills_publication_error_title")} />
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>{t("cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={publishing}>{t("cancel")}</AlertDialogCancel>
             <Button
               variant={action?.kind === "unpublish" ? "destructive" : "default"}
               className="h-auto min-h-9 whitespace-normal"
-              aria-busy={running === "publication" || undefined}
+              aria-busy={publishing || undefined}
               onClick={() => void changePublication()}
             >
-              {running === "publication"
+              {publishing
                 ? t("saving")
                 : action?.kind === "unpublish"
                   ? t("organization_skills_unpublish_action")

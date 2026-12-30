@@ -165,6 +165,22 @@
           }
         },
         {
+          "id": "long-documents-read-in-full",
+          "type": "fixed",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Get answers from the whole of a long document",
+            "sv": "Få svar från hela det långa dokumentet"
+          },
+          "body": {
+            "en": "An assistant that decides for itself when to search its knowledge can now read a long document from beginning to end. Parts of the text could be missing before without the assistant noticing, so ask again if an earlier answer seemed incomplete.",
+            "sv": "En assistent som själv avgör när den ska söka i sina kunskapskällor kan nu läsa ett långt dokument från början till slut. Tidigare kunde delar av texten saknas utan att assistenten märkte det, så fråga gärna igen om ett tidigare svar verkade ofullständigt."
+          }
+        },
+        {
           "id": "website-source-browsing",
           "type": "improved",
           "area": "knowledge",
@@ -233,6 +249,22 @@
           }
         },
         {
+          "id": "chat-goes-on-after-a-long-question",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Keep chatting after a question that was too long",
+            "sv": "Fortsätt chatta efter en för lång fråga"
+          },
+          "body": {
+            "en": "When a question is too long for the model, the chat now says so and what you can do about it. What you wrote is kept so that you can shorten it, and the conversation goes on with your next question. Earlier, one refused question could stop the whole conversation, whether it was refused for its length or for what it said.",
+            "sv": "När en fråga är för lång för modellen säger chatten nu det och vad du kan göra åt det. Det du skrev finns kvar så att du kan korta det, och samtalet fortsätter med nästa fråga. Tidigare kunde en enda nekad fråga stoppa hela samtalet, oavsett om den nekades för sin längd eller för vad den innehöll."
+          }
+        },
+        {
           "id": "conversation-names-follow-retention",
           "type": "improved",
           "area": "chat",
@@ -289,6 +321,38 @@
           }
         },
         {
+          "id": "app-results-can-be-loaded-again",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Try again when an app's results do not load",
+            "sv": "Försök igen när en apps resultat inte kunde hämtas"
+          },
+          "body": {
+            "en": "When an app's results could not be loaded, the page now says so and lets you try again. When you go straight to another app, you only see that app's results, and its form starts empty. If you press Send before all your files have been uploaded, you are asked to wait, so that none is left out.",
+            "sv": "När en apps resultat inte kunde hämtas säger sidan nu det och låter dig försöka igen. Går du direkt till en annan app ser du bara den appens resultat, och formuläret börjar tomt. Trycker du på Skicka innan alla dina filer har laddats upp blir du ombedd att vänta, så att ingen fil lämnas utanför."
+          }
+        },
+        {
+          "id": "app-recording-goes-on",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Keep recording while you look at the list of results",
+            "sv": "Fortsätt spela in medan du tittar på listan med resultat"
+          },
+          "body": {
+            "en": "A recording in an app goes on when you open the list of results, and the tab now says so. In an app that you had opened from the Dashboard, the recording used to be lost. Opening one of the results still ends it, so send it in first.",
+            "sv": "En inspelning i en app fortsätter när du öppnar listan med resultat, och nu står det på fliken. I en app som du hade öppnat från Översikt gick inspelningen tidigare förlorad. Om du öppnar ett av resultaten avslutas den fortfarande, så skicka in den först."
+          }
+        },
+        {
           "id": "no-access-page-explained",
           "type": "fixed",
           "area": "platform",
@@ -299,6 +363,35 @@
           "body": {
             "en": "The error page you get when you lack access now says so and links to the start page. It used to ask you to wait or to delete your cookies, which did not help.",
             "sv": "Felsidan du får när du saknar åtkomst säger nu just det och länkar till startsidan. Tidigare blev du ombedd att vänta eller radera cookies, vilket inte hjälpte."
+          }
+        },
+        {
+          "id": "clear-error-when-the-server-is-away",
+          "type": "fixed",
+          "area": "platform",
+          "title": {
+            "en": "Read a clear error when the server does not answer",
+            "sv": "Läs ett tydligt fel när servern inte svarar"
+          },
+          "body": {
+            "en": "When the server could not be reached, such as during an update, an error message could show technical code. It now says that the connection to the server failed, that something went wrong, or that an upload was too large.",
+            "sv": "När servern inte gick att nå, till exempel under en uppdatering, kunde ett felmeddelande visa teknisk kod. Nu står det att anslutningen till servern misslyckades, att något gick fel eller att en uppladdning var för stor."
+          }
+        },
+        {
+          "id": "insights-figures-follow-the-period",
+          "type": "fixed",
+          "area": "assistants",
+          "permissions": {
+            "anyOf": ["admin", "insights", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "See the right number of days in Insights and Usage",
+            "sv": "Se rätt antal dagar under Insikter och Användning"
+          },
+          "body": {
+            "en": "Seven days are now seven dates, today included; one day too many used to be counted. Compare sets the period against as many days before it, so even use no longer looks like an increase. Figures and answers always belong to the period you have chosen, also in the Insights of an assistant, and if they cannot be loaded the page says so and lets you try again.",
+            "sv": "Sju dagar är nu sju datum, dagens inräknat; tidigare räknades en dag för mycket. Jämför ställer perioden mot lika många dagar före den, så att jämn användning inte längre ser ut som en ökning. Siffror och svar hör alltid till den period du har valt, även under en assistents Insikter, och om de inte kan hämtas säger sidan det och låter dig försöka igen."
           }
         },
         {
@@ -315,6 +408,38 @@
           "body": {
             "en": "In the beta web app, you can attach one or more files in chat and select Send without typing a question. If a file is still uploading, the chat waits for it to finish.",
             "sv": "I webbappens beta kan du bifoga en eller flera filer i chatten och välja Skicka utan att skriva en fråga. Om en fil fortfarande laddas upp väntar chatten tills den är klar."
+          }
+        },
+        {
+          "id": "assistant-switch-starts-new-chat",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Get a new conversation when you switch assistant",
+            "sv": "Börja en ny konversation när du byter assistent"
+          },
+          "body": {
+            "en": "If you had reloaded the page or followed a link to a conversation, that conversation used to stay open when you chose another assistant, and the first assistant went on answering. Now the assistant you choose opens with a new conversation.",
+            "sv": "Om du hade laddat om sidan eller följt en länk till en konversation blev den kvar när du valde en annan assistent, och den första assistenten fortsatte att svara. Nu öppnas den assistent du väljer med en ny konversation."
+          }
+        },
+        {
+          "id": "chat-history-shows-every-conversation",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Find your oldest conversations in the history",
+            "sv": "Hitta dina äldsta konversationer i historiken"
+          },
+          "body": {
+            "en": "Pressing Load more conversations several times in a row could show the same conversations twice and leave out the oldest ones. Now each conversation is there once, and the button stays until all of them are shown.",
+            "sv": "Om du tryckte på Ladda fler konversationer flera gånger i rad kunde samma konversationer visas två gånger, medan de äldsta inte gick att nå. Nu finns varje konversation med en gång, och knappen finns kvar tills alla visas."
           }
         },
         {
@@ -347,6 +472,54 @@
           }
         },
         {
+          "id": "beta-chat-answers-from-knowledge",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Ask assistants with knowledge in the beta web app",
+            "sv": "Fråga assistenter med kunskap i webbappens beta"
+          },
+          "body": {
+            "en": "In the beta web app, assistants that search their knowledge before every reply now answer you, and list the documents the answer refers to. Until now, each question ended in an error message.",
+            "sv": "I webbappens beta svarar nu assistenter som söker i sin kunskap inför varje svar, och listar de dokument som svaret hänvisar till. Hittills har varje fråga slutat i ett felmeddelande."
+          }
+        },
+        {
+          "id": "chat-copy-without-reference-codes",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Copy an answer without its reference codes",
+            "sv": "Kopiera ett svar utan källhänvisningarnas koder"
+          },
+          "body": {
+            "en": "When you copy an answer, the codes that mark its sources no longer come along.",
+            "sv": "När du kopierar ett svar följer koderna som markerar källorna inte längre med."
+          }
+        },
+        {
+          "id": "beta-chat-composer-on-phones",
+          "type": "improved",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "See more of the conversation on your phone",
+            "sv": "Se mer av samtalet i mobilen"
+          },
+          "body": {
+            "en": "In the beta web app, the chat box sits right on top of the phone’s keyboard while you write. Scroll up to read an earlier answer and the box becomes a single row. Tap it to get the whole box back.",
+            "sv": "I webbappens beta ligger chattrutan direkt ovanpå mobilens tangentbord när du skriver. Scrolla upp för att läsa ett tidigare svar, så blir rutan en enda rad. Tryck på den för att få tillbaka hela rutan."
+          }
+        },
+        {
           "id": "beta-chat-source-reminder",
           "type": "fixed",
           "area": "chat",
@@ -357,6 +530,22 @@
           "body": {
             "en": "In the beta web app, the reminder below the chat box no longer says where your data is processed. That depends on how your organisation has configured Eneo.",
             "sv": "I webbappens beta ser du en påminnelse om att kontrollera källorna under chattrutan. Uppgiften om var dina data behandlas är borttagen eftersom det beror på hur din organisation har konfigurerat Eneo."
+          }
+        },
+        {
+          "id": "beta-chat-sends-long-questions",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Send a question even when it looks too long",
+            "sv": "Skicka frågan även när den ser för lång ut"
+          },
+          "body": {
+            "en": "In the beta web app, the warning that a conversation may be too long for the model no longer stops you from sending or trying again. If the model refuses the question, your question is still there to try again.",
+            "sv": "I webbappens beta kan du skicka eller försöka igen även när du får varningen att konversationen kan vara för lång för modellen. Säger modellen nej finns din fråga kvar, så att du kan försöka igen."
           }
         },
         {
@@ -465,8 +654,8 @@
             "sv": "Exportera samma urval som granskningsloggen visar"
           },
           "body": {
-            "en": "When you export the audit log, the file now follows all the filters applied to the list, including several actions and text searches. If your access has ended, you are asked for a new reason instead of getting an error.",
-            "sv": "När du exporterar granskningsloggen följer filen nu alla filter som gäller för listan, även flera åtgärder och textsökning. Om din åtkomst har gått ut får du ange ett nytt åtkomstskäl i stället för ett felmeddelande."
+            "en": "When you export the audit log, the file now follows all the filters applied to the list, including several actions and text searches. A period covers whole days in your own time zone. If your access ends while you work, you give a new reason and continue with the same filters.",
+            "sv": "När du exporterar granskningsloggen följer filen nu alla filter som gäller för listan, även flera åtgärder och textsökning. En period omfattar hela dagar i din egen tidszon. Om din åtkomst går ut medan du arbetar anger du ett nytt skäl och fortsätter med samma filter."
           }
         },
         {
@@ -509,6 +698,34 @@
           "body": {
             "en": "Open a model with reasoning support under Admin › Models and choose Own reasoning levels. Select the levels the model supports. If you leave all boxes unchecked, users see no level picker.",
             "sv": "Öppna en modell med resonemangsstöd under Administratör › Modeller och välj Egna resonemangsnivåer. Markera de nivåer modellen stöder. Om du lämnar alla rutor tomma visas ingen nivåväljare för användarna."
+          }
+        },
+        {
+          "id": "model-provider-first-api-key",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Add an API key to an existing model provider",
+            "sv": "Lägg till en API-nyckel för en befintlig modellleverantör"
+          },
+          "body": {
+            "en": "Under Admin › Models, you can now save an API key for a provider that has none. If you use vLLM without a key, you can leave the field blank when editing the provider.",
+            "sv": "Under Administratör › Modeller kan du nu spara en API-nyckel för en leverantör som saknar en. Om du använder vLLM utan nyckel kan du lämna fältet tomt när du redigerar leverantören."
+          }
+        },
+        {
+          "id": "beta-model-limits-keep-what-you-type",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "Correct a token limit before the model is created",
+            "sv": "Rätta en tokengräns innan modellen skapas"
+          },
+          "body": {
+            "en": "When you add a model in the beta web app, a token limit that is not a positive whole number now stays in the field, and the field says what you can enter. No model is created until you have corrected it. Before, Eneo could use another number than the one you typed.",
+            "sv": "När du lägger till en modell i webbappens beta står en tokengräns som inte är ett positivt heltal nu kvar i fältet, och fältet säger vad du kan ange. Ingen modell skapas förrän du har rättat den. Tidigare kunde Eneo använda ett annat tal än det du skrev."
           }
         },
         {

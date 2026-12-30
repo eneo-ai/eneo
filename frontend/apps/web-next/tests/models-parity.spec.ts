@@ -291,6 +291,22 @@ test.describe("model parity on a touch screen", () => {
     isMobile: true,
     colorScheme: "dark"
   });
+  test("shows why a migration is blocked without scrolling the dialog sideways", async ({
+    page
+  }) => {
+    await fixtures(page);
+    await page.goto("/admin/models");
+    await page.getByRole("button", { name: "Fler åtgärder för Zeta fixture", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Migrera", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Migrera modell", exact: true });
+    await dialog.getByRole("combobox", { name: "Migreringsmål" }).click();
+    await page.getByRole("option", { name: "Public fixture", exact: true }).click();
+    await expect(dialog.getByRole("checkbox", { name: /vill tvinga igenom den/ })).toBeVisible();
+    // The table of resources is wider than the phone and scrolls in its own frame.
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await dialog.screenshot({ path: test.info().outputPath("models-migration-touch-dark.png") });
+  });
+
   test("chooses E5 and hosting before adding an embedding model without horizontal page overflow", async ({
     page
   }) => {

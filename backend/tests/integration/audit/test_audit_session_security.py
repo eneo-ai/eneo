@@ -60,6 +60,35 @@ async def test_environment_aware_cookies_in_development(
         monkeypatch.setattr(settings, "testing", original_testing)
 
 
+async def test_only_the_server_decides_when_the_session_ends(
+    client, auth_headers, redis_client
+):
+    """A cookie with an end of its own would be forgotten in the middle of the
+    work. The server's hour counts from the latest use."""
+    created = await client.post(
+        "/api/v1/audit/access-session",
+        json={
+            "category": "compliance_audit",
+            "description": "Testing how long the access lasts",
+        },
+        headers=auth_headers,
+    )
+    cookie = created.headers["set-cookie"].lower()
+    assert "max-age" not in cookie
+    assert "expires" not in cookie
+
+    session_id = created.cookies["audit_session_id"]
+    await redis_client.expire(f"audit_session:{session_id}", 60)
+    listed = await client.get(
+        "/api/v1/audit/logs",
+        headers=auth_headers,
+        cookies={"audit_session_id": session_id},
+    )
+
+    assert listed.status_code == 200
+    assert await redis_client.ttl(f"audit_session:{session_id}") > 3500
+
+
 @pytest.mark.asyncio
 async def test_redis_error_handling_on_session_creation(client, auth_headers):
     """Test that Redis errors return 503 with helpful message."""

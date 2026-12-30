@@ -110,6 +110,20 @@ class TestOfficeDocuments:
         with pytest.raises(GeneratedDocumentRejected, match="size limit"):
             validate_generated_document(bomb, DOCX_MIME_TYPE)
 
+    def test_the_refusal_of_a_large_part_does_not_name_it(self):
+        """The refusal is logged, and the tool chose the part's name."""
+        document = _package(
+            {
+                "[Content_Types].xml": _CONTENT_TYPES,
+                "word/document.xml": b"<w:document/>",
+                "a private answer.rels": b" " * (1024 * 1024 + 1),
+            },
+            compression=zipfile.ZIP_STORED,
+        )
+        with pytest.raises(GeneratedDocumentRejected) as refused:
+            validate_generated_document(document, DOCX_MIME_TYPE)
+        assert str(refused.value) == "A package part is too large"
+
 
 class TestPdf:
     def test_accepts_a_plain_pdf(self):

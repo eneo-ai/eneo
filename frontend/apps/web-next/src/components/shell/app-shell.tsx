@@ -150,9 +150,10 @@ export function AppShellFrame({
           (viewport-fit=cover): the frame keeps the top and the sides clear,
           and from 768 px the bottom too; on phones main#main-content keeps
           the bottom clear. The surface fills the window edge to edge at every
-          width: no backdrop shows around it. group/shell: the top bar hides
-          while the page has its own header. */}
-      <div className="group/shell bg-ax-surface wide:pb-[env(safe-area-inset-bottom,0px)] flex h-svh flex-col pt-[env(safe-area-inset-top,0px)] pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)]">
+          width: no backdrop shows around it. dvh, not svh: Safari shrinks only
+          dvh for the keyboard (interactive-widget=resizes-content, iOS 27.3).
+          group/shell: the top bar hides while the page has its own header. */}
+      <div className="group/shell bg-ax-surface wide:pb-[env(safe-area-inset-bottom,0px)] flex h-dvh flex-col pt-[env(safe-area-inset-top,0px)] pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)]">
         <a
           href="#main-content"
           className="focus:bg-ax-surface focus:text-ax-text focus:rounded-ax-element focus:border-ax-border-strong focus:shadow-ax-med focus-visible:outline-ring sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:border focus:px-3 focus:py-2 focus-visible:outline-2 focus-visible:outline-offset-2"

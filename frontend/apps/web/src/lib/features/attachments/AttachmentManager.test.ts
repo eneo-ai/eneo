@@ -20,7 +20,7 @@ function manager(concurrency = 5) {
       new Promise<UploadedFile>((resolve, reject) => {
         uploads.push({ file, resolve, reject, abort: abortController });
         abortController.signal.addEventListener("abort", () =>
-          reject(new Error("Cancelled after receiving abort signal."))
+          reject(abortController.signal.reason)
         );
       })
   );
@@ -83,7 +83,7 @@ describe("awaitUploads", () => {
     expect(get(state.attachments).map((attachment) => attachment.file.name)).toEqual(["b.txt"]);
   });
 
-  it("rejects when a listed attachment is removed before it finished", async () => {
+  it("stops waiting for a removed attachment without reporting an upload error", async () => {
     const { queueValidUploads, state, awaitUploads } = manager();
     queueValidUploads([file("a.txt")]);
     const [attachment] = get(state.attachments);
@@ -91,6 +91,8 @@ describe("awaitUploads", () => {
 
     attachment.remove();
     await expect(ready).rejects.toMatchObject({ reason: "failed" });
+    expect(get(state.attachments)).toEqual([]);
+    expect(get(state.uploadError)).toBeNull();
   });
 
   it("rejects on an abort signal without cancelling the upload itself", async () => {
@@ -122,11 +124,11 @@ describe("awaitUploads", () => {
     });
   });
 
-  it("lets a failed upload pass unnoticed when nobody is waiting for it", async () => {
+  it("reports an upload failure containing 'Cancelled' when the upload was not aborted", async () => {
     const { queueValidUploads, uploads, state } = manager();
     queueValidUploads([file("a.txt")]);
 
-    uploads[0].reject(new Error("boom"));
+    uploads[0].reject(new Error("Cancelled by server"));
     await settled();
     expect(get(state.attachments)).toEqual([]);
     expect(get(state.uploadError)).toContain("a.txt");

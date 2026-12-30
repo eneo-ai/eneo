@@ -10,6 +10,7 @@ import { PHONE_VIEWPORT, setViewport } from "@/test/setup-dom";
 import { Composer } from "./composer";
 import { ChatTools } from "./mcp-controls";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
+import { ReadingContext } from "./reading-context";
 import { useAttachments } from "./use-attachments";
 
 afterEach(cleanup);
@@ -158,6 +159,17 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("sends once for a Return that is held down", () => {
+    const onSubmit = vi.fn();
+    // The text is back while the key is still down: the question was refused at once.
+    renderComposer({ onSubmit, initial: "Lång fråga" });
+    const textarea = screen.getByRole("textbox");
+    expect(fireEvent.keyDown(textarea, { key: "Enter", repeat: true })).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("only suggests typing when the assistant does not accept files", () => {
     renderComposer({
       chatPartner: {
@@ -200,13 +212,13 @@ describe("Composer", () => {
 
   it("says why it cannot send when the caller blocks it, and keeps the draft", () => {
     const onSubmit = vi.fn();
-    renderComposer({ onSubmit, initial: "Lång fråga", sendBlocked: "Konversationen är full." });
+    renderComposer({ onSubmit, initial: "Lång fråga", sendBlocked: "Du är offline." });
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     act(() => {
       fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
     });
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(descriptionOf(textarea)).toContain("Konversationen är full.");
+    expect(descriptionOf(textarea)).toContain("Du är offline.");
     expect(textarea.value).toBe("Lång fråga");
   });
 
@@ -278,6 +290,78 @@ describe("Composer", () => {
     setViewport("phone");
     renderComposer();
     expect(screen.getByText(/Kontrollera viktiga uppgifter/)).toBeTruthy();
+  });
+
+  it("gives the note's room to the conversation while a phone's reader writes", async () => {
+    setViewport(PHONE_VIEWPORT);
+    renderComposer();
+    const field = screen.getByRole("textbox");
+    const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+
+    act(() => field.focus());
+    // Not during the tap itself: Send stays under the finger until the click.
+    expect(note.className).not.toContain("phone:hidden");
+    await waitFor(() => expect(note.className).toContain("phone:hidden"));
+
+    act(() => field.blur());
+    expect(note.className).toContain("phone:hidden");
+    await waitFor(() => expect(note.className).not.toContain("phone:hidden"));
+  });
+
+  it("keeps the note while writing with a mouse and a keyboard", async () => {
+    renderComposer();
+    act(() => screen.getByRole("textbox").focus());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(screen.getByText(/Kontrollera viktiga uppgifter/).className).not.toContain("hidden");
+  });
+
+  describe("while the reader is back in the conversation", () => {
+    function renderReading(props: Parameters<typeof Harness>[0] = {}) {
+      const stopReading = vi.fn();
+      const view = renderInApp(
+        <ReadingContext value={{ isReading: true, stopReading }}>
+          <Harness {...props} />
+        </ReadingContext>
+      );
+      const isOneRow = () => screen.getByRole("textbox").className.includes("phone:h-7");
+      return { ...view, stopReading, isOneRow };
+    }
+
+    it("is one row on a phone, whole again once the reader writes in it", async () => {
+      setViewport(PHONE_VIEWPORT);
+      const { container, stopReading, isOneRow } = renderReading({ initial: "Hej" });
+      expect(isOneRow()).toBe(true);
+      const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+      expect(note.className).toContain("phone:hidden");
+      await expectNoAxeViolations(container);
+
+      act(() => screen.getByRole("textbox").focus());
+      // Not during the tap itself: Send stays under the finger until the click.
+      expect(isOneRow()).toBe(true);
+      expect(stopReading).not.toHaveBeenCalled();
+      await waitFor(() => expect(isOneRow()).toBe(false));
+      expect(stopReading).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays whole with a mouse and a keyboard", () => {
+      expect(renderReading().isOneRow()).toBe(false);
+    });
+
+    it.each([
+      ["the context is full", { sendBlocked: "Kontexten är full" }],
+      ["no model can answer", { unavailable: "Ingen modell" }]
+    ])("stays whole when %s", (_, props) => {
+      setViewport(PHONE_VIEWPORT);
+      expect(renderReading(props).isOneRow()).toBe(false);
+    });
+
+    it("says why an empty question cannot be sent, whole again", () => {
+      setViewport(PHONE_VIEWPORT);
+      const { isOneRow } = renderReading();
+      fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+      expect(isOneRow()).toBe(false);
+      expect(descriptionOf(screen.getByRole("textbox"))).toContain("Skriv");
+    });
   });
 
   it("has no axe violations", async () => {

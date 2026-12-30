@@ -144,11 +144,6 @@
       "count": 7
     }
   },
-  "src/lib/features/insights/components/InsightsConversationTable.svelte": {
-    "eneo/no-raw-color": {
-      "count": 1
-    }
-  },
   "src/lib/features/spaces/components/SpaceSelector.svelte": {
     "eneo/no-raw-color": {
       "count": 2
@@ -246,7 +241,7 @@
   },
   "src/routes/(app)/admin/usage/users/[userId]/+page.svelte": {
     "eneo/no-raw-color": {
-      "count": 3
+      "count": 1
     }
   },
   "src/routes/(app)/dashboard/+page.svelte": {
