@@ -1123,7 +1123,71 @@ describe("WrapperDetail documents", () => {
     expect(await screen.findByText("Visar 51–70 av 70 · Total storlek 70 kB")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
     await screen.findByRole("button", { name: /Dokument 1\.docx/ });
-    expect(screen.getByText("Visar 1–50 av 70 · Total storlek 70 kB")).toBeTruthy();
+    await screen.findByText("Visar 1–50 av 70 · Total storlek 70 kB");
+  });
+
+  it("refreshes cached documents when only the folder size changed, also after a failure", async () => {
+    const pages = documentPages(() => 51);
+    const first = pages({});
+    first.items[0]!.size = 1024 * 1024;
+    first.total_size = 1024 * 1024 + 50 * 1024;
+    state.documents.i1 = first;
+    show([mall, protokoll], `${WRAPPER_PAGE}?folder=i1`);
+    await screen.findByText("1 MB");
+
+    // A sync replaced the large file. The next page still counts 51 documents.
+    const refresh = Promise.withResolvers<never>();
+    state.documents.i1 = (query: Query) => (query.offset ? pages(query) : refresh.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await screen.findByText("Visar 51–51 av 51 · Total storlek 51 kB");
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+
+    function expectCachedPage() {
+      expect(screen.getByText("1 MB")).toBeTruthy();
+      expect(screen.getByText("Visar 1–50 av 51")).toBeTruthy();
+    }
+    await waitFor(() =>
+      expect(state.requests.filter((r) => r === "documents i1 0")).toHaveLength(2)
+    );
+    expectCachedPage();
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expectCachedPage();
+
+    state.documents.i1 = pages;
+    fireEvent.click(retry);
+    await screen.findByText("Visar 1–50 av 51 · Total storlek 51 kB");
+    expect(screen.queryByText("1 MB")).toBeNull();
+  });
+
+  it("refreshes a cached sort when a document grows without changing the count", async () => {
+    const page = documentPages(() => 1);
+    state.documents.i1 = page({});
+    show([mall, protokoll], `${WRAPPER_PAGE}?folder=i1`);
+    await screen.findByText("Visar 1–1 av 1 · Total storlek 1 kB");
+    function sortBy(name: string) {
+      fireEvent.click(
+        within(screen.getByRole("columnheader", { name })).getByRole("button", { name })
+      );
+    }
+    const larger = page({});
+    larger.total_size = larger.items[0]!.size = 2048;
+    state.documents.i1 = larger;
+    sortBy("Storlek");
+    await screen.findByText("Visar 1–1 av 1 · Total storlek 2 kB");
+    sortBy("Sökväg");
+    await waitFor(() =>
+      expect(state.requests.filter((r) => r === "documents i1 0")).toHaveLength(3)
+    );
+    await screen.findByText("2 kB");
+    expect(screen.queryByText("1 kB")).toBeNull();
+  });
+
+  it("keeps the range without a size if even one response lists more bytes than its total", async () => {
+    state.documents.i1 = { ...documentPages(() => 2)({}), total_size: 1536 };
+    show([mall, protokoll], `${WRAPPER_PAGE}?folder=i1`);
+    await screen.findByText("Visar 1–2 av 2");
+    expect(screen.getAllByText("1 kB")).toHaveLength(2);
   });
 
   it("keeps cached documents without a misleading range when a smaller folder fails to reload", async () => {
