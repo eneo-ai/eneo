@@ -223,8 +223,10 @@
       const value = (fieldValues[field.name] ?? "").trim();
 
       if (field.name === "api_key") {
-        // Only include the API key when the user is entering a new one.
-        if (!showApiKeyInput || !value) continue;
+        // A stored key is only replaced when its input is open. Without a
+        // stored key the input is always shown, so whatever it holds is sent.
+        const keyHidden = Boolean(provider?.masked_api_key) && !showApiKeyInput;
+        if (keyHidden || !value) continue;
         credentials[field.name] = value;
         continue;
       }
@@ -252,6 +254,12 @@
 
     if (!providerName.trim()) {
       error = m.provider_name_required();
+      return;
+    }
+    // HTML `required` accepts blanks, which buildPayload() then drops.
+    const keyField = fields.find((field) => field.name === "api_key");
+    if (keyField?.required && !provider.masked_api_key && !(fieldValues.api_key ?? "").trim()) {
+      error = m.api_credentials_required_for_provider();
       return;
     }
     if (keyRequiredForEndpointChange && !(fieldValues.api_key ?? "").trim()) {
@@ -357,7 +365,9 @@
                     type="password"
                     bind:value={fieldValues[field.name]}
                     placeholder={getFieldPlaceholder(field.name, provider.provider_type)}
-                    required={!provider.masked_api_key || keyRequiredForEndpointChange}
+                    autocomplete="new-password"
+                    required={(field.required && !provider.masked_api_key) ||
+                      keyRequiredForEndpointChange}
                   />
                   {#if keyRequiredForEndpointChange}
                     <Field.Description>
