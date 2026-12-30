@@ -315,7 +315,7 @@ async def test_commit_failure_records_the_job_failure_in_a_fresh_session(
     recovery_container.job_repo.return_value = AsyncMock()
     containers = [task_container, recovery_container]
 
-    async def create_container(session, user_id=None):
+    async def create_container(session, actor=None):
         return containers.pop(0)
 
     worker = worker_module.Worker()
@@ -388,7 +388,7 @@ async def test_cancelled_task_records_cancelled_in_fresh_session_after_rollback(
     recovery_container.job_repo.return_value = AsyncMock()
     containers = [task_container, recovery_container]
 
-    async def create_container(session, user_id=None):
+    async def create_container(session, actor=None):
         return containers.pop(0)
 
     worker = worker_module.Worker()
@@ -436,7 +436,9 @@ def _recovery_worker(monkeypatch, job_repo: AsyncMock):
     container.job_repo.return_value = job_repo
     worker = worker_module.Worker()
 
-    async def create_container(session, user_id=None):
+    async def create_container(session, actor=None):
+        # The failure is written without signing anybody in.
+        assert actor is None
         return container
 
     monkeypatch.setattr(worker, "_create_container", create_container)

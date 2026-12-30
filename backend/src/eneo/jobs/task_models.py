@@ -1,14 +1,99 @@
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Literal, Optional, TypedDict
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from eneo.jobs.job_models import Task
 from eneo.object_content.content import StorageKind
 
+if TYPE_CHECKING:
+    from eneo.users.user import UserInDB
+
+
+class TaskActor(TypedDict):
+    """Who a job runs as, in the fields ``TaskParams`` carries."""
+
+    user_id: UUID | None
+    service_principal_id: UUID | None
+    api_key_id: UUID | None
+    tenant_id: UUID | None
+    acting_space_id: UUID | None
+
+
+def task_actor(user: "UserInDB") -> TaskActor:
+    """The caller as a job's actor.
+
+    A person is named by ``user_id``. A service key has no person behind it:
+    the job belongs to the key's service principal, and the key's own id lets
+    the worker sign the caller in again with the same rights. A space running
+    its own scheduled work is named by ``acting_space_id``.
+    """
+    acting_space_id = getattr(user, "acting_space_id", None)
+    if isinstance(acting_space_id, UUID):
+        return {
+            "user_id": None,
+            "service_principal_id": None,
+            "api_key_id": None,
+            "tenant_id": user.tenant_id,
+            "acting_space_id": acting_space_id,
+        }
+    key = getattr(user, "active_api_key", None)
+    if key is not None and str(getattr(key.ownership, "value", key.ownership)) == (
+        "service"
+    ):
+        if key.service_principal_id is None:
+            raise ValueError("A service key without a service principal owns no job")
+        return {
+            "user_id": None,
+            "service_principal_id": key.service_principal_id,
+            "api_key_id": key.id,
+            "tenant_id": user.tenant_id,
+            "acting_space_id": None,
+        }
+    return {
+        "user_id": user.id,
+        "service_principal_id": None,
+        "api_key_id": None,
+        "tenant_id": user.tenant_id,
+        "acting_space_id": None,
+    }
+
 
 class TaskParams(BaseModel):
-    user_id: UUID
+    # Who the job runs as: a person (user_id), or a service key
+    # (service_principal_id owns the job, api_key_id signs the caller in again
+    # in the worker). tenant_id says where, when there is no person to ask.
+    user_id: UUID | None = None
+    service_principal_id: UUID | None = None
+    api_key_id: UUID | None = None
+    tenant_id: UUID | None = None
+    # The space whose own scheduled work this is; no person or service then.
+    acting_space_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def one_actor(self) -> "TaskParams":
+        if self.user_id is not None and self.service_principal_id is not None:
+            raise ValueError("A job runs as a person or a service, not both")
+        if self.acting_space_id is not None and (
+            self.user_id is not None
+            or self.service_principal_id is not None
+            or self.tenant_id is None
+        ):
+            raise ValueError("A space's own job names its organisation and nobody else")
+        if self.service_principal_id is not None and (
+            self.api_key_id is None or self.tenant_id is None
+        ):
+            raise ValueError("A service job names its key and its organisation")
+        return self
+
+    def same_actor(
+        self, user_id: UUID | None, service_principal_id: UUID | None
+    ) -> bool:
+        """Whether these params run as exactly this owner."""
+        return (
+            self.user_id == user_id
+            and self.service_principal_id == service_principal_id
+        )
 
 
 class ResourceTaskParams(TaskParams):
@@ -39,14 +124,6 @@ class UploadTask(InfoBlobTask):
     filename: str = Field(min_length=1, max_length=255)
     mimetype: str
     original_storage: KnowledgeOriginalAdmission
-
-
-class UpdateUsageStatsTaskParams(TaskParams):
-    """Parameters for updating completion model usage statistics."""
-
-    tenant_id: UUID
-    model_id: Optional[UUID] = None
-    full_recalc: bool = False
 
 
 class UploadInfoBlob(UploadTask):
@@ -112,13 +189,24 @@ def build_dispatch_envelope(
 
 
 def validate_dispatch_envelope(
-    value: object, *, task: Task, user_id: UUID
+    value: object,
+    *,
+    task: Task,
+    user_id: UUID | None,
+    service_principal_id: UUID | None = None,
+    acting_space_id: UUID | None = None,
 ) -> DispatchEnvelope:
-    """Bind the saved instructions to the task and user on the job row."""
+    """Bind the saved instructions to the task and the owner on the job row.
+
+    The owner is a person, a service principal or a space doing its own
+    work. A caller that names only a person matches only a person's job.
+    """
     envelope = _DISPATCH_ENVELOPE_ADAPTER.validate_python(value)
     if envelope.task != task:
         raise ValueError("task does not match the persisted job")
-    if envelope.params.user_id != user_id:
+    if envelope.params.acting_space_id != acting_space_id or not (
+        envelope.params.same_actor(user_id, service_principal_id)
+    ):
         raise ValueError("user does not match the persisted job")
     return envelope
 

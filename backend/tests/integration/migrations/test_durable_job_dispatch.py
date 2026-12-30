@@ -122,6 +122,9 @@ def test_sharepoint_dispatch_round_trip_and_prepared_plans(
     _, indexes = _job_schema(database_url)
     assert _IMPORTS_INDEX in indexes and _INDEX not in indexes
 
+    # The queries read every owner column of a job, so they are planned on
+    # the newest schema.
+    command.upgrade(config, "head")
     now = datetime.now(timezone.utc)
     statements = (
         (stale_dispatch_statement(now), _IMPORTS_INDEX),

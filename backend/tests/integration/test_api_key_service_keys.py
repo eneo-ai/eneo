@@ -12,12 +12,19 @@ Run with:
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from dependency_injector import providers
 
+from eneo.database.tables.ai_models_table import EmbeddingModels
 from eneo.users.user import UserAdd, UserState
+from tests.integration.info_blobs.test_info_blob_version_publication import (
+    _embedding_result,
+    _seed_active_document,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -649,6 +656,83 @@ async def test_rotated_service_key_keeps_its_principal(
         _AUTH_ENDPOINT, headers={"X-API-Key": rotated.json()["secret"]}
     )
     assert probe.status_code == 200, probe.text
+
+
+async def _collection(db_container) -> tuple[UUID, UUID]:
+    """A collection to upload to, and the embedding model it uses."""
+    async with db_container() as container:
+        group, embedding_model, _, _ = await _seed_active_document(
+            container, text="Fixture", title=f"fixture-{uuid4().hex[:6]}.txt"
+        )
+        return group.id, embedding_model.id
+
+
+async def _upload_as_key(
+    db_container, key_id: str, *, collection: tuple[UUID, UUID], title: str
+) -> str:
+    """Store a document the way the worker stores an upload the key queued:
+    signed in as the key, through the text processor."""
+    group_id, embedding_model_id = collection
+    async with db_container() as container:
+        key_user = await container.user_service().get_service_key_user(
+            key_id=UUID(key_id), tenant_id=container.user().tenant_id
+        )
+        assert key_user is not None
+    async with db_container(user=key_user) as container:
+        embedding_model = await container.session().get(
+            EmbeddingModels, embedding_model_id
+        )
+        embeddings = AsyncMock()
+        embeddings.get_embeddings.side_effect = _embedding_result
+        container.create_embeddings_service.override(providers.Object(embeddings))
+        uploaded = await container.text_processor().process_text(
+            text=f"Minutes {uuid4().hex}",
+            title=title,
+            embedding_model=embedding_model,
+            group_id=group_id,
+        )
+        return str(uploaded.id)
+
+
+async def _listed(client, secret: str) -> set[str]:
+    listed = await client.get("/api/v1/info-blobs/", headers={"X-API-Key": secret})
+    assert listed.status_code == 200, listed.text
+    return {item["id"] for item in listed.json()["items"]}
+
+
+async def test_a_service_key_lists_what_it_uploaded_also_after_rotation(
+    client, db_container, default_user_token
+):
+    created = await _create_service_key(client, token=default_user_token)
+    other = await _create_service_key(client, token=default_user_token)
+    assert created.status_code == 201, created.text
+    assert other.status_code == 201, other.text
+    key_id = created.json()["api_key"]["id"]
+    collection = await _collection(db_container)
+    uploaded = await _upload_as_key(
+        db_container, key_id, collection=collection, title="minutes.txt"
+    )
+    of_the_other = await _upload_as_key(
+        db_container,
+        other.json()["api_key"]["id"],
+        collection=collection,
+        title="budget.txt",
+    )
+
+    before = await _listed(client, created.json()["secret"])
+    rotated = await client.post(
+        f"/api/v1/api-keys/{key_id}/rotate",
+        json={},
+        headers={"Authorization": f"Bearer {default_user_token}"},
+    )
+    assert rotated.status_code == 200, rotated.text
+    after = await _listed(client, rotated.json()["secret"])
+
+    # The upload belongs to the service principal, which the new key shares.
+    assert before == {uploaded}
+    assert after == {uploaded}
+    # Another principal's upload stays out, and it sees only its own.
+    assert await _listed(client, other.json()["secret"]) == {of_the_other}
 
 
 async def test_renaming_a_service_key_renames_its_principal(

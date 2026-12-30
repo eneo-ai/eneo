@@ -91,7 +91,11 @@ async def redispatch_stale_jobs(
         try:
             task = Task(job.task)
             envelope = validate_dispatch_envelope(
-                job.dispatch_envelope, task=task, user_id=job.user_id
+                job.dispatch_envelope,
+                task=task,
+                user_id=job.user_id,
+                service_principal_id=job.service_principal_id,
+                acting_space_id=job.acting_space_id,
             )
         except (ValidationError, ValueError) as exc:
             if job.task == Task.PULL_SHAREPOINT_CONTENT:

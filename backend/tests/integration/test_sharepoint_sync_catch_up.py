@@ -1236,6 +1236,19 @@ async def _add_older_admin(c, admin_user) -> UUID:
     return old_admin
 
 
+def _owner(params) -> tuple[UUID | None, UUID | None]:
+    return params.user_id, params.acting_space_id
+
+
+async def _queued_for(db_container, job_id: UUID, params, person: UUID):
+    """The same job in a person's name: an administrator's own full sync, or a
+    job a release that synced as an administrator left in the queue."""
+    async with db_container() as c:
+        job = await c.session().get(Jobs, job_id)
+        job.user_id, job.acting_space_id = person, None
+    return params.model_copy(update={"user_id": person, "acting_space_id": None})
+
+
 @pytest.mark.parametrize(
     "timing,state",
     [
@@ -1245,7 +1258,7 @@ async def _add_older_admin(c, admin_user) -> UUID:
     ]
     + [("overtaken", "due")],
 )
-async def test_notification_after_admin_change(
+async def test_refused_full_sync_hands_a_notified_change_to_the_space(
     db_container,
     admin_user,
     app,
@@ -1256,7 +1269,8 @@ async def test_notification_after_admin_change(
     timing,
     state,
 ):
-    """A rejected manual job must hand off a real change even with catch-up off."""
+    """An administrator's full sync that is refused once they are no longer one
+    must still pass a real change on, even with catch-up off."""
     monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
     monkeypatch.setattr(
         TenantAppAuthService, "get_access_token", AsyncMock(return_value="access")
@@ -1267,9 +1281,10 @@ async def test_notification_after_admin_change(
     async with db_container() as c:
         configured = await _configure_app(c, "app-secret")
         sid = await _source(c, auth_type="tenant_app", tenant_app_id=configured.id)
-        old_admin = await _add_older_admin(c, admin_user)
+        former_admin = await _add_older_admin(c, admin_user)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        space_id = source.space_id
         if state != "cursor":
-            source = await c.session().get(IntegrationKnowledgeDB, sid)
             source.delta_token = None
             source.last_sync_status = "error"
             source.full_sync_retry_at = deadline
@@ -1277,19 +1292,18 @@ async def test_notification_after_admin_change(
     async with db_container() as c:
         await c.sharepoint_webhook_service().queue_sync_for_knowledge(sid, full=True)
     await dispatches.wait_for(1)
-    job_id, manual = dispatches.deliveries[0]
-    assert manual.user_id == old_admin
+    job_id, queued = dispatches.deliveries[0]
+    assert _owner(queued) == (None, space_id)
+    manual = await _queued_for(db_container, job_id, queued, former_admin)
     async with db_container() as c:
         await c.session().execute(
-            sa.delete(users_roles_table).where(users_roles_table.c.user_id == old_admin)
+            sa.delete(users_roles_table).where(
+                users_roles_table.c.user_id == former_admin
+            )
         )
 
     async def notify():
         async with db_container() as c:
-            eligible = await c.user_repo().list_tenant_admins(
-                tenant_id=admin_user.tenant_id
-            )
-            assert [user.id for user in eligible] == [admin_user.id]
             assert bool(await redis_client.exists(sync_lock_key(str(sid)))) == (
                 timing == "leased"
             )
@@ -1343,7 +1357,7 @@ async def test_notification_after_admin_change(
         queued = list(
             await c.session().scalars(
                 sa.select(Jobs.task).where(
-                    Jobs.status == "queued", Jobs.user_id == admin_user.id
+                    Jobs.status == "queued", Jobs.acting_space_id == space_id
                 )
             )
         )
@@ -1355,7 +1369,7 @@ async def test_notification_after_admin_change(
     ]
     await dispatches.wait_for(3 if timing == "overtaken" else 2)
     next_id, successor = dispatches.deliveries[-1]
-    assert successor.user_id == admin_user.id
+    assert _owner(successor) == (None, space_id)
     if state == "due":
         assert isinstance(successor, SharePointSyncRetry)
         assert successor.expected_retry_at == deadline
@@ -1373,7 +1387,7 @@ async def test_notification_after_admin_change(
 @pytest.mark.parametrize(
     "change", ["inactive", "demoted", "no_admin", "deleted", "deleted_no_admin"]
 )
-async def test_only_the_current_admin_can_consume_a_queued_org_sync(
+async def test_an_org_sync_in_a_persons_name_is_handed_to_the_space(
     db_container,
     admin_user,
     app,
@@ -1384,7 +1398,8 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
     path,
     change,
 ):
-    """The selected admin loses access while a single change waits in the queue."""
+    """The person loses access while a single change waits in the queue. The
+    space takes it over, whether or not any administrator is left."""
     if path == "retry":
         monkeypatch.setattr(get_settings(), "sharepoint_catch_up_after_hours", 0)
     token = AsyncMock(return_value="access")
@@ -1393,14 +1408,15 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
     async with db_container() as c:
         configured = await _configure_app(c, "app-secret")
         sid = await _source(c, auth_type="tenant_app", tenant_app_id=configured.id)
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        space_id = source.space_id
         if path in ("first-change", "retry"):
-            source = await c.session().get(IntegrationKnowledgeDB, sid)
             source.delta_token = None
             if path == "retry":
                 source.last_sync_status = "error"
                 source.full_sync_retry_at = STALE
                 source.full_sync_retry_count = 1
-        old_admin = await _add_older_admin(c, admin_user)
+        person = await _add_older_admin(c, admin_user)
     full = path == "manual-full"
     marker = (sync_pending_full_key if full else sync_pending_key)(str(sid))
     async with db_container() as c:
@@ -1416,19 +1432,20 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
             assert bool(await redis_client.exists(marker)) == (path == "retry")
             assert not await redis_client.exists(sync_pending_full_key(str(sid)))
     await dispatches.wait_for(1)
-    job_id, first = dispatches.deliveries[0]
-    assert first.user_id == old_admin
+    job_id, queued = dispatches.deliveries[0]
+    assert _owner(queued) == (None, space_id)
+    first = await _queued_for(db_container, job_id, queued, person)
     async with db_container() as c:
         if change == "demoted":
             await c.session().execute(
                 sa.delete(users_roles_table).where(
-                    users_roles_table.c.user_id == old_admin
+                    users_roles_table.c.user_id == person
                 )
             )
         elif change.startswith("deleted"):
-            await c.user_repo().soft_delete(old_admin)
+            await c.user_repo().soft_delete(person)
         else:
-            (await c.session().get(Users, old_admin)).state = "inactive"
+            (await c.session().get(Users, person)).state = "inactive"
         if change.endswith("no_admin"):
             (await c.session().get(Users, admin_user.id)).state = "inactive"
 
@@ -1444,20 +1461,10 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
             assert source.full_sync_retry_at == STALE
             assert source.full_sync_retry_count == 1
             assert not await redis_client.exists(sync_pending_full_key(str(sid)))
-    if change.endswith("no_admin"):
-        # Neither the follow-up nor periodic selection may use a disabled admin.
-        async with asyncio.timeout(5):
-            while await redis_client.exists(sync_lock_key(str(sid))):
-                await asyncio.sleep(0.01)
-        assert (await _catch_up_now())["queued"] == 0
-        assert await redis_client.exists(marker)
-        assert len(dispatches.calls) == 1
-        assert not await redis_client.exists(sync_queued_key(str(sid)))
-        return
 
     await dispatches.wait_for(2)
     job_id, next_job = dispatches.deliveries[1]
-    assert next_job.user_id == admin_user.id
+    assert _owner(next_job) == (None, space_id)
     if path == "retry":
         assert isinstance(next_job, SharePointSyncRetry)
         assert next_job.expected_retry_at == STALE
@@ -1474,8 +1481,8 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
         * 2
     )
     if path == "retry":
-        # A change of administrator need not be the last contention. A different
-        # worker can still take the lease before the successor starts.
+        # The handover need not be the last contention. A different worker can
+        # still take the lease before the successor starts.
         job_id = await _redeliver_after_busy_lease(
             db_container, redis_client, dispatches, retry_graph
         )
@@ -1500,6 +1507,48 @@ async def test_only_the_current_admin_can_consume_a_queued_org_sync(
         else:
             assert source.delta_token == "delta-after-handoff"
         assert (await c.session().get(Jobs, job_id)).status == "complete"
+
+
+async def test_an_org_sync_cannot_run_as_another_space(
+    db_container, app, dispatches, retry_graph, monkeypatch
+):
+    """A space syncs only the sources that are in it."""
+    token = AsyncMock(return_value="access")
+    monkeypatch.setattr(TenantAppAuthService, "get_access_token", token)
+    async with db_container() as c:
+        configured = await _configure_app(c, "app-secret")
+        sid = await _source(c, auth_type="tenant_app", tenant_app_id=configured.id)
+        tenant_id = c.user().tenant_id
+        org_space_id = await c.session().scalar(
+            sa.select(Spaces.id).where(
+                Spaces.tenant_id == tenant_id,
+                Spaces.user_id.is_(None),
+                Spaces.tenant_space_id.is_(None),
+            )
+        )
+        other = Spaces(
+            name=f"catch-up-other-{uuid4()}",
+            tenant_id=tenant_id,
+            tenant_space_id=org_space_id,
+        )
+        c.session().add(other)
+        await c.session().flush()
+        other_id = other.id
+        await c.sharepoint_webhook_service().queue_sync_for_knowledge(sid, full=True)
+    await dispatches.wait_for(1)
+    job_id, queued = dispatches.deliveries[0]
+    async with db_container() as c:
+        (await c.session().get(Jobs, job_id)).acting_space_id = other_id
+
+    stray = queued.model_copy(update={"acting_space_id": other_id})
+    assert not await pull_sharepoint_content({"job_id": str(job_id)}, stray)
+
+    token.assert_not_awaited()
+    retry_graph.get_drive_root_children.assert_not_awaited()
+    async with db_container() as c:
+        assert (await c.session().get(Jobs, job_id)).status == "failed"
+        source = await c.session().get(IntegrationKnowledgeDB, sid)
+        assert source.last_synced_at == STALE
 
 
 @pytest.mark.parametrize("manual_request", [True, False])

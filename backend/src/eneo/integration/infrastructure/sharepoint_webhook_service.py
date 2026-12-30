@@ -4,7 +4,7 @@ import hmac
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
@@ -67,6 +67,7 @@ from eneo.integration.infrastructure.sharepoint_sync_keys import (
 from eneo.jobs.job_models import Task
 from eneo.jobs.job_repo import JobRepository
 from eneo.jobs.job_service import JobService
+from eneo.jobs.task_models import TaskActor, task_actor
 from eneo.main.config import get_settings
 from eneo.main.logging import get_logger
 from eneo.observability.error_log import log_error
@@ -159,9 +160,17 @@ class _SyncState:
     marker_recently_caught_up: bool
 
 
+class SpaceActors(Protocol):
+    """Gives the made-up user a space's own scheduled work runs as."""
+
+    async def get_space_actor_user(
+        self, *, space_id: UUID, tenant_id: UUID
+    ) -> UserInDB | None: ...
+
+
 @dataclass
 class _QueueContext:
-    """Per-call caches: one tenant admin or user lookup and one JobService each."""
+    """Per-call caches: one space or user lookup and one JobService each."""
 
     users: dict[str, UserInDB] = field(default_factory=lambda: {})
     job_services: dict[str, JobService] = field(default_factory=lambda: {})
@@ -181,6 +190,7 @@ class SharepointWebhookService:
         oauth_token_repo: OauthTokenRepository,
         job_repo: JobRepository,
         user_repo: UsersRepository,
+        space_actors: SpaceActors,
         change_key_service: OfficeChangeKeyService,
         sharepoint_subscription_repo: SharePointSubscriptionRepository,
         redis_client: "aioredis.Redis",
@@ -190,6 +200,7 @@ class SharepointWebhookService:
         self.oauth_token_repo = oauth_token_repo
         self.job_repo = job_repo
         self.user_repo = user_repo
+        self.space_actors = space_actors
         self.change_key_service = change_key_service
         self.sharepoint_subscription_repo = sharepoint_subscription_repo
         self.redis_client = redis_client
@@ -561,7 +572,7 @@ class SharepointWebhookService:
         self,
         knowledge_db: IntegrationKnowledgeDBModel,
         user_integration_db: UserIntegrationDBModel,
-        user_id_for_job: UUID,
+        actor: TaskActor,
         resource_type: str,
         resource_id: str | None,
     ) -> SharepointContentTaskParam | None:
@@ -623,7 +634,7 @@ class SharepointWebhookService:
             return None
 
         return SharepointContentTaskParam(
-            user_id=user_id_for_job,
+            **actor,
             id=user_integration_db.id,
             token_id=token_id,  # None for tenant_app, UUID for user_oauth
             tenant_app_id=tenant_app_id,  # UUID for tenant_app, None for user_oauth
@@ -669,7 +680,7 @@ class SharepointWebhookService:
         its own site or drive id.
         """
         due = self._notification_retry_at(knowledge_db)
-        # With catch-up off, handing the same verified retry to a new admin
+        # With catch-up off, handing the same verified retry to the space
         # must preserve the notification if that worker also loses the lease.
         if notification_resource is not None or (due is not None and retry_at == due):
             if await self._deferred_to_running_sync(knowledge_db, due):
@@ -696,29 +707,32 @@ class SharepointWebhookService:
                     return None
             retry_at = due
         knowledge_id_str = str(knowledge_db.id)
+        # Who the job runs as. An organisation's connection has no person
+        # behind it, so its sync is the space's own work and runs as the
+        # space the knowledge is in. A personal connection syncs as its
+        # person.
         user_cache = context.users
         if user_integration_db.auth_type == "tenant_app":
-            cache_key = f"tenant_admin_{user_integration_db.tenant_id}"
+            cache_key = f"space_{knowledge_db.space_id}"
             if cache_key not in user_cache:
                 try:
-                    admin_user = await self._get_tenant_admin(
-                        user_integration_db.tenant_id
+                    space_actor = await self.space_actors.get_space_actor_user(
+                        space_id=knowledge_db.space_id,
+                        tenant_id=user_integration_db.tenant_id,
                     )
-                    user_cache[cache_key] = admin_user
-                    logger.info(
-                        f"Using tenant admin {admin_user.id} for tenant_app integration {user_integration_db.id}"
-                    )
+                    if space_actor is None:
+                        raise ValueError(f"Space {knowledge_db.space_id} not found")
+                    user_cache[cache_key] = space_actor
                 except Exception as exc:
                     log_error(
                         logger,
                         logging.WARNING,
-                        "Could not load tenant admin for tenant %s",
-                        user_integration_db.tenant_id,
+                        "Could not act as space %s for its SharePoint sync",
+                        knowledge_db.space_id,
                         error=exc,
                     )
                     return None
             user_for_job = user_cache[cache_key]
-            user_id_for_job = user_for_job.id
             job_service_key = cache_key
         else:
             if user_integration_db.user_id is None:
@@ -744,7 +758,6 @@ class SharepointWebhookService:
                     )
                     return None
             user_for_job = user_cache[user_id_str]
-            user_id_for_job = user_integration_db.user_id
             job_service_key = user_id_str
 
         resource_type, resource_id = notification_resource or (
@@ -752,10 +765,11 @@ class SharepointWebhookService:
             if knowledge_db.resource_type == "onedrive"
             else ("site", knowledge_db.site_id)
         )
+        actor = task_actor(user_for_job)
         params: SharePointSyncRetry | SharepointContentTaskParam
         if retry_at is not None:
             params = SharePointSyncRetry(
-                user_id=user_id_for_job,
+                **actor,
                 id=user_integration_db.id,
                 integration_knowledge_id=knowledge_db.id,
                 expected_retry_at=retry_at,
@@ -764,7 +778,7 @@ class SharepointWebhookService:
             resolved = await self._sync_params(
                 knowledge_db,
                 user_integration_db,
-                user_id_for_job,
+                actor,
                 resource_type,
                 resource_id,
             )
@@ -1005,7 +1019,7 @@ class SharepointWebhookService:
         )
 
     async def requeue_org_retry(self, request: SharePointSyncRetry) -> Task | None:
-        """Hand an unserved retry to the current admin without spending an attempt."""
+        """Hand an unserved retry to the source's space without spending an attempt."""
         stmt = self._retry_source(request).where(
             UserIntegrationDBModel.auth_type == "tenant_app"
         )
@@ -1024,7 +1038,10 @@ class SharepointWebhookService:
         self, request: SharePointSyncRetry, user: UserInDB
     ) -> SharepointContentTaskParam | None:
         """Resolve the binding after taking the lease. A superseded job is harmless."""
-        if request.user_id != user.id:
+        actor = task_actor(user)
+        if request.acting_space_id != actor["acting_space_id"] or not (
+            request.same_actor(actor["user_id"], actor["service_principal_id"])
+        ):
             return None
         stmt = self._retry_source(request).where(
             IntegrationKnowledgeDBModel.tenant_id == user.tenant_id
@@ -1034,16 +1051,18 @@ class SharepointWebhookService:
             return None
         source, connection = pair
         if connection.auth_type == "tenant_app":
-            # Use the current administrator selected for background work,
-            # independent of who originally imported this source.
-            if (await self._get_tenant_admin(connection.tenant_id)).id != user.id:
+            # An organisation's source syncs as the space it is in,
+            # independent of who originally imported it. A retry queued for
+            # anyone else (by an earlier release, for an administrator) is
+            # handed over to the space.
+            if actor["acting_space_id"] != source.space_id:
                 raise SharePointSyncUserUnavailable(
-                    "The administrator selected for this retry has changed"
+                    "This retry belongs to the space its source is in"
                 )
         elif connection.user_id != user.id:
             return None
         kind = "drive" if source.resource_type == "onedrive" else "site"
-        return await self._sync_params(source, connection, user.id, kind, None)
+        return await self._sync_params(source, connection, actor, kind, None)
 
     async def _catch_up_candidates(self) -> list[_CatchUpCandidate]:
         knowledge = IntegrationKnowledgeDBModel
@@ -1161,29 +1180,6 @@ class SharepointWebhookService:
             knowledge_id,
         )
         return True
-
-    async def _get_tenant_admin(self, tenant_id: UUID) -> UserInDB:
-        """Get a tenant admin user for creating jobs for tenant_app integrations.
-
-        Tenant app integrations are person-independent (user_id=None), but jobs
-        still require a user context. We use a tenant admin for this purpose.
-
-        Args:
-            tenant_id: The tenant ID
-
-        Returns:
-            A tenant admin user
-
-        Raises:
-            Exception: If no admin user is found for the tenant
-        """
-        admins = await self.user_repo.list_tenant_admins(tenant_id=tenant_id)
-        if not admins:
-            raise Exception(f"No admin users found for tenant {tenant_id}")
-
-        # The oldest admin, the same one every time: the job runs as this user,
-        # so a provider's outbound headers carry this admin's attributes.
-        return admins[0]
 
     async def _fetch_knowledge_by_subscription(
         self, subscription_db_id: UUID

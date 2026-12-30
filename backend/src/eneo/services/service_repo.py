@@ -5,6 +5,7 @@ import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.orm import selectinload
 
+from eneo.authentication.principal import Principal
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
 from eneo.database.tables.service_table import Services
@@ -59,14 +60,26 @@ class ServiceRepository:
         s = await self._delegate.get(id)
         return await self._set_domain_completion_model(s)
 
-    async def get_for_user(
-        self, user_id: UUID, search_query: str | None = None
+    async def get_for_creator(
+        self,
+        creator: Principal,
+        search_query: str | None = None,
+        *,
+        space_id: UUID | None = None,
     ) -> list[Service | None]:
+        if not creator.is_service_key and creator.principal_user_id is None:
+            return []
         stmt = (
             sa.select(Services)
-            .where(Services.user_id == user_id)
+            .where(
+                Services.created_by_service_id == creator.principal_service_id
+                if creator.is_service_key
+                else Services.user_id == creator.principal_user_id
+            )
             .order_by(Services.created_at)
         )
+        if space_id is not None:
+            stmt = stmt.where(Services.space_id == space_id)
 
         if search_query is not None:
             stmt = stmt.filter(Services.name.like(f"%{search_query}%"))

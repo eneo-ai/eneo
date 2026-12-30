@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
+from eneo.authentication.principal import Principal
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.spaces_table import Spaces
 from eneo.help_assistants.domain.assignment_history_reason import (
@@ -136,7 +137,9 @@ async def test_get_for_user_excludes_active_helper(db_container, admin_user):
 
         await session.flush()
 
-        assistants = await container.assistant_repo().get_for_user(admin_user.id)
+        assistants = await container.assistant_repo().get_for_creator(
+            Principal.from_user(admin_user)
+        )
         returned_ids = {a.id for a in assistants}
 
         assert helper_id not in returned_ids
@@ -205,7 +208,9 @@ async def test_excludes_former_helper_with_history_only(db_container, admin_user
         await session.flush()
 
         repo = container.assistant_repo()
-        for_user_ids = {a.id for a in await repo.get_for_user(admin_user.id)}
+        for_user_ids = {
+            a.id for a in await repo.get_for_creator(Principal.from_user(admin_user))
+        }
         for_tenant_ids = {a.id for a in await repo.get_for_tenant(admin_user.tenant_id)}
 
         assert former_helper_id not in for_user_ids
@@ -237,7 +242,9 @@ async def test_returns_published_non_helper(db_container, admin_user):
         await session.flush()
 
         repo = container.assistant_repo()
-        for_user_ids = {a.id for a in await repo.get_for_user(admin_user.id)}
+        for_user_ids = {
+            a.id for a in await repo.get_for_creator(Principal.from_user(admin_user))
+        }
         for_tenant_ids = {a.id for a in await repo.get_for_tenant(admin_user.tenant_id)}
 
         assert published_id in for_user_ids
@@ -263,7 +270,9 @@ async def test_returns_regular_personal_assistant(db_container, admin_user):
         await session.flush()
 
         repo = container.assistant_repo()
-        for_user_ids = {a.id for a in await repo.get_for_user(admin_user.id)}
+        for_user_ids = {
+            a.id for a in await repo.get_for_creator(Principal.from_user(admin_user))
+        }
         for_tenant_ids = {a.id for a in await repo.get_for_tenant(admin_user.tenant_id)}
 
         assert personal_id in for_user_ids
@@ -301,7 +310,9 @@ async def test_published_does_not_override_helper_exclusion(db_container, admin_
         await session.flush()
 
         repo = container.assistant_repo()
-        for_user_ids = {a.id for a in await repo.get_for_user(admin_user.id)}
+        for_user_ids = {
+            a.id for a in await repo.get_for_creator(Principal.from_user(admin_user))
+        }
         for_tenant_ids = {a.id for a in await repo.get_for_tenant(admin_user.tenant_id)}
 
         assert published_helper_id not in for_user_ids

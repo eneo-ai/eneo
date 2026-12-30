@@ -592,7 +592,7 @@ async def _recover_missing_owner(
         return
 
     # Release the queue slot and let normal follow-up selection check the
-    # binding, current admins and retry schedule after commit.
+    # binding, who the sync runs as now and the retry schedule after commit.
     async with _sync_lease(container, params, user_unavailable=True) as (client, _):
         await _preserve_org_change(client, params)
 

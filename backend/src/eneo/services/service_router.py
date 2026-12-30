@@ -1,8 +1,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
+from eneo.authentication.auth_dependencies import (
+    get_scope_filter,
+    require_user_for_creation,
+)
 from eneo.authentication.endpoint_access import (
     Authentication,
     Authorization,
@@ -42,6 +46,10 @@ router = APIRouter()
 async def create_service(
     service_model: ServiceCreatePublic,
     container: Annotated[Container, Depends(get_container(with_user=True))],
+    # A service made here lives outside any space, so its creator is all that
+    # ties it to an organisation. A service key has no person to be that
+    # creator; it creates services in a space instead.
+    _user_for_creation: None = Depends(require_user_for_creation),
 ):
     """Create a service.
 
@@ -72,11 +80,14 @@ async def create_service(
     reason="ServiceService enforces service permissions and space membership.",
 )
 async def get_services(
+    request: Request,
     container: Annotated[Container, Depends(get_container(with_user=True))],
     name: str | None = None,
 ):
     service_service = container.service_service()
-    services = await service_service.get_services(name)
+    services = await service_service.get_services(
+        name, space_id=get_scope_filter(request).space_id
+    )
 
     return {
         "count": len(services),

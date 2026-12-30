@@ -36,6 +36,7 @@ from eneo.integration.infrastructure.detached_tasks import pending_detached_task
 from eneo.integration.infrastructure.sharepoint_subscription_service import (
     SharePointSubscriptionService,
 )
+from eneo.jobs.task_models import task_actor
 from eneo.main.container.container import Container
 from eneo.main.exceptions import (
     BadRequestException,
@@ -1120,9 +1121,10 @@ class TestCreateSpaceIntegrationKnowledge:
         oauth_token_repo.one.assert_called_once_with(
             user_integration_id=user_integration_user_oauth.id
         )
+        # Whoever staged the import and two stable ids, nothing else.
         assert job_service.queue_job.call_args.kwargs["task_params"].model_dump() == {
+            **task_actor(TEST_USER),
             "id": user_integration_user_oauth.id,
-            "user_id": TEST_USER.id,
             "integration_knowledge_id": created_knowledge.id,
         }
 
@@ -1200,9 +1202,10 @@ class TestCreateSpaceIntegrationKnowledge:
         tenant_app_auth_service.get_access_token.assert_called_once_with(
             tenant_app_client_credentials, force_refresh=False
         )
+        # Whoever staged the import and two stable ids, nothing else.
         assert job_service.queue_job.call_args.kwargs["task_params"].model_dump() == {
+            **task_actor(TEST_USER),
             "id": user_integration_tenant_app.id,
-            "user_id": TEST_USER.id,
             "integration_knowledge_id": created_knowledge.id,
         }
 

@@ -86,10 +86,34 @@ def unstarted_sharepoint_imports(
     """Only these sources can still be started or failed by the first job."""
     source = IntegrationKnowledgeDBModel
     connection = UserIntegrationDBModel
+    # An import names the person who staged it: still a user of the source's
+    # organisation and, on a personal connection, its owner.
+    staged_by_person = sa.exists().where(
+        Users.tenant_id == source.tenant_id,
+        sa.tuple_(source.id, connection.id, Users.id).in_(
+            [
+                (item.integration_knowledge_id, item.id, item.user_id)
+                for item in imports
+                if item.user_id is not None
+            ]
+        ),
+        sa.or_(connection.auth_type == "tenant_app", connection.user_id == Users.id),
+    )
+    # One that a service key staged names no person. It is bound to the key's
+    # organisation, and only an organisation's connection can serve it.
+    staged_by_service = sa.and_(
+        sa.tuple_(source.id, connection.id, source.tenant_id).in_(
+            [
+                (item.integration_knowledge_id, item.id, item.tenant_id)
+                for item in imports
+                if item.user_id is None and item.service_principal_id is not None
+            ]
+        ),
+        connection.auth_type == "tenant_app",
+    )
     return (
         sa.select(source.id)
         .join(connection, source.user_integration_id == connection.id)
-        .join(Users, Users.tenant_id == source.tenant_id)
         .join(
             TenantIntegrationDBModel,
             connection.tenant_integration_id == TenantIntegrationDBModel.id,
@@ -101,16 +125,8 @@ def unstarted_sharepoint_imports(
         .where(
             IntegrationDBModel.integration_type == "sharepoint",
             TenantIntegrationDBModel.tenant_id == source.tenant_id,
-            sa.tuple_(source.id, connection.id, Users.id).in_(
-                [
-                    (item.integration_knowledge_id, item.id, item.user_id)
-                    for item in imports
-                ]
-            ),
+            sa.or_(staged_by_person, staged_by_service),
             connection.tenant_id == source.tenant_id,
-            sa.or_(
-                connection.auth_type == "tenant_app", connection.user_id == Users.id
-            ),
             source.last_sync_status == SYNC_STATUS_NEVER,
             source.last_sync_attempted_at.is_(None),
             source.last_synced_at.is_(None),
