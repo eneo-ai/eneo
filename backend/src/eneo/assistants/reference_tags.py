@@ -5,13 +5,25 @@ from collections.abc import Sequence
 from typing import Generic, TypeVar
 from uuid import UUID, uuid4
 
-INLINE_REFERENCE_PATTERN = re.compile(r'<inref id="([0-9a-f]{8})"/>')
-# Every tag is this long, so a tag ending in new text starts at most this many
-# characters minus one before it.
-_TAG_LENGTH = len('<inref id="00000000"/>')
+# A citation that names a source, in every form the chat clients read. The
+# sources it finds are the ones stored with the answer, so a form it missed
+# would show its source once and lose it when the answer is opened again.
+INLINE_REFERENCE_PATTERN = re.compile(r'<inref\s+id="([0-9a-fA-F]{8})"\s*/?>')
 
-# A citation in every form the chat clients read.
-_CITATION = re.compile(r'<inref\s+id="[^"<>]*"\s*/?>|</inref>')
+# A complete tag can also name an unknown source. Its id cannot cross a line
+# break or contain another tag.
+_TAG_WITH_ID = r'<inref\s+id="[^"<>\r\n]*'
+_CITATION = re.compile(_TAG_WITH_ID + r'"\s*/?>|</inref>')
+
+# A prefix of a reference. A closing quote requires all eight hex digits.
+_UNFINISHED_CITATION = re.compile(
+    r'<inref(?:\s+(?:id?|id=|id="(?:[0-9a-fA-F]{0,8}|[0-9a-fA-F]{8}"\s*/?))?)?'
+)
+
+# A widget cannot retract an unknown id once sent. Hold every id that the
+# complete-tag rule would remove, but only until the tag breaks or the stream
+# ends. The stricter reference rule above then decides what was cut off.
+_PENDING_IDENTIFIER = re.compile(_TAG_WITH_ID + r'(?:"\s*/?)?')
 
 TBlob = TypeVar("TBlob")
 
@@ -31,16 +43,26 @@ def is_display_only_mime(mime_type: str | None) -> bool:
     return (mime_type or "").startswith("image/")
 
 
+def cited_source_ids(text: str) -> list[str]:
+    """The sources a text cites, each once, in the order first cited."""
+    return list(
+        dict.fromkeys(tag.lower() for tag in INLINE_REFERENCE_PATTERN.findall(text))
+    )
+
+
 def validate_inline_references(text: str, aliases: dict[str, str]) -> str:
-    """Keep only tags grounded in this specialist's own unambiguous sources."""
+    """Keep only tags grounded in this specialist's own unambiguous sources,
+    written in the one form the model is asked for."""
 
     def resolve(match: re.Match[str]) -> str:
         tag = INLINE_REFERENCE_PATTERN.fullmatch(match[0])
-        if tag and (source_id := aliases.get(tag[1])):
+        if tag and (source_id := aliases.get(tag[1].lower())):
             return f'<inref id="{source_id}"/>'
         return "[source unavailable]"
 
-    return _CITATION.sub(resolve, text)
+    # The closing tags go first, so a tag that their removal completes is
+    # checked too.
+    return _CITATION.sub(resolve, text.replace("</inref>", ""))
 
 
 def _blob_id(blob: object) -> object:
@@ -58,40 +80,45 @@ def _without_citations(text: str) -> str:
     return "".join(kept) + text[start:]
 
 
-def _opens_citation(fragment: str) -> bool:
-    # No length limit: a tag may hold any spacing and id, and a cap would let
-    # a long one out whole.
-    return (
-        fragment.startswith("<inref")
-        and fragment[6:7].isspace()
-        and ">" not in fragment
-    )
-
-
 def _may_become_citation(fragment: str) -> bool:
     return (
         "<inref".startswith(fragment)
         or "</inref".startswith(fragment)
-        or _opens_citation(fragment)
+        or _UNFINISHED_CITATION.fullmatch(fragment) is not None
     )
+
+
+def _settled_length(text: str, *, hide_unknown: bool = False) -> int:
+    """How much of a text that goes on no later chunk can make a citation of."""
+    tag = text.rfind("<")
+    if tag == -1:
+        return len(text)
+    fragment = text[tag:]
+    if _may_become_citation(fragment) or (
+        hide_unknown and _PENDING_IDENTIFIER.fullmatch(fragment)
+    ):
+        return tag
+    return len(text)
 
 
 def strip_inline_references(text: str) -> str:
     """The answer without its citations, also one it was cut off inside, which
     still names the source it was citing."""
-    text = _without_citations(text)
+    # Looked for first. One that the next citation breaks off would seem to end
+    # the answer once that is out.
     tag = text.rfind("<")
-    if tag != -1 and _opens_citation(text[tag:]):
-        return text[:tag].rstrip(" \t")
-    return text
+    if tag != -1 and _UNFINISHED_CITATION.fullmatch(text[tag:]):
+        text = text[:tag].rstrip(" \t")
+    return _without_citations(text)
 
 
 class InlineReferenceStripper:
     """``strip_inline_references`` for an answer that arrives in chunks.
 
-    An ending that a later chunk could turn into a citation is held back: an
-    unfinished tag and the spaces before it. What is released, joined, equals
-    ``strip_inline_references`` of the whole answer.
+    Hold a possible tag and the spaces before it. An open id may still turn
+    out to name an unknown source. A line break in it releases the paragraph,
+    and flush keeps the text of any id that could not become a reference.
+    Joined, the chunks equal ``strip_inline_references`` of the whole answer.
     """
 
     # One stripper lives for each streaming answer: keep its state small.
@@ -105,11 +132,10 @@ class InlineReferenceStripper:
         return self._release(self._held + text, strip_spaces=False)
 
     def strip(self, text: str) -> str:
-        return self._release(_without_citations(self._held + text))
+        return _without_citations(self._release(self._held + text))
 
     def _release(self, window: str, *, strip_spaces: bool = True) -> str:
-        tag = window.rfind("<")
-        end = tag if tag != -1 and _may_become_citation(window[tag:]) else len(window)
+        end = _settled_length(window, hide_unknown=True)
         if strip_spaces or end < len(window):
             end = len(window[:end].rstrip(" \t"))
         self._held = window[end:]
@@ -121,31 +147,46 @@ class InlineReferenceStripper:
         return strip_inline_references(held)
 
 
+class InlineReferenceReader:
+    """``cited_source_ids`` for an answer that arrives in chunks."""
+
+    # One reader lives for each streaming answer: keep its state small.
+    __slots__ = ("_unfinished",)
+
+    def __init__(self) -> None:
+        self._unfinished = ""
+
+    def read(self, text: str) -> list[str]:
+        """The sources cited by the tags that this chunk ends."""
+        window = self._unfinished + text
+        self._unfinished = window[_settled_length(window) :]
+        return cited_source_ids(window)
+
+
 class InlineReferenceScanner(Generic[TBlob]):
     """The blobs a streaming answer cites, scanning only what each chunk adds.
 
     Gives what ``get_references`` gives for the whole answer so far: blobs in
     the order first cited, each once, a cited id resolving to the first blob
-    whose id starts with it. A tag cannot start inside another, so rescanning
-    from one tag length before the old end finds every tag the new text ends.
-    Each cited id is resolved once, the first time it is seen.
+    whose id starts with it. Each cited id is resolved once, the first time it
+    is seen.
     """
 
     # One scanner lives for each streaming answer: keep its state small.
-    __slots__ = ("_blobs", "_cited", "_references", "_scanned")
+    __slots__ = ("_blobs", "_cited", "_reader", "_references", "_scanned")
 
     def __init__(self, info_blobs: Sequence[TBlob]) -> None:
         self._blobs = info_blobs
-        self._cited: dict[str, None] = {}
+        self._cited: set[str] = set()
+        self._reader = InlineReferenceReader()
         self._references: list[TBlob] = []
         self._scanned = 0
 
     def references(self, answer: str) -> list[TBlob]:
-        start = max(0, self._scanned - _TAG_LENGTH + 1)
-        for blob_id in INLINE_REFERENCE_PATTERN.findall(answer, start):
+        for blob_id in self._reader.read(answer[self._scanned :]):
             if blob_id in self._cited:
                 continue
-            self._cited[blob_id] = None
+            self._cited.add(blob_id)
             blob = next(
                 (b for b in self._blobs if str(_blob_id(b))[:8] == blob_id), None
             )

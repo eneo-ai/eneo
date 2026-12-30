@@ -6,23 +6,20 @@
   import NameDialog from "$lib/components/NameDialog.svelte";
   import { getChatService } from "../../ChatService.svelte";
   import type { ConversationSparse } from "@eneo/eneo-js";
+  import { focusAfterRemoval } from "$lib/core/focus/focusAfterRemoval";
   import { m } from "$lib/paraglide/messages";
 
   export let conversation: ConversationSparse;
-  export let onConversationDeleted: ((conversation: ConversationSparse) => void) | undefined =
-    undefined;
 
   const chat = getChatService();
 
   const untitled = m.chat_history_untitled();
 
-  async function deleteConversation() {
-    await chat.deleteConversation(conversation);
-    onConversationDeleted?.(conversation);
-  }
+  let actions: HTMLElement;
+  let removal: ReturnType<typeof focusAfterRemoval> | undefined;
 </script>
 
-<div class="flex items-center justify-end gap-2">
+<div bind:this={actions} class="flex items-center justify-end gap-2">
   <!-- Rename -->
   <NameDialog
     title={m.chat_history_rename()}
@@ -45,7 +42,14 @@
   <ConfirmDialog
     title={m.delete_conversation()}
     confirmLabel={m.delete()}
-    onConfirm={deleteConversation}
+    errorDisplay="inline"
+    onConfirm={() => {
+      removal = focusAfterRemoval(actions);
+      return chat.deleteConversation(conversation);
+    }}
+    onCloseAutoFocus={(event) => {
+      if (removal?.settle()) event.preventDefault();
+    }}
   >
     {#snippet trigger({ props })}
       <Button {...props} variant="destructive" size="icon" aria-label={m.delete_conversation()}>

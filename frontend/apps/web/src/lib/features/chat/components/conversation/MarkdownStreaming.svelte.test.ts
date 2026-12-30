@@ -50,6 +50,51 @@ describe("Markdown while streaming", () => {
     expect(probe().dataset.mounted).toBe("doc-b");
   });
 
+  it("leaves out a citation that the answer was stopped in", async () => {
+    const tag = '<inref id="aaaaaaaa"/>';
+    for (let end = "<inref".length; end < tag.length; end++) {
+      const { container } = render(Markdown, {
+        source: `Se taxan ${tag.slice(0, end)}`,
+        customRenderers: { inref: InrefProbe }
+      });
+      expect(container.textContent?.trim()).toBe("Se taxan");
+    }
+    // Text that shows no citations is left as it is.
+    const { container } = render(Markdown, { source: "Se <inref" });
+    expect(container.textContent?.trim()).toBe("Se <inref");
+  });
+
+  it("keeps a date that starts inside an unclosed quote", () => {
+    const { container } = render(Markdown, {
+      source: 'Ansök <inref id="a5477f85.31/03.',
+      customRenderers: { inref: InrefProbe }
+    });
+    expect(container.textContent).toContain("31/03.");
+  });
+
+  it("keeps the text after a citation that is never finished", async () => {
+    const { container } = render(Markdown, {
+      source: 'Ansök <inref id="aaaaaaaa"/\n\nSista dagen är **31 mars**.',
+      customRenderers: { inref: InrefProbe }
+    });
+    expect(container.textContent).toContain("Sista dagen är 31 mars.");
+  });
+
+  it("shows a citation that comes right after one that is never finished", async () => {
+    const { container } = render(Markdown, {
+      source: 'Ansök <inref id="aaaaaaaa<inref id="bbbbbbbb"/>31/03.',
+      customRenderers: { inref: InrefProbe }
+    });
+    const probe = container.querySelector("[data-inref-probe]") as HTMLElement | null;
+    expect(probe?.dataset.current).toBe("bbbbbbbb");
+    expect(container.textContent).toContain("31/03.");
+  });
+
+  it.each(["<", "1 <<", "</"])("shows an answer that ends with %j in full", async (source) => {
+    const { container } = render(Markdown, { source, customRenderers: { inref: InrefProbe } });
+    expect(container.textContent?.trim()).toBe(source);
+  });
+
   it("keeps its extensions private to the component instead of the global marked", async () => {
     for (let i = 0; i < 25; i++) {
       render(Markdown, { source: `Message ${i} with <inref id="ref-${i}"/>` });

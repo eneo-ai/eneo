@@ -617,10 +617,13 @@ class AssistantDelegation:
                     "timeout" if self.budget.remaining_seconds <= 0 else "cancelled",
                 )
                 raise
-            except Exception:
+            except Exception as exc:
                 consultation.status = "failed"
-                logger.exception(
+                log_error(
+                    logger,
+                    logging.ERROR,
                     "Specialist consultation failed",
+                    error=exc,
                     extra={"consultation_id": str(consultation.id)},
                 )
             finally:

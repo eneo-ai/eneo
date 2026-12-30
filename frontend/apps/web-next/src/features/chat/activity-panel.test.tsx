@@ -172,7 +172,6 @@ describe("ActivityPanel", () => {
     const steps = within(panel).getByRole("tabpanel", { name: "Steg" });
     expect(within(steps).getByText("Sökte i kunskap")).toBeTruthy();
     expect(within(steps).getByText("Upphandlingspolicy")).toBeTruthy();
-    expect(within(steps).getByText("2 träffar")).toBeTruthy();
     expect(within(steps).getByText("Resonerade")).toBeTruthy();
     expect(within(steps).getByText("Skrev svaret")).toBeTruthy();
     expect(within(steps).getByText("Claude Haiku 4.5 · 1 842 tokens")).toBeTruthy();
@@ -184,6 +183,34 @@ describe("ActivityPanel", () => {
     fireEvent.keyDown(stepsTab, { key: "Escape" });
     expect(screen.queryByRole("complementary", { name: "Aktivitet för svaret" })).toBeNull();
     expect(pill.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("tells how many documents a search found, as long as that is known", () => {
+    const session: Part = {
+      type: "data-session",
+      data: {
+        session_id: "session-1",
+        completion_model: null,
+        files: [],
+        web_search_references: [],
+        mcp_tool_references: []
+      }
+    };
+    const steps = (parts: Part[]) => (
+      <StepList
+        activity={deriveActivity({ ...message, parts }, { knowledge })}
+        durations={null}
+        sessionId={null}
+      />
+    );
+    const view = renderInApp(steps([session, ...message.parts]));
+    expect(screen.getByText("2 träffar")).toBeTruthy();
+
+    // Opened again: only the cited documents are saved with the answer.
+    view.rerender(steps(message.parts));
+    expect(screen.getByText("Sökte i kunskap")).toBeTruthy();
+    expect(screen.getByText("Upphandlingspolicy")).toBeTruthy();
+    expect(screen.queryByText(/träff/)).toBeNull();
   });
 
   it("keeps reasoning and tool call details behind disclosures", () => {
@@ -220,6 +247,88 @@ describe("ActivityPanel", () => {
     expect(link.getAttribute("href")).toBe("https://riksdagen.se/lou");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(items[1]!.textContent).toContain("riksdagen.se");
+  });
+
+  /** The sources of an answer that was given one and cites none. */
+  function uncited(state: "streaming" | "done") {
+    const excerpt: Part = {
+      type: "data-mcp-tool-references",
+      data: {
+        mcp_tool_references: [
+          {
+            id: "aaaaaaaa-1111",
+            uri: "eneo://info-blob/policy#chunk-1",
+            mime_type: "text/plain",
+            content: "Gränsen är 700 000 kr.",
+            meta: { title: "Upphandlingspolicy" },
+            tool_call_id: "call-1"
+          }
+        ]
+      }
+    } as Part;
+    const session: Part = {
+      type: "data-session",
+      data: {
+        session_id: "session-1",
+        completion_model: null,
+        files: [],
+        web_search_references: [],
+        mcp_tool_references: []
+      }
+    };
+    return (
+      <ActivityPanelBody
+        messageId={message.id}
+        activity={deriveActivity(
+          { ...message, parts: [session, excerpt, { type: "text", text: "Jag vet inte.", state }] },
+          { streaming: state === "streaming" }
+        )}
+        durations={null}
+        sessionId={null}
+        tab="sources"
+        onTabChange={vi.fn()}
+        focusSource={null}
+      />
+    );
+  }
+
+  it("leaves focus among the sources when what was read is not one of them any more", async () => {
+    const view = renderInApp(uncited("streaming"));
+    const trigger = screen.getByRole("button", { name: /^Upphandlingspolicy/ });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: /^Upphandlingspolicy/ });
+
+    // The answer is finished, and cites nothing.
+    view.rerender(uncited("done"));
+    expect(trigger.isConnected).toBe(false);
+    expect(screen.getByRole("dialog", { name: /^Upphandlingspolicy/ })).toBe(dialog);
+    expect(within(dialog).getByText("Gränsen är 700 000 kr.")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Klar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const sources = screen.getByRole("tabpanel", { name: "Källor" });
+    await waitFor(() => expect(document.activeElement).toBe(sources));
+  });
+
+  it("keeps focus among the sources when the one that has it goes", async () => {
+    const view = renderInApp(uncited("streaming"));
+    screen.getByRole("button", { name: /^Upphandlingspolicy/ }).focus();
+
+    view.rerender(uncited("done"));
+
+    const sources = screen.getByRole("tabpanel", { name: "Källor" });
+    await waitFor(() => expect(document.activeElement).toBe(sources));
+  });
+
+  it("takes no focus when a source goes that did not have it", async () => {
+    const view = renderInApp(uncited("streaming"));
+    (document.activeElement as HTMLElement).blur();
+
+    view.rerender(uncited("done"));
+
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("focuses the source a citation opened", async () => {

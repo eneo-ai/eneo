@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import contextlib
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import RouteContext
+from starlette.requests import Request
 from starlette.routing import BaseRoute
 
 from eneo.authentication.auth_models import (
@@ -19,6 +23,20 @@ from eneo.authentication.auth_models import (
 )
 from eneo.authentication.endpoint_access import Authentication, access_for
 from eneo.server.endpoint_routes import endpoint_routes
+from eneo.users.user_service import UserService
+
+
+def sign_in_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let an API key sign in on the service under test. Its own database
+    connection is left to the integration tests."""
+
+    @contextlib.asynccontextmanager
+    async def admission(
+        self: UserService, _request: Request | None
+    ) -> AsyncGenerator[UserService]:
+        yield self
+
+    monkeypatch.setattr(UserService, "_api_key_admission", admission)
 
 
 def make_api_key(

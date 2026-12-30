@@ -2,18 +2,10 @@
     Copyright (c) 2024 Sundsvalls Kommun
 */
 
-import { CalendarDate } from "@internationalized/date";
+import { lastDays, periodQuery } from "$lib/core/helpers/period";
 
 export const load = async (event) => {
   const { eneo } = await event.parent();
-
-  const now = new Date();
-  const today = new CalendarDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  const dateRange = {
-    startDate: today.subtract({ days: 30 }).toString(),
-    // We add one day so the end day includes the whole day. otherwise this would be interpreted as 00:00
-    endDate: today.add({ days: 1 }).toString()
-  };
 
   // We pull the model list alongside the token stats so the per-row "estimated
   // cost" column can apply the current ratecard without a second round-trip.
@@ -23,7 +15,7 @@ export const load = async (event) => {
   const [spaces, storageStats, tokenStats, models] = await Promise.all([
     eneo.usage.storage.listSpaces().then((s) => s.sort((a, b) => b.size - a.size)),
     eneo.usage.storage.getSummary(),
-    eneo.usage.tokens.getSummary(dateRange),
+    eneo.usage.tokens.getSummary(periodQuery(lastDays(30))),
     eneo.models.list()
   ]);
 

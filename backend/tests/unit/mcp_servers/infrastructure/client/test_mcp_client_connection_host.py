@@ -9,9 +9,9 @@ nothing behind.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
-from unittest.mock import Mock
 from uuid import uuid4
 
 import anyio
@@ -37,6 +37,7 @@ from eneo.mcp_servers.infrastructure.client.mcp_client import (
     drain_connection_hosts,
 )
 from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
+from tests.log_capture import emitted
 
 
 @asynccontextmanager
@@ -98,15 +99,19 @@ def _live_hosts() -> set[asyncio.Task[None]]:
 
 
 @pytest.fixture
-def teardown_errors(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    errors = Mock()
-    monkeypatch.setattr(client_module.logger, "error", errors)
-    return errors
+def logged() -> Iterator[Callable[[int], list[str]]]:
+    """What the client logged at a level: an ERROR is a teardown that went wrong."""
+    with emitted(client_module.logger) as records:
+        yield lambda level: [
+            record.getMessage()
+            for record in records
+            if record.name == client_module.logger.name and record.levelno == level
+        ]
 
 
 @pytest.mark.asyncio
 async def test_connect_call_and_disconnect_from_different_tasks_under_a_shield(
-    teardown_errors: Mock,
+    logged: Callable[[int], list[str]],
 ):
     async with _mcp_server() as url:
         client = MCPClient(_server_row(url), None)
@@ -129,12 +134,12 @@ async def test_connect_call_and_disconnect_from_different_tasks_under_a_shield(
     assert [r["content"][0]["text"] for r in results] == ["one", "two"]
     assert client.session is None
     assert not _live_hosts()
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_the_proxy_closes_connections_opened_by_gathered_tool_calls(
-    teardown_errors: Mock,
+    logged: Callable[[int], list[str]],
 ):
     async with _mcp_server() as url:
         proxy = MCPProxySession([_server_row(url)])
@@ -146,12 +151,12 @@ async def test_the_proxy_closes_connections_opened_by_gathered_tool_calls(
 
     assert [r["content"][0]["text"] for r in results] == ["a", "b"]
     assert not _live_hosts()
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_a_cancelled_disconnect_still_closes_the_connection(
-    teardown_errors: Mock,
+    logged: Callable[[int], list[str]],
 ):
     async with _mcp_server() as url:
         client = MCPClient(_server_row(url), None)
@@ -167,7 +172,7 @@ async def test_a_cancelled_disconnect_still_closes_the_connection(
             while _live_hosts():
                 await asyncio.sleep(0.01)
 
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
@@ -197,13 +202,11 @@ async def test_shutdown_drains_a_connection_left_open():
 
 @pytest.mark.asyncio
 async def test_a_shutdown_drain_ends_a_healthy_connection_gracefully(
-    monkeypatch: pytest.MonkeyPatch, teardown_errors: Mock
+    monkeypatch: pytest.MonkeyPatch, logged: Callable[[int], list[str]]
 ):
     """The drain asks the host to leave its contexts as a disconnect would,
     so it ends on its own with the session terminated, not by cancellation;
     cancelling is only for a host that misses the deadline."""
-    warnings = Mock()
-    monkeypatch.setattr(client_module.logger, "warning", warnings)
     terminated: list[str | None] = []
     terminate_session = StreamableHTTPTransport.terminate_session
 
@@ -228,15 +231,15 @@ async def test_a_shutdown_drain_ends_a_healthy_connection_gracefully(
     assert host.task.done() and not host.task.cancelled()
     assert len(terminated) == 1 and terminated[0] is not None
     assert client.session is None
-    assert [c.args[0] for c in warnings.call_args_list] == [
-        "%d MCP connection(s) still open at shutdown; closing them"
+    assert logged(logging.WARNING) == [
+        "1 MCP connection(s) still open at shutdown; closing them"
     ]
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_a_close_whose_budget_is_spent_still_ends_the_connections(
-    monkeypatch: pytest.MonkeyPatch, teardown_errors: Mock
+    monkeypatch: pytest.MonkeyPatch, logged: Callable[[int], list[str]]
 ):
     monkeypatch.setattr(stream_lifecycle, "FINALIZATION_BUDGET_SECONDS", 0.05)
     async with _mcp_server() as url:
@@ -257,12 +260,12 @@ async def test_a_close_whose_budget_is_spent_still_ends_the_connections(
             while _live_hosts():
                 await asyncio.sleep(0.01)
 
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_a_server_slow_to_end_its_session_is_cut_off_with_the_budget(
-    monkeypatch: pytest.MonkeyPatch, teardown_errors: Mock
+    monkeypatch: pytest.MonkeyPatch, logged: Callable[[int], list[str]]
 ):
     """The budget bounds how long the request waits; a host still unwinding
     when it runs out is cancelled rather than left to finish at its pace."""
@@ -290,15 +293,13 @@ async def test_a_server_slow_to_end_its_session_is_cut_off_with_the_budget(
             while _live_hosts():
                 await asyncio.sleep(0.01)
 
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_a_cancelled_connect_does_not_disturb_the_next_one(
-    monkeypatch: pytest.MonkeyPatch, teardown_errors: Mock
+    monkeypatch: pytest.MonkeyPatch, logged: Callable[[int], list[str]]
 ):
-    warnings = Mock()
-    monkeypatch.setattr(client_module.logger, "warning", warnings)
     first_handshake = asyncio.Event()
     release_first_handshake = asyncio.Event()
     initialize = ClientSession.initialize
@@ -335,8 +336,8 @@ async def test_a_cancelled_connect_does_not_disturb_the_next_one(
 
     assert result["content"][0]["text"] == "still connected"
     assert not _live_hosts()
-    warnings.assert_not_called()
-    teardown_errors.assert_not_called()
+    assert logged(logging.WARNING) == []
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
@@ -355,7 +356,9 @@ async def test_a_shutdown_drain_during_the_handshake_fails_the_connect_plainly()
 
 
 @pytest.mark.asyncio
-async def test_connecting_twice_keeps_the_one_connection(teardown_errors: Mock):
+async def test_connecting_twice_keeps_the_one_connection(
+    logged: Callable[[int], list[str]],
+):
     async with _mcp_server() as url:
         client = MCPClient(_server_row(url), None)
         await client.connect()
@@ -367,12 +370,12 @@ async def test_connecting_twice_keeps_the_one_connection(teardown_errors: Mock):
 
     assert result["content"][0]["text"] == "once"
     assert not _live_hosts()
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_a_host_that_ends_after_its_handshake_is_detached(
-    teardown_errors: Mock,
+    logged: Callable[[int], list[str]],
 ):
     """A read timeout, a closed stream or a transport error ends the host
     after it published its session. The client must notice: connecting again
@@ -399,12 +402,12 @@ async def test_a_host_that_ends_after_its_handshake_is_detached(
     assert [tool["name"] for tool in tools] == ["echo"]
     assert result["content"][0]["text"] == "again"
     assert not _live_hosts()
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
 async def test_the_proxy_marks_a_server_failed_when_its_host_ended_between_calls(
-    teardown_errors: Mock,
+    logged: Callable[[int], list[str]],
 ):
     """The proxy reuses a cached client without reconnecting it: a server
     whose connection ended mid-session fails like any other mid-session
@@ -428,11 +431,13 @@ async def test_the_proxy_marks_a_server_failed_when_its_host_ended_between_calls
     assert first["content"][0]["text"] == "a"
     assert refused["is_error"]
     assert not _live_hosts()
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []
 
 
 @pytest.mark.asyncio
-async def test_concurrent_connects_open_one_connection(teardown_errors: Mock):
+async def test_concurrent_connects_open_one_connection(
+    logged: Callable[[int], list[str]],
+):
     async with _mcp_server() as url:
         client = MCPClient(_server_row(url), None)
         await asyncio.gather(client.connect(), client.connect(), client.connect())
@@ -443,4 +448,4 @@ async def test_concurrent_connects_open_one_connection(teardown_errors: Mock):
 
     assert result["content"][0]["text"] == "once"
     assert not _live_hosts()
-    teardown_errors.assert_not_called()
+    assert logged(logging.ERROR) == []

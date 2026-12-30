@@ -186,8 +186,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("preview", "run"))
     arguments = parser.parse_args()
-    # App loggers bind their console stream on import. Keep diagnostics on
-    # stderr and reserve stdout for one complete JSON result.
+    # App loggers write to the current stdout. Send them to stderr and reserve
+    # stdout for one complete JSON result.
     with redirect_stdout(sys.stderr):
         result = asyncio.run(_run_from_cli(dry_run=arguments.command == "preview"))
     report_type: TypeAdapter[UnusedFileSweepResult | RetentionRunReport] = TypeAdapter(

@@ -76,3 +76,10 @@ test("Format with decimals in compact format", () => {
   expect(formatNumber(1500, "compact", 1)).toEqual("1.5K");
   expect(formatNumber(1500000, "compact", 2)).toEqual("1.50M");
 });
+
+test("Format decimals below 1,000 in compact format", () => {
+  expect(formatNumber(732.6754807692307, "compact", 1)).toEqual("732.7");
+  expect(formatNumber(732.6754807692307, "compact")).toEqual("733");
+  expect(formatNumber(999, "compact", 1)).toEqual("999");
+  expect(formatNumber(0.4, "compact", 1)).toEqual("0.4");
+});

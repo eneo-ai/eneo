@@ -4,9 +4,14 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID, uuid4
 
 import pytest
+from redis.asyncio.client import Pipeline
+
+from eneo.audit.domain.export_job import ExportJobStatus
+from eneo.audit.infrastructure.export_job_manager import ExportJobManager
 
 pytestmark = pytest.mark.usefixtures("audit_access_session")
 
@@ -29,7 +34,6 @@ async def test_completed_export_signed_download_is_independent_of_ambient_identi
     media_type,
     content,
 ):
-    from eneo.audit.infrastructure.export_job_manager import ExportJobManager
     from eneo.authentication import signed_urls
 
     async with db_container() as container:
@@ -233,7 +237,6 @@ class TestAsyncExportJobCreation:
     ):
         from eneo.audit.application import export_worker_task
         from eneo.audit.application.audit_task_params import AuditExportTaskParams
-        from eneo.audit.infrastructure.export_job_manager import ExportJobManager
         from eneo.jobs.job_manager import job_manager
         from eneo.jobs.job_models import Task
         from eneo.main.config import get_settings
@@ -280,6 +283,171 @@ class TestAsyncExportJobCreation:
 
         _, entry = queued[Task.LOG_AUDIT_EVENT]
         assert entry["metadata"]["filters_applied"] == stated
+
+    async def test_completion_survives_a_lost_redis_reply(
+        self, sample_audit_logs, redis_client, db_session, tmp_path, monkeypatch
+    ):
+        from eneo.audit.application import export_worker_task
+        from eneo.audit.application.audit_task_params import AuditExportTaskParams
+        from eneo.main.config import get_settings
+
+        settings = get_settings().model_copy(update={"export_dir": tmp_path})
+        monkeypatch.setattr(export_worker_task, "get_settings", lambda: settings)
+        complete = ExportJobManager.complete_job
+
+        async def lose_reply(self, **result):
+            await complete(self, **result)
+            raise ConnectionError("Lost reply after EXEC")
+
+        monkeypatch.setattr(ExportJobManager, "complete_job", lose_reply)
+        manager = ExportJobManager(redis_client)
+        tenant_id, job_id = sample_audit_logs[0].tenant_id, uuid4()
+        await manager.create_job(job_id, tenant_id)
+        try:
+            async with db_session() as session:
+                result = await export_worker_task.export_audit_logs_task(
+                    job_id=job_id,
+                    params=AuditExportTaskParams(tenant_id=tenant_id, format="csv"),
+                    session=session,
+                    redis=redis_client,
+                )
+            job = await manager.get_job(tenant_id, job_id)
+            assert result["status"] == job.status.value == "completed"
+            assert result["file_path"] == job.file_path
+            assert Path(job.file_path).stat().st_size == job.file_size_bytes > 0
+        finally:
+            await manager.delete_job(tenant_id, job_id)
+
+    @pytest.mark.parametrize("when", ["queued", "counting", "running", "completing"])
+    async def test_the_worker_stops_at_a_cancellation(
+        self, sample_audit_logs, redis_client, db_session, tmp_path, monkeypatch, when
+    ):
+        from eneo.audit.application import audit_export_service, export_worker_task
+        from eneo.audit.application.audit_task_params import AuditExportTaskParams
+        from eneo.audit.infrastructure.audit_log_repo_impl import (
+            AuditLogRepositoryImpl,
+        )
+        from eneo.main.config import get_settings
+
+        settings = get_settings().model_copy(
+            update={"export_dir": tmp_path, "export_progress_interval": 1}
+        )
+        for module in (export_worker_task, audit_export_service):
+            monkeypatch.setattr(module, "get_settings", lambda: settings)
+        manager = ExportJobManager(redis_client)
+        job = (sample_audit_logs[0].tenant_id, uuid4())
+        await manager.create_job(job[1], job[0], format="jsonl")
+        original_count = AuditLogRepositoryImpl.count_logs
+
+        async def count(repository, **filters):
+            if when == "counting":
+                assert await manager.set_cancelled(*job)
+            return await original_count(repository, **filters)
+
+        count_logs = AsyncMock(side_effect=count)
+        stream = Mock(side_effect=AuditLogRepositoryImpl.stream_logs_raw)
+        monkeypatch.setattr(
+            AuditLogRepositoryImpl,
+            "count_logs",
+            lambda self, **filters: count_logs(self, **filters),
+        )
+        monkeypatch.setattr(
+            AuditLogRepositoryImpl,
+            "stream_logs_raw",
+            lambda self, **filters: stream(self, **filters),
+        )
+        noted = []
+        if when == "queued":
+            assert await manager.set_cancelled(*job)
+        elif when == "completing":
+            complete = ExportJobManager.complete_job
+
+            async def cancel_before_completion(self, **result):
+                assert await manager.set_cancelled(*job)
+                return await complete(self, **result)
+
+            monkeypatch.setattr(
+                ExportJobManager, "complete_job", cancel_before_completion
+            )
+        elif when == "running":
+            update_progress = ExportJobManager.update_progress
+
+            async def cancelled_meanwhile(self, **progress):
+                noted.append(progress["processed_records"])
+                await update_progress(self, **progress)
+                await self.set_cancelled(*job)
+
+            monkeypatch.setattr(
+                ExportJobManager, "update_progress", cancelled_meanwhile
+            )
+
+        try:
+            async with db_session() as session:
+                result = await export_worker_task.export_audit_logs_task(
+                    job_id=job[1],
+                    params=AuditExportTaskParams(tenant_id=job[0], format="jsonl"),
+                    session=session,
+                    redis=redis_client,
+                )
+            stored = json.loads(
+                await redis_client.get(f"audit_export:{job[0]}:{job[1]}")
+            )
+        finally:
+            await manager.delete_job(*job)
+
+        assert noted == ([0] if when == "running" else [])
+        assert stream.call_count == (0 if when in ("queued", "counting") else 1)
+        # Its place was free at once, so the next one may already be waiting.
+        assert count_logs.await_count == (0 if when == "queued" else 1)
+        assert result["status"] == stored["status"] == "cancelled"
+        assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+    async def test_only_the_cancelled_job_releases_its_slot_during_a_slow_count(
+        self, client, auth_headers, sample_audit_logs, redis_client, monkeypatch
+    ):
+        from eneo.jobs.job_manager import job_manager
+
+        monkeypatch.setattr(job_manager, "enqueue", AsyncMock())
+        exports = "/api/v1/audit/logs/export"
+
+        async def start():
+            return await client.post(
+                f"{exports}/async", json={"format": "csv"}, headers=auth_headers
+            )
+
+        async def status(job_id):
+            answer = await client.get(
+                f"{exports}/{job_id}/status", headers=auth_headers
+            )
+            return answer.json()["status"], answer.json()["error_message"]
+
+        tenant_id = sample_audit_logs[0].tenant_id
+        manager = ExportJobManager(redis_client)
+        started = [(await start()).json()["job_id"] for _ in range(2)]
+        try:
+            for job_id in started:
+                await manager.mark_processing(tenant_id, UUID(job_id))
+            assert (await start()).status_code == 429
+
+            cancelled, slow = started
+            await client.post(f"{exports}/{cancelled}/cancel", headers=auth_headers)
+            key = f"audit_export:{tenant_id}:{slow}"
+            await redis_client.expire(key, await redis_client.ttl(key) - 16 * 60)
+
+            assert await status(cancelled) == ("cancelled", None)
+            assert await status(slow) == ("processing", None)
+            replacement = await start()
+            assert replacement.status_code == 200
+            started.append(replacement.json()["job_id"])
+            assert (await start()).status_code == 429
+
+            await manager.update_progress(tenant_id, UUID(slow), 50, 100)
+            await manager.complete_job(tenant_id, UUID(slow), "/exports/a.csv", 9, 100)
+            assert await status(slow) == ("completed", None)
+            assert await manager.count_active_jobs(tenant_id) == 1
+        finally:
+            for job_id in started:
+                await manager.delete_job(tenant_id, UUID(job_id))
 
     @pytest.mark.parametrize("route", ["direct", "async"])
     async def test_a_persons_export_states_only_the_filters_it_follows(
@@ -334,6 +502,50 @@ class TestAsyncExportJobCreation:
         assert response.status_code == 422
 
 
+async def test_no_answer_puts_an_earlier_reason_back(
+    client,
+    auth_headers,
+    audit_access_session,
+    sample_audit_logs,
+    test_user,
+    redis_client,
+):
+    """The answer to an export can come after a new reason has been given. If it
+    handed the browser its own session, what is read next would be logged with
+    the earlier reason."""
+    exports = "/api/v1/audit/logs/export"
+    started = await client.post(
+        f"{exports}/async", json={"format": "csv"}, headers=auth_headers
+    )
+    job_id = started.json()["job_id"]
+    try:
+        answers = {
+            "list": await client.get("/api/v1/audit/logs", headers=auth_headers),
+            "one user": await client.get(
+                f"/api/v1/audit/logs/user/{test_user}", headers=auth_headers
+            ),
+            "export at once": await client.get(exports, headers=auth_headers),
+            "export started": started,
+            "status": await client.get(
+                f"{exports}/{job_id}/status", headers=auth_headers
+            ),
+            "cancelled": await client.post(
+                f"{exports}/{job_id}/cancel", headers=auth_headers
+            ),
+        }
+
+        assert {answer.status_code for answer in answers.values()} == {200}
+        assert [
+            name
+            for name, answer in answers.items()
+            if "audit_session_id" in answer.cookies
+        ] == []
+    finally:
+        await redis_client.delete(
+            f"audit_export:{sample_audit_logs[0].tenant_id}:{job_id}"
+        )
+
+
 class TestAsyncExportJobStatus:
     """Tests for export job status endpoint."""
 
@@ -371,7 +583,6 @@ class TestAsyncExportJobStatus:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -420,7 +631,6 @@ class TestAsyncExportJobStatus:
             "file_path": f"/app/exports/{tenant_id}/{job_id}.csv",
             "file_size_bytes": 102400,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -460,6 +670,102 @@ class TestAsyncExportJobCancellation:
 
         assert response.status_code == 404
 
+    async def test_cancel_survives_shorter_retention_and_late_writes(
+        self, redis_client, monkeypatch
+    ):
+        from eneo.audit.infrastructure import export_job_manager
+        from eneo.main.config import get_settings
+
+        settings = get_settings().model_copy(update={"export_max_age_hours": 24})
+        monkeypatch.setattr(export_job_manager, "get_settings", lambda: settings)
+        job = (uuid4(), uuid4())
+        key = f"audit_export:{job[0]}:{job[1]}"
+        await ExportJobManager(redis_client).create_job(job[1], job[0])
+        try:
+            settings = settings.model_copy(update={"export_max_age_hours": 1})
+            manager = ExportJobManager(redis_client)
+            assert await manager.count_active_jobs(job[0]) == 1
+            assert await manager.set_cancelled(*job)
+            assert await manager.set_cancelled(*job)
+            assert await manager.count_active_jobs(job[0]) == 0
+            # The decision must still be in the job after the first hour.
+            assert await redis_client.ttl(key) > 23 * 3600
+            assert json.loads(await redis_client.get(key))["status"] == "cancelled"
+            await redis_client.expire(key, 22 * 3600)
+            assert (
+                await manager.mark_processing(*job)
+            ).status is ExportJobStatus.CANCELLED
+            await manager.update_progress(*job, 10, 100)
+            await manager.complete_job(*job, "/exports/a.csv", 9, 100)
+            await manager.fail_job(*job, "late error")
+            stored = json.loads(await redis_client.get(key))
+            assert stored["status"] == "cancelled"
+            assert stored["file_path"] is None
+            assert await redis_client.ttl(key) > 3600
+            assert await manager.count_active_jobs(job[0]) == 0
+        finally:
+            await redis_client.delete(key)
+
+    async def test_queued_cancellation_from_before_upgrade(self, redis_client):
+        manager = ExportJobManager(redis_client)
+        tenant_id, job_id = uuid4(), uuid4()
+        job = await manager.create_job(job_id, tenant_id)
+        key = f"audit_export:{tenant_id}:{job_id}"
+        try:
+            job.cancelled = True
+            await redis_client.setex(key, 3600, json.dumps(job.to_redis_dict()))
+            assert await manager.is_cancelled(tenant_id, job_id)
+            assert (
+                await manager.mark_processing(tenant_id, job_id)
+            ).status is ExportJobStatus.CANCELLED
+            assert await manager.count_active_jobs(tenant_id) == 0
+        finally:
+            await redis_client.delete(key)
+
+    @pytest.mark.parametrize("operation", ["progress", "complete", "cancel", "expire"])
+    async def test_concurrent_change_before_commit(
+        self, redis_client, monkeypatch, operation
+    ):
+        """Force a second client to win between the watched read and EXEC."""
+        manager = ExportJobManager(redis_client)
+        job = (uuid4(), uuid4())
+        await manager.create_job(job[1], job[0])
+        await manager.mark_processing(*job)
+        execute = Pipeline.execute
+
+        async def finish_first(pipe):
+            monkeypatch.setattr(Pipeline, "execute", execute)
+            if operation == "cancel":
+                await manager.complete_job(*job, "/exports/a.csv", 9, 100)
+            elif operation == "expire":
+                await manager.delete_job(*job)
+            else:
+                assert await manager.set_cancelled(*job)
+            return await execute(pipe)
+
+        try:
+            monkeypatch.setattr(Pipeline, "execute", finish_first)
+            if operation == "progress":
+                await manager.update_progress(*job, 50, 100)
+            elif operation == "cancel":
+                assert not await manager.set_cancelled(*job)
+            else:
+                await manager.complete_job(*job, "/exports/b.csv", 10, 101)
+
+            result = await manager.get_job(*job)
+            if operation == "cancel":
+                assert result.status is ExportJobStatus.COMPLETED
+                assert result.file_path == "/exports/a.csv"
+            elif operation == "expire":
+                assert result is None
+            else:
+                assert result.status is ExportJobStatus.CANCELLED
+                assert result.file_path is None
+                assert await manager.is_cancelled(*job)
+            assert await manager.count_active_jobs(job[0]) == 0
+        finally:
+            await manager.delete_job(*job)
+
     async def test_cancel_processing_job(
         self, client, auth_headers, redis_client, db_container
     ):
@@ -482,7 +788,6 @@ class TestAsyncExportJobCancellation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -502,9 +807,12 @@ class TestAsyncExportJobCancellation:
             data = response.json()
             assert data["status"] == "cancellation_requested"
 
-            # Verify Redis was updated
-            updated_data = json.loads(await redis_client.get(key))
-            assert updated_data["cancelled"] is True
+            manager = ExportJobManager(redis_client)
+            assert await manager.is_cancelled(tenant_id, job_id)
+            stored = json.loads(await redis_client.get(key))
+            assert stored["status"] == "cancelled"
+            assert stored["cancelled"] is True
+            assert stored["processed_records"] == 2500
         finally:
             await redis_client.delete(key)
 
@@ -530,7 +838,6 @@ class TestAsyncExportJobCancellation:
             "file_path": f"/app/exports/{tenant_id}/{job_id}.csv",
             "file_size_bytes": 102400,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -588,7 +895,6 @@ class TestAsyncExportDownload:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -632,7 +938,6 @@ class TestAsyncExportDownload:
             "file_path": f"/nonexistent/path/{job_id}.csv",
             "file_size_bytes": 102400,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -683,7 +988,6 @@ class TestAsyncExportConcurrencyLimit:
                 "file_path": None,
                 "file_size_bytes": None,
                 "error_message": None,
-                "cancelled": False,
                 "created_at": now.isoformat(),
                 "started_at": now.isoformat(),
                 "completed_at": None,
@@ -731,7 +1035,6 @@ class TestAsyncExportMultiTenantIsolation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -772,7 +1075,6 @@ class TestAsyncExportMultiTenantIsolation:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,
@@ -819,7 +1121,6 @@ class TestAsyncExportErrorStates:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": "Database connection lost during export",
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -866,7 +1167,6 @@ class TestAsyncExportErrorStates:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": "Database connection lost",
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": now.isoformat(),
@@ -914,7 +1214,6 @@ class TestAsyncExportProgressTracking:
             "file_path": None,
             "file_size_bytes": None,
             "error_message": None,
-            "cancelled": False,
             "created_at": now.isoformat(),
             "started_at": now.isoformat(),
             "completed_at": None,

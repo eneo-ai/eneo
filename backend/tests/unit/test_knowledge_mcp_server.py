@@ -5,14 +5,20 @@ endpoint actually exposes), token scoping, and the conversion of search hits
 into MCP content blocks that the citation pipeline consumes.
 """
 
+import re
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
 
 from eneo.authentication.auth_service import AuthService
+from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import (
+    _build_tool_result_with_references,
+)
+from eneo.info_blobs.info_blob import SourceMetadataEntry
 from eneo.info_blobs.info_blob_repo import InfoBlobListing
 from eneo.internal_mcp.foundation import assistant_id_from_token
 from eneo.internal_mcp.knowledge import (
@@ -45,6 +51,9 @@ from eneo.internal_mcp.knowledge import (
     search_knowledge,
 )
 from eneo.main.exceptions import AuthenticationException, NotFoundException
+from eneo.mcp_servers.domain.resource_limits import RESOURCE_TEXT_MAX_BYTES
+from eneo.mcp_servers.infrastructure.client.mcp_client import MCPClient
+from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 from tests.fixtures import TEST_USER
 from tests.log_capture import SENTINEL, emitted
 
@@ -783,6 +792,184 @@ class TestSearchScoping:
 
         assert "source_id" in content[0].text
         assert "Riktlinjer" in content[0].text
+
+
+class TestSourceProperties:
+    """A document's properties in a hit, as Eneo's own MCP client delivers it.
+
+    The client cuts a longer text at its end, where the passage is.
+    """
+
+    async def _hit(self, monkeypatch, chunk) -> dict:
+        assistant = _assistant_with_sources(integrations=[(uuid4(), "Policies")])
+        _patch_search_context(monkeypatch, assistant, chunks=[chunk])
+        async with create_connected_server_and_client_session(mcp) as session:
+            client = MCPClient(MagicMock())
+            client.session = session
+            result = await client.call_tool("search_knowledge", {"query": "waste"})
+        return result["content"][1]
+
+    async def test_stand_between_the_title_and_the_document_id(self, monkeypatch):
+        properties = [
+            SourceMetadataEntry(name="t", label="Type", value="Policy", kind="choice"),
+            SourceMetadataEntry(
+                name="v", label="Valid to", value="2027-12-31T00:00:00Z", kind="date"
+            ),
+        ]
+        chunk = _chunk(info_blob_source_metadata=properties)
+
+        hit = await self._hit(monkeypatch, chunk)
+
+        assert hit["text"] == (
+            "Title: Waste sorting guide\n"
+            "Type: Policy\n"
+            "Valid to: 2027-12-31\n"
+            f"document_id: {chunk.info_blob_id}\n\n"
+            "Garden waste is collected every other week."
+        )
+        assert hit["meta"]["source_metadata"] == [p.model_dump() for p in properties]
+
+    @pytest.mark.parametrize(("count", "letter"), [(17, "x"), (40, "x"), (40, "å")])
+    async def test_get_the_room_that_the_passage_leaves(
+        self, monkeypatch, count, letter
+    ):
+        properties = [
+            SourceMetadataEntry(name=f"c{n}", label=f"Column {n}", value=letter * 500)
+            for n in range(count)
+        ]
+        chunk = _chunk(info_blob_source_metadata=properties)
+
+        hit = await self._hit(monkeypatch, chunk)
+
+        header, _, passage = hit["text"].partition(
+            f"\ndocument_id: {chunk.info_blob_id}\n\n"
+        )
+        assert passage == chunk.text
+        title, *lines = header.split("\n")
+        assert title == "Title: Waste sorting guide"
+        assert lines == [f"Column {n}: {letter * 500}" for n in range(len(lines))]
+        # Another line would not have fitted.
+        room = RESOURCE_TEXT_MAX_BYTES - len(hit["text"].encode())
+        assert room <= len(lines[0].encode())
+
+    async def test_one_that_does_not_fit_is_left_out_alone(self, monkeypatch):
+        properties = [
+            SourceMetadataEntry(name="k", label="Keywords", value=["x" * 500] * 20),
+            SourceMetadataEntry(name="t", label="Type", value="Policy"),
+        ]
+        chunk = _chunk(info_blob_source_metadata=properties)
+
+        hit = await self._hit(monkeypatch, chunk)
+
+        assert hit["text"] == (
+            "Title: Waste sorting guide\n"
+            "Type: Policy\n"
+            f"document_id: {chunk.info_blob_id}\n\n"
+            "Garden waste is collected every other week."
+        )
+        # People still see it: the source view reads the metadata.
+        assert hit["meta"]["source_metadata"] == [p.model_dump() for p in properties]
+
+
+class TestWhatTheModelReads:
+    """A tool's result through the MCP session, the client and the proxy.
+
+    The client cuts each text, and the proxy the result as a whole, so a test
+    of the server alone does not show what the model gets.
+    """
+
+    async def _call(self, monkeypatch, tool_name: str, **arguments) -> str:
+        server = await build_knowledge_mcp_server(token="tok", tenant_id=uuid4())
+        proxy = MCPProxySession([server])
+        [name] = [
+            name
+            for name in proxy.get_allowed_tool_names()
+            if name.endswith(f"__{tool_name}")
+        ]
+        async with create_connected_server_and_client_session(mcp) as session:
+
+            async def connect(client: MCPClient) -> None:
+                client.session = session
+
+            monkeypatch.setattr(MCPClient, "connect", connect)
+            result = await proxy.call_tool(name, arguments)
+        assert not result["is_error"]
+        text, *_ = _build_tool_result_with_references(
+            result["content"], "call-1", name, set()
+        )
+        return proxy.model_result_text(text)
+
+    @pytest.mark.parametrize("title_length", [10, 10_000])
+    @pytest.mark.parametrize(
+        "paragraph",
+        [
+            "The board raises the fee from 1 March. ",
+            "Nämnden höjer avgiften från och med den 1 mars. ",
+            '"Avgift";"1 200 kr"\r\n',
+            "👩‍💻📝",
+        ],
+        ids=["english", "swedish", "table", "emoji"],
+    )
+    async def test_a_document_read_in_parts_is_whole(
+        self, monkeypatch, paragraph, title_length
+    ):
+        text = "".join(f"§ {n} {paragraph}" for n in range(2_000))[:30_000]
+        blob = SimpleNamespace(
+            id=uuid4(),
+            title="Å" * title_length,
+            text=text,
+            group_id=uuid4(),
+            website_id=None,
+            integration_knowledge_id=None,
+        )
+        _patch_read_source_context(monkeypatch, blob=blob)
+
+        read, offset = "", 0
+        for _ in range(30):
+            reply = await self._call(
+                monkeypatch, "read_source", document_id=str(blob.id), offset=offset
+            )
+            source = reply.partition(f"document_id: {blob.id}\n\n")[2]
+            read += source.rpartition('"""')[0]
+            following = re.search(r"read_source again with offset=(\d+)", reply)
+            if following is None:
+                break
+            offset = int(following.group(1))
+
+        assert read == text
+
+    @pytest.mark.parametrize(
+        ("columns", "length", "letter", "hits"),
+        [(5, 40, "x", 6), (40, 500, "x", 3), (40, 500, "å", 6)],
+    )
+    async def test_metadata_does_not_push_out_search_hits(
+        self, monkeypatch, columns, length, letter, hits
+    ):
+        """The model never sees the metadata, but the proxy's limit counts it.
+
+        The client drops columns that take more than 16 KiB together. Keeping
+        those that fit would leave one hit where three fit now, and four of six.
+        """
+        properties = [
+            SourceMetadataEntry(
+                name=f"c{n}", label=f"Column {n}", value=letter * length
+            )
+            for n in range(columns)
+        ]
+        chunks = [
+            _chunk(
+                text=f"§ {n} Garden waste is collected every other week.",
+                score=0.9,
+                info_blob_source_metadata=properties,
+            )
+            for n in range(6)
+        ]
+        assistant = _assistant_with_sources(integrations=[(uuid4(), "Policies")])
+        _patch_search_context(monkeypatch, assistant, chunks=chunks)
+
+        reply = await self._call(monkeypatch, "search_knowledge", query="waste")
+
+        assert sum(chunk.text in reply for chunk in chunks) >= hits
 
 
 class TestFitTitles:
