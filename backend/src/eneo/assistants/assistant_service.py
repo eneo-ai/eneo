@@ -82,6 +82,7 @@ from eneo.help_assistants.infrastructure.org_space_assistant_role_repo import (
     OrgSpaceAssistantRoleRepo,
 )
 from eneo.icons.icon_repo import IconRepository
+from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.internal_mcp import (
     build_files_mcp_server,
     build_knowledge_mcp_server,
@@ -90,14 +91,12 @@ from eneo.internal_mcp import (
 from eneo.internal_mcp.builtin_tools import with_live_builtin_tools
 from eneo.main.config import get_settings
 from eneo.main.exceptions import (
-    EXCEPTION_MAP,
     BadRequestException,
     FileTooLargeException,
     KnowledgeModelUnavailableException,
     ModelNotAvailableException,
     NoModelSelectedException,
     NotFoundException,
-    OpenAIException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
 )
@@ -129,6 +128,7 @@ from eneo.mcp_servers.domain.entities.mcp_server import (
     is_bundled_server,
     is_capability_purpose,
 )
+from eneo.model_providers.infrastructure import litellm_transport
 from eneo.object_content.content import ObjectContentError
 from eneo.observability.error_log import log_error
 from eneo.prompts.api.prompt_models import PromptCreate
@@ -478,20 +478,54 @@ def clean_eneo_tag(input_string: str) -> str:
     return re.sub(AT_TAG_PATTERN, "", input_string)
 
 
+def _failed_turn(exc: Exception, *, question_id: UUID) -> Completion:
+    """The error event for a turn that fails after its headers were sent.
+
+    It says what the HTTP API would have answered before that. An unexpected
+    failure is not explained to the reader.
+    """
+    from eneo.server.exception_handlers import mapped_answer
+
+    status_code, message = mapped_answer(exc) or (500, "")
+    log_error(
+        logger,
+        logging.ERROR if status_code >= 500 else logging.WARNING,
+        "Orchestrated turn failed before or during execution",
+        error=exc,
+        extra={"question_id": str(question_id)},
+    )
+    explained = status_code != 500
+    return Completion(
+        response_type=ResponseType.ERROR,
+        error=message if explained else "The assistant execution failed.",
+        error_code=status_code,
+        error_reason=(getattr(exc, "code", None) if explained else None)
+        or "assistant_execution_failed",
+        error_cause=exc if explained else None,
+        stop=True,
+    )
+
+
+def _filtered_answer(*, question_id: UUID) -> Completion:
+    """The error event for an answer that the provider's content filter stopped."""
+    failure = litellm_transport.PROVIDER_FILTERED_ANSWER
+    logger.warning(failure.message, extra={"question_id": str(question_id)})
+    return Completion(
+        response_type=ResponseType.ERROR,
+        error=failure.message,
+        error_code=failure.status,
+        error_reason=failure.code,
+        error_cause=failure.to_exception(),
+        finish_reason="content_filter",
+        stop=True,
+    )
+
+
 def _injected_blob_reference_id(blob_id: UUID) -> UUID:
     # The reference row needs its own primary key because the same blob can be
     # cited by many questions, but the specialist cites the blob's own 8-char
     # prefix, so the reference keeps it.
     return UUID(hex=blob_id.hex[:8] + uuid4().hex[8:])
-
-
-def _http_status(
-    exc: BadRequestException | NotFoundException | OpenAIException,
-) -> int:
-    """The status that ``exc`` gives a response that has not started."""
-    return next(
-        EXCEPTION_MAP[kind][0] for kind in type(exc).__mro__ if kind in EXCEPTION_MAP
-    )
 
 
 TReference = TypeVar("TReference")
@@ -3057,6 +3091,7 @@ class AssistantService:
         initial_skill_context_tokens: int,
         version: int = 1,
         assistant_selector_tokens: int = 0,
+        on_files_saved: Callable[[tuple[File, ...]], None] | None = None,
     ) -> NonStreamingAnswer | AsyncGenerator[Completion, None]:
         # Capture tenant_id outside the generator so the abort-path background save
         # doesn't depend on self.user being safely accessible during teardown.
@@ -3074,6 +3109,25 @@ class AssistantService:
                     selected_model_id=completion_model.id,
                     selected_model_route=selected_model_route,
                     snapshot=snapshot,
+                ),
+            )
+
+        def _sources(
+            answer: str, mcp_references: Sequence[McpToolReference]
+        ) -> tuple[list[InfoBlobChunkInDBWithScore], list[McpToolReference]]:
+            """The knowledge and the tool results to store with an answer, also
+            with one that was cut off."""
+            return (
+                get_references(
+                    response_string=answer,
+                    info_blobs=datastore_result.no_duplicate_chunks,
+                    version=version,
+                    get_id_func=lambda chunk: chunk.info_blob_id,
+                ),
+                filter_mcp_tool_references(
+                    response_string=answer,
+                    references=mcp_references,
+                    version=version,
                 ),
             )
 
@@ -3101,7 +3155,9 @@ class AssistantService:
                 # when the stream is finalized by the async-generator GC hook.
                 owning_delegation = current_assistant_delegation()
                 persisted_steps: tuple[object, ...] = ()
+                failure: Completion | None = None
                 completed = False
+                partial_save: asyncio.Task[None] | None = None
                 # Version 1 lists every retrieved blob; later versions cite
                 # blobs inline, and each text chunk carries those cited so far.
                 reference_scanner = (
@@ -3116,6 +3172,8 @@ class AssistantService:
                         raise TypeError("Expected streaming completion response")
 
                     async for chunk in completion:
+                        if chunk.stop and owning_delegation is not None:
+                            owning_delegation.budget.lift_deadlines()
                         reasoning_token_count = chunk.reasoning_token_count
                         if chunk.usage:
                             stream_usage = chunk.usage
@@ -3221,15 +3279,15 @@ class AssistantService:
                         if chunk.response_type == ResponseType.ERROR:
                             # The adapter ends a failed answer with this event
                             # instead of raising; the client needs it to tell
-                            # a cut-off answer from a finished one.
-                            yield chunk
+                            # a cut-off answer from a finished one. It stops
+                            # reading there and may open the conversation at
+                            # once, so the answer is saved first.
+                            failure = chunk
+                        elif chunk.finish_reason == "content_filter":
+                            failure = _filtered_answer(question_id=question_id)
 
-                    # Get the references for the whole response
-                    reference_chunks = get_references(
-                        response_string=response_string,
-                        info_blobs=datastore_result.no_duplicate_chunks,
-                        version=version,
-                        get_id_func=lambda chunk: chunk.info_blob_id,
+                    reference_chunks, stored_mcp_references = _sources(
+                        response_string, mcp_tool_references
                     )
                     # Prefer actual provider token counts, fall back to litellm estimates
                     if stream_usage and stream_usage.prompt_tokens is not None:
@@ -3301,8 +3359,11 @@ class AssistantService:
                     skill_provenance, skill_activation = _final_skill_runtime_state()
                     tool_calls = _stored_tool_steps(observed_steps)
                     _attach_generated_file_ids(tool_calls, generated_file_ids_by_call)
-                    await self.session_service.complete_question_with_answer(
+                    linked = await self.session_service.complete_question_with_answer(
                         question_id=question_id,
+                        answer_status="incomplete"
+                        if failure is not None
+                        else "complete",
                         answer=response_string,
                         num_tokens_question=num_tokens_question,
                         num_tokens_answer=num_tokens_answer,
@@ -3316,17 +3377,16 @@ class AssistantService:
                         history_revision=session.history_revision,
                         tool_calls=tool_calls if tool_calls else None,
                         consultations=list(consultations.values()) or None,
-                        mcp_tool_references=filter_mcp_tool_references(
-                            response_string=response_string,
-                            references=mcp_tool_references,
-                            version=version,
-                        )
-                        or None,
+                        mcp_tool_references=stored_mcp_references or None,
                         reasoning=reasoning_string or None,
                         skill_provenance=skill_provenance,
                         skill_activation=skill_activation,
                     )
                     completed = True
+                    if on_files_saved is not None:
+                        on_files_saved(linked)
+                    if failure is not None:
+                        yield failure
 
                     # Send token usage event to frontend
                     yield Completion(
@@ -3347,6 +3407,17 @@ class AssistantService:
                             context_prompt_tokens=context_prompt_tokens,
                             context_completion_tokens=context_completion_tokens,
                         ),
+                    )
+                except Exception as exc:
+                    if failure is None or completed:
+                        raise
+                    # The save failed as well, and is tried again below.
+                    log_error(
+                        logger,
+                        logging.ERROR,
+                        "Failed to save an answer that broke off",
+                        error=exc,
+                        extra={"question_id": str(question_id)},
                     )
                 finally:
                     # Close nested generators in the owning task before recording
@@ -3420,7 +3491,10 @@ class AssistantService:
                         _attach_generated_file_ids(
                             tool_calls, generated_file_ids_by_call
                         )
-                        schedule_background_save(
+                        reference_chunks, stored_mcp_references = _sources(
+                            response_string, mcp_tool_references
+                        )
+                        partial_save = schedule_background_save(
                             persist_partial_question_answer(
                                 tenant_id=tenant_id,
                                 question_id=question_id,
@@ -3438,8 +3512,12 @@ class AssistantService:
                                 generated_files=list(generated_files),
                                 tool_calls=tool_calls or None,
                                 consultations=list(consultations.values()) or None,
+                                info_blob_chunks=reference_chunks,
+                                mcp_tool_references=stored_mcp_references or None,
                             )
                         )
+                        if active_delegation is not None:
+                            active_delegation.partial_save = partial_save
                         logger.info(
                             "Scheduled partial chat answer save on stream abort: "
                             f"assistant={assistant_id} question_id={question_id} "
@@ -3451,6 +3529,13 @@ class AssistantService:
                     # behind it on this task.
                     with finalizing("completion stream"):
                         await aclose_if_possible(response.completion)
+
+                if failure is not None and not completed:
+                    # The first save failed. The client is told one thing, why
+                    # the answer broke off, and only once the second has ended.
+                    if partial_save is not None:
+                        await self.session_service.wait_for_partial_save(partial_save)
+                    yield failure
 
             async def release_unstarted() -> None:
                 with finalizing("completion stream"):
@@ -3502,17 +3587,8 @@ class AssistantService:
                         non_streaming_tool_calls, generated_file_ids_by_call
                     )
 
-            non_streaming_mcp_refs = filter_mcp_tool_references(
-                response_string=final_answer,
-                references=non_streaming_mcp_refs,
-                version=version,
-            )
-
-            reference_chunks = get_references(
-                response_string=final_answer,
-                info_blobs=datastore_result.no_duplicate_chunks,
-                version=version,
-                get_id_func=lambda chunk: chunk.info_blob_id,
+            reference_chunks, non_streaming_mcp_refs = _sources(
+                final_answer, non_streaming_mcp_refs
             )
             # Prefer actual provider token counts, fall back to litellm estimates
             if response.usage and response.usage.prompt_tokens is not None:
@@ -3581,7 +3657,7 @@ class AssistantService:
             )
 
             skill_provenance, skill_activation = _final_skill_runtime_state()
-            await self.session_service.complete_question_with_answer(
+            linked = await self.session_service.complete_question_with_answer(
                 question_id=question_id,
                 answer=final_answer,
                 num_tokens_question=num_tokens_question,
@@ -3610,9 +3686,7 @@ class AssistantService:
                 skill_activation=skill_activation,
             )
 
-            return NonStreamingAnswer(
-                text=final_answer, generated_files=tuple(generated_files)
-            )
+            return NonStreamingAnswer(text=final_answer, generated_files=linked)
 
     async def _build_completion_file_inputs(
         self,
@@ -4838,6 +4912,7 @@ class AssistantService:
                                         prepared.initial_skill_context_tokens
                                     ),
                                     version=version,
+                                    on_files_saved=reply.generated_files.extend,
                                 )
                                 if isinstance(handled, NonStreamingAnswer):
                                     raise TypeError(
@@ -4853,7 +4928,7 @@ class AssistantService:
                             if isinstance(exc, ExecutionLimitReached)
                             else "duration"
                         )
-                        yield Completion(
+                        failure = Completion(
                             response_type=ResponseType.ERROR,
                             error="This turn reached its execution limit. Available results are incomplete.",
                             error_code=422,
@@ -4861,53 +4936,33 @@ class AssistantService:
                             stop=True,
                         )
                     except UnauthorizedException:
-                        yield Completion(
+                        failure = Completion(
                             response_type=ResponseType.ERROR,
                             error="Access or assistant configuration changed. Start a new turn.",
                             error_code=403,
                             error_reason="assistant_access_changed",
                             stop=True,
                         )
-                    except (
-                        BadRequestException,
-                        NotFoundException,
-                        OpenAIException,
-                    ) as exc:
-                        # The legacy path raises these before the response
-                        # starts; here the headers are already sent, so what
-                        # Eneo or the AI provider refused, or an outage of the
-                        # provider, travels as the stream's error event.
-                        yield Completion(
-                            response_type=ResponseType.ERROR,
-                            error=str(exc) or "The assistant execution failed.",
-                            error_code=_http_status(exc),
-                            error_reason=getattr(exc, "code", None)
-                            or "assistant_execution_failed",
-                            stop=True,
-                        )
                     except Exception as exc:
-                        # Anything else (provider setup, MCP connect, a bug)
-                        # must still end the stream with an error event rather
-                        # than a dropped connection without persistence.
-                        log_error(
-                            logger,
-                            logging.ERROR,
-                            "Orchestrated turn failed before or during execution",
-                            error=exc,
-                            extra={"question_id": str(question_id)},
+                        # An ordinary turn raises these before the response
+                        # starts. Here the headers are already sent, so every
+                        # failure, a bug too, ends the stream with an error
+                        # event rather than a dropped connection without
+                        # persistence.
+                        failure = _failed_turn(exc, question_id=question_id)
+                    else:
+                        return
+                    if delegation.partial_save is not None:
+                        await self.session_service.wait_for_partial_save(
+                            delegation.partial_save
                         )
-                        yield Completion(
-                            response_type=ResponseType.ERROR,
-                            error="The assistant execution failed.",
-                            error_code=500,
-                            error_reason="assistant_execution_failed",
-                            stop=True,
-                        )
+                    yield failure
 
             # Execution starts when consumed, after the request's preparation
             # transaction has committed. Non-streaming HTTP clients drain this
-            # same execution before serialization.
-            return AssistantResponse(
+            # same execution before serialization. A file can be deleted after
+            # its stream event, so only the save can populate the JSON file list.
+            reply = AssistantResponse(
                 created_at=question_created_at,
                 stated_context=stated_context,
                 question=question,
@@ -4926,6 +4981,7 @@ class AssistantService:
                 description=assistant_to_ask.description,
                 question_id=question_id,
             )
+            return reply
 
         try:
             response, datastore_result = await self._execute_turn(

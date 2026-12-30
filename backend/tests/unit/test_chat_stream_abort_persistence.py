@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import AsyncIterator
@@ -30,9 +31,11 @@ from eneo.ai_models.completion_models.completion_model import (
     GeneratedFile,
     McpToolReference,
     ResponseType,
+    StreamFinishReason,
     TokenUsage,
     ToolCallMetadata,
 )
+from eneo.assistants import assistant_service
 from eneo.assistants.assistant_service import NonStreamingAnswer
 from eneo.sessions import session_service as session_service_module
 from eneo.sessions.session_service import (
@@ -460,6 +463,73 @@ async def test_streaming_handle_response_schedules_partial_save_on_abort():
 
 
 @pytest.mark.asyncio
+async def test_a_stopped_answer_is_saved_with_the_sources_it_cites():
+    cited, unused = (SimpleNamespace(id=uuid4(), info_blob_id=uuid4()) for _ in "ab")
+    tool_source, unused_tool_source = (
+        McpToolReference(
+            id=uuid4(),
+            tool_call_id="call-1",
+            mcp_tool_name="search",
+            uri="https://example.test/opening-hours",
+            mime_type="text/plain",
+            content="Open 8-16",
+            meta={},
+            order=order,
+        )
+        for order in range(2)
+    )
+
+    async def fake_completion_stream():
+        yield Completion(
+            response_type=ResponseType.TOOL_CALL,
+            mcp_tool_references=[tool_source, unused_tool_source],
+        )
+        for source in (cited.info_blob_id, tool_source.id):
+            yield Completion(
+                response_type=ResponseType.TEXT,
+                text=f'Open 8-16 <inref id="{str(source)[:8]}"/>',
+            )
+        yield Completion(response_type=ResponseType.TEXT, text=" every day")
+
+    svc = _make_assistant_service_for_streaming(AsyncMock())
+    persist = AsyncMock()
+
+    with patch.object(
+        session_service_module, "persist_partial_question_answer", persist
+    ):
+        from eneo.assistants.assistant_service import AssistantService
+
+        gen = await AssistantService._handle_response(  # pyright: ignore[reportPrivateUsage]
+            svc,  # pyright: ignore[reportArgumentType]
+            response=SimpleNamespace(
+                completion=fake_completion_stream(),
+                total_token_count=5,
+                usage=None,
+                extended_logging=None,
+            ),
+            datastore_result=SimpleNamespace(
+                info_blobs=[], no_duplicate_chunks=[unused, cited]
+            ),
+            question="When are you open?",
+            files=[],
+            completion_model=SimpleNamespace(id=uuid4(), name="gpt-4"),
+            session=_make_session_in_db(),
+            stream=True,
+            assistant_id=uuid4(),
+            question_id=uuid4(),
+            version=2,
+            **_skill_runtime_args(),
+        )
+        await _drain_until(gen, 3)
+        await gen.aclose()
+        await asyncio.sleep(0)
+
+    persist.assert_awaited_once()
+    assert persist.await_args.kwargs["info_blob_chunks"] == [cited]
+    assert persist.await_args.kwargs["mcp_tool_references"] == [tool_source]
+
+
+@pytest.mark.asyncio
 async def test_streaming_abort_persists_changed_skill_evidence_without_text():
     async def fake_completion_stream():
         yield Completion(
@@ -592,20 +662,45 @@ async def test_streaming_handle_response_no_partial_save_on_normal_completion():
     assert persist_calls == []
 
 
+def _ended(finish_reason: StreamFinishReason) -> Completion:
+    """The adapter's last chunk when the provider itself ended the answer."""
+    return Completion(
+        text="",
+        stop=True,
+        finish_reason=finish_reason,
+        usage=TokenUsage(prompt_tokens=30, completion_tokens=7),
+    )
+
+
 @pytest.mark.asyncio
-async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client():
-    """The adapter ends a failed answer with an ERROR chunk instead of raising;
-    dropping it here let a cut-off answer reach the client as a finished one."""
+@pytest.mark.parametrize("can_save", [True, False])
+@pytest.mark.parametrize(
+    ("ending", "reason"),
+    [
+        (
+            Completion(
+                response_type=ResponseType.ERROR,
+                error="The connection to the AI provider was interrupted.",
+                error_code=503,
+                error_reason="provider_connection_lost",
+                stop=True,
+            ),
+            "provider_connection_lost",
+        ),
+        (_ended("content_filter"), "provider_rejected_request"),
+    ],
+    ids=["broken", "filtered"],
+)
+async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client(
+    can_save: bool, ending: Completion, reason: str
+):
+    """The adapter ends a failed answer with an ERROR chunk instead of raising,
+    and one that the content filter stopped with the reason on its last chunk.
+    Dropping either let a cut-off answer reach the client as a finished one."""
 
     async def fake_completion_stream():
         yield Completion(response_type=ResponseType.TEXT, text="Half an ")
-        yield Completion(
-            response_type=ResponseType.ERROR,
-            error="The connection to the AI provider was interrupted.",
-            error_code=503,
-            error_reason="provider_connection_lost",
-            stop=True,
-        )
+        yield replace(ending)
 
     response = SimpleNamespace(
         completion=fake_completion_stream(),
@@ -614,6 +709,9 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
+    save = session_service_mock.complete_question_with_answer
+    if not can_save:
+        save.side_effect = RuntimeError("the database is gone")
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService
@@ -634,13 +732,55 @@ async def test_streaming_handle_response_passes_a_failed_answer_on_to_the_client
             final_skill_context_tokens=2,
         ),
     )
-    collected: list[Completion] = [c async for c in gen]
+    errors: list[Completion] = []
+    with (
+        emitted(assistant_service.logger) as records,
+        patch.object(
+            session_service_module, "persist_partial_question_answer"
+        ) as save_later,
+    ):
+        async for chunk in gen:
+            if chunk.response_type == ResponseType.ERROR:
+                errors.append(chunk)
+                # A client stops reading here, and may open the conversation at
+                # once: what did arrive has to be in it by now.
+                save.assert_awaited_once()
+                assert save.call_args.kwargs["answer"] == "Half an "
 
-    errors = [c for c in collected if c.response_type == ResponseType.ERROR]
-    assert [e.error_reason for e in errors] == ["provider_connection_lost"]
-    # What did arrive is still saved, so the conversation keeps the partial text.
-    update_kwargs = session_service_mock.complete_question_with_answer.call_args.kwargs
-    assert update_kwargs["answer"] == "Half an "
+    await session_service_module.drain_background_saves(timeout=1)
+
+    assert [e.error_reason for e in errors] == [reason]
+    if ending.usage is not None:
+        assert save.call_args.kwargs["num_tokens_question"] == 30
+        assert save.call_args.kwargs["num_tokens_answer"] == 7
+    assert len(logged_errors(records, "RuntimeError")) == (0 if can_save else 1)
+    assert save_later.await_count == (0 if can_save else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish_reason", ["stop", "length"])
+async def test_an_answer_the_model_ended_itself_is_no_failure(
+    finish_reason: StreamFinishReason,
+):
+    """At its length limit too: the model said all it had room for."""
+
+    async def completion():
+        yield Completion(response_type=ResponseType.TEXT, text="An answer")
+        yield _ended(finish_reason)
+
+    stream = await _handle_streaming_response(
+        SimpleNamespace(
+            completion=completion(),
+            total_token_count=3,
+            usage=None,
+            extended_logging=None,
+        )
+    )
+
+    assert [chunk.response_type async for chunk in stream] == [
+        ResponseType.TEXT,
+        ResponseType.TOKEN_USAGE,
+    ]
 
 
 @pytest.mark.asyncio
@@ -809,7 +949,7 @@ async def test_non_streaming_handle_response_persists_context_without_changing_c
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
-    session_service_mock.complete_question_with_answer = AsyncMock()
+    session_service_mock.complete_question_with_answer = AsyncMock(return_value=())
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService
@@ -865,7 +1005,7 @@ async def test_non_streaming_handle_response_persists_tool_calls_for_replay():
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
-    session_service_mock.complete_question_with_answer = AsyncMock()
+    session_service_mock.complete_question_with_answer = AsyncMock(return_value=())
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService
@@ -918,7 +1058,7 @@ async def test_non_streaming_answer_without_tools_is_saved_as_returned(
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
-    session_service_mock.complete_question_with_answer = AsyncMock()
+    session_service_mock.complete_question_with_answer = AsyncMock(return_value=())
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService

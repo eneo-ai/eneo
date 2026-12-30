@@ -248,7 +248,7 @@ Each event is a standard SSE frame whose `event` field names the payload type an
 | `tool_approval_required` | `SSEToolApprovalRequired` | `approval_id` and the pending `tools`. Only with `require_tool_approval: true`.                                                                                                                                                                                                |
 | `tool_approval_timeout`  | `SSEToolApprovalTimeout`  | `approval_id` and the `tools` whose approval expired.                                                                                                                                                                                                                          |
 | `token_usage`            | `SSETokenUsage`           | `usage` with prompt, completion, turn, and context token counts.                                                                                                                                                                                                               |
-| `error`                  | `SSEError`                | `error` (message), optional numeric `error_code`, and `code`, the reason the answer failed. Provider failures use the codes in [When a provider fails](/guides/ai-providers#when-a-provider-fails); `stream_error` means Eneo itself failed. The stream ends after this event. |
+| `error`                  | `SSEError`                | `error` (message), optional numeric `error_code`, and `code`, the reason the answer failed. Provider failures use the codes in [When a provider fails](/guides/ai-providers#when-a-provider-fails). `provider_rejected_request` is also sent when the provider's content filter stops an answer that has begun. `stream_error` means Eneo itself failed. The stream ends after this event. |
 
 ```bash
 curl -N -X POST "https://your-domain.com/api/v1/conversations/" \
@@ -273,6 +273,10 @@ data: {"session_id": "5f1c...", "eneo_event_type": "token_usage", "usage": {...}
 ```
 
 Unknown events should be ignored, so a client keeps working when an event is added. The `eneo_event` event (`eneo_event_type: generating_image`) listed by earlier versions of this page was declared but never sent once image generation moved to capability providers; it is no longer in the schema.
+
+When you reopen a conversation, check each message's `answer_status`. A saved answer can be `complete` or `incomplete`. A null or missing value means no outcome was recorded, as with older messages. The `answer` field contains only the text the assistant produced.
+
+The older endpoints `POST /api/v1/assistants/{id}/sessions/` and `POST /api/v1/assistants/{id}/sessions/{session_id}/` stream differently. Each piece of text arrives without an `event` name, as an `AskResponse` whose `answer` is a text delta. If the answer fails, they send the same `error` event as above; the text received before it is an incomplete answer. Tool steps, reasoning and generated files are not reported, so use `/conversations/` for new integrations.
 
 When a `tool_approval_required` event arrives, submit decisions with `POST /api/v1/conversations/approve-tools/?approval_id=<approval_id>` and a JSON body that is a list of `{"tool_call_id": string, "approved": boolean, "reason"?: string}`. Omitted tool calls are treated as rejected.
 

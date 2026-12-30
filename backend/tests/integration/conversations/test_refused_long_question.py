@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import litellm
 import pytest
+from httpx_sse import EventSource
 from litellm.exceptions import (
     ContentPolicyViolationError,
     ContextWindowExceededError,
@@ -285,3 +286,63 @@ async def test_an_assistant_that_changed_meanwhile_is_not_blamed_on_the_provider
     else:
         assert stopped.status_code == 403, stopped.text
         assert stopped.json()["code"] == "assistant_access_changed"
+
+
+@pytest.mark.parametrize("reason", ["content_filter", "stop"])
+async def test_an_answer_already_started_is_never_retried(
+    client, admin_user_api_key, assistant, monkeypatch, reason
+):
+    """The same text followed by usage can be a partial or a complete answer."""
+    calls = 0
+
+    async def stream():
+        delta = SimpleNamespace(content="Only if", tool_calls=None)
+        choice = SimpleNamespace(delta=delta, finish_reason=reason)
+        yield SimpleNamespace(choices=[choice])
+        usage = SimpleNamespace(prompt_tokens=30, completion_tokens=7, total_tokens=37)
+        yield SimpleNamespace(choices=[], usage=usage)
+
+    async def answer(**kwargs: object):
+        nonlocal calls
+        calls += 1
+        return stream()
+
+    monkeypatch.setattr(litellm_transport, "acompletion", answer)
+    headers = {"X-API-Key": admin_user_api_key.key}
+    start = f"/api/v1/assistants/{assistant['id']}/sessions/"
+    session_id = None
+    filtered = reason == "content_filter"
+
+    for turn, question in enumerate(["Can I build here?", "And next door?"], start=1):
+        response = await client.post(
+            f"{start}{session_id}/" if session_id else start,
+            params={"version": 2},
+            json={"question": question, "stream": True},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        assert calls == turn
+        events = [event async for event in EventSource(response).aiter_sse()]
+        assert [e.event for e in events] == (
+            ["message", "error"] if filtered else ["message"]
+        )
+        text = events[0].json()
+        assert text["answer"] == "Only if"
+        if session_id is None:
+            session_id = text["session_id"]
+        assert text["session_id"] == session_id
+        if filtered:
+            error = events[-1].json()
+            assert error["session_id"] == session_id
+            assert error["code"] == "provider_rejected_request"
+            assert error["error_code"] == 400
+
+        history = await client.get(f"{start}{session_id}/", headers=headers)
+        assert history.status_code == 200, history.text
+        messages = history.json()["messages"]
+        assert len(messages) == turn
+        saved = messages[-1]
+        assert saved["question"] == question
+        assert saved["answer"] == "Only if"
+        assert saved["answer_status"] == ("incomplete" if filtered else "complete")
+        assert (saved["num_tokens_question"], saved["num_tokens_answer"]) == (30, 7)

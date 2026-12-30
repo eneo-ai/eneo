@@ -16,6 +16,8 @@ from uuid import UUID, uuid4
 
 import litellm
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from eneo.ai_models.completion_models.completion_model import (
     Completion,
@@ -25,6 +27,10 @@ from eneo.ai_models.completion_models.completion_model import (
     ToolCallMetadata,
 )
 from eneo.assistants import assistant_service, delegation
+from eneo.assistants.api.assistant_protocol import (
+    to_conversation_response,
+    to_response,
+)
 from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
@@ -50,20 +56,35 @@ from eneo.files.attachment_budget import assert_prompt_and_files_fit_context
 from eneo.files.file_content_loader import FileContentMissingError
 from eneo.files.file_models import File, FileMetadata, FileType
 from eneo.main.exceptions import (
+    APIKeyNotConfiguredException,
     BadRequestException,
+    MCPClientError,
+    NotFoundException,
+    PydanticParseError,
+    QueryException,
     SecurityClassificationMismatchException,
     UnauthorizedException,
 )
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
-from eneo.object_content.content import ObjectContentUnavailableError
+from eneo.model_providers.infrastructure.litellm_transport import (
+    PROVIDER_RATE_LIMITED,
+    PROVIDER_REJECTED_REQUEST,
+    PROVIDER_UNREACHABLE,
+)
+from eneo.object_content.content import (
+    ContentTooLargeError,
+    ObjectContentUnavailableError,
+)
 from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
+from eneo.server.exception_handlers import add_exception_handlers
 from eneo.sessions.session_service import SessionService
 from eneo.users.user import UserState
-from tests.log_capture import chained_error, emitted, logged_errors
+from tests.log_capture import SENTINEL, chained_error, emitted, logged_errors
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
+    from eneo.assistants.api.assistant_models import AssistantResponse
     from eneo.assistants.assistant import Assistant
     from tests.unit.assistants.test_assistant_turn_preparation import TurnFixture
 
@@ -2267,27 +2288,10 @@ async def test_specialists_with_unusable_configuration_are_left_out(
     assert "Broken legal" not in runtime.tool_definition.description
 
 
-@pytest.mark.parametrize(
-    ("failure", "status", "reason"),
-    [
-        (chained_error(), 500, "assistant_execution_failed"),
-        (
-            BadRequestException(
-                "Attachments do not fit.", code="attachments_too_large"
-            ),
-            400,
-            "attachments_too_large",
-        ),
-    ],
-)
-async def test_execution_failures_end_the_orchestrated_stream_with_an_error_event(
-    turn: TurnFixture,
-    monkeypatch: pytest.MonkeyPatch,
-    failure: Exception,
-    status: int,
-    reason: str,
-):
-    """Headers are already sent when execution starts: no raw exception may escape."""
+async def _failing_turn(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> AssistantResponse:
+    """A turn with a specialist whose execution raises `failure` when it is read."""
     specialist = copy.deepcopy(turn.assistant)
     specialist.id = uuid4()
     specialist.name = "IT"
@@ -2299,22 +2303,165 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
     monkeypatch.setattr(turn.service, "_execute_turn", explode)
 
     async with turn.service.repo.session.begin():
-        reply = await turn.service.ask(
+        return await turn.service.ask(
             question="Review",
             assistant_id=turn.assistant.id,
             delegation_plan=plan,
             stream=True,
             version=2,
         )
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "reason", "message"),
+    [
+        pytest.param(
+            RuntimeError(SENTINEL),
+            500,
+            "assistant_execution_failed",
+            "The assistant execution failed.",
+            id="bug",
+        ),
+        pytest.param(
+            PydanticParseError(SENTINEL),
+            500,
+            "assistant_execution_failed",
+            "The assistant execution failed.",
+            id="mapped-as-500",
+        ),
+        pytest.param(
+            BadRequestException(
+                "Attachments do not fit.", code="attachments_too_large"
+            ),
+            400,
+            "attachments_too_large",
+            "Attachments do not fit.",
+            id="refusal",
+        ),
+        pytest.param(
+            PROVIDER_REJECTED_REQUEST.to_exception(),
+            400,
+            "provider_rejected_request",
+            PROVIDER_REJECTED_REQUEST.message,
+            id="provider-rejected",
+        ),
+        pytest.param(
+            PROVIDER_UNREACHABLE.to_exception(),
+            503,
+            "provider_unreachable",
+            PROVIDER_UNREACHABLE.message,
+            id="provider-unreachable",
+        ),
+        pytest.param(
+            QueryException(tokens_used=9000, token_limit=8000),
+            400,
+            "assistant_execution_failed",
+            str(QueryException(tokens_used=9000, token_limit=8000)),
+            id="too-long",
+        ),
+        # The map has a sentence of its own for these.
+        pytest.param(
+            NotFoundException(SENTINEL),
+            404,
+            "assistant_execution_failed",
+            "Not found",
+            id="not-found",
+        ),
+        pytest.param(
+            MCPClientError(SENTINEL),
+            502,
+            "assistant_execution_failed",
+            "MCP upstream service unavailable.",
+            id="mcp",
+        ),
+        # These have their own meaning inside a turn, whatever the map says.
+        pytest.param(
+            UnauthorizedException(SENTINEL),
+            403,
+            "assistant_access_changed",
+            "Access or assistant configuration changed. Start a new turn.",
+            id="access",
+        ),
+        pytest.param(
+            ExecutionLimitReached("model_requests"),
+            422,
+            "execution_limit_model_requests",
+            "This turn reached its execution limit. Available results are incomplete.",
+            id="limit",
+        ),
+    ],
+)
+async def test_execution_failures_end_the_orchestrated_stream_with_an_error_event(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    status: int,
+    reason: str,
+    message: str,
+):
+    """Headers are already sent when execution starts: no raw exception may escape."""
+    reply = await _failing_turn(turn, monkeypatch, failure)
+
     with emitted(assistant_service.logger) as records:
         events = [event async for event in reply.answer]
-    assert len(logged_errors(records)) == (status == 500)
-    assert len(events) == 1
+
     (error,) = events
     assert error.response_type == ResponseType.ERROR
-    assert error.error_code == status
-    assert error.error_reason == reason
+    assert (error.error_code, error.error_reason) == (status, reason)
+    assert error.error == message
     assert error.stop is True
+    # A limit and lost access are outcomes of a turn, not failures.
+    outcome = isinstance(failure, (UnauthorizedException, ExecutionLimitReached))
+    assert [
+        record.levelno for record in logged_errors(records, type(failure).__name__)
+    ] == ([] if outcome else [logging.ERROR if status >= 500 else logging.WARNING])
+
+
+@pytest.mark.parametrize(
+    "respond",
+    [to_response, to_conversation_response],
+    ids=["assistants", "conversations"],
+)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(PROVIDER_REJECTED_REQUEST.to_exception(), id="provider-rejected"),
+        pytest.param(PROVIDER_RATE_LIMITED.to_exception(), id="provider-rate-limited"),
+        pytest.param(QueryException(tokens_used=9000, token_limit=8000), id="too-long"),
+        pytest.param(
+            APIKeyNotConfiguredException("No credentials for the provider."), id="key"
+        ),
+        pytest.param(NotFoundException("The model row is gone."), id="not-found"),
+        pytest.param(MCPClientError("upstream said no"), id="mcp"),
+        # The server has an answer of its own for these.
+        pytest.param(ObjectContentUnavailableError("No storage."), id="storage"),
+        pytest.param(ContentTooLargeError(1024), id="file-too-large"),
+    ],
+)
+async def test_a_failed_turn_is_answered_as_an_assistant_without_specialists_would(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, respond, failure: Exception
+):
+    """A client that does not stream branches on the status, the category and
+    whether to try again, so the specialists must not change them."""
+    reply = await _failing_turn(turn, monkeypatch, failure)
+    app = FastAPI()
+    add_exception_handlers(app)
+
+    @app.get("/with-specialists")
+    async def drained() -> None:
+        await respond(reply, stream=False)
+
+    @app.get("/without")
+    async def raised() -> None:
+        raise failure
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        answered = await client.get("/with-specialists")
+        expected = await client.get("/without")
+
+    assert answered.status_code == expected.status_code
+    assert answered.json() == expected.json()
 
 
 @pytest.mark.parametrize(
@@ -2703,6 +2850,25 @@ async def test_nested_pauses_account_the_waited_time_once(let_time_pass: LetTime
     assert 15 <= budget.paused_seconds < 25
 
 
+async def _streamed(*parts: str, broken_off_by: Exception | None = None):
+    for index, part in enumerate(parts):
+        await asyncio.sleep(0.01)
+        ends = index == len(parts) - 1 and broken_off_by is None
+        yield SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=part, reasoning_content=None, tool_calls=None
+                    ),
+                    finish_reason="stop" if ends else None,
+                )
+            ],
+            usage=litellm.Usage(prompt_tokens=20, completion_tokens=7, total_tokens=27),
+        )
+    if broken_off_by is not None:
+        raise broken_off_by
+
+
 async def test_turn_deadline_is_suspended_while_the_response_writer_holds_control(
     turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, let_time_pass: LetTimePass
 ):
@@ -2718,28 +2884,8 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         ),
     )
 
-    def streamed(*parts: str):
-        async def chunks():
-            for index, part in enumerate(parts):
-                await asyncio.sleep(0.01)
-                yield SimpleNamespace(
-                    choices=[
-                        SimpleNamespace(
-                            delta=SimpleNamespace(
-                                content=part, reasoning_content=None, tool_calls=None
-                            ),
-                            finish_reason="stop" if index == len(parts) - 1 else None,
-                        )
-                    ],
-                    usage=litellm.Usage(
-                        prompt_tokens=20, completion_tokens=7, total_tokens=27
-                    ),
-                )
-
-        return chunks()
-
     async def answer_in_parts(**kwargs: object):
-        return streamed("One ", "two ", "three.")
+        return _streamed("One ", "two ", "three.")
 
     turn.provider.side_effect = answer_in_parts
 
@@ -2760,6 +2906,141 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         await let_time_pass(20)
     assert "".join(texts) == "One two three."
     turn.history.complete_question_with_answer.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("breaks_off", "slow"),
+    [
+        (False, "close"),
+        (False, "save"),
+        (True, "close"),
+        (True, "save"),
+        (True, "second save"),
+    ],
+)
+async def test_what_is_left_when_an_answer_has_ended_does_not_count(
+    turn: TurnFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    let_time_pass: LetTimePass,
+    breaks_off: bool,
+    slow: Literal["close", "save", "second save"],
+):
+    """A complete answer cannot run out of time, and one that broke off is told
+    with its own reason."""
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    monkeypatch.setattr(
+        assistant_service,
+        "ExecutionBudget",
+        lambda: ExecutionBudget(
+            ExecutionLimits(duration_seconds=30, reserved_seconds=0)
+        ),
+    )
+    lost = litellm.exceptions.APIConnectionError(
+        message="gone", llm_provider="openai", model="gpt-4o-mini"
+    )
+
+    async def answer(**kwargs: object):
+        return _streamed("Ten ", "days.", broken_off_by=lost if breaks_off else None)
+
+    saved: list[object] = []
+
+    async def take(step: str) -> None:
+        if step == slow:
+            # Longer than the whole turn may take.
+            await let_time_pass(31)
+
+    async def close(*args: object) -> None:
+        await take("close")
+
+    async def save(**kwargs: object) -> tuple[()]:
+        if slow == "second save":
+            raise RuntimeError("The database is gone.")
+        await take("save")
+        saved.append(kwargs["answer"])
+        return ()
+
+    async def save_again(**kwargs: object) -> None:
+        await take("second save")
+        saved.append(kwargs["answer"])
+
+    turn.provider.side_effect = answer
+    turn.history.complete_question_with_answer.side_effect = save
+    turn.history.wait_for_partial_save = lambda task: asyncio.wait({task})
+    monkeypatch.setattr(
+        "eneo.sessions.session_service.persist_partial_question_answer", save_again
+    )
+    monkeypatch.setattr(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter.close_provider_stream",
+        close,
+    )
+
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="How long?",
+            assistant_id=turn.assistant.id,
+            delegation_plan=plan,
+            stream=True,
+            version=2,
+        )
+    events = [event async for event in reply.answer]
+
+    assert "".join(event.text or "" for event in events) == "Ten days."
+    assert [
+        event.error_reason
+        for event in events
+        if event.response_type == ResponseType.ERROR
+    ] == (["provider_unavailable"] if breaks_off else [])
+    assert saved == ["Ten days."]
+
+
+async def test_a_turn_can_run_out_of_time_after_a_specialist_has_answered(
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, let_time_pass: LetTimePass
+):
+    """The specialist's answer has ended, but not the answer to the question."""
+    specialist = copy.deepcopy(turn.assistant)
+    specialist.id = uuid4()
+    plan = specialist_plan(turn, monkeypatch, specialist)
+    monkeypatch.setattr(
+        assistant_service,
+        "ExecutionBudget",
+        lambda: ExecutionBudget(
+            ExecutionLimits(duration_seconds=30, reserved_seconds=0)
+        ),
+    )
+
+    async def answer(**kwargs: object):
+        messages = cast(list[dict[str, object]], kwargs["messages"])
+        if SPECIALIST_INSTRUCTION in str(messages[0]["content"]):
+            return _streamed("Ten ", "days.")
+        if messages[-1]["role"] != "tool":
+            return response(
+                tool=CONSULT_ASSISTANT_TOOL,
+                arguments=_consultation_arguments(specialist.id),
+                stream=True,
+            )
+        await let_time_pass(31)
+
+    turn.provider.side_effect = answer
+    turn.history.wait_for_partial_save = lambda task: asyncio.wait({task})
+    monkeypatch.setattr(
+        "eneo.sessions.session_service.persist_partial_question_answer", AsyncMock()
+    )
+
+    async with turn.service.repo.session.begin():
+        reply = await turn.service.ask(
+            question="How long?",
+            assistant_id=turn.assistant.id,
+            delegation_plan=plan,
+            stream=True,
+            version=2,
+        )
+    events = [event async for event in reply.answer]
+
+    [consulted] = [event for event in events if event.consultations][-1].consultations
+    assert (consulted.status, consulted.answer) == ("complete", "Ten days.")
+    assert events[-1].error_reason == "execution_limit_duration"
 
 
 async def test_widget_without_orchestration_keeps_its_configured_output_limit(

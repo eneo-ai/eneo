@@ -479,6 +479,7 @@ class GroupChatService:
                         schedule_background_save(
                             persist_partial_question_answer(
                                 tenant_id=tenant_id,
+                                answer_status="complete",
                                 question_id=question_id,
                                 answer=response,
                                 num_tokens_answer=safe_count_tokens(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import re
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, NoReturn, cast
 
 import aiohttp
@@ -118,6 +118,12 @@ PROVIDER_REJECTED_REQUEST = ProviderFailure(
     retryable=False,
     unavailable=False,
     status=400,
+)
+# Refused in the middle of the answer. The provider then ends the stream as it
+# ends a finished answer, and only the finish reason `content_filter` tells.
+PROVIDER_FILTERED_ANSWER = replace(
+    PROVIDER_REJECTED_REQUEST,
+    message="The AI provider's content filter stopped the answer.",
 )
 # Rejected as well, but the person who asked can do something about it.
 PROVIDER_CONTEXT_WINDOW_EXCEEDED = ProviderFailure(
@@ -425,6 +431,18 @@ def raise_provider_unavailable(exc: BaseException) -> NoReturn:
     raise classify_provider_failure(exc).to_exception() from exc
 
 
+def refused_credentials(
+    exc: BaseException, *, provider_type: str
+) -> APIKeyNotConfiguredException | None:
+    """The answer when a provider refuses the credentials it is configured with."""
+    if not isinstance(exc, AuthenticationError):
+        return None
+    return APIKeyNotConfiguredException(
+        f"Invalid API credentials for provider '{provider_type}'. "
+        "Please verify the provider configuration."
+    )
+
+
 def raise_public_litellm_error(
     exc: BaseException,
     *,
@@ -439,10 +457,8 @@ def raise_public_litellm_error(
     if is_unavailable(exc):
         raise_unavailable(exc)
 
-    if isinstance(exc, AuthenticationError):
-        raise APIKeyNotConfiguredException(
-            f"Invalid API credentials for provider '{provider_type}'. "
-            "Please verify the provider configuration."
-        ) from exc
+    refused = refused_credentials(exc, provider_type=provider_type)
+    if refused is not None:
+        raise refused from exc
 
     raise classify_provider_failure(exc).to_exception() from exc
