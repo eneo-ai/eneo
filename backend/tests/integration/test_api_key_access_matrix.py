@@ -376,6 +376,7 @@ def _compute_expected(
     requires_admin_perm = endpoint.get("requires_admin_perm", False)
     is_admin_scope = endpoint.get("is_admin_scope", False)
     target_resource_key = endpoint.get("target_resource_key")
+    creates_resource = endpoint.get("creates_resource", False)
     is_unguarded = endpoint.get("is_unguarded", False)
     session_only = endpoint.get("session_only", False)
 
@@ -415,6 +416,10 @@ def _compute_expected(
 
         # List endpoints (no target_resource_key)
         if target_resource_key is None:
+            # A key for one assistant or app reaches that resource, not its
+            # space, so it cannot create a new resource beside it.
+            if creates_resource and scope_type in ("assistant", "app"):
+                return "deny"
             if scope_type == "assistant":
                 if ep_scope_resource not in ("assistant", "conversation", "file"):
                     return "deny"
@@ -513,6 +518,7 @@ def _build_probes(resource_ids: dict) -> list[dict]:
             "resource_type": "assistants",
             "scope_resource": "assistant",
             "target_resource_key": None,
+            "creates_resource": True,
         },
         # NOTE: DELETE probes omitted for real resources — destructive side effects
         # corrupt subsequent key probes. DELETE permission is exercised via admin probes.
