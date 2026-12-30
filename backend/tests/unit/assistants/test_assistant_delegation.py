@@ -37,6 +37,7 @@ from eneo.assistants.delegation import (
     current_assistant_delegation,
 )
 from eneo.assistants.specialist_evidence import SPECIALIST_INSTRUCTION
+from eneo.authentication.principal_types import PrincipalType
 from eneo.completion_models.domain.execution_budget import (
     ExecutionBudget,
     ExecutionLimitReached,
@@ -1096,7 +1097,8 @@ async def test_widget_checks_actual_inline_content_per_owner_before_history(
         name="policy.txt",
         mimetype="text/plain",
         file_type=FileType.TEXT,
-        user_id=turn.user.id,
+        owner_type=PrincipalType.USER,
+        owner_user_id=turn.user.id,
         tenant_id=turn.user.tenant_id,
     )
     damaged.deferred_attachment_metadata = (metadata,)
@@ -1158,7 +1160,8 @@ async def test_hydrating_existing_bindings_preserves_their_modes_after_upload_li
         name="policy.txt",
         mimetype="text/plain",
         file_type=FileType.TEXT,
-        user_id=turn.user.id,
+        owner_type=PrincipalType.USER,
+        owner_user_id=turn.user.id,
         tenant_id=turn.user.tenant_id,
         text="Policy",
         size=6,
@@ -1196,7 +1199,8 @@ async def test_widget_counts_inline_document_and_rendered_pages_against_one_wind
         name="policy.pdf",
         mimetype="application/pdf",
         file_type=FileType.TEXT,
-        user_id=turn.user.id,
+        owner_type=PrincipalType.USER,
+        owner_user_id=turn.user.id,
         tenant_id=turn.user.tenant_id,
     )
     text = File(**metadata.model_dump(), text="Policy", size=6, checksum="checksum")
@@ -1598,7 +1602,8 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
 
     upload = File(
         id=uuid4(),
-        user_id=turn.user.id,
+        owner_type=PrincipalType.USER,
+        owner_user_id=turn.user.id,
         tenant_id=turn.user.tenant_id,
         name="request.txt",
         mimetype="text/plain",
@@ -2485,7 +2490,8 @@ async def test_a_file_too_large_for_the_specialist_is_explained_to_the_parent(
     turn.space.completion_models.append(child.completion_model)
     upload = File(
         id=uuid4(),
-        user_id=turn.user.id,
+        owner_type=PrincipalType.USER,
+        owner_user_id=turn.user.id,
         tenant_id=turn.user.tenant_id,
         name="plan.txt",
         mimetype="text/plain",

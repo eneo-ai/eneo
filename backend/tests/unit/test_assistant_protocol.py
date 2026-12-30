@@ -22,6 +22,7 @@ from eneo.assistants.api.assistant_protocol import (
     to_response,
     to_sse_response,
 )
+from eneo.authentication.principal_types import PrincipalType
 from eneo.files.file_models import File, FileType
 from eneo.main.exceptions import ErrorCodes
 from eneo.questions.question import UseTools
@@ -69,7 +70,8 @@ def test_non_streaming_conversation_response_carries_the_files_the_answer_made()
         text="# Plan",
         mimetype="text/markdown",
         file_type=FileType.TEXT,
-        user_id=uuid4(),
+        owner_type=PrincipalType.USER,
+        owner_user_id=uuid4(),
         tenant_id=uuid4(),
     )
 
