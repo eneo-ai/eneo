@@ -33,6 +33,7 @@ from eneo.completion_models.infrastructure.static_prompts import (
 from eneo.files.file_models import File, FileType
 from eneo.files.model_file_references import file_handle
 from eneo.questions.question import ToolCallInfo
+from eneo.tokens.token_utils import count_message_tokens
 
 
 def _image(name: str) -> File:
@@ -1054,17 +1055,25 @@ def test_what_is_left_after_the_question_is_shared_with_what_was_found_for_it():
     # The question and the instructions take most of the smaller budget. Neither
     # the conversation nor the knowledge has to give way for the other.
     turns = [_sent(f"fråga {n} " + _text(200), _NOW) for n in range(10)]
+    sources = _found(10)
+    prompt = _text(5_000)
+    # Leave room for three exchanges and several more sources independently
+    # of the length of the citation instructions.
+    required = _ask_after(
+        prompt=prompt, info_blob_chunks=sources[:1], version=2
+    ).token_count
+    budget = required + 2_600
 
     context = _ask_after(
         *turns,
-        prompt=_text(5_000),
-        info_blob_chunks=_found(10),
+        prompt=prompt,
+        info_blob_chunks=sources,
         version=2,
-        max_tokens=7_500,
+        max_tokens=budget,
         refused=Refusal.TOO_LONG,
     )
 
-    assert context.token_count <= 7_500
+    assert context.token_count <= budget
     assert len(context.messages) >= 3
     assert context.prompt.count("stycke ") >= 5
     assert "stycke 0 " in context.prompt
@@ -1087,6 +1096,23 @@ def test_the_best_source_is_sent_even_if_there_is_no_room_for_it(refused):
     assert "stycke 0 " in context.prompt
     assert "stycke 1 " not in context.prompt
     assert context.token_count == context.required_token_count
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("refused", [Refusal.NONE, Refusal.TOO_LONG])
+def test_required_tokens_include_the_instructions_sent_with_the_best_source(
+    version, refused
+):
+    sources = _found(3)
+    best = _ask_after(info_blob_chunks=sources[:1], version=version, refused=refused)
+    more = _ask_after(info_blob_chunks=sources, version=version, refused=refused)
+    question = count_message_tokens([{"role": "user", "content": best.input}], "gpt-4o")
+    for context in (best, more):
+        instructions = count_message_tokens(
+            [{"role": "system", "content": context.prompt}], "gpt-4o"
+        )
+        assert context.token_count == question + instructions
+    assert more.required_token_count == best.required_token_count == best.token_count
 
 
 def test_a_note_does_not_take_the_place_of_the_only_source():

@@ -859,13 +859,11 @@ class _Prompt:
     def get_tokens_of_knowledge(self) -> int:
         return self._knowledge_tokens
 
-    def count_knowledge(self, chunks: Sequence[_InfoBlobChunkLike]) -> int:
-        """What the chunks would take up if they were added."""
-        if not chunks:
-            return 0
-
-        rendered = self._render_reconstructed_chunks(list(chunks))
-        return count_tokens(rendered, self.model_name)
+    def add_best_source(self, chunks: Sequence[_InfoBlobChunkLike]) -> None:
+        """The first source and its instructions are required even on a retry."""
+        if chunks:
+            self.knowledge = self._render_reconstructed_chunks([chunks[0]])
+            self._knowledge_tokens = count_tokens(self.knowledge, self.model_name)
 
 
 class ContextBuilder:
@@ -1251,9 +1249,12 @@ class ContextBuilder:
         # Tool-mode knowledge: a token-cheap catalog of searchable sources; the
         # content itself stays behind the knowledge-MCP search tool.
         _prompt.add_knowledge_catalog(knowledge_catalog)
-        tokens_used += _prompt.num_tokens
-        best_source_tokens = _prompt.count_knowledge(info_blob_chunks[:1])
-        required_tokens = tokens_used + best_source_tokens
+        # A source also changes the instructions in the system message. Count
+        # that message as it will be sent, including on the smallest retry.
+        _prompt.add_best_source(info_blob_chunks)
+        prompt_tokens = _prompt.num_tokens
+        best_source_tokens = _prompt.get_tokens_of_knowledge()
+        required_tokens = tokens_used + prompt_tokens
 
         # Create the messages. When knowledge chunks are present, half of the
         # budget is reserved for them. When there are no chunks the full
@@ -1266,7 +1267,10 @@ class ContextBuilder:
             max_tokens_messages = int((max_tokens - required_tokens) * shared)
         else:
             shared = history_share if info_blob_chunks else 1
-            max_tokens_messages = int(max_tokens * shared) - tokens_used
+            # The first source already belongs to the knowledge share.
+            max_tokens_messages = int(max_tokens * shared) - (
+                required_tokens - best_source_tokens
+            )
         messages, tokens_used_messages = self._build_messages(
             session=session,
             max_tokens=max_tokens_messages,
@@ -1285,29 +1289,29 @@ class ContextBuilder:
         # it crosses the configured limit: provider tokenization is authoritative
         # and may accept it. The required parts are sent all the same, so the
         # provider can decide.
-        if tokens_used + best_source_tokens > max_tokens and not refused:
+        remaining = max_tokens - tokens_used - prompt_tokens
+        if remaining < 0 and not refused:
             logger.warning(
                 "Estimated context exceeds configured model limit: "
                 "%d estimated tokens vs %d configured tokens; sending request "
                 "to provider for authoritative validation",
-                tokens_used + best_source_tokens,
+                tokens_used + prompt_tokens,
                 max_tokens,
             )
 
-        # Add the knowledge in all the space that is left. A source is never cut,
-        # and without any the model would answer from what it happens to know. The
-        # best one is sent whatever its size.
-        tokens_left = max(max_tokens - tokens_used, best_source_tokens)
-        _prompt.add_knowledge(chunks=info_blob_chunks, max_tokens=tokens_left)
-        prompt_text = str(_prompt)
-        tokens_used += _prompt.get_tokens_of_knowledge()
+        # Reconstruct the sources together so overlapping chunks share space.
+        if remaining > 0 and len(info_blob_chunks) > 1:
+            _prompt.add_knowledge(
+                info_blob_chunks, max_tokens=best_source_tokens + remaining
+            )
+            prompt_tokens = _prompt.num_tokens
 
         return Context(
             input=_input_string,
-            prompt=prompt_text,
+            prompt=str(_prompt),
             messages=messages,
             images=current_images,
-            token_count=tokens_used,
+            token_count=tokens_used + prompt_tokens,
             required_token_count=required_tokens,
             function_definitions=functions,
         )
