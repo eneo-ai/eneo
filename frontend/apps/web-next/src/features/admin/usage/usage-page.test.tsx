@@ -486,6 +486,46 @@ describe("UsagePage", () => {
     expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
   });
 
+  it("waits for the requested page before describing its rows", async () => {
+    const { table } = await openUsers();
+    const page = Promise.withResolvers<void>();
+    apiState.held = page.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await waitFor(() => expect(usersCalls().at(-1)?.query.page).toBe(2));
+    expect(within(table).getByRole("link", { name: /Anna Lind/ })).toBeTruthy();
+    expect(screen.queryByText("26–30 av 30")).toBeNull();
+    page.resolve();
+    await screen.findByText("26–30 av 30");
+    expect(within(table).getAllByRole("row")).toHaveLength(6);
+  });
+
+  it("keeps all cached users without a misleading range when a smaller list fails to reload", async () => {
+    apiState.users = 25;
+    const { table } = await openUsers();
+    apiState.users = 24;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    await screen.findByText("1–24 av 24");
+
+    const refresh = Promise.withResolvers<void>();
+    apiState.held = refresh.promise;
+    fireEvent.click(within(table).getByRole("button", { name: "Totalt tokens" }));
+    const panel = within(screen.getByRole("tabpanel"));
+    function expectCachedUsers() {
+      expect(within(panel.getByRole("table")).getAllByRole("row")).toHaveLength(26);
+      expect(panel.queryByText(/^1–\d+ av/)).toBeNull();
+    }
+    await waitFor(() => expect(usersCalls()).toHaveLength(3));
+    expectCachedUsers();
+    refresh.reject(new Error("offline"));
+    const retry = await panel.findByRole("button", { name: /^Försök igen/ });
+    expectCachedUsers();
+
+    apiState.held = null;
+    fireEvent.click(retry);
+    await panel.findByText("1–24 av 24");
+    expect(within(panel.getByRole("table")).getAllByRole("row")).toHaveLength(25);
+  });
+
   it("reads an order from before the last answer again, and says which users are shown", async () => {
     apiState.users = 24;
     const { table } = await openUsers();

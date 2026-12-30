@@ -93,6 +93,17 @@ export function useNumberedPages<T>(
     answer,
     lastPage,
     /**
+     * Describe the rows actually on screen. A placeholder belongs to another page,
+     * and a cached page can extend past the latest count even after a failed refresh.
+     * Keep the rows and pager in both cases, but never shorten the range to fit.
+     */
+    visibleRange(offset: number, length: number) {
+      if (!isRead || isGone || answer === undefined || length === 0) return null;
+      const total = countRows(answer);
+      const end = offset + length;
+      return end <= total ? { start: offset + 1, end, total } : null;
+    },
+    /**
      * What is in view is a page past the end, also while the last page loads: that it
      * has no rows says nothing about the list.
      */

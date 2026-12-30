@@ -527,7 +527,7 @@ function UsersTab({
     placeholderData: keepPreviousData
   });
   const {
-    answer: counted,
+    visibleRange,
     lastPage: totalPages,
     isPastTheEnd,
     isSettled
@@ -538,16 +538,8 @@ function UsersTab({
     countPages: (answer) => Math.ceil(answer.total_users / USER_USAGE_PAGE_SIZE),
     turnTo: (page) => onChange({ page })
   });
-  const total = (counted ?? usage.data)?.total_users ?? 0;
-  const before = (view.page - 1) * USER_USAGE_PAGE_SIZE;
-  // The rows in view, or what the page has room for while another one stands in.
-  const rows =
-    usage.data && !usage.isPlaceholderData ? usage.data.users.length : USER_USAGE_PAGE_SIZE;
-  const shown = t("pagination_showing_range", {
-    start: before + 1,
-    end: Math.min(before + rows, total),
-    total
-  });
+  const range = visibleRange((view.page - 1) * USER_USAGE_PAGE_SIZE, usage.data?.users.length ?? 0);
+  const shown = range && t("pagination_showing_range", range);
 
   // Announce the results of a new search, sort or range; not the first load,
   // and not a page change (Pagination announces those).
@@ -562,8 +554,8 @@ function UsersTab({
   useEffect(() => {
     if (!isSettled || announcedFor.current === resultsFor) return;
     announcedFor.current = resultsFor;
-    announce(total > 0 ? shown : t("no_user_token_usage_data"));
-  }, [announce, resultsFor, isSettled, shown, t, total]);
+    announce(shown ?? t("no_user_token_usage_data"));
+  }, [announce, resultsFor, isSettled, shown, t]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -613,7 +605,7 @@ function UsersTab({
             ) : (
               <div className="flex flex-col gap-4" aria-busy={usage.isPlaceholderData || undefined}>
                 <UserLevels users={result.users} total={result.total_tokens} range={view.range} />
-                <p className="text-muted-foreground text-sm tabular-nums">{shown}</p>
+                {shown && <p className="text-muted-foreground text-sm tabular-nums">{shown}</p>}
                 <UserTable
                   users={result.users}
                   view={view}
