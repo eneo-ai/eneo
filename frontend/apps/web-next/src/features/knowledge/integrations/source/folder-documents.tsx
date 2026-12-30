@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { Table } from "@/components/astryx/table";
 import { TextInput } from "@/components/astryx/text-input";
 import { ClientTime, useClientTimeText } from "@/components/composites/client-time";
-import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
+import { QueryStateBoundary } from "@/components/composites/query-state";
 import { LoadingState } from "@/components/composites/loading-state";
 import { browserApi } from "@/lib/api/browser";
 import { MEDIA } from "@/lib/breakpoints";
@@ -281,7 +281,8 @@ export function FolderDocuments({
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
   const {
-    answer: counted = data,
+    answer: counted,
+    visibleRange,
     lastPage,
     isPastTheEnd,
     isSettled
@@ -309,14 +310,14 @@ export function FolderDocuments({
         : state === "never"
           ? t("integration_documents_empty_never_synced")
           : t("integration_documents_empty_synced");
-  const rangeText =
-    data && counted && data.items.length > 0 && !blockingError(documents)
-      ? t("integration_documents_showing_range", {
-          from: data.offset + 1,
-          to: Math.min(data.offset + data.items.length, counted.total_count),
-          total: counted.total_count
-        })
-      : null;
+  const range = data && visibleRange(data.offset, data.items.length);
+  const rangeText = range
+    ? t("integration_documents_showing_range", {
+        from: range.start,
+        to: range.end,
+        total: range.total
+      })
+    : null;
   // What a search or sort the reader started led to, once it is in. Astryx's
   // Pagination announces a page turn itself; the first load and a reload after
   // a sync are not results.

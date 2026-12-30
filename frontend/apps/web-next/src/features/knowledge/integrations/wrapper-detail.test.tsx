@@ -1126,6 +1126,36 @@ describe("WrapperDetail documents", () => {
     expect(screen.getByText("Visar 1–50 av 70 · Total storlek 70 kB")).toBeTruthy();
   });
 
+  it("keeps cached documents without a misleading range when a smaller folder fails to reload", async () => {
+    let total = 60;
+    const pages = documentPages(() => total);
+    state.documents.i1 = pages;
+    show([mall, protokoll], "/spaces/space-1/knowledge/integrations/wrapper/w1?folder=i1");
+    await screen.findByText(/^Visar 1–50 av 60/);
+
+    // Page two tells us the folder shrank. The first page is still in the cache.
+    total = 40;
+    const refresh = Promise.withResolvers<never>();
+    state.documents.i1 = (query: Query) => (query.offset ? pages(query) : refresh.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await waitFor(() =>
+      expect(state.requests.filter((r) => r === "documents i1 0")).toHaveLength(2)
+    );
+    function expectCachedDocuments() {
+      expect(screen.getByRole("button", { name: /Dokument 50\.docx/ })).toBeTruthy();
+      expect(screen.queryByText(/^Visar \d+–/)).toBeNull();
+    }
+    expectCachedDocuments();
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expectCachedDocuments();
+
+    state.documents.i1 = pages;
+    fireEvent.click(retry);
+    await screen.findByText("Visar 1–40 av 40 · Total storlek 40 kB");
+    expect(screen.queryByRole("button", { name: /Dokument 41\.docx/ })).toBeNull();
+  });
+
   it("shows the documents loading, not an empty folder, while it moves back from past the end", async () => {
     let total = 60;
     let release: () => void = () => {};
