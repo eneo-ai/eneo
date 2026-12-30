@@ -287,30 +287,43 @@ class AppRepository:
         tenant_id: UUID,
         completion_model_id: UUID | None,
         transcription_model_id: UUID | None,
+        editing_app_id: UUID | None = None,
     ) -> None:
-        """Serialize a new assignment with a migration, before locking the app.
+        """Lock models before the app, in the same order as a migration.
 
-        A foreign key alone would allow an assignment to an already migrated
-        model. FOR SHARE lets editors share a model but waits for a migration
-        and checks the current row after it commits.
+        A client can echo the model an older app still uses. Only the locked
+        app row can tell us whether this keeps it or would put it back.
         """
-        for table, model_id in (
-            (CompletionModels, completion_model_id),
-            (TranscriptionModels, transcription_model_id),
+        retained: list[sa.ColumnElement[bool]] = []
+        for table, column, model_id in (
+            (CompletionModels, Apps.completion_model_id, completion_model_id),
+            (TranscriptionModels, Apps.transcription_model_id, transcription_model_id),
         ):
             if model_id is None:
                 continue
-            available = await self.session.scalar(
-                sa.select(table.id)
+            migrated = await self.session.scalar(
+                sa.select(table.migrated_to_model_id.is_not(None))
                 .where(
                     table.id == model_id,
                     sa.or_(table.tenant_id == tenant_id, table.tenant_id.is_(None)),
-                    table.migrated_to_model_id.is_(None),
                     table.deleted_at.is_(None),
                 )
                 .with_for_update(read=True)
             )
-            if available is None:
+            if migrated is None or (migrated and editing_app_id is None):
+                raise BadRequestException("The selected model is no longer available.")
+            if migrated:
+                retained.append(column == model_id)
+
+        if retained:
+            current = await self.session.scalar(
+                sa.select(Apps.id)
+                .where(
+                    Apps.id == editing_app_id, Apps.tenant_id == tenant_id, *retained
+                )
+                .with_for_update()
+            )
+            if current is None:
                 raise BadRequestException("The selected model is no longer available.")
 
     async def add(self, app: App) -> App:

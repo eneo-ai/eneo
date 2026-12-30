@@ -102,7 +102,7 @@ def _build_service(
     """
     session = AsyncMock()
 
-    # The security classification query returns a single scalar count
+    # No unfinished moves. Only the classification query needs a count.
     mock_result = MagicMock()
     mock_result.scalar_one.return_value = security_spaces_count
     session.execute.return_value = mock_result
@@ -115,9 +115,6 @@ def _build_service(
 
     # Patch heavy side-effect constructors that run in __init__
     with (
-        patch(
-            "eneo.completion_models.application.completion_model_migration_service.CompletionModelMigrationHistoryRepo"
-        ),
         patch("eneo.ai_models.migration.base_migration_service.get_event_publisher"),
         patch("eneo.ai_models.migration.base_migration_service.get_settings"),
     ):

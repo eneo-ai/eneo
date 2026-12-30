@@ -16,7 +16,7 @@ target must remain enabled and tenant-owned. The source is latched
 (`migrated_to_model_id`) only once no migratable surface still references it
 (see `_has_remaining_source_references`), and a partial migration to a different
 target than an earlier completed one is rejected (see the split-target guard in
-`_ensure_partial_migrations_keep_same_target`). The full-migration path the
+`_check_partial_migrations`). The full-migration path the
 frontend uses (entity_types omitted → all surfaces in one call) latches at once.
 
 What a failure may say: a `ValidationException` is Eneo's own reason, written
@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, select, true, update
+from sqlalchemy import and_, delete, func, or_, select, true, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -135,9 +135,11 @@ class BaseModelMigrationService:
     async def validate_migration(
         self, from_model_id: UUID, to_model_id: UUID, tenant_id: UUID
     ) -> ValidationResult:
-        return await self._validate_migration_compatibility(
+        validation = await self._validate_migration_compatibility(
             from_model_id, to_model_id, tenant_id
         )
+        await self._check_partial_migrations(from_model_id, to_model_id, tenant_id)
+        return validation
 
     async def count_affected_per_type(
         self, model_id: UUID, tenant_id: UUID
@@ -230,7 +232,7 @@ class BaseModelMigrationService:
                 )
 
             self._ensure_not_already_migrated(from_model, to_model)
-            await self._ensure_partial_migrations_keep_same_target(
+            await self._check_partial_migrations(
                 from_model_id, to_model_id, user.tenant_id
             )
 
@@ -700,27 +702,95 @@ class BaseModelMigrationService:
             )
             return true()
 
-    async def _ensure_partial_migrations_keep_same_target(
+    async def _check_partial_migrations(
         self, from_model_id: UUID, to_model_id: UUID, tenant_id: UUID
     ) -> None:
-        """Prevent split-target partial migrations for the same source model."""
-        stmt = (
-            select(self.history_repo.table.to_model_id)
-            .where(
-                self.history_repo.table.tenant_id == tenant_id,
-                self.history_repo.table.from_model_id == from_model_id,
-                self.history_repo.table.status == "completed",
-                self.history_repo.table.to_model_id != to_model_id,
+        """A partial move reserves its destination until the source closes.
+
+        At execution this query runs *after* locking both models. A → B and
+        B → C share B's lock, so the second decision sees the first commit.
+        Read the history and the retirement markers in the same snapshot.
+        """
+        model = self._model_table
+        history = self.history_repo.table
+        rows = await self.session.execute(
+            select(model.id, model.migrated_to_model_id, history.to_model_id)
+            .select_from(model)
+            .outerjoin(
+                history,
+                and_(
+                    history.from_model_id == model.id,
+                    history.tenant_id == tenant_id,
+                    model.migrated_to_model_id.is_(None),
+                    model.deleted_at.is_(None),
+                    history.status == "completed",
+                    # Older attempts with repeated entity types could report
+                    # zero moves even when the initial count was positive.
+                    or_(history.migrated_count > 0, history.affected_count > 0),
+                ),
             )
-            .limit(1)
+            .where(
+                model.tenant_id == tenant_id,
+                or_(
+                    model.migrated_to_model_id.is_not(None),
+                    history.to_model_id.is_not(None),
+                ),
+            )
+            .distinct()
         )
-        previous_target = (await self.session.execute(stmt)).scalar_one_or_none()
-        if previous_target is not None:
+        retired: dict[UUID, UUID] = {}
+        partial: list[tuple[UUID, UUID]] = []
+        for source, successor, destination in rows:
+            if successor is not None:
+                retired[source] = successor
+            elif destination is not None:
+                partial.append((source, destination))
+
+        # Earlier releases could retire B while A → B was unfinished. Only
+        # accept an explicit choice of B's live successor. If the move was
+        # reversed back to A, there is no longer a separate target to honour.
+        pending: dict[UUID, set[UUID]] = {}
+        for source, destination in partial:
+            visited: set[UUID] = set()
+            while destination in retired and destination not in visited:
+                visited.add(destination)
+                destination = retired[destination]
+            if destination != source:
+                pending.setdefault(source, set()).add(destination)
+
+        expected = pending.get(from_model_id)
+        if expected and expected != {to_model_id}:
             raise ValidationException(
                 "Source model has completed partial migration history to a "
-                "different target. Complete remaining references to the original "
-                "target before using another target model."
+                "different target. Complete the migration to its current target first."
             )
+
+        if self._continues_existing_cycle(pending, from_model_id, to_model_id):
+            return
+        for source, destinations in pending.items():
+            if from_model_id in destinations:
+                raise ValidationException(
+                    "This model is the target of an unfinished migration from "
+                    f"'{source}'. Finish that migration before moving this model."
+                )
+
+    @staticmethod
+    def _continues_existing_cycle(
+        pending: dict[UUID, set[UUID]], source: UUID, target: UUID
+    ) -> bool:
+        """Let an old A → B → A finish one existing leg, never start a new one."""
+        if pending.get(source) != {target}:
+            return False
+        seen: set[UUID] = set()
+        while target not in seen:
+            if target == source:
+                return True
+            seen.add(target)
+            next_targets = pending.get(target)
+            if not next_targets or len(next_targets) != 1:
+                return False
+            (target,) = next_targets
+        return False
 
     async def _has_remaining_source_references(
         self, from_model_id: UUID, tenant_id: UUID
