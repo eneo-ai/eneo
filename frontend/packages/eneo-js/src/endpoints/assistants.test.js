@@ -44,26 +44,42 @@ for (const { session, path } of [
     assert.deepEqual(urls, [`https://eneo.example${path}`]);
   });
 
-  test(`a failed answer from ${path} rejects after the text it gave`, async () => {
-    const { assistants } = answering([...partial, failure]);
-    /** @type {string[]} */
-    const received = [];
+  for (const { frames, code, message, expected } of [
+    {
+      frames: [...partial, failure],
+      code: "provider_connection_lost",
+      message: "The connection to the AI provider was interrupted.",
+      expected: ["An exit ", "strategy"]
+    },
+    {
+      frames: [
+        'data: {"session_id":"s","answer":"Only if"}\n\n',
+        'event: error\ndata: {"session_id":"s","error":"The AI provider\'s content filter stopped the answer.","error_code":400,"code":"provider_rejected_request"}\n\n'
+      ],
+      code: "provider_rejected_request",
+      message: "The AI provider's content filter stopped the answer.",
+      expected: ["Only if"]
+    }
+  ]) {
+    test(`${code} from ${path} rejects after the text it gave`, async () => {
+      const { assistants } = answering(frames);
+      /** @type {string[]} */
+      const received = [];
 
-    await assert.rejects(
-      assistants.ask({ ...ask, onAnswer: (data) => received.push(data.answer) }),
-      (error) => {
-        assert.ok(error instanceof EneoError);
-        assert.equal(error.response.code, "provider_connection_lost");
-        assert.equal(
-          error.getReadableMessage(),
-          "The connection to the AI provider was interrupted."
-        );
-        assert.equal(error.request.endpoint, `STREAM@https://eneo.example${path}`);
-        return true;
-      }
-    );
-    assert.deepEqual(received, ["An exit ", "strategy"]);
-  });
+      await assert.rejects(
+        assistants.ask({ ...ask, onAnswer: (data) => received.push(data.answer) }),
+        (error) => {
+          assert.ok(error instanceof EneoError);
+          assert.equal(error.response.code, code);
+          assert.equal(error.response.session_id, "s");
+          assert.equal(error.getReadableMessage(), message);
+          assert.equal(error.request.endpoint, `STREAM@https://eneo.example${path}`);
+          return true;
+        }
+      );
+      assert.deepEqual(received, expected);
+    });
+  }
 }
 
 test("an error in the caller's callback neither ends the answer nor hides why it failed", async () => {
