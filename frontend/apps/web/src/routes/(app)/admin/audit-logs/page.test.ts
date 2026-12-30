@@ -1,3 +1,4 @@
+import { resetLocalTimeZone, setLocalTimeZone } from "@internationalized/date";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { load } from "./+page";
 
@@ -26,6 +27,26 @@ describe("the actions in the address", () => {
   ])("%s", async (address, actions) => {
     expect((await filtersFrom(address)).actions).toEqual(actions);
   });
+});
+
+test("a day in the address is asked for as the hours it has where the administrator is", async () => {
+  setLocalTimeZone("Europe/Stockholm");
+  const list = vi.fn(async () => ({}));
+  const audit = { list, getRetentionPolicy: async () => ({}) };
+  const { filters } = await load({
+    parent: async () => ({ eneo: { audit } }),
+    url: new URL("https://eneo.example/?from_date=2026-12-22&to_date=2026-12-23")
+  } as unknown as Parameters<typeof load>[0]);
+  resetLocalTimeZone();
+
+  expect(list).toHaveBeenCalledWith(
+    expect.objectContaining({
+      from_date: "2026-12-21T23:00:00.000Z",
+      to_date: "2026-12-22T22:59:59.999999Z"
+    })
+  );
+  // The page goes on with the days, for its picker, chip and address.
+  expect(filters).toMatchObject({ from_date: "2026-12-22", to_date: "2026-12-23" });
 });
 
 // Only the list tells whether the access session has ended.

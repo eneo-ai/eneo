@@ -7,10 +7,14 @@ import { UploadInput } from "./upload-input";
 /** Renders one control per configured input field. */
 export function AppInputs({
   app,
-  inputs
+  inputs,
+  runActive,
+  onRecordingChange
 }: {
+  runActive: boolean;
   app: App;
   inputs: ReturnType<typeof useAppRunInputs>;
+  onRecordingChange?: (recording: boolean) => void;
 }) {
   return (
     <div className="flex w-full flex-col items-center gap-4">
@@ -35,6 +39,8 @@ export function AppInputs({
               files={inputs.files}
               onAddFiles={inputs.addFiles}
               onRemoveFile={inputs.removeFile}
+              runActive={runActive}
+              onRecordingChange={onRecordingChange}
             />
           );
         }

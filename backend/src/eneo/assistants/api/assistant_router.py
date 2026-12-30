@@ -54,6 +54,7 @@ from eneo.main.models import (
     is_provided,
 )
 from eneo.main.stream_lifecycle import aclose_if_possible, finalizing
+from eneo.observability.error_log import log_error
 from eneo.prompts.api.prompt_models import PromptSparse
 from eneo.server import protocol
 from eneo.server.dependencies.container import get_container
@@ -1495,10 +1496,13 @@ async def publish_assistant(
                 target_type=ApiKeyNotificationTargetType.ASSISTANT,
                 target_id=id,
             )
-        except Exception:
-            logger.exception(
+        except Exception as error:
+            log_error(
+                logger,
+                logging.ERROR,
                 "Failed to auto-follow API key expiry notifications for published assistant %s",
                 id,
+                error=error,
             )
 
     return assembler.from_assistant_to_model(

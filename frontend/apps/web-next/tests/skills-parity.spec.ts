@@ -271,16 +271,20 @@ test("shows separate rollout reasons and resumes an app failure without replayin
         { exact: true }
       )
     ).toBeVisible();
-    const receipt = page
-      .getByRole("heading", { name: "Befintliga kopplingar uppdateras", exact: true })
-      .locator("..");
+    const result = page.getByRole("heading", {
+      name: "Befintliga kopplingar uppdateras",
+      exact: true
+    });
+    const receipt = result.locator("..");
     await expect(receipt.getByText("Uppdateringen är klar", { exact: true })).toHaveCount(3);
+    // The button that was pressed is gone, and the result has the keyboard's place.
+    await expect(result).toBeFocused();
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      if (width === 320) {
-        await page.getByRole("link", { name: "Publicering", exact: true }).click();
-        await expect(receipt).toBeVisible();
-      }
+      // A phone shows one section at a time: the one with the keyboard's place, not the index.
+      if (width === 320)
+        await expect(page.getByRole("heading", { name: "Publicering", exact: true })).toBeFocused();
+      await expect(receipt).toBeVisible();
       for (const name of ["Assistenter", "Appkopplingar"]) {
         const bounds = await page.getByRole("table", { name, exact: true }).evaluate((table) => {
           const viewport = table.closest(".astryx-table-scroll-wrapper");

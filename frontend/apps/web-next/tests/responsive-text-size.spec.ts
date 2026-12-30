@@ -1,7 +1,7 @@
-import type { Browser, Page } from "@playwright/test";
 import { expect, test } from "./csp";
-import { createFixtures, walkRoutes } from "./responsive-fixtures";
-import { applyTextSpacing, measure } from "./responsive-measure";
+import { createFixtures, openRoute, walkRoutes } from "./responsive-fixtures";
+import { ROUTES } from "./responsive-routes";
+import { checkText } from "./responsive-text";
 
 /*
  * What the reader changes about the text, on a 390 px phone, must not cost
@@ -18,69 +18,33 @@ import { applyTextSpacing, measure } from "./responsive-measure";
  *   that was not cut off without it, and the page must not scroll sideways.
  */
 
-/** Opens every screen of the route list on a phone and collects what `check` objects to. */
-async function walkScreens(
-  browser: Browser,
-  baseURL: string | undefined,
-  prefix: string,
-  check: (page: Page, pattern: string) => Promise<string[]>
-) {
-  const fixtures = await createFixtures(browser, baseURL, prefix);
-  const context = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
-  return walkRoutes(browser, { baseURL, fixtures, context }, check);
-}
-
 test(
-  "no screen scrolls sideways with the text at 200%",
+  "screens fit at 200% text and with WCAG 1.4.12 spacing",
   { tag: "@text-size" },
   async ({ browser, baseURL }) => {
     test.setTimeout(15 * 60_000);
-    const problems = await walkScreens(browser, baseURL, "Text", async (page, pattern) => {
-      // Through the CSSOM: the page's CSP forbids an inline <style>.
-      const before = await measure(page, { vertical: true });
-      await page.evaluate(() =>
-        document.documentElement.style.setProperty("font-size", "200%", "important")
-      );
-      await page.waitForTimeout(400);
-      const after = await measure(page, { vertical: true });
-      const was = new Set(before.violations.filter((v) => v.kind === "clippedY").map((v) => v.key));
-      const cut = after.violations.filter((v) => v.kind === "clippedY" && !was.has(v.key));
-      return [
-        ...(after.overflowDoc > 0
-          ? [`${pattern}: the page scrolls sideways by ${after.overflowDoc} px`]
-          : []),
-        ...cut.map((v) => `${pattern}: text cut off at the bottom at 200%: ${v.key}`)
-      ];
-    });
+    const fixtures = await createFixtures(browser, baseURL, "Text");
+    const context = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+    const checked: string[] = [];
+    let reopened = 0;
+    const problems = await walkRoutes(
+      browser,
+      { baseURL, fixtures, context },
+      async (page, pattern, signedIn) => {
+        const url = page.url();
+        const findings = await checkText(page, pattern, async () => {
+          reopened++;
+          await openRoute(page, url, signedIn);
+        });
+        checked.push(pattern);
+        return findings;
+      }
+    );
+    console.log(
+      `Checked 200% text and WCAG spacing on ${checked.length} routes, reopened ${reopened}.`
+    );
     expect(problems, problems.join("\n")).toEqual([]);
-  }
-);
-
-test(
-  "no text is cut off, and nothing scrolls sideways, with the text spacing of WCAG 1.4.12",
-  { tag: "@text-size" },
-  async ({ browser, baseURL }) => {
-    test.setTimeout(15 * 60_000);
-    const problems = await walkScreens(browser, baseURL, "Spacing", async (page, pattern) => {
-      const clipped = (result: Awaited<ReturnType<typeof measure>>) =>
-        new Set(
-          result.violations
-            .filter((v) => v.kind === "clipped" || v.kind === "clippedY")
-            .map((v) => v.key)
-        );
-      const before = await measure(page, { vertical: true });
-      await applyTextSpacing(page);
-      await page.waitForTimeout(400);
-      const after = await measure(page, { vertical: true });
-      const was = clipped(before);
-      const cut = [...clipped(after)].filter((key) => !was.has(key));
-      return [
-        ...(after.overflowDoc > before.overflowDoc
-          ? [`${pattern}: the page scrolls sideways by ${after.overflowDoc} px`]
-          : []),
-        ...cut.map((key) => `${pattern}: text cut off: ${key}`)
-      ];
-    });
-    expect(problems, problems.join("\n")).toEqual([]);
+    const expected = Object.keys(ROUTES).filter((route) => !("skip" in ROUTES[route]!));
+    expect(checked).toEqual(expected);
   }
 );

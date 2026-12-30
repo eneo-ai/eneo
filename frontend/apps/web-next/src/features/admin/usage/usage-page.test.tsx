@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { router, setRoute } from "@/test/navigation";
 import { expectNoAxeViolations } from "@/test/axe";
 import { bannerOf } from "@/test/banners";
-import { renderInApp } from "@/test/render";
+import { flushAnnouncements, recordAnnouncements, renderInApp } from "@/test/render";
 
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 
@@ -28,12 +28,15 @@ const apiState = vi.hoisted(() => ({
   failingStarts: new Set<string>(),
   calls: [] as { path: string; query: Query }[],
   models: [] as (typeof model)[],
-  spaces: 2
+  spaces: 2,
+  users: 30,
+  /** Holds back the answers to what is asked for from now on. */
+  held: null as Promise<void> | null
 }));
 
-/** 30 users: the first uses a lot, the second some, the rest little. */
+/** The first user uses a lot, the second some, the rest little. */
 function usersPage(query: Query) {
-  const all = Array.from({ length: 30 }, (_, index) => ({
+  const all = Array.from({ length: apiState.users }, (_, index) => ({
     user_id: `user-${index + 1}`,
     username: index === 0 ? "Anna Lind" : `user${index + 1}`,
     email: index === 0 ? "anna.lind@example.se" : `user${index + 1}`,
@@ -107,7 +110,7 @@ vi.mock("@/lib/api/browser", () => ({
                       transcription_models: []
                     }
                   : {};
-      return Promise.resolve({ data, response: new Response("{}") });
+      return Promise.resolve(apiState.held).then(() => ({ data, response: new Response("{}") }));
     }
   }
 }));
@@ -123,6 +126,8 @@ function resetApi() {
     { ...model, model_id: "model-2", model_nickname: "GPT-5 (annan konfiguration)" }
   ];
   apiState.spaces = 2;
+  apiState.users = 30;
+  apiState.held = null;
 }
 resetApi();
 
@@ -241,14 +246,14 @@ describe("UsagePage", () => {
     expect(apiState.calls.filter((call) => call.path === "/api/v1/token-usage/")).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("Från"), { target: { value: "2026-09-01" } });
-    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "2026-09-16" } });
+    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "2026-09-15" } });
     await waitFor(() =>
       expect(apiState.calls.at(-1)).toEqual({
         path: "/api/v1/token-usage/",
-        query: { start_date: "2026-09-01", end_date: "2026-09-17" }
+        query: { start_date: "2026-09-01", end_date: "2026-09-16" }
       })
     );
-    expect(window.location.search).toBe("?from=2026-09-01&to=2026-09-16");
+    expect(window.location.search).toBe("?from=2026-09-01&to=2026-09-15");
     // The overview stays on the last 30 days.
     expect(screen.getByText(/senaste 30 dagarna/)).toBeTruthy();
 
@@ -413,11 +418,185 @@ describe("UsagePage", () => {
     );
   });
 
+  it("keeps the pager, and the keyboard's place, when a page of users cannot be read", async () => {
+    await openUsers();
+    apiState.failingPaths.add("/api/v1/token-usage/users");
+    const last = screen.getByRole("button", { name: "Gå till sista sidan" });
+    last.focus();
+    fireEvent.click(last);
+    await findError();
+    expect(document.activeElement).toBe(last);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByText("1–25 av 30")).toBeTruthy();
+  });
+
+  it("moves the keyboard's place to the tab when a single page is left", async () => {
+    await openUsers();
+    const last = screen.getByRole("button", { name: "Gå till sista sidan" });
+    last.focus();
+    apiState.users = 20;
+    fireEvent.click(last);
+    await waitFor(() => expect(last.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tabpanel")));
+    expect(screen.getByText("1–20 av 20")).toBeTruthy();
+  });
+
   it("shows a page past the end as the last page", async () => {
     renderInApp(<UsagePage />, { route: "/admin/usage?tab=users&page=9" });
-
+    let release = () => {};
+    apiState.held = new Promise((resolve) => (release = resolve));
+    await waitFor(() => expect(usersCalls().map((call) => call.query.page)).toEqual([9, 2]));
+    // Page nine has no users, which says nothing about the period.
+    expect(
+      screen.queryByText("Ingen användarens tokenanvändningsdata tillgänglig för denna period.")
+    ).toBeNull();
+    expect(screen.getByText("Laddar...")).toBeTruthy();
+    release();
     expect(await screen.findByText("26–30 av 30")).toBeTruthy();
-    expect(usersCalls().at(-1)?.query.page).toBe(2);
+  });
+
+  it("reads a page that was past the end again once there are users on it", async () => {
+    apiState.users = 25;
+    renderInApp(<UsagePage />, { route: "/admin/usage?tab=users&page=2" });
+    // Someone has used Eneo for the first time when the last page is read.
+    apiState.users = 26;
+    expect(await screen.findByText("1–25 av 26")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("26–26 av 26")).toBeTruthy();
+  });
+
+  it("counts the users in one way, also beside an order that was read earlier", async () => {
+    apiState.users = 25;
+    const { table } = await openUsers();
+    expect(screen.getByText("1–25 av 25")).toBeTruthy();
+    // Someone uses Eneo for the first time before the next order is read.
+    apiState.users = 26;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    expect(await screen.findByText("1–25 av 26")).toBeTruthy();
+
+    fireEvent.click(within(table).getByRole("button", { name: "Totalt tokens" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("columnheader", { name: /Totalt tokens/ }).getAttribute("aria-sort")
+      ).toBe("descending")
+    );
+    // From the cache, read when there were 25.
+    expect(within(screen.getByRole("tabpanel")).getByText("1–25 av 26")).toBeTruthy();
+    expect(screen.queryByText("1–25 av 25")).toBeNull();
+    expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+  });
+
+  it("waits for the requested page before describing its rows", async () => {
+    const { table } = await openUsers();
+    const page = Promise.withResolvers<void>();
+    apiState.held = page.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await waitFor(() => expect(usersCalls().at(-1)?.query.page).toBe(2));
+    expect(within(table).getByRole("link", { name: /Anna Lind/ })).toBeTruthy();
+    expect(screen.queryByText("26–30 av 30")).toBeNull();
+    page.resolve();
+    await screen.findByText("26–30 av 30");
+    expect(within(table).getAllByRole("row")).toHaveLength(6);
+  });
+
+  it("keeps all cached users without a misleading range when a smaller list fails to reload", async () => {
+    apiState.users = 25;
+    const { table } = await openUsers();
+    apiState.users = 24;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    await screen.findByText("1–24 av 24");
+
+    const refresh = Promise.withResolvers<void>();
+    apiState.held = refresh.promise;
+    fireEvent.click(within(table).getByRole("button", { name: "Totalt tokens" }));
+    const panel = within(screen.getByRole("tabpanel"));
+    function expectCachedUsers() {
+      expect(within(panel.getByRole("table")).getAllByRole("row")).toHaveLength(26);
+      expect(panel.queryByText(/^1–\d+ av/)).toBeNull();
+    }
+    await waitFor(() => expect(usersCalls()).toHaveLength(3));
+    expectCachedUsers();
+    refresh.reject(new Error("offline"));
+    const retry = await panel.findByRole("button", { name: /^Försök igen/ });
+    expectCachedUsers();
+
+    apiState.held = null;
+    fireEvent.click(retry);
+    await panel.findByText("1–24 av 24");
+    expect(within(panel.getByRole("table")).getAllByRole("row")).toHaveLength(25);
+  });
+
+  it("does not report a cached empty search after another order found users", async () => {
+    apiState.users = 1;
+    await openUsers();
+    const panel = screen.getByRole("tabpanel");
+    const empty = "Ingen användarens tokenanvändningsdata tillgänglig för denna period.";
+    function search() {
+      fireEvent.change(screen.getByRole("textbox", { name: /Sök användarnamn/ }), {
+        target: { value: "user" }
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sök" }));
+    }
+    search();
+    await screen.findByText(empty);
+    fireEvent.click(screen.getByRole("button", { name: "Rensa filter" }));
+    const table = await screen.findByRole("table", { name: "Användning per användare" });
+    apiState.users = 27;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    await screen.findByText("1–25 av 27");
+    search();
+    await screen.findByText("1–25 av 26");
+
+    const refresh = Promise.withResolvers<void>();
+    apiState.held = refresh.promise;
+    const sort = within(table).getByRole("button", { name: "Totalt tokens" });
+    sort.focus();
+    fireEvent.click(sort);
+    await waitFor(() =>
+      expect(usersCalls().at(-1)?.query).toMatchObject({ search: "user", sort_by: "total_tokens" })
+    );
+    expect(screen.queryByText(empty)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(screen.queryByText("Laddar...")).toBeNull();
+    expect(screen.getByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+
+    const retried = Promise.withResolvers<void>();
+    apiState.held = retried.promise;
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByText(empty)).toBeNull();
+    retried.resolve();
+    await within(panel).findByText("1–25 av 26");
+    expect(within(panel).getByRole("table")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+  });
+
+  it("reads an order from before the last answer again, and says which users are shown", async () => {
+    apiState.users = 24;
+    const { table } = await openUsers();
+    apiState.users = 25;
+    fireEvent.click(within(table).getByRole("button", { name: "Förfrågningar" }));
+    expect(await screen.findByText("1–25 av 25")).toBeTruthy();
+    await flushAnnouncements();
+    const said = recordAnnouncements();
+    let release = () => {};
+    apiState.held = new Promise((resolve) => (release = resolve));
+
+    fireEvent.click(within(table).getByRole("button", { name: "Totalt tokens" }));
+    // From the cache, read when there were 24.
+    const panel = within(screen.getByRole("tabpanel"));
+    expect(await panel.findByText("1–24 av 25")).toBeTruthy();
+    expect(within(table).getAllByRole("row")).toHaveLength(25);
+    release();
+    expect(await panel.findByText("1–25 av 25")).toBeTruthy();
+    expect(within(table).getAllByRole("row")).toHaveLength(26);
+    await flushAnnouncements();
+    expect(said).toEqual(["1–25 av 25"]);
   });
 
   it("shows the storage limit, free space, shares and members per space", async () => {

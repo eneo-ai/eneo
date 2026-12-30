@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { keepPreviousData, onlineManager, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useRef, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Dialog, DialogHeader } from "@/components/astryx/dialog";
 import { EneoApiError } from "@/lib/api/errors";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp } from "@/test/render";
 import { cursorPagination, flattenPages } from "@/lib/api/pagination";
@@ -25,6 +28,7 @@ function query<T>(overrides: Partial<QueryLike<T>>): QueryLike<T> {
     isFetching: false,
     errorUpdatedAt: 0,
     dataUpdatedAt: 0,
+    isFetchedAfterMount: true,
     refetch: vi.fn(),
     ...overrides
   };
@@ -112,6 +116,98 @@ describe("QueryStateBoundary", () => {
     expect(retry.hasAttribute("disabled")).toBe(false);
     fireEvent.click(retry);
     expect(refetch).not.toHaveBeenCalled();
+  });
+
+  describe('the keyboard\'s place when the content comes and "Försök igen" goes', () => {
+    /** Content that cannot be read at first; `deliver` answers the retry. */
+    function Failing({ answer }: { answer: { current: Promise<string> } }) {
+      const content = useQuery({ queryKey: ["content"], queryFn: () => answer.current });
+      return <QueryStateBoundary query={content}>{(text) => <p>{text}</p>}</QueryStateBoundary>;
+    }
+    async function pressRetry(ui: (failing: ReactNode) => ReactNode) {
+      const answer = { current: Promise.reject<string>(new Error("away")) };
+      renderInApp(ui(<Failing answer={answer} />));
+      const retry = await screen.findByRole("button", { name: "Försök igen" });
+      let deliver!: (text: string) => void;
+      answer.current = new Promise((resolve) => (deliver = resolve));
+      retry.focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+      return {
+        retry,
+        async deliver() {
+          deliver("Innehållet");
+          expect(await screen.findByText("Innehållet")).toBeTruthy();
+          expect(retry.isConnected).toBe(false);
+        }
+      };
+    }
+
+    it("goes to the part of the page around it, also when a key was pressed meanwhile", async () => {
+      const { retry, deliver } = await pressRetry((failing) => (
+        <main tabIndex={-1}>
+          <section tabIndex={-1} aria-label="Listan">
+            <div>{failing}</div>
+          </section>
+        </main>
+      ));
+      // Pressed again while it loads: the press is ignored.
+      fireEvent.keyDown(retry, { key: "Enter" });
+      fireEvent.click(retry);
+      expect(document.activeElement).toBe(retry);
+      await deliver();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("region", { name: "Listan" }))
+      );
+    });
+
+    it("goes to the title of the dialog it was in", async () => {
+      const { deliver } = await pressRetry((failing) => (
+        <main tabIndex={-1}>
+          <Dialog isOpen onOpenChange={() => {}}>
+            <DialogHeader title="Versioner" />
+            {failing}
+          </Dialog>
+        </main>
+      ));
+      await deliver();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Versioner" }))
+      );
+    });
+
+    it("is left where someone has moved it", async () => {
+      const { deliver } = await pressRetry((failing) => (
+        <main tabIndex={-1}>
+          <button type="button">Något annat</button>
+          {failing}
+        </main>
+      ));
+      const other = screen.getByRole("button", { name: "Något annat" });
+      other.focus();
+      await deliver();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("goes where the page itself puts it", async () => {
+      function Page({ failing }: { failing: ReactNode }) {
+        const rescue = useFocusRescue();
+        const heading = useRef<HTMLHeadingElement>(null);
+        return (
+          <main tabIndex={-1} onClick={() => rescue(heading.current)}>
+            <h1 ref={heading} tabIndex={-1}>
+              Rubriken
+            </h1>
+            {failing}
+          </main>
+        );
+      }
+      const { deliver } = await pressRetry((failing) => <Page failing={failing} />);
+      await deliver();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Rubriken" }));
+    });
   });
 
   it("renders the content with the data once loaded", () => {
@@ -269,6 +365,85 @@ describe("query failure with data on screen", () => {
     }
   });
 
+  describe("a failure from an earlier visit", () => {
+    const failing = () => Promise.reject<string[]>(new Error("away"));
+    /** A request that the test lets fail. */
+    function held() {
+      let fail!: () => void;
+      const answer = new Promise<string[]>((_, reject) => (fail = () => reject(new Error("away"))));
+      return { answer: () => answer, fail: () => act(async () => fail()) };
+    }
+    const retry = () => screen.queryByRole("button", { name: /^Försök igen/ });
+
+    it("is not shown while the content is read anew", async () => {
+      let read: () => Promise<string[]> = failing;
+      function Names() {
+        const list = useQuery({ queryKey: ["names-again"], queryFn: () => read() });
+        return <QueryStateBoundary query={list}>{names}</QueryStateBoundary>;
+      }
+      function Page() {
+        const [isOpen, setOpen] = useState(true);
+        return (
+          <>
+            <button type="button" onClick={() => setOpen(!isOpen)}>
+              Listan
+            </button>
+            {isOpen ? <Names /> : null}
+          </>
+        );
+      }
+      renderInApp(<Page />);
+      await waitFor(() => expect(retry()).not.toBeNull());
+
+      fireEvent.click(screen.getByRole("button", { name: "Listan" }));
+      const second = held();
+      read = second.answer;
+      fireEvent.click(screen.getByRole("button", { name: "Listan" }));
+      expect(screen.getByText("Laddar...")).toBeTruthy();
+      expect(retry()).toBeNull();
+
+      await second.fail();
+      await waitFor(() => expect(retry()).not.toBeNull());
+    });
+
+    it("does not take the place of the rows in view when its page is turned to again", async () => {
+      let read: () => Promise<string[]> = failing;
+      function Names() {
+        const [page, setPage] = useState(1);
+        const list = useQuery({
+          queryKey: ["names-page", page],
+          queryFn: () => (page === 1 ? Promise.resolve(["Anna"]) : read()),
+          placeholderData: keepPreviousData
+        });
+        return (
+          <>
+            <button type="button" onClick={() => setPage(3 - page)}>
+              Vänd
+            </button>
+            <QueryStateBoundary query={list}>{names}</QueryStateBoundary>
+          </>
+        );
+      }
+      renderInApp(<Names />);
+      const turn = screen.getByRole("button", { name: "Vänd" });
+      expect(await screen.findByText("Anna")).toBeTruthy();
+      fireEvent.click(turn);
+      await waitFor(() => expect(retry()).not.toBeNull());
+      fireEvent.click(turn);
+      expect(await screen.findByText("Anna")).toBeTruthy();
+
+      const second = held();
+      read = second.answer;
+      fireEvent.click(turn);
+      expect(screen.getByText("Anna")).toBeTruthy();
+      expect(retry()).toBeNull();
+
+      await second.fail();
+      await waitFor(() => expect(retry()).not.toBeNull());
+      expect(screen.queryByText("Anna")).toBeNull();
+    });
+  });
+
   it("decides blocking from data, not from the error flag alone", () => {
     expect(blockingError(query({ isError: true, errorUpdatedAt: 2 }))).toBe(true);
     // A retry of a failure without data: pending, fetching or paused offline.
@@ -280,6 +455,13 @@ describe("query failure with data on screen", () => {
       blockingError(query({ data: [], isError: true, dataUpdatedAt: 1, errorUpdatedAt: 2 }))
     ).toBe(false);
     expect(blockingError(query({ isPending: true, isFetching: true }))).toBe(false);
+  });
+
+  it("does not take the rows of another page for an answer while a failed one is retried", () => {
+    const beside = { data: [], isPlaceholderData: true, isFetching: true };
+    expect(blockingError(query({ ...beside, errorUpdatedAt: 2 }))).toBe(true);
+    // They stand in for a page that has not failed.
+    expect(blockingError(query(beside))).toBe(false);
   });
 });
 

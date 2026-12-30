@@ -213,9 +213,9 @@ class ModuleAuthBroker:
         # Hold the key row until the caller's transaction commits. Lifecycle
         # mutations update the same row, so revoke/suspend and installation
         # are serialized instead of allowing a dead key to be persisted after
-        # validation. The same row is also written by authentication's
-        # last_used_at refresh, so callers must invoke this as late as
-        # possible before persisting the binding.
+        # validation. Those mutations wait meanwhile, and no use of the key is
+        # recorded, so callers must invoke this as late as possible before
+        # persisting the binding.
         api_key = await self.api_key_repo.get(
             key_id=service_key_id, tenant_id=tenant_id, for_update=True
         )

@@ -27,7 +27,17 @@ import { inputFieldRules } from "@/features/files/upload-plan";
  * The "run" surface of an app: its identity, the dynamic input form, and a
  * submit that creates a run and forwards to the result page.
  */
-export function RunView({ app, resultHref }: { app: App; resultHref: (runId: string) => string }) {
+export function RunView({
+  app,
+  resultHref,
+  runActive,
+  onRecordingChange
+}: {
+  runActive: boolean;
+  app: App;
+  resultHref: (runId: string) => string;
+  onRecordingChange?: (recording: boolean) => void;
+}) {
   const t = useTranslations();
   const router = useRouter();
   const { trackJob } = useJobs();
@@ -60,11 +70,10 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
           }
         })
       ),
-    onSuccess: (created, submittedInputs) => {
+    onSuccess: (_created, submittedInputs) => {
       trackJob();
       releasePreviews(submittedInputs.files);
       inputs.setText((current) => (current === submittedInputs.text ? "" : current));
-      router.push(resultHref(created.id));
     },
     onError: (error, submittedInputs) => {
       inputs.restoreFiles(submittedInputs.files);
@@ -92,7 +101,11 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
       return;
     }
     setWaitNoticed(false);
-    run.mutate({ files: inputs.detachFiles(), text: inputs.text });
+    run.mutate(
+      { files: inputs.detachFiles(), text: inputs.text },
+      // Here, so that it is not done for someone who has left the app meanwhile.
+      { onSuccess: (created) => router.push(resultHref(created.id)) }
+    );
   }
 
   return (
@@ -138,7 +151,12 @@ export function RunView({ app, resultHref }: { app: App; resultHref: (runId: str
               className="bg-muted/40 phone:min-h-0 phone:border-0 phone:bg-transparent phone:p-0 flex min-h-[12rem] w-full flex-col items-center justify-center gap-4 rounded-lg border p-6"
               {...fieldProblemProps("app-run-inputs", inputProblem)}
             >
-              <AppInputs app={app} inputs={inputs} />
+              <AppInputs
+                app={app}
+                inputs={inputs}
+                runActive={runActive}
+                onRecordingChange={onRecordingChange}
+              />
             </div>
             <FieldProblem id="app-run-inputs" problem={inputProblem} />
             <div>

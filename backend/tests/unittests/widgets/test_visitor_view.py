@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 from time import perf_counter
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -53,6 +54,14 @@ INTERNAL_MODEL = TEST_MODEL_CHATGPT.model_copy(
     }
 )
 SECRET_CONTENT = "Ärende 2026-123: personuppgifter"
+# How far a model can get with a citation without finishing it. Both apps' tests
+# read the same list.
+UNFINISHED_CITATIONS: list[str] = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "unfinished_citations.json").read_text()
+)
+BROKEN_CITATIONS: list[str] = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "broken_citations.json").read_text()
+)
 
 
 def _widget(**overrides) -> Widget:
@@ -764,6 +773,25 @@ def test_held_text_comes_before_the_error_that_ends_the_answer():
     assert view.finish() == []
 
 
+@pytest.mark.parametrize("reason", [None, "content_filter"])
+def test_a_failed_answer_releases_the_text_after_a_broken_citation(reason):
+    view = VisitorView(_widget(show_sources=False))
+    text = 'Ansök <inref id="a5477f85.31/03.'
+    shown = view.events(_text(text))
+    events = view.events(
+        Completion(
+            text="",
+            error="x",
+            response_type=ResponseType.ERROR,
+            finish_reason=reason,
+            stop=True,
+        )
+    )
+    assert events[-1].response_type == ResponseType.ERROR
+    assert "".join(event.text or "" for event in [*shown, *events[:-1]]) == text
+    assert view.finish() == []
+
+
 def test_a_citation_split_around_a_tool_event_stays_hidden():
     view = VisitorView(_widget(show_sources=False))
 
@@ -781,6 +809,9 @@ def test_a_citation_split_around_a_tool_event_stays_hidden():
     [
         "Svar <inref" + " " * 40 + 'id="12345678"/>.',
         'Svar <inref id="00000000-0000-4000-8000-000000000000" />.',
+        'Svar <inref id="Taxa 20"/><inref id="doc-z"/>.',
+        'Svar <inref id="abc.def"/><inref id="doc:42"/>.',
+        'Svar <inref id="a5477f85.31/03."/>.',
         'Svar <inref\n id="a5477f85"\n/>.',
         "Ett <inreference> och <b>fet</b> text, 1 < 2 > 0.",
         "Slutar på <inre",
@@ -794,6 +825,50 @@ def test_the_stream_gives_what_a_restore_gives_wherever_a_chunk_ends(answer):
     for cut in range(len(answer) + 1):
         view = VisitorView(_widget(show_sources=False))
         assert _visible_text(view, [answer[:cut], answer[cut:]]) == expected
+
+
+@pytest.mark.parametrize("broken", BROKEN_CITATIONS)
+def test_text_outside_a_reference_reaches_the_visitor_at_every_split(broken):
+    answer = f"Ansök {broken}"
+    assert strip_inline_references(answer) == answer
+    for cut in range(len(answer) + 1):
+        view = VisitorView(_widget(show_sources=False))
+        events = view.events(_text(answer[:cut])) + view.events(_text(answer[cut:]))
+        streamed = "".join(event.text or "" for event in events)
+        if "\n" in broken:
+            # A paragraph cannot be an id. It must arrive before the stream ends.
+            assert streamed == answer
+        assert streamed + "".join(event.text or "" for event in view.finish()) == answer
+
+
+@pytest.mark.parametrize("follows", ["\n\nSista dagen är 31 mars.", " i mars."])
+@pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
+def test_text_after_a_citation_that_is_never_finished_is_kept(unfinished, follows):
+    answer = f"Ansök {unfinished.format('a5477f85')}{follows}"
+
+    assert strip_inline_references(answer) == answer
+    for cut in range(len(answer) + 1):
+        view = VisitorView(_widget(show_sources=False))
+        assert _visible_text(view, [answer[:cut], answer[cut:]]) == answer
+
+
+@pytest.mark.parametrize("follows", ["31/03.", " om 5 > 3.", ""])
+@pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
+def test_an_unfinished_citation_hides_nothing_after_the_next_one(unfinished, follows):
+    start = f"Ansök {unfinished.format('a5477f85')}"
+    answer = f'{start}<inref id="b3291cc0"/>{follows}'
+
+    assert strip_inline_references(answer) == start + follows
+    for cut in range(len(answer) + 1):
+        view = VisitorView(_widget(show_sources=False))
+        assert _visible_text(view, [answer[:cut], answer[cut:]]) == start + follows
+
+
+@pytest.mark.parametrize("unfinished", UNFINISHED_CITATIONS)
+def test_a_citation_that_the_answer_was_cut_off_in_is_left_out(unfinished):
+    answer = f"Ansök {unfinished.format('a5477f85')}"
+
+    assert strip_inline_references(answer) == "Ansök"
 
 
 def test_a_long_run_of_spaces_costs_a_stream_no_more_than_a_scan_per_chunk():
@@ -950,6 +1025,7 @@ def test_a_restored_knowledge_reference_names_only_the_document():
     # The inventory stays on the server: collection, website, embedding model,
     # size, availability and the source system's properties.
     assert reference["group_id"] is None and reference["website_id"] is None
+    assert reference["integration_knowledge_id"] is None
     assert reference["metadata"]["embedding_model_id"] == str(UUID(int=0))
     assert reference["metadata"]["size"] == 0
     assert reference["original_available"] is False
@@ -995,6 +1071,7 @@ def test_a_streamed_knowledge_reference_names_only_the_document():
     assert reference["metadata"]["url"] == blob.url
     # As on restore: the inventory and the retrieval score stay on the server.
     assert reference["group_id"] is None and reference["website_id"] is None
+    assert reference["integration_knowledge_id"] is None
     assert reference["metadata"]["embedding_model_id"] == str(UUID(int=0))
     assert reference["metadata"]["size"] == 0
     assert reference["original_available"] is False
@@ -1060,6 +1137,29 @@ async def test_hiding_sources_also_withholds_previously_buffered_tool_references
     )
     assert text.text == "Open."
     assert text.reference_chunks is None
+
+
+async def test_a_resource_is_released_however_the_model_cites_it_and_wherever_a_chunk_ends():
+    ref = _mcp_ref()
+    answer = f'Open <inref   id="{str(ref.id)[:8]}" />.'
+    for cut in range(len(answer) + 1):
+        widget = _widget()
+        view = VisitorView(widget)
+        repo = AsyncMock()
+        repo.get.return_value = widget
+        tool = Completion(
+            response_type=ResponseType.TOOL_CALL, mcp_tool_references=[ref]
+        )
+
+        events = [
+            event
+            for chunk in (tool, _text(answer[:cut]), _text(answer[cut:]))
+            for event in await view.stream_events(chunk, repo)
+        ]
+
+        released = [r for event in events for r in event.mcp_tool_references or []]
+        assert [r.uri for r in released] == [ref.uri], cut
+        assert "".join(event.text or "" for event in events) == answer
 
 
 async def test_switching_off_sources_in_the_middle_of_a_citation_withholds_the_whole_tag():

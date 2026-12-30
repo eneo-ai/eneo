@@ -21,8 +21,8 @@ import {
   type SSE
 } from "@eneo/eneo-js";
 import { marked } from "marked";
-import { SvelteMap } from "svelte/reactivity";
-import { untrack } from "svelte";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { onDestroy, untrack } from "svelte";
 import type { Readable } from "svelte/store";
 import type { Attachment } from "$lib/features/attachments/AttachmentManager";
 import type { CapabilityPurpose } from "$lib/features/mcp/capabilities";
@@ -108,13 +108,23 @@ export class ChatService {
   #eneo: Eneo;
   #toolCallResultCache = new SvelteMap<string, Promise<ToolCallOutcome>>();
   currentConversation = $state<Conversation>(emptyConversation());
-  totalConversations = $state<number>(0);
   loadedConversations = $state<ConversationSparse[]>([]);
+  /** How many more the server has than are loaded. */
+  #notLoaded = $state(0);
+  totalConversations = $derived(this.loadedConversations.length + this.#notLoaded);
   /** The page URL named a conversation that no longer exists; the chat stays usable for a new one. */
   missingConversation = $state(false);
-  hasMoreConversations = $derived(this.loadedConversations.length < this.totalConversations);
+  /** The conversation to open when it arrives, unless the view has gone on to something else. */
+  #opening: { id: string } | null = null;
   #nextCursor = $state<string | null>(null);
+  /** The first page lacks what is new, or may do so: the list could not be read again. */
+  #historyOutdated = $state(false);
+  hasMoreConversations = $derived(this.#nextCursor !== null || this.#historyOutdated);
+  /** The next page of the list has been asked for. */
+  loadingMoreConversations = $state(false);
   #historyVersion = 0; // a new list makes the answers to earlier requests out of date
+  #historyChanges = 0; // conversations with the partner that are deleted or renamed here
+  #deleting = new SvelteSet<string>();
   #historyReload: Promise<unknown> | null = null;
 
   debugPanelOpen = $state(false);
@@ -393,12 +403,14 @@ export class ChatService {
       this.#resetConversationDiagnostics();
       this.#chatPartner = data.chatPartner;
 
-      this.#historyVersion++;
+      this.#startNewHistory();
       this.#historyReload = null;
+      this.#historyOutdated = false;
       this.loadedConversations = data.initialHistory?.items ?? [];
-      this.totalConversations = data.initialHistory?.total_count ?? 0;
+      this.#countNotLoaded(data.initialHistory?.total_count ?? 0);
       this.#nextCursor = data.initialHistory?.next_cursor ?? null;
 
+      this.#opening = null;
       this.currentConversation = data.initialConversation ?? {
         ...emptyConversation(),
         test_draft_specialists: data.testDraftSpecialists ?? false
@@ -444,6 +456,11 @@ export class ChatService {
   }
 
   newConversation() {
+    this.#opening = null;
+    this.#showNewConversation();
+  }
+
+  #showNewConversation() {
     this.#resetConversationDiagnostics();
     this.currentConversation = emptyConversation();
     this.missingConversation = false;
@@ -699,65 +716,137 @@ export class ChatService {
     this.#streamRef = null;
   }
 
-  async loadConversations(args?: { limit?: number; reset?: boolean }) {
-    if (args?.reset) this.#historyVersion++;
+  #startNewHistory() {
+    this.#historyVersion++;
+    this.loadingMoreConversations = false;
+  }
+
+  /**
+   * Reads the list from the start, or the page after what is shown. False when
+   * another list has taken its place meanwhile.
+   */
+  async #readHistory(
+    from: "start" | "next",
+    limit: number = PAGINATION.PAGE_SIZE
+  ): Promise<boolean> {
     const version = this.#historyVersion;
-    try {
-      const response = await this.#eneo.conversations.list({
+    let response;
+    let changes;
+    // An answer from before a conversation was deleted or renamed would undo that
+    // in the list, so it is asked for again.
+    do {
+      changes = this.#historyChanges;
+      response = await this.#eneo.conversations.list({
         chatPartner: this.#chatPartner,
         pagination: {
-          limit: args?.limit ?? PAGINATION.PAGE_SIZE,
-          cursor: args?.reset ? undefined : (this.#nextCursor ?? undefined)
+          limit,
+          cursor: from === "next" ? (this.#nextCursor ?? undefined) : undefined
         }
       });
-      if (version !== this.#historyVersion) return;
+      if (version !== this.#historyVersion) return false;
+    } while (changes !== this.#historyChanges);
 
-      if (args?.reset) {
-        this.loadedConversations = response.items;
-      } else {
-        this.loadedConversations.push(...response.items);
+    const shown = from === "next" ? this.loadedConversations : [];
+    const deletingShown = shown.some(({ id }) => this.#deleting.has(id));
+    // A shorter list can leave deleted rows in the part we kept. Recheck that
+    // part too if the end came early or the count fell without a local deletion.
+    if (
+      from === "next" &&
+      (!response.next_cursor || (!deletingShown && response.total_count < this.totalConversations))
+    ) {
+      return this.#readHistory("start", shown.length + limit);
+    }
+
+    // Pages meet at a time, so conversations from the same moment can be on both.
+    const added = response.items.filter(({ id }) => !shown.some((known) => known.id === id));
+    this.loadedConversations = [...shown, ...added];
+    this.#nextCursor = response.next_cursor ?? null;
+    if (deletingShown) {
+      // The server may already have removed a row we kept from an earlier page.
+      // Count its removal only when it leaves the list.
+      this.#notLoaded = Math.max(0, this.#notLoaded - added.length);
+    } else {
+      this.#countNotLoaded(response.total_count);
+    }
+    this.#historyOutdated = !this.#nextCursor && this.#notLoaded > 0;
+    return true;
+  }
+
+  /** One that has been deleted can still be shown when the server no longer counts it. */
+  #countNotLoaded(onServer: number) {
+    this.#notLoaded = Math.max(0, onServer - this.loadedConversations.length);
+  }
+
+  /**
+   * Adds the next page to the list, one at a time: two at once would be the same page.
+   * True when the list has been read.
+   */
+  async loadMoreConversations(): Promise<boolean> {
+    if (this.loadingMoreConversations) return false;
+    this.loadingMoreConversations = true;
+    const version = this.#historyVersion;
+    try {
+      // The next page follows from the list that a reload under way puts in place.
+      await this.#historyReload;
+      if (version !== this.#historyVersion) return false;
+      if (!this.hasMoreConversations) return true;
+      if (this.#historyOutdated || this.#notLoaded <= PAGINATION.PAGE_SIZE) {
+        // Read the expected last page together with the earlier ones. A new row and
+        // a deletion can cancel out in the total while changing which rows belong.
+        const shown = this.loadedConversations.length;
+        return await this.#readHistory("start", shown + PAGINATION.PAGE_SIZE);
       }
-
-      this.#nextCursor = response.next_cursor ?? null;
-      this.totalConversations = response.total_count;
-      return response;
+      return await this.#readHistory("next");
     } catch (error) {
-      console.error("Error loading pagination", error);
+      console.error("Error loading more of the history", error);
+      if (version === this.#historyVersion) toastError(error);
+      return false;
+    } finally {
+      // A new list may already be loading more of its own.
+      if (version === this.#historyVersion) this.loadingMoreConversations = false;
     }
   }
 
-  async loadMoreConversations(args?: { limit?: number }) {
-    // The next page follows from the list that a reload under way puts in place.
-    const version = this.#historyVersion;
-    await this.#historyReload;
-    if (version !== this.#historyVersion || !this.#nextCursor) return;
-    return this.loadConversations(args);
-  }
-
+  /**
+   * Reads as many as are shown, so that the list does not get shorter under its reader.
+   * Nobody asked for this, so a failure is not reported: loading more tries again.
+   */
   async reloadHistory() {
-    return (this.#historyReload = this.loadConversations({ reset: true }));
+    this.#startNewHistory();
+    const version = this.#historyVersion;
+    const limit = Math.max(PAGINATION.PAGE_SIZE, this.loadedConversations.length);
+    this.#historyReload = this.#readHistory("start", limit).catch((error) => {
+      console.error("Error reading the history again", error);
+      if (version === this.#historyVersion) this.#historyOutdated = true;
+    });
+    await this.#historyReload;
   }
 
+  /** Throws when the conversation is not deleted. */
   async deleteConversation(conversation: { id: string }) {
+    const { id: partnerId } = this.#chatPartner;
+    this.#deleting.add(conversation.id);
     try {
       await this.#eneo.conversations.delete(conversation);
-      this.loadedConversations = this.loadedConversations.filter(
-        ({ id }) => id !== conversation.id
-      );
-      if (this.currentConversation?.id === conversation.id) {
-        this.newConversation();
-      }
-    } catch (e) {
-      toastError(e);
-      console.error(e);
+    } finally {
+      this.#deleting.delete(conversation.id);
     }
+    if (partnerId === this.#chatPartner.id) this.#historyChanges++;
+
+    this.loadedConversations = this.loadedConversations.filter(({ id }) => id !== conversation.id);
+
+    if (this.#opening?.id === conversation.id) this.#opening = null;
+    // Another one that has been chosen meanwhile still opens in its place.
+    if (this.currentConversation?.id === conversation.id) this.#showNewConversation();
   }
 
   async renameConversation(conversation: { id: string }, name: string) {
     const trimmed = (name ?? "").trim();
     if (!trimmed) return;
 
+    const { id: partnerId } = this.#chatPartner;
     await this.#eneo.conversations.rename(conversation, { name: trimmed });
+    if (partnerId === this.#chatPartner.id) this.#historyChanges++;
 
     this.loadedConversations = this.loadedConversations.map((c) =>
       c.id === conversation.id ? { ...c, name: trimmed } : c
@@ -769,13 +858,16 @@ export class ChatService {
   }
 
   /**
-   * Load a conversation into the view. Failures are toasted and swallowed for
-   * the signed-in app; callers that must react to a gone session (the widget
-   * restoring one from storage) pass `rethrow`.
+   * Load a conversation into the view. Returns nothing, and leaves the view alone,
+   * when something else was opened or asked before it arrived. Failures are toasted
+   * and swallowed for the signed-in app; callers that must react to a gone session
+   * (the widget restoring one from storage) pass `rethrow`.
    */
   async loadConversation(conversation: { id: string }, options?: { rethrow?: boolean }) {
+    const opening = (this.#opening = { id: conversation.id });
     try {
       const loaded = await this.#eneo.conversations.get(conversation);
+      if (this.#opening !== opening) return;
       this.#resetConversationDiagnostics();
       this.currentConversation = loaded;
       this.missingConversation = false;
@@ -783,10 +875,20 @@ export class ChatService {
       this.#clearPreflight();
       return loaded;
     } catch (e) {
+      if (this.#opening !== opening) return;
       if (options?.rethrow) throw e;
       toastError(e);
       console.error(e);
     }
+  }
+
+  /**
+   * What is on its way opens no conversation and adds none to the list any more,
+   * and does not say that it failed.
+   */
+  letGo() {
+    this.#opening = null;
+    this.#startNewHistory();
   }
 
   changeChatPartner(newPartner: ChatPartner) {
@@ -827,6 +929,8 @@ export class ChatService {
       if (abortController?.signal.aborted) {
         throw new DOMException("Send cancelled", "AbortError");
       }
+      // The question belongs to the conversation that is open, which stays open.
+      this.#opening = null;
       // Clear preflight estimate — the message is leaving the input
       this.#clearPreflight(false);
       // End any previous stream loop/buffer
@@ -1272,7 +1376,8 @@ export class ChatService {
           if (message === undefined) {
             message = m.chat_answer_failed();
             if (error instanceof EneoError) {
-              message += `\n\`\`\`\n${error.code}: "${error.getReadableMessage()}"\n\`\`\``;
+              const details = error.getReadableMessage() || error.message;
+              message += `\n\`\`\`\n${error.code}: "${details}"\n\`\`\``;
             } else if (error instanceof Object && "message" in error && "name" in error) {
               message += `\n\`\`\`\n${error.name}: "${error.message}"\n\`\`\``;
             }
@@ -1458,7 +1563,15 @@ export class ChatService {
   }
 }
 
-export const [getChatService, initChatService] = createClassContext("Chat service", ChatService);
+const [getChatService, createChatService] = createClassContext("Chat service", ChatService);
+export { getChatService };
+
+/** The chat of the page that calls this, for as long as the page is there. */
+export function initChatService(...args: ConstructorParameters<typeof ChatService>) {
+  const chat = createChatService(...args);
+  onDestroy(() => chat.letGo());
+  return chat;
+}
 
 function withNoticeBelow(answer: string, notice: string) {
   // In a code block that was never ended, the notice would be read as code.

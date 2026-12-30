@@ -334,9 +334,9 @@ def test_editor_cannot_edit_shared_space(
 
 
 def test_viewer_cannot_edit_shared_space(
-    editor_user: MockUser, shared_space: MockSpace
+    viewer_user: MockUser, shared_space: MockSpace
 ):
-    actor = _actor(editor_user, shared_space)
+    actor = _actor(viewer_user, shared_space)
     assert (
         actor.can_perform_action(
             action=SpaceAction.EDIT, resource_type=SpaceResourceType.SPACE

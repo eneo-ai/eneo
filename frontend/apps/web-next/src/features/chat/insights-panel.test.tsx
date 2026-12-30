@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatPartner } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -9,7 +10,8 @@ import { InsightsPanel } from "./insights-panel";
 const spies = vi.hoisted(() => ({
   announce: vi.fn(),
   /** What POST answers: an immediate answer or an asynchronous job. */
-  response: { answer: "De flesta frågor gäller LOU." } as Record<string, unknown>,
+  response: { answer: "De flesta frågor gäller LOU." } as
+    Record<string, unknown> | Promise<Record<string, unknown>>,
   jobSignals: [] as (AbortSignal | undefined)[],
   /** The query of every statistics request. */
   statsQueries: [] as Record<string, unknown>[]
@@ -47,7 +49,7 @@ vi.mock("@/lib/api/browser", () => ({
         };
       }
     ),
-    POST: vi.fn(async () => ({ data: spies.response, response: new Response() }))
+    POST: vi.fn(async () => ({ data: await spies.response, response: new Response() }))
   }
 }));
 vi.mock("@astryxdesign/core/hooks", async (importOriginal) => ({
@@ -79,6 +81,11 @@ function ask(question: string) {
     target: { value: question }
   });
   fireEvent.click(screen.getByRole("button", { name: "Generera insikter" }));
+}
+
+async function chooseWeek() {
+  fireEvent.click(screen.getByRole("button", { name: /Period/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Senaste 7 dagarna" }));
 }
 
 describe("InsightsPanel", () => {
@@ -166,22 +173,82 @@ describe("InsightsPanel", () => {
       renderPanel();
       await screen.findByText("Bra svar");
       expect(spies.statsQueries[0]).toMatchObject({
-        start_time: new Date("2026-09-02T00:00:00").toISOString(),
+        start_time: new Date("2026-09-03T00:00:00").toISOString(),
         end_time: new Date("2026-10-03T00:00:00").toISOString(),
         assistant_id: "assistant-1"
       });
 
-      fireEvent.click(screen.getByRole("button", { name: /Period/ }));
-      fireEvent.click(await screen.findByRole("button", { name: "Senaste 7 dagarna" }));
+      await chooseWeek();
       await waitFor(() =>
         expect(spies.statsQueries.at(-1)).toMatchObject({
-          start_time: new Date("2026-09-25T00:00:00").toISOString(),
+          start_time: new Date("2026-09-26T00:00:00").toISOString(),
           end_time: new Date("2026-10-03T00:00:00").toISOString()
         })
       );
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("takes an answer away with its period, and keeps its question", async () => {
+    renderPanel();
+    ask("Vad frågar folk om?");
+    await screen.findByText("De flesta frågor gäller LOU.");
+
+    await chooseWeek();
+
+    await waitFor(() => expect(screen.queryByText("De flesta frågor gäller LOU.")).toBeNull());
+    expect(screen.getByRole("textbox", { name: /Fråga om insikter/ })).toHaveProperty(
+      "value",
+      "Vad frågar folk om?"
+    );
+
+    ask("Vad frågar folk om?");
+    await screen.findByText("De flesta frågor gäller LOU.");
+    await chooseWeek();
+    expect(screen.getByText("De flesta frågor gäller LOU.")).toBeTruthy();
+  });
+
+  it("leaves out an answer that comes when another period has been chosen", async () => {
+    let answer!: (response: Record<string, unknown>) => void;
+    spies.response = new Promise((resolve) => (answer = resolve));
+    renderPanel();
+    ask("Vad frågar folk om?");
+    expect(await screen.findByText("Tar fram insikter…")).toBeTruthy();
+
+    await chooseWeek();
+    await waitFor(() => expect(screen.queryByText("Tar fram insikter…")).toBeNull());
+    spies.response = { answer: "Den här veckan gäller de hyra." };
+    ask("Vad frågar folk om?");
+    await screen.findByText("Den här veckan gäller de hyra.");
+    expect(spies.announce).toHaveBeenCalledExactlyOnceWith("Svaret är klart");
+
+    answer({ answer: "De flesta frågor gäller LOU." });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText("Den här veckan gäller de hyra.")).toBeTruthy();
+    expect(screen.queryByText("De flesta frågor gäller LOU.")).toBeNull();
+    expect(spies.announce).toHaveBeenCalledOnce();
+  });
+
+  it("does not send a question that was asked offline when another period has been chosen", async () => {
+    const offline = Promise.reject(new TypeError("Failed to fetch"));
+    offline.catch(() => {});
+    spies.response = offline;
+    onlineManager.setOnline(false);
+    try {
+      renderPanel();
+      ask("Vad frågar folk om?");
+      await chooseWeek();
+    } finally {
+      spies.response = { answer: "De flesta frågor gäller LOU." };
+      act(() => onlineManager.setOnline(true));
+    }
+
+    // The statistics waited for the connection; the question did not.
+    await screen.findByText("Bra svar");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText("De flesta frågor gäller LOU.")).toBeNull();
+    expect(spies.announce).not.toHaveBeenCalledWith("Svaret är klart");
   });
 
   it("opens the period's conversations to explore", async () => {

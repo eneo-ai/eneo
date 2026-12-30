@@ -40,8 +40,8 @@ from eneo.assistants.delegation import (
     current_assistant_delegation,
 )
 from eneo.assistants.reference_tags import (
-    INLINE_REFERENCE_PATTERN,
     InlineReferenceScanner,
+    cited_source_ids,
     is_display_only_mime,
 )
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
@@ -540,11 +540,6 @@ def get_references(
     if version == 1:
         return list(info_blobs)
 
-    # Preserve order, remove duplicates
-    info_blob_ids = list(
-        dict.fromkeys(INLINE_REFERENCE_PATTERN.findall(response_string))
-    )
-
     if get_id_func is None:
 
         def _default_get_id_func(blob: object) -> object:
@@ -557,7 +552,7 @@ def get_references(
             (blob for blob in info_blobs if str(get_id_func(blob))[:8] == blob_id), None
         )
 
-    blobs = [_get_blob(blob_id) for blob_id in info_blob_ids]
+    blobs = [_get_blob(blob_id) for blob_id in cited_source_ids(response_string)]
 
     return [blob for blob in blobs if blob is not None]
 
@@ -3038,9 +3033,12 @@ class AssistantService:
                     reason_code=ApiKeyStateReasonCode.SCOPE_REMOVED,
                     reason_text="Assistant deleted",
                 )
-            except Exception:
-                logger.exception(
+            except Exception as error:
+                log_error(
+                    logger,
+                    logging.ERROR,
                     "Failed to revoke API keys for deleted assistant",
+                    error=error,
                     extra={"assistant_id": str(assistant_id)},
                 )
 
@@ -3426,9 +3424,12 @@ class AssistantService:
                         await cast(
                             AsyncGenerator[Completion, None], response.completion
                         ).aclose()
-                    except Exception:
-                        logger.exception(
+                    except Exception as error:
+                        log_error(
+                            logger,
+                            logging.ERROR,
                             "Failed to close the completion stream",
+                            error=error,
                             extra={"question_id": str(question_id)},
                         )
                     active_delegation = owning_delegation
@@ -5008,10 +5009,13 @@ class AssistantService:
                             snapshot=failed_snapshot,
                         ),
                     )
-                except Exception:
-                    logger.exception(
+                except Exception as error:
+                    log_error(
+                        logger,
+                        logging.ERROR,
                         "Could not persist final Skill activation evidence after "
-                        "completion failure"
+                        "completion failure",
+                        error=error,
                     )
             raise
 

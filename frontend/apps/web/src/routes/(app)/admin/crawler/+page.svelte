@@ -25,7 +25,7 @@
   import AdminCrawlerSchedulerHealth from "./AdminCrawlerSchedulerHealth.svelte";
   import AdminCrawlerScheduleTable from "./AdminCrawlerScheduleTable.svelte";
   import { intervalLabel, type ScheduleSort } from "./scheduleFormat";
-  import CrawlLoadError from "$lib/features/knowledge/CrawlLoadError.svelte";
+  import LoadError from "$lib/components/LoadError.svelte";
   import { crawlRunState, crawlRunStateLabel } from "$lib/features/knowledge/crawlRunState";
   import { m } from "$lib/paraglide/messages";
   import { getLocale } from "$lib/paraglide/runtime";
@@ -514,7 +514,7 @@
               </form>
 
               {#if loadFailed}
-                <CrawlLoadError
+                <LoadError
                   message={overview && !rowsStale
                     ? m.admin_crawler_refresh_error()
                     : m.admin_crawler_error()}

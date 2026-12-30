@@ -16,7 +16,14 @@ const TOP_BAR = "header:not(main *)";
 // A page's own header: a pushed screen's (Konto, the chat) or a phone's only (an admin area).
 const OWN_HEADER = "[data-own-mobile-header], [data-own-phone-header]";
 
-type Frame = { top: boolean; own: boolean; h1: boolean; main: boolean; at: number };
+type Frame = {
+  top: boolean;
+  own: boolean;
+  h1: boolean;
+  main: boolean;
+  loading: boolean;
+  at: number;
+};
 
 /**
  * Records, every animation frame from the first byte, whether the top bar, a
@@ -37,6 +44,7 @@ async function recordHeaders(page: Page) {
             own: [...document.querySelectorAll(ownHeader)].some(shown),
             h1: [...document.querySelectorAll("main h1")].some(shown),
             main: shown(document.querySelector("main#main-content")),
+            loading: shown(document.querySelector('main [aria-busy="true"]')),
             at: Math.round(performance.now() - start)
           };
           const last = frames.at(-1);
@@ -45,7 +53,8 @@ async function recordHeaders(page: Page) {
             last.top !== frame.top ||
             last.own !== frame.own ||
             last.h1 !== frame.h1 ||
-            last.main !== frame.main
+            last.main !== frame.main ||
+            last.loading !== frame.loading
           ) {
             frames.push(frame);
           }
@@ -120,12 +129,14 @@ test.describe("what the detector counts", () => {
     own,
     h1: true,
     main: true,
+    loading: false,
     at
   });
 
   test("a top bar replaced by a page's own header is a swap, two headers or none is not one", () => {
     const swapped = [frame(true, false, 0), frame(true, false, 600), frame(false, true, 1800)];
     expect(headerSwaps(swapped)).toBe(1);
+    expect(headerSwaps([...swapped, frame(true, false, 1900)])).toBe(2);
     expect(notOneHeader(swapped)).toEqual([]);
     expect(notOneHeader([frame(true, true, 0)])).toHaveLength(1);
     expect(notOneHeader([frame(false, false, 0)])).toHaveLength(1);
@@ -223,41 +234,38 @@ test.describe("moving between a root screen and a pushed one", () => {
     await clearFrames(page);
 
     const hold = await holdUsersPage(page);
-    await openMenuLink(page, /^(Användare|Users)$/);
-    await expect.poll(hold.held, { timeout: 15_000 }).toBeGreaterThan(0);
-    // Past the pending delay: the loading state has replaced the root screen.
-    await expect(page.locator('main [aria-busy="true"]')).toBeVisible({ timeout: 5_000 });
-    hold.release();
-    await expect(page.locator(OWN_HEADER)).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(300);
-
-    expect(notOneHeader(await headerFrames(page))).toEqual([]);
-  });
-
-  // Measured on 7b40894d5 at 390x844 with the users page held 1.5 s and 6 s:
-  // 196 ms after the URL changes the loading state replaces the root screen
-  // under the top bar, which stays for the whole wait; then the pushed
-  // screen's own header replaces it.
-  // A pushed destination needs its header (a bar of the same height, the
-  // back link still loading) while it loads. Owner: the route files (Beads
-  // eneo-web-next-vite-ded5.8.5).
-  test.fixme("a slow pushed screen keeps its destination's header while it loads", async ({
-    page
-  }) => {
-    await recordHeaders(page);
-    await page.goto("/admin");
-    await expect(page.locator(TOP_BAR)).toBeVisible();
-    await clearFrames(page);
-
-    const hold = await holdUsersPage(page);
-    await openMenuLink(page, /^(Användare|Users)$/);
-    await expect.poll(hold.held, { timeout: 15_000 }).toBeGreaterThan(0);
-    await expect(page.locator('main [aria-busy="true"]')).toBeVisible({ timeout: 5_000 });
-    hold.release();
+    try {
+      await openMenuLink(page, /^(Användare|Users)$/);
+      await expect.poll(hold.held, { timeout: 15_000 }).toBeGreaterThan(0);
+      // Do not release the chunk until the recording includes the pending screen.
+      await expect
+        .poll(async () => (await headerFrames(page)).at(-1))
+        .toMatchObject({
+          main: true,
+          loading: true
+        });
+    } finally {
+      hold.release();
+    }
     await expect(page.locator(OWN_HEADER)).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(300);
 
     const frames = await headerFrames(page);
-    expect(headerSwaps(frames), "the header changed once the page arrived").toBe(0);
+    expect(notOneHeader(frames)).toEqual([]);
+    expect(frames.at(-1)).toMatchObject({ main: true, own: true, top: false });
+
+    // eneo-web-next-vite-ded5.8.5: the pending route still shows the top bar.
+    // Tighten to zero when it renders the destination header from the start.
+    const pending = frames.findIndex((frame) => frame.main && frame.loading);
+    expect(pending).toBeGreaterThanOrEqual(0);
+    const swaps = headerSwaps(frames.slice(pending));
+    if (swaps === 1) {
+      test.info().annotations.push({
+        type: "known issue",
+        description:
+          "eneo-web-next-vite-ded5.8.5: the destination header replaced the loading header"
+      });
+    }
+    expect(swaps, JSON.stringify(frames)).toBeLessThanOrEqual(1);
   });
 });
