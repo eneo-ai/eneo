@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from dataclasses import dataclass
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
+from sqlalchemy.exc import DBAPIError
 from typing_extensions import TypedDict
 
 from eneo.authentication.api_key_v2_repo import ApiKeysV2Repository
@@ -16,6 +21,12 @@ from eneo.authentication.auth_models import (
     ResourcePermissions,
 )
 from eneo.main.config import get_settings
+from eneo.main.logging import get_logger
+from eneo.observability.error_log import log_error
+
+logger = get_logger(__name__)
+
+_WriteOutcome = Literal["written", "skipped", "failed"]
 
 
 class ResourceDenialContext(TypedDict, total=False):
@@ -146,8 +157,8 @@ def check_resource_permission(
 @dataclass(frozen=True)
 class ResolvedApiKey:
     key: ApiKeyV2InDB
-    plain_key: str
     prefix: str
+    hmac_hash: str = field(repr=False)
 
 
 class ApiKeyAuthResolver:
@@ -161,8 +172,11 @@ class ApiKeyAuthResolver:
         self.hash_secret = settings.api_key_hash_secret or settings.jwt_secret
 
     async def resolve(
-        self, plain_key: str, expected_tenant_id: UUID | None = None
+        self,
+        plain_key: str,
+        expected_tenant_id: UUID | None = None,
     ) -> ResolvedApiKey:
+        """Look up either hash without locking the key or recording a use."""
         if not plain_key:
             raise ApiKeyValidationError(
                 status_code=401,
@@ -179,7 +193,9 @@ class ApiKeyAuthResolver:
             )
 
         resolved = await self._resolve_from_v2(
-            plain_key, prefix, expected_tenant_id=expected_tenant_id
+            plain_key,
+            prefix,
+            expected_tenant_id=expected_tenant_id,
         )
         if resolved is not None:
             return resolved
@@ -194,37 +210,18 @@ class ApiKeyAuthResolver:
         self,
         plain_key: str,
         prefix: str,
+        *,
         expected_tenant_id: UUID | None = None,
     ) -> ResolvedApiKey | None:
         hmac_hash = self._hash_hmac(plain_key)
         record = await self.api_key_repo.get_by_hash(
-            key_hash=hmac_hash,
-            hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+            {
+                ApiKeyHashVersion.HMAC_SHA256.value: hmac_hash,
+                ApiKeyHashVersion.SHA256.value: self._hash_sha256(plain_key),
+            },
             key_prefix=prefix,
             tenant_id=expected_tenant_id,
         )
-        if record is None:
-            sha_hash = self._hash_sha256(plain_key)
-            record = await self.api_key_repo.get_by_hash(
-                key_hash=sha_hash,
-                hash_version=ApiKeyHashVersion.SHA256.value,
-                key_prefix=prefix,
-                tenant_id=expected_tenant_id,
-            )
-            if record is None:
-                return None
-
-            if record.hash_version == ApiKeyHashVersion.SHA256.value:
-                await self.api_key_repo.update(
-                    key_id=record.id,
-                    tenant_id=record.tenant_id,
-                    key_hash=hmac_hash,
-                    hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
-                )
-                record = await self.api_key_repo.get(
-                    key_id=record.id, tenant_id=record.tenant_id
-                )
-
         if record is None:
             return None
 
@@ -246,7 +243,81 @@ class ApiKeyAuthResolver:
             ):
                 return None
 
-        return ResolvedApiKey(key=record, plain_key=plain_key, prefix=prefix)
+        return ResolvedApiKey(key=record, prefix=prefix, hmac_hash=hmac_hash)
+
+    async def record_use(self, resolved: ResolvedApiKey) -> None:
+        """Finish an admitted sign-in. Only take a hash lock if the use is covered.
+
+        A concurrent sign-in skips a locked key. If a due timestamp could not
+        be written, even a successful upgrade could hide that other use.
+        """
+        key = resolved.key
+        interval = get_settings().api_key_last_used_min_interval_seconds
+        now = datetime.now(timezone.utc)
+        use: _WriteOutcome | Literal["recent"] = "recent"
+        if ApiKeysV2Repository.last_used_is_due(
+            key.last_used_at, at=now, min_interval_seconds=interval
+        ):
+            use = await self._optional_write(
+                "record the use",
+                key.id,
+                lambda: self.api_key_repo.update_last_used_at(
+                    key=key, last_used_at=now, min_interval_seconds=interval
+                ),
+            )
+
+        upgrade: _WriteOutcome | Literal["current", "deferred"] = "current"
+        if key.hash_version == ApiKeyHashVersion.SHA256.value:
+            upgrade = "deferred"
+            if use in ("recent", "written"):
+                upgrade = await self._optional_write(
+                    "replace the SHA-256",
+                    key.id,
+                    lambda: self.api_key_repo.replace_hash(
+                        key=key,
+                        key_hash=resolved.hmac_hash,
+                        hash_version=ApiKeyHashVersion.HMAC_SHA256.value,
+                    ),
+                )
+
+        # A skipped update can also mean another transaction already wrote it.
+        logger.log(
+            logging.INFO
+            if use in ("skipped", "failed") or upgrade in ("skipped", "failed")
+            else logging.DEBUG,
+            "API key use: %s, hash upgrade: %s",
+            use,
+            upgrade,
+            extra={
+                "api_key_id": str(key.id),
+                "api_key_use": use,
+                "hash_upgrade": upgrade,
+            },
+        )
+
+    async def _optional_write(
+        self,
+        what: str,
+        key_id: UUID,
+        write: Callable[[], Awaitable[ApiKeyV2InDB | None]],
+    ) -> _WriteOutcome:
+        """A failed upgrade must not undo the timestamp. A lost connection is fatal."""
+        try:
+            async with self.api_key_repo.session.begin_nested():
+                updated = await write()
+            return "written" if updated is not None else "skipped"
+        except DBAPIError as error:
+            if error.connection_invalidated:
+                raise
+            log_error(
+                logger,
+                logging.WARNING,
+                "Could not %s of API key %s",
+                what,
+                key_id,
+                error=error,
+            )
+            return "failed"
 
     def _extract_prefix(self, plain_key: str) -> str | None:
         settings = get_settings()
