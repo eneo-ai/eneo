@@ -19,6 +19,7 @@ from eneo.document_templates.domain import (
     DocumentTemplateChoice,
     DocumentTemplateStatus,
     TemplateSyntax,
+    template_family,
 )
 
 
@@ -85,9 +86,14 @@ class DocumentTemplateRepository:
         )
         return _to_domain(row) if row is not None else None
 
-    async def get_default(self, tenant_id: UUID) -> DocumentTemplate | None:
+    async def get_default(
+        self, tenant_id: UUID, family: str = "word"
+    ) -> DocumentTemplate | None:
         row = await self.session.scalar(
-            self._live(tenant_id).where(DocumentTemplates.is_default.is_(True))
+            self._live(tenant_id).where(
+                DocumentTemplates.is_default.is_(True),
+                DocumentTemplates.family == family,
+            )
         )
         return _to_domain(row) if row is not None else None
 
@@ -131,7 +137,7 @@ class DocumentTemplateRepository:
         user_id: UUID | None,
     ) -> DocumentTemplate:
         if is_default:
-            await self._clear_default(tenant_id)
+            await self._clear_default(tenant_id, template_family(filename))
         row = DocumentTemplates(
             tenant_id=tenant_id,
             name=name,
@@ -147,6 +153,7 @@ class DocumentTemplateRepository:
             created_by=user_id,
             updated_by=user_id,
         )
+        row.family = template_family(filename)
         self.session.add(row)
         await self.session.flush()
         await self.session.refresh(row)
@@ -172,7 +179,7 @@ class DocumentTemplateRepository:
         if name is not None:
             row.name = name
         if is_default is True:
-            await self._clear_default(tenant_id, except_id=template_id)
+            await self._clear_default(tenant_id, row.family, except_id=template_id)
             row.is_default = True
         elif is_default is False:
             row.is_default = False
@@ -187,13 +194,14 @@ class DocumentTemplateRepository:
         return _to_domain(row)
 
     async def _clear_default(
-        self, tenant_id: UUID, except_id: UUID | None = None
+        self, tenant_id: UUID, family: str, except_id: UUID | None = None
     ) -> None:
         query = (
             sa.update(DocumentTemplates)
             .where(
                 DocumentTemplates.tenant_id == tenant_id,
                 DocumentTemplates.is_default.is_(True),
+                DocumentTemplates.family == family,
             )
             .values(is_default=False)
         )
@@ -222,13 +230,18 @@ class DocumentTemplateRepository:
         await self.session.refresh(row)
         return _to_domain(row)
 
-    async def choice_for_assistant(self, assistant_id: UUID) -> DocumentTemplateChoice:
+    async def choice_for_assistant(
+        self, assistant_id: UUID, family: str = "word"
+    ) -> DocumentTemplateChoice:
         row = (
             await self.session.execute(
                 sa.select(
                     AssistantDocumentTemplates.mode,
                     AssistantDocumentTemplates.document_template_id,
-                ).where(AssistantDocumentTemplates.assistant_id == assistant_id)
+                ).where(
+                    AssistantDocumentTemplates.assistant_id == assistant_id,
+                    AssistantDocumentTemplates.family == family,
+                )
             )
         ).first()
         if row is None:

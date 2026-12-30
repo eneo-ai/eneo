@@ -22,6 +22,8 @@ from eneo.main.logging import get_logger
 logger = get_logger(__name__)
 
 _TIMEOUT_SECONDS = 20
+# A runtime that is not there is told apart from one that is still working.
+_CONNECT_SECONDS = 5
 _MAX_BUILTIN_BYTES = 2 * 1024 * 1024
 
 
@@ -56,40 +58,75 @@ class _Report(BaseModel):
 
 def configured() -> bool:
     """Whether a tool runtime is configured to inspect templates."""
-    return _runtime() is not None
+    return runtime_connection() is not None
 
 
-def _runtime() -> tuple[str, str] | None:
+def runtime_connection() -> tuple[str, str] | None:
     settings = get_settings()
     base = str(settings.tool_runtime_url or "").rstrip("/")
     token = settings.tool_runtime_token or ""
     return (base, token) if base and token else None
 
 
-async def inspect_template(template: bytes) -> TemplateInspection | None:
+def _unfinished(reason: str) -> BadRequestException:
+    """A check that the runtime began and did not finish.
+
+    The template may be what stops it, so it is not kept as if the runtime were
+    missing: it would then fail in every document made from it.
+    """
+    logger.warning("Template inspection did not finish: %s", reason)
+    return BadRequestException(
+        "The template could not be checked right now. Try again in a moment. If it "
+        "keeps failing, simplify the template or save it again in Word or PowerPoint."
+    )
+
+
+def _failure_code(response: httpx.Response) -> str | None:
+    """The runtime's own name for a failure; a proxy in front of it gives none."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    code = (
+        cast(dict[str, Any], payload).get("code") if isinstance(payload, dict) else None
+    )
+    return code if isinstance(code, str) else None
+
+
+async def inspect_template(
+    template: bytes, *, presentation: bool = False
+) -> TemplateInspection | None:
     """The runtime's reading of a template, or None when no runtime is configured.
 
     A template the runtime refuses (not a Word file, macros) raises a
-    BadRequestException with the runtime's message.
+    BadRequestException with the runtime's message, and so does one whose check
+    crashes or takes too long. RuntimeUnavailable is for a runtime that cannot
+    be reached: the caller may keep the template as not checked.
     """
-    runtime = _runtime()
+    runtime = runtime_connection()
     if runtime is None:
         return None
     base, token = runtime
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS):
             async with httpx.AsyncClient(
-                timeout=_TIMEOUT_SECONDS, trust_env=False, follow_redirects=False
+                timeout=httpx.Timeout(_TIMEOUT_SECONDS, connect=_CONNECT_SECONDS),
+                trust_env=False,
+                follow_redirects=False,
             ) as client:
                 response = await client.post(
-                    f"{base}/templates/inspect",
+                    f"{base}/presentations/inspect"
+                    if presentation
+                    else f"{base}/templates/inspect",
                     content=template,
                     headers={
                         "Authorization": f"Bearer {token}",
                         "Content-Type": "application/octet-stream",
                     },
                 )
-    except (httpx.HTTPError, TimeoutError, OSError) as exc:
+    except (httpx.ReadTimeout, TimeoutError) as exc:
+        raise _unfinished("no answer in time") from exc
+    except (httpx.HTTPError, OSError) as exc:
         logger.warning("Template inspection failed: runtime unreachable (%s)", exc)
         raise RuntimeUnavailable() from exc
     if response.status_code == 422:
@@ -100,12 +137,25 @@ async def inspect_template(template: bytes) -> TemplateInspection | None:
         except ValueError:
             pass
         raise BadRequestException(message)
+    if response.status_code == 503 and (code := _failure_code(response)):
+        raise _unfinished(code)
     if response.status_code != 200:
         logger.warning(
             "Template inspection failed: runtime answered %s", response.status_code
         )
         raise RuntimeUnavailable()
     try:
+        if presentation:
+            layouts = response.json()["layouts"]
+            return TemplateInspection(
+                syntax="none",
+                checks={
+                    "layouts": {
+                        "ok": True,
+                        "detail": ", ".join(l["name"] for l in layouts)[:500],
+                    }
+                },
+            )
         report = _Report.model_validate(response.json())
     except (ValidationError, ValueError) as exc:
         logger.warning("Template inspection returned an unreadable report: %s", exc)
@@ -125,7 +175,7 @@ async def inspect_template(template: bytes) -> TemplateInspection | None:
 
 async def builtin_template(language: str) -> bytes:
     """Eneo's built-in template as the runtime builds it."""
-    runtime = _runtime()
+    runtime = runtime_connection()
     if runtime is None:
         raise RuntimeUnavailable()
     base, token = runtime

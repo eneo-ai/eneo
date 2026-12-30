@@ -4,6 +4,10 @@ import { orOn404, unwrap } from "@/lib/api/errors";
 import type { Schema } from "@/lib/api/models";
 
 export type DocumentTemplate = Schema<"DocumentTemplatePublic">;
+export function isPresentationTemplate(filename: string) {
+  return /\.(pptx|potx)$/i.test(filename);
+}
+
 export const DOCUMENT_TEMPLATES_KEY = ["document-templates"] as const;
 
 /** Authenticated assistant choices; the admin library retains its own permission boundary. */

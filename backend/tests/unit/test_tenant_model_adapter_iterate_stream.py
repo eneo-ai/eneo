@@ -29,6 +29,9 @@ from eneo.completion_models.infrastructure.adapters.tenant_model_adapter import 
     _GeneratedFileChunks,
     _ToolResultBudget,
 )
+from eneo.completion_models.infrastructure.context_builder import (
+    _with_generated_image_references,
+)
 from eneo.files.model_file_references import file_handle
 from eneo.main import stream_lifecycle
 from eneo.main.config import get_settings
@@ -43,6 +46,7 @@ from eneo.mcp_servers.infrastructure.tool_approval import (
 from eneo.model_providers.infrastructure.litellm_transport import (
     PROVIDER_UNREACHABLE,
 )
+from eneo.questions.question import ToolCallInfo
 from eneo.widgets.application import widget_ask_service
 from eneo.widgets.domain.widget import Widget, WidgetPrivacy
 from tests.log_capture import CHAIN, SENTINEL, chained_error, emitted, logged_errors
@@ -446,6 +450,99 @@ def test_saved_files_give_the_model_same_turn_handles_without_credentials():
         f"File reference for File 1: {file_handle(first)}\n"
         f"File reference for Image 1: {file_handle(second)}"
     )
+
+
+def test_a_file_that_was_not_kept_is_told_in_its_place_now_and_on_replay():
+    def block(name):
+        data = base64.b64encode(b"PK").decode()
+        return {"type": "file", "data": data, "mime_type": "text/x", "filename": name}
+
+    llm_text, display_text, _, files = _build_tool_result_with_references(
+        content_list=[block("Plan.docx"), block("Plan.md")],
+        tool_call_id="call",
+        mcp_tool_name="documents__create",
+        existing_prefixes=set(),
+    )
+    generated = _GeneratedFileChunks(files)
+    files[0].refusal = "Too large"
+    assert generated.refusal == "Too large"
+
+    kept = uuid4()
+    generated.chunks[1].generated_file = SimpleNamespace(id=kept)
+    generated.chunks[1].reference_url = "https://x/md"
+    assert generated.refusal is None
+
+    told = generated.append_references(generated.without_refused(llm_text))
+    assert told.startswith("[File 1 was not kept: Too large][File 2 (Plan.md)")
+    assert told.endswith(f"File reference for File 2: {file_handle(kept)}")
+    # A later turn knows only the files that were kept.
+    replayed = _with_generated_image_references(
+        ToolCallInfo(
+            server_name="documents",
+            tool_name="create",
+            result=generated.without_refused(display_text),
+            generated_file_ids=[kept],
+        ),
+        {kept: "https://x/md"},
+    )
+    assert replayed == told
+
+
+async def test_a_refused_revision_is_a_failed_call_and_not_an_attached_file():
+    """The tool says "Attached" before the file is saved, so a refusal has to
+    replace its result: for the model, and in the call the reader sees."""
+
+    class _Deck(_FakeMCPProxy):
+        async def call_tools_parallel(self, proxy_calls):
+            encoded = base64.b64encode(b"PK").decode()
+            return [
+                {
+                    "content": [
+                        {"type": "text", "text": "Attached."},
+                        {
+                            "type": "file",
+                            "data": encoded,
+                            "mime_type": "application/x",
+                            "filename": "Plan.pptx",
+                        },
+                    ],
+                    "is_error": False,
+                }
+            ]
+
+    adapter = _make_adapter()
+    messages: list[dict] = []
+    prepared = PreparedModelStream(
+        stream=_AsyncChunkStream([_tool_call_chunk()]),
+        messages=messages,
+        kwargs={},
+        mcp_proxy=_Deck(),
+        has_tools=True,
+    )
+    statuses = []
+    with patch(
+        "eneo.completion_models.infrastructure.adapters.tenant_model_adapter._acompletion_call",
+        AsyncMock(
+            return_value=_AsyncChunkStream([_text_chunk("Sorry", finish_reason="stop")])
+        ),
+    ):
+        async for chunk in adapter.iterate_stream(
+            stream=prepared,
+            require_tool_approval=False,
+            approval_manager=None,
+            approval_context=None,
+            pending_approval_ids=set(),
+        ):
+            if chunk.response_type == ResponseType.FILES:
+                # What the ask path does when the file store refuses the file.
+                chunk.image.refusal = "A newer version exists"
+            for call in chunk.tool_calls_metadata or []:
+                statuses.append((call.result_status, call.result))
+
+    told = json.dumps({"error": "A newer version exists"})
+    assert statuses[-1] == ("failed", told)
+    [result] = [message for message in messages if message["role"] == "tool"]
+    assert result["content"] == told
 
 
 def test_build_tool_result_with_references_skips_undecodable_image_blocks():

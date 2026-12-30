@@ -90,6 +90,7 @@ export function jobPaths(job: SandboxJob["job"]): JobPaths {
       return { read: [job.templatePath] };
     case "builtin_template":
       return { write: [dirname(job.outputPath)] };
+    case "presentation":
     case "extract_images":
       // The file and the pictures cut from it sit in a directory made for this call.
       return { write: [job.directory] };
@@ -214,7 +215,10 @@ export async function runIsolated(
         }
         try {
           const message = JSON.parse(Buffer.concat(chunks).toString());
-          if (!message.ok) reject(new ToolError(message.error.code, message.error.message));
+          if (!message.ok)
+            reject(
+              new ToolError(message.error.code, message.error.message, message.error.details),
+            );
           else resolve(message.result);
         } catch {
           reject(new ToolError("SANDBOX_CRASH", "Execution process returned an invalid result."));

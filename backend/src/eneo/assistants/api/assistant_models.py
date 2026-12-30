@@ -302,6 +302,7 @@ class AssistantCreatePublic(AssistantBase):
 @partial_model
 class AssistantUpdatePublic(AssistantCreatePublic):
     enabled_capabilities: list[CapabilityPurpose] | None = None
+    presentation_template: DocumentTemplateChoicePublic | None = None
     document_template: Optional[DocumentTemplateChoicePublic] = Field(
         default=None,
         description=(
@@ -495,6 +496,9 @@ class AssistantWidgetStatus(WidgetExposureStatus):
 class AssistantPublic(InDB, ResourcePermissionsMixin):
     enabled_capabilities: list[CapabilityPurpose] = Field(
         default_factory=list[CapabilityPurpose]
+    )
+    presentation_template: DocumentTemplateChoicePublic = Field(
+        default_factory=DocumentTemplateChoicePublic
     )
     document_template: DocumentTemplateChoicePublic = Field(
         default_factory=DocumentTemplateChoicePublic

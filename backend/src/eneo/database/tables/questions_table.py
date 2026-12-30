@@ -8,6 +8,7 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.associationproxy import AssociationProxy, association_proxy
@@ -179,6 +180,9 @@ class QuestionsFiles(BaseCrossReference):
         info=file_usage(FileUsageKind.CHAT_ATTACHMENT),
     )
     type: Mapped[str] = mapped_column()
+    # A version the reader saved, as opposed to a file the answer made. The
+    # answer's tool steps cannot tell: a stopped answer keeps files without them.
+    saved_by_reader: Mapped[bool] = mapped_column(server_default=false())
 
     file: Mapped[Files] = relationship()
 

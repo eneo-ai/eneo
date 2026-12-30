@@ -1,4 +1,4 @@
-"""Document templates: the Word files generated documents are rendered into."""
+"""Organisation templates for Word, PDF and PowerPoint."""
 
 from __future__ import annotations
 
@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
+
+
+def template_family(filename: str) -> str:
+    return "powerpoint" if filename.lower().endswith((".pptx", ".potx")) else "word"
+
 
 DocumentTemplateMode = Literal["default", "selected", "builtin"]
 DocumentTemplateStatus = Literal["ready", "invalid", "unchecked"]
@@ -68,6 +73,7 @@ class DocumentTemplateReference:
     template_id: UUID | None = None
     url: str | None = None
     filename: str | None = None
+    presentation: DocumentTemplateReference | None = None
 
     @property
     def argument(self) -> dict[str, str] | None:

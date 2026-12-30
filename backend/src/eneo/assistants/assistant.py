@@ -126,6 +126,7 @@ class Assistant(Entity):
         icon_id: Optional[UUID] = None,
         enabled_capabilities: list[CapabilityPurpose] | None = None,
         attachment_inline_text: Mapping[UUID, bool] | None = None,
+        presentation_template: DocumentTemplateChoice | None = None,
         document_template: DocumentTemplateChoice | None = None,
         rerank_model_id: Optional[UUID] = None,
         specialists: list[AssistantSpecialist] | None = None,
@@ -174,6 +175,7 @@ class Assistant(Entity):
         )
         self.available_capabilities: list[CapabilityAvailability] = []
         # Which document template the file-creation capability renders with.
+        self.presentation_template = presentation_template or DocumentTemplateChoice()
         self.document_template: DocumentTemplateChoice = (
             document_template or DocumentTemplateChoice()
         )

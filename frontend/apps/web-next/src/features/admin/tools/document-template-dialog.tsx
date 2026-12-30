@@ -10,6 +10,7 @@ import { useTranslations } from "use-intl";
 import { revealProblems } from "@/components/composites/field-problem";
 import { ListError } from "@/components/composites/query-state";
 import {
+  isPresentationTemplate,
   uploadDocumentTemplate,
   updateDocumentTemplate,
   replaceDocumentTemplate,
@@ -21,7 +22,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_NAME_LENGTH = 120;
 
 export type DocumentTemplateAction =
-  | { kind: "upload"; isDefault: boolean }
+  | { kind: "upload"; defaults: string[] }
   | { kind: "rename" | "replace"; template: DocumentTemplate };
 
 export function DocumentTemplateDialog({
@@ -36,7 +37,14 @@ export function DocumentTemplateDialog({
   const t = useTranslations();
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState(action.kind === "rename" ? action.template.name : "");
-  const [isDefault, setDefault] = useState(action.kind === "upload" && action.isDefault);
+  const [defaultOverride, setDefault] = useState<boolean | null>(null);
+  const slides = isPresentationTemplate(
+    action.kind === "upload" ? (file?.name ?? "") : action.template.filename
+  );
+  const isDefault =
+    defaultOverride ??
+    (action.kind === "upload" &&
+      !action.defaults.some((filename) => isPresentationTemplate(filename) === slides));
   const [attempted, setAttempted] = useState(false);
   const save = useMutation({
     mutationFn: () => {
@@ -50,7 +58,9 @@ export function DocumentTemplateDialog({
     onSuccess: onSaved
   });
   const effectiveName =
-    name.trim() || (action.kind === "upload" ? file?.name.replace(/\.docx$/i, "") : "") || "";
+    name.trim() ||
+    (action.kind === "upload" ? file?.name.replace(/\.(docx|potx|pptx)$/i, "") : "") ||
+    "";
   const nameError = !effectiveName
     ? t("required_field")
     : effectiveName.length > MAX_NAME_LENGTH
@@ -104,15 +114,24 @@ export function DocumentTemplateDialog({
                     label={t("document_template_file")}
                     value={file}
                     mode="dropzone"
-                    accept=".docx"
+                    accept={
+                      action.kind === "upload"
+                        ? ".docx,.pptx,.potx"
+                        : slides
+                          ? ".pptx,.potx"
+                          : ".docx"
+                    }
                     maxSize={MAX_FILE_BYTES}
                     isRequired
                     isLoading={save.isPending}
                     onChange={(value) => {
                       if (save.isPending) return;
                       const chosen = Array.isArray(value) ? (value[0] ?? null) : value;
+                      if (chosen && isPresentationTemplate(chosen.name) !== slides)
+                        setDefault(null);
                       setFile(chosen);
-                      if (chosen && !name.trim()) setName(chosen.name.replace(/\.docx$/i, ""));
+                      if (chosen && !name.trim())
+                        setName(chosen.name.replace(/\.(docx|potx|pptx)$/i, ""));
                     }}
                   />
                 )}

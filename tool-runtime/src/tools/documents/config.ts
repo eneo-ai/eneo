@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // txt and md are only produced by filling a template of that format.
-export const FORMATS = ["docx", "xlsx", "pdf", "txt", "md"] as const;
+export const FORMATS = ["pptx", "docx", "xlsx", "pdf", "txt", "md"] as const;
 export type ExportFormat = (typeof FORMATS)[number];
 export const documentConfigSchema = z
   .object({

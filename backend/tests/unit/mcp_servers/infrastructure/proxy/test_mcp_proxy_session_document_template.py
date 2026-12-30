@@ -3,12 +3,17 @@ file-creation provider's create_document wherever a Word or PDF file is
 rendered. A Word file attached in the conversation does not take its place."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from eneo.document_templates.domain import BUILTIN_REFERENCE, DocumentTemplateReference
-from eneo.mcp_servers.domain.entities.mcp_server import MCPServer, MCPServerTool
+from eneo.mcp_servers.domain.entities.mcp_server import (
+    PPTX_MIME_TYPE,
+    MCPServer,
+    MCPServerTool,
+)
 from eneo.mcp_servers.infrastructure.proxy import mcp_proxy_session as proxy_module
 from eneo.mcp_servers.infrastructure.proxy.mcp_proxy_session import MCPProxySession
 
@@ -200,3 +205,64 @@ def test_other_tools_servers_schemas_and_the_builtin_template_change_nothing(
         proxy._with_document_template(without, "create_document", arguments)
         == unchanged
     )
+
+
+@pytest.mark.parametrize(
+    "tool", ["inspect_presentation_template", "create_presentation"]
+)
+def test_powerpoint_uses_its_own_template_with_word_precedence(monkeypatch, tool):
+    from dataclasses import replace
+
+    server = _server()
+    server.tools[0].name = tool
+    proxy = _proxy(monkeypatch, server)
+    presentation = replace(REFERENCE, filename="brand.potx", template_id=uuid4())
+    proxy.set_document_template(replace(REFERENCE, presentation=presentation))
+    assert proxy._with_document_template(server, tool, {}) == (
+        {"template": presentation.argument},
+        None,
+    )
+    named = {"template": _file(ATTACHED, "local.pptx")}
+    assert (
+        proxy._with_document_template(server, tool, named)[0]["template"]
+        == presentation.argument
+    )
+    proxy.note_assistant_attachments([ATTACHED])
+    assert proxy._with_document_template(server, tool, named) == (named, None)
+    revision = {"revises": _file(OWN, "old.pptx")}
+    assert proxy._with_document_template(server, tool, revision) == (revision, None)
+
+
+async def test_only_eneos_own_presentation_tool_is_held_to_eneos_presentations(
+    monkeypatch,
+):
+    """Another server may have a tool of the same name, whose ``revises`` is an
+    id of its own and whose files revise nothing in this conversation."""
+
+    async def call(purpose: str, revises: object):
+        server = _server(purpose)
+        server.tools[0].name = "create_presentation"
+        proxy = _proxy(monkeypatch, server)
+        proxy.note_conversation_documents([OWN])
+        proxy.allow_file_references({OWN: _link(OWN)})
+        deck = {"type": "file", "mime_type": PPTX_MIME_TYPE, "data": "UEs="}
+        client = SimpleNamespace(
+            call_tool=AsyncMock(return_value={"content": [deck], "is_error": False})
+        )
+        proxy._clients[server.id] = client
+        result = await proxy.call_tool(
+            "files__create_presentation", {"revises": revises}
+        )
+        return client.call_tool, result
+
+    sent, result = await call("general", "deck-17")
+    sent.assert_awaited_once_with("create_presentation", {"revises": "deck-17"})
+    assert "revises_file_id" not in result["content"][0]
+
+    sent, result = await call("file_creation", "deck-17")
+    sent.assert_not_awaited()
+    assert result["is_error"] is True
+
+    sent, result = await call("file_creation", _file(OWN, "Plan.pptx"))
+    sent.assert_awaited_once()
+    assert result["content"][0]["revises_file_id"] == OWN

@@ -1,4 +1,4 @@
-"""Cheap checks on an uploaded Word template before anything reads it.
+"""Cheap checks on uploaded document templates before anything reads it.
 
 The archive is bounded and inspected by name only; the tool runtime, in its
 sandbox, is what parses the parts. The same rules apply to Flows' template
@@ -26,16 +26,16 @@ class TemplateArchiveMetrics:
 
 
 def validate_template_filename(filename: str) -> str:
-    """The file name a template is stored under: a .docx, without path parts."""
+    """The file name a template is stored under: a supported Office name without path parts."""
     name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
     lower = name.casefold()
     if lower.endswith(_MACRO_SUFFIXES):
         raise FileNotSupportedException(
             "Macro-enabled Word files cannot be used as document templates."
         )
-    if not lower.endswith(".docx"):
+    if not lower.endswith((".docx", ".pptx", ".potx")):
         raise FileNotSupportedException(
-            "Only .docx files can be uploaded as document templates."
+            "Only .docx, .pptx or .potx files can be uploaded as document templates."
         )
     if len(name) > 255 or len(name) <= len(".docx"):
         raise BadRequestException(

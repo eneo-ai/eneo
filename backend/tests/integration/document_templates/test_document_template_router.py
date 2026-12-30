@@ -215,3 +215,58 @@ async def test_an_assistant_selects_a_template_and_falls_back_when_it_goes(
         await client.get(f"/api/v1/assistants/{assistant_id}/", headers=auth)
     ).json()
     assert after["document_template"] == {"mode": "default", "template_id": None}
+
+
+async def test_word_and_powerpoint_have_independent_defaults_and_selections(
+    client, auth
+):
+    from pptx import Presentation
+
+    from eneo.mcp_servers.domain.entities.mcp_server import PPTX_MIME_TYPE
+
+    word = (await _upload(client, auth, "Report", is_default=True)).json()
+    data = io.BytesIO()
+    Presentation().save(data)
+    upload = await client.post(
+        f"{BASE}/",
+        headers=auth,
+        files={"file": ("deck.pptx", data.getvalue(), PPTX_MIME_TYPE)},
+        data={"name": "Slides", "is_default": "true"},
+    )
+    assert upload.status_code == 201, upload.text
+    deck = upload.json()
+    options = (await client.get(f"{BASE}/available/", headers=auth)).json()["items"]
+    assert {(t["family"], t["id"]) for t in options if t["is_default"]} == {
+        ("word", word["id"]),
+        ("powerpoint", deck["id"]),
+    }
+    space = (
+        await client.post("/api/v1/spaces/", headers=auth, json={"name": "Slides"})
+    ).json()
+    assistant = (
+        await client.post(
+            "/api/v1/assistants/",
+            headers=auth,
+            json={"name": "Writer", "space_id": space["id"]},
+        )
+    ).json()
+    endpoint = f"/api/v1/assistants/{assistant['id']}/"
+    choices = {
+        "document_template": {"mode": "selected", "template_id": word["id"]},
+        "presentation_template": {"mode": "selected", "template_id": deck["id"]},
+    }
+    saved = await client.post(endpoint, headers=auth, json=choices)
+    assert saved.status_code == 200, saved.text
+    reloaded = (await client.get(endpoint, headers=auth)).json()
+    for key, value in choices.items():
+        assert reloaded[key] == value
+    rejected = await client.post(
+        endpoint,
+        headers=auth,
+        json={"document_template": choices["presentation_template"]},
+    )
+    assert rejected.status_code == 400
+    assert (await client.delete(f"{BASE}/{deck['id']}/", headers=auth)).is_success
+    result = (await client.get(endpoint, headers=auth)).json()
+    assert result["document_template"] == choices["document_template"]
+    assert result["presentation_template"] == {"mode": "default", "template_id": None}

@@ -43,7 +43,7 @@ export function documentDraft(
   if (call.purpose !== "file_creation" || hasFile || call.approved === false) return null;
   if (call.resultStatus && !["pending", "approved"].includes(call.resultStatus)) return null;
   const input = args ?? {};
-  const title = textOf(input.title);
+  const title = textOf(input.title) || (input.slides ? textOf(input.filename) : "");
   // Image markers refer to assets embedded by the document tool. They are not
   // browser URLs; show their descriptions until the finished file arrives.
   const content = textOf(input.content).replace(/^!\[([^\]]*)\]\(image:[^)]+\)\s*$/gm, "$1");

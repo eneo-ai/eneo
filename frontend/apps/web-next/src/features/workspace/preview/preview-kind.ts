@@ -1,5 +1,5 @@
 /** The renderer a file is previewed with. */
-export type PreviewKind = "docx" | "pdf" | "xlsx" | "csv" | "tsv" | "markdown" | "text";
+export type PreviewKind = "pptx" | "docx" | "pdf" | "xlsx" | "csv" | "tsv" | "markdown" | "text";
 
 /** What a preview needs to know about a file; satisfied by `FilePublic`. */
 export type PreviewFile = {
@@ -48,6 +48,16 @@ export function previewKindOf(file: { name: string; mimetype: string }): Preview
   const extension = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : "";
   const mimetype = (file.mimetype.split(";")[0] ?? "").trim().toLowerCase();
   return KIND_BY_EXTENSION[extension] ?? KIND_BY_MIMETYPE[mimetype] ?? null;
+}
+
+/** Only generated PowerPoints carry the editable Eneo content model. */
+export function generatedPreviewKind(file: { name: string; mimetype: string }): PreviewKind | null {
+  if (
+    file.mimetype.split(";")[0]?.trim().toLowerCase() ===
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  )
+    return "pptx";
+  return previewKindOf(file);
 }
 
 /** A passage of a file: quoted text, and where in the file it stands when the text alone is ambiguous. */

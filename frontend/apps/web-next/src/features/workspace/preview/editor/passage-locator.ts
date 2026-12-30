@@ -1,3 +1,4 @@
+import { SLIDE_LOCATOR } from "../slide-reference";
 import { parseTableLocator } from "../table-reference";
 
 // A locator says which of several identical passages is meant. It is written
@@ -23,7 +24,8 @@ export const isLocator = (text: string) =>
   !!parseTableLocator(text) ||
   ROWS_LOCATOR.test(text) ||
   OCCURRENCE_LOCATOR.test(text) ||
-  TABLE_CELLS_LOCATOR.test(text);
+  TABLE_CELLS_LOCATOR.test(text) ||
+  SLIDE_LOCATOR.test(text);
 
 const span = (first: number, last: number) => (first === last ? `${first}` : `${first}-${last}`);
 const plural = (first: number, last: number) => (first === last ? "" : "s");

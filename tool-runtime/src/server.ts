@@ -43,10 +43,24 @@ export type ServerOptions = {
   builtinTemplate?: (language: "sv" | "en") => Promise<Buffer>;
   /** Largest request body accepted; defaults to 256 KiB. */
   maxBodyBytes?: number;
+  /** Read PowerPoint layouts or render a reader's edits to an Eneo deck. */
+  presentation?: (body: Buffer, edit: boolean) => Promise<Response>;
   /** Reads a Word template's fields and checks, at POST /templates/inspect (a .docx body). */
   inspectTemplate?: (template: Buffer) => Promise<unknown>;
 };
 const MAX_TEMPLATE_BYTES = 5 * 1024 * 1024;
+// Readers' edits rendered at once, and those that wait their turn. The slide
+// panel saves by itself, so edits come in bursts that a refusal would lose.
+const EDIT_SLOTS = 4;
+const EDIT_QUEUE = 64;
+/** Failures of the runtime itself: the same file or edit may well succeed later. */
+const UNAVAILABLE = new Set(["BUSY", "TIMEOUT", "CANCELLED", "SANDBOX_CRASH", "RENDER_FAILED"]);
+
+/** 422 says that the file or edit is at fault, so nothing else may answer with it. */
+function failureStatus(code: string): number {
+  if (code === "INTERNAL_ERROR") return 500;
+  return UNAVAILABLE.has(code) ? 503 : 422;
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -97,6 +111,7 @@ export function equalSecret(left: string, right: string): boolean {
 export function createHandler(options: ServerOptions) {
   let active = 0;
   let controlActive = 0;
+  const edits = new Scheduler(EDIT_SLOTS, EDIT_QUEUE, EDIT_QUEUE);
   const scheduler = new Scheduler(
     options.maxConcurrency,
     options.maxQueue ?? 32,
@@ -116,7 +131,10 @@ export function createHandler(options: ServerOptions) {
     const diagnostics = url.pathname === "/diagnostics";
     const template = url.pathname === "/templates/builtin.docx" && !!options.builtinTemplate;
     const inspect = url.pathname === "/templates/inspect" && !!options.inspectTemplate;
-    if (!endpoint && !diagnostics && !template && !inspect)
+    const edit = url.pathname === "/presentations/edit";
+    const presentation =
+      (edit || url.pathname === "/presentations/inspect") && !!options.presentation;
+    if (!endpoint && !diagnostics && !template && !inspect && !presentation)
       return new Response("Not found", { status: 404 });
     if (request.headers.has("origin")) return new Response("Forbidden origin", { status: 403 });
     const header = request.headers.get("authorization") ?? "";
@@ -125,7 +143,32 @@ export function createHandler(options: ServerOptions) {
         status: 401,
         headers: { "www-authenticate": "Bearer" },
       });
-    if (inspect) {
+    if (edit && presentation) {
+      if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+      try {
+        // A backend that has given up waiting frees its place in this queue,
+        // in the workers' own, and the worker itself.
+        const state = {
+          group: "edits",
+          requestId: crypto.randomUUID(),
+          signal: request.signal,
+          cleanup: [],
+        };
+        return await work.run(state, () =>
+          // The body is read inside the slot: a deck is tens of megabytes.
+          edits.run(async () => {
+            const bytes = Buffer.from(await request.arrayBuffer());
+            if (bytes.length > MAX_FILE_BYTES * 1.5)
+              return new Response("Presentation too large", { status: 413 });
+            return await options.presentation!(bytes, true);
+          }),
+        );
+      } catch (error) {
+        const failure = publicError(error);
+        return Response.json(failure, { status: failureStatus(failure.code) });
+      }
+    }
+    if (inspect || presentation) {
       if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
       if (controlActive >= 4) return new Response("Busy", { status: 429 });
       controlActive++;
@@ -133,10 +176,11 @@ export function createHandler(options: ServerOptions) {
         const bytes = Buffer.from(await request.arrayBuffer());
         if (bytes.length > MAX_TEMPLATE_BYTES)
           return new Response("Template too large", { status: 413 });
+        if (presentation) return await options.presentation!(bytes, false);
         return Response.json(await options.inspectTemplate!(bytes));
       } catch (error) {
         const failure = publicError(error);
-        return Response.json(failure, { status: failure.code === "INTERNAL_ERROR" ? 500 : 422 });
+        return Response.json(failure, { status: failureStatus(failure.code) });
       } finally {
         controlActive--;
       }

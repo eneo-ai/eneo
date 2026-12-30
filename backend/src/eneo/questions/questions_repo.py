@@ -200,7 +200,40 @@ class QuestionRepository:
         the model's history treat it like the version it was made from.
         """
         await self._add_files(
-            question_id=question_id, files=[file], file_type="assistant"
+            question_id=question_id,
+            files=[file],
+            file_type="assistant",
+            saved_by_reader=True,
+        )
+
+    async def is_readers_save(self, *, question_id: UUID, file_id: UUID) -> bool:
+        """Whether a file of a turn's answer is a version a reader saved."""
+        return bool(
+            await self.session.scalar(
+                sa.select(QuestionsFiles.saved_by_reader).where(
+                    QuestionsFiles.question_id == question_id,
+                    QuestionsFiles.file_id == file_id,
+                )
+            )
+        )
+
+    async def lock_conversation(self, session_id: UUID) -> None:
+        """Hold back new questions in a conversation until this transaction ends."""
+        await self.session.execute(
+            sa.select(Sessions.id).where(Sessions.id == session_id).with_for_update()
+        )
+
+    async def asked_after(self, *, session_id: UUID, moment: datetime) -> bool:
+        """Whether the conversation has a question asked after ``moment``."""
+        return bool(
+            await self.session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        Questions.session_id == session_id,
+                        Questions.created_at > moment,
+                    )
+                )
+            )
         )
 
     async def remove_generated_file(self, *, question_id: UUID, file_id: UUID) -> None:
@@ -215,11 +248,20 @@ class QuestionRepository:
         )
 
     async def _add_files(
-        self, question_id: UUID, files: list[File], file_type: str = "user"
+        self,
+        question_id: UUID,
+        files: list[File],
+        file_type: str = "user",
+        saved_by_reader: bool = False,
     ):
         stmt = sa.insert(QuestionsFiles).values(
             [
-                dict(question_id=question_id, file_id=file.id, type=file_type)
+                dict(
+                    question_id=question_id,
+                    file_id=file.id,
+                    type=file_type,
+                    saved_by_reader=saved_by_reader,
+                )
                 for file in files
             ]
         )

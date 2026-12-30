@@ -16,7 +16,8 @@ import {
   downloadDocumentTemplate,
   downloadBuiltinDocumentTemplate,
   updateDocumentTemplate,
-  type DocumentTemplate
+  type DocumentTemplate,
+  isPresentationTemplate
 } from "@/features/document-templates/document-templates";
 import { browserApi } from "@/lib/api/browser";
 import { formatBytes } from "@/lib/format";
@@ -37,6 +38,7 @@ const CHECK_LABELS: Record<string, string> = {
   title_style: "document_template_check_title_style",
   list_styles: "document_template_check_list_styles",
   table_style: "document_template_check_table_style",
+  layouts: "presentation_layouts",
   language: "document_template_check_language"
 };
 const AUTO_FIELDS = new Set([
@@ -81,7 +83,15 @@ function TemplateChecks({ template }: { template: DocumentTemplate }) {
           <p>{t("document_template_unchecked")}</p>
         ) : (
           <>
-            {template.status === "invalid" && <p>{t("document_template_invalid")}</p>}
+            {template.status === "invalid" && (
+              <p>
+                {t(
+                  isPresentationTemplate(template.filename)
+                    ? "presentation_template_invalid"
+                    : "document_template_invalid"
+                )}
+              </p>
+            )}
             <h4 className="font-medium">{t("document_template_checks")}</h4>
             <ul className="space-y-2">
               {Object.entries(template.checks).map(([name, check]) => {
@@ -109,36 +119,40 @@ function TemplateChecks({ template }: { template: DocumentTemplate }) {
                 );
               })}
             </ul>
-            <h4 className="font-medium">{t("document_template_fields")}</h4>
-            {fields.length === 0 ? (
-              <p className="text-ax-text-secondary">{t("document_template_no_fields")}</p>
-            ) : (
-              <ul className="space-y-2">
-                {fields.map((field) => (
-                  <li key={field.name}>
-                    <code>{field.name}</code>
-                    {field.label && field.label !== field.name && <span> ({field.label})</span>}
-                    {!field.supported ? (
-                      <span> · {t("document_template_field_unsupported")}</span>
-                    ) : (
-                      !CONTENT_FIELDS.has(field.name.toLowerCase()) && (
-                        <span>
-                          {" "}
-                          ·{" "}
-                          {t(
-                            AUTO_FIELDS.has(field.name.toLowerCase())
-                              ? "document_template_field_auto"
-                              : "document_template_field_assistant"
-                          )}
-                        </span>
-                      )
-                    )}
-                    {field.hint && (
-                      <p className="text-ax-text-secondary mt-1 text-xs">{field.hint}</p>
-                    )}
-                  </li>
-                ))}
-              </ul>
+            {!isPresentationTemplate(template.filename) && (
+              <>
+                <h4 className="font-medium">{t("document_template_fields")}</h4>
+                {fields.length === 0 ? (
+                  <p className="text-ax-text-secondary">{t("document_template_no_fields")}</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {fields.map((field) => (
+                      <li key={field.name}>
+                        <code>{field.name}</code>
+                        {field.label && field.label !== field.name && <span> ({field.label})</span>}
+                        {!field.supported ? (
+                          <span> · {t("document_template_field_unsupported")}</span>
+                        ) : (
+                          !CONTENT_FIELDS.has(field.name.toLowerCase()) && (
+                            <span>
+                              {" "}
+                              ·{" "}
+                              {t(
+                                AUTO_FIELDS.has(field.name.toLowerCase())
+                                  ? "document_template_field_auto"
+                                  : "document_template_field_assistant"
+                              )}
+                            </span>
+                          )
+                        )}
+                        {field.hint && (
+                          <p className="text-ax-text-secondary mt-1 text-xs">{field.hint}</p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
           </>
         )}
@@ -233,7 +247,9 @@ export function DocumentTemplatesSection() {
               if (data)
                 setAction({
                   kind: "upload",
-                  isDefault: !data.items.some((template) => template.is_default)
+                  defaults: data.items
+                    .filter((item) => item.is_default)
+                    .map((item) => item.filename)
                 });
             }}
           />
@@ -283,6 +299,13 @@ export function DocumentTemplatesSection() {
                     <li key={template.id} className="space-y-3 p-4">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="font-medium break-words">{template.name}</span>
+                        <Badge
+                          label={t(
+                            isPresentationTemplate(template.filename)
+                              ? "presentation_format"
+                              : "document_template_word_format"
+                          )}
+                        />
                         {template.is_default && <Badge label={t("document_template_default")} />}
                         {template.status === "ready" ? (
                           <span className="text-ax-text-secondary text-sm">
@@ -373,9 +396,11 @@ export function DocumentTemplatesSection() {
                 <li className="space-y-1 p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{t("document_template_builtin_name")}</span>
-                    {!data.items.some((template) => template.is_default) && (
-                      <Badge label={t("document_template_default")} />
-                    )}
+                    <Badge label={t("document_template_word_format")} />
+                    {!data.items.some(
+                      (template) =>
+                        template.is_default && !isPresentationTemplate(template.filename)
+                    ) && <Badge label={t("document_template_default")} />}
                   </div>
                   <p className="text-ax-text-secondary text-sm">
                     {t("document_template_builtin_description")}
@@ -397,6 +422,18 @@ export function DocumentTemplatesSection() {
                       run({ kind: "builtin", language: locale === "sv" ? "sv" : "en" })
                     }
                   />
+                </li>
+                <li className="space-y-1 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{t("presentation_template_choice_builtin")}</span>
+                    <Badge label={t("presentation_format")} />
+                    {!data.items.some(
+                      (template) => template.is_default && isPresentationTemplate(template.filename)
+                    ) && <Badge label={t("document_template_default")} />}
+                  </div>
+                  <p className="text-ax-text-secondary text-sm">
+                    {t("presentation_template_builtin_description")}
+                  </p>
                 </li>
               </ul>
             </>

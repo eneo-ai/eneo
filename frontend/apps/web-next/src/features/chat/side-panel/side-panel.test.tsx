@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen } from "@testing-library/react";
-import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EneoUIMessage } from "@/lib/chat/types";
 import { renderInApp } from "@/test/render";
 import { observedElements, reportResize } from "@/test/setup-dom";
@@ -13,7 +14,7 @@ afterEach(cleanup);
 const PANEL = "Aktivitet för svaret";
 
 /** A conversation with a composer, and an answer's activity as the panel's occupant. */
-function Harness() {
+function Harness({ children }: { children?: ReactNode }) {
   const [panel] = useState(() => new SidePanelStore(() => Promise.reject(new Error("unused"))));
   const [open, setOpen] = useState(true);
   return (
@@ -30,7 +31,7 @@ function Harness() {
           ? {
               detail: "2 steg",
               onClose: () => setOpen(false),
-              body: <button type="button">Steg 1</button>
+              body: children ?? <button type="button">Steg 1</button>
             }
           : null
       }
@@ -77,6 +78,30 @@ describe("SidePanel by the width it has (decision 14)", () => {
     renderInApp(<Harness />);
     layOut(820);
     expect(sheet()).not.toBeNull();
+    expect(beside()).toBeNull();
+  });
+});
+
+describe("SidePanel and Escape", () => {
+  it("closes an open menu in the panel first, and the panel next", async () => {
+    renderInApp(
+      <Harness>
+        <DropdownMenu button={{ label: "Layout" }}>
+          <DropdownMenuItem label="Titel" onClick={() => {}} />
+        </DropdownMenu>
+      </Harness>
+    );
+    layOut(1008);
+    fireEvent.click(screen.getByRole("button", { name: "Layout" }));
+    const item = await screen.findByRole("menuitem", { name: "Titel" });
+    act(() => item.focus());
+
+    fireEvent.keyDown(item, { key: "Escape" });
+    expect(beside()).not.toBeNull();
+
+    const button = screen.getByRole("button", { name: "Layout" });
+    await vi.waitFor(() => expect(button.getAttribute("aria-expanded")).toBe("false"));
+    fireEvent.keyDown(button, { key: "Escape" });
     expect(beside()).toBeNull();
   });
 });

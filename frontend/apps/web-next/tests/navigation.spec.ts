@@ -487,9 +487,7 @@ test.describe("unsaved edits on Vite", () => {
     ).toBeVisible();
     await expect(editor).toHaveText("Changed document.");
     await page.getByRole("button", { name: "Spara", exact: true }).click();
-    await expect(
-      page.getByText("Ändringarna kunde inte sparas. Försök igen.", { exact: true })
-    ).toBeVisible();
+    await expect(page.getByText("Det gick inte att spara just nu", { exact: true })).toBeVisible();
     const personal = page
       .getByRole("navigation", { name: "Huvudområden", exact: true })
       .getByRole("link", { name: "Personligt", exact: true });

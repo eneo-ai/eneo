@@ -7,6 +7,26 @@ const formats = [
 ];
 
 describe("planChatAttachmentUploads", () => {
+  it("uses configured PowerPoint extensions for untyped templates without bypassing limits", () => {
+    const plan = planChatAttachmentUploads(
+      [
+        { name: "mall.POTX", type: "", size: 2 },
+        { name: "mall.potx", type: "application/zip", size: 6 },
+        { name: "mall.zip", type: "application/zip", size: 1 }
+      ],
+      [],
+      [
+        {
+          mimetype: "application/vnd.openxmlformats-officedocument.presentationml.template",
+          extensions: [".potx"],
+          size: 5
+        }
+      ],
+      5
+    );
+    expect(plan.accepted.map((f) => f.name)).toEqual(["mall.POTX"]);
+    expect(plan.rejected.map((r) => r.reason)).toEqual(["too-large", "unsupported-type"]);
+  });
   it("accepts files within type, size, and count limits", () => {
     const plan = planChatAttachmentUploads(
       [

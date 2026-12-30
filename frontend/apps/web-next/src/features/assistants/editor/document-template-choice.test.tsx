@@ -61,7 +61,11 @@ beforeEach(() => {
   saved = structuredClone(initial);
   api.GET.mockImplementation(async () => ok(options));
   api.POST.mockImplementation(async (_path: string, init: { body: AssistantUpdate }) => {
-    saved = { ...saved, document_template: init.body.document_template ?? saved.document_template };
+    saved = {
+      ...saved,
+      document_template: init.body.document_template ?? saved.document_template,
+      presentation_template: init.body.presentation_template ?? saved.presentation_template
+    };
     return ok(saved);
   });
 });
@@ -307,6 +311,32 @@ it("restores readonly focus after retrying a failed refresh without losing cache
     expect(document.activeElement).toBe(screen.getByText("Dokumentmall: Rapport"))
   );
   expect(api.POST).not.toHaveBeenCalled();
+});
+
+it("saves a PowerPoint default independently of the Word template", async () => {
+  api.GET.mockResolvedValue(
+    ok({
+      items: [
+        ...options.items,
+        { id: "slides", name: "Kommunens bilder", family: "powerpoint", is_default: true }
+      ]
+    })
+  );
+  const queryClient = testQueryClient();
+  queryClient.setQueryData(assistantQueryOptions(browserApi, saved.id).queryKey, saved);
+  renderInApp(<Harness capabilities />, { queryClient });
+  expect(await screen.findByText(/PowerPoint-mall: Kommunens bilder/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Ändra PowerPoint-mall" }));
+  fireEvent.click(screen.getByRole("radio", { name: "En annan PowerPoint-mall" }));
+  expect(api.POST).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+  await waitFor(() =>
+    expect(saved.presentation_template).toEqual({ mode: "selected", template_id: "slides" })
+  );
+  expect(api.POST.mock.calls[0]?.[1].body).toEqual({
+    presentation_template: { mode: "selected", template_id: "slides" }
+  });
+  expect(saved.document_template).toEqual(initial.document_template);
 });
 
 it("drops a pending template choice when file creation is removed", async () => {

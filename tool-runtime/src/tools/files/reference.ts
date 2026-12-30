@@ -68,6 +68,9 @@ export function requireExtension(
 export const pictureSourceReference = referenceTo(["pdf", "docx", "pptx"]);
 /** Raster images embedded in documents; bytes are validated in the sandbox. */
 export const imageReference = referenceTo(["png", "jpg", "jpeg"]);
+/** A native PowerPoint template or the presentation it was based on. */
+export const presentationReference = referenceTo(["pptx", "potx"]);
+export const deckReference = referenceTo(["pptx"]);
 /** A Word document used as a template. */
 export const documentReference = referenceTo(["docx"]);
 /** A template whose {{placeholders}} are filled: Word, plain text or Markdown. */

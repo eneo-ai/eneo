@@ -217,12 +217,12 @@ MAX_DOCUMENT_VERSION_CHARS = 1_000_000
 
 
 class DocumentVersionCreate(BaseModel):
-    """A reader's edited Markdown of a conversation document, saved as its next version."""
+    """A reader's edited Markdown or PowerPoint content, saved as a new version."""
 
     content: str = Field(
         min_length=1,
         max_length=MAX_DOCUMENT_VERSION_CHARS,
-        description="The whole document as Markdown, as the reader left it.",
+        description="The full Markdown or the edited PowerPoint content model as JSON.",
     )
 
 

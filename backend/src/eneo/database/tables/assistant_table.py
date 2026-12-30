@@ -31,9 +31,22 @@ class Assistants(BasePublic):
     capabilities: Mapped[list[AssistantCapabilities]] = relationship(
         lazy="selectin", cascade="all, delete-orphan"
     )
-    document_template_choice: Mapped[Optional[AssistantDocumentTemplates]] = (
-        relationship(lazy="selectin", cascade="all, delete-orphan", uselist=False)
+    template_choices: Mapped[list[AssistantDocumentTemplates]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan"
     )
+
+    @property
+    def document_template_choice(self) -> AssistantDocumentTemplates | None:
+        return next(
+            (row for row in self.template_choices if row.family == "word"), None
+        )
+
+    @property
+    def presentation_template_choice(self) -> AssistantDocumentTemplates | None:
+        return next(
+            (row for row in self.template_choices if row.family == "powerpoint"), None
+        )
+
     name: Mapped[str] = mapped_column()
     completion_model_kwargs: Mapped[Optional[dict[str, object]]] = mapped_column(JSONB)
     guardrail_active: Mapped[Optional[bool]] = mapped_column()

@@ -28,6 +28,7 @@
   import { BUNDLED_SERVERS, bundledIdentity, bundledServerLabel } from "$lib/features/mcp/bundled";
   import { SOURCE_KINDS, sourceKind } from "$lib/features/mcp/sourceKind";
   import { readinessMessage } from "$lib/features/mcp/readiness";
+  import { wordTemplates } from "$lib/features/mcp/documentTemplates";
   import { getErrorMessage } from "$lib/core/errors/getErrorMessage";
   import { setSecurityContext } from "$lib/features/security-classifications/SecurityContext";
   import type { components } from "@eneo/eneo-js";
@@ -516,7 +517,9 @@
               {#if capability.purpose === "file_creation" && sources.length > 0}
                 <!-- The templates the files are rendered into live with the capability. -->
                 <DocumentTemplates
-                  templates={data.documentTemplates?.items ?? null}
+                  templates={data.documentTemplates
+                    ? wordTemplates(data.documentTemplates.items)
+                    : null}
                   runtimeConfigured={data.documentTemplates?.runtime_configured ?? false}
                   eneo={data.eneo}
                   onchange={refresh}

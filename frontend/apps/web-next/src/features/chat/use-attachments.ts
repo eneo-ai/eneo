@@ -1,3 +1,4 @@
+import { fileAcceptString } from "@/features/files/upload-plan";
 import { useTranslations } from "use-intl";
 import { useAppContext } from "@/components/providers/app-context";
 import { useFileUploads, type FileUpload } from "@/features/files/use-file-uploads";
@@ -73,7 +74,7 @@ export function useAttachments(partner: ChatPartner, { findExisting }: UseAttach
       (capability) => capability.purpose === "image_generation" && capability.available
     );
   const formats = limits.attachments.formats.filter((format) => !format.vision || vision);
-  const acceptString = formats.map((format) => format.mimetype).join(",");
+  const acceptString = fileAcceptString(formats);
   const maxFiles = partner.allowedAttachments?.limit.max_files ?? Infinity;
   const canAddMore = maxFiles === Infinity || attachments.length < maxFiles;
 
