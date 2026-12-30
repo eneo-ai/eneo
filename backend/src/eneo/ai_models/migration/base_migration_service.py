@@ -39,6 +39,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from eneo.ai_models.migration.model_migration_history_repo import (
     ModelMigrationHistoryRepo,
+    partial_migration_join,
 )
 from eneo.completion_models.presentation.completion_model_models import (
     MigrationResult,
@@ -716,19 +717,7 @@ class BaseModelMigrationService:
         rows = await self.session.execute(
             select(model.id, model.migrated_to_model_id, history.to_model_id)
             .select_from(model)
-            .outerjoin(
-                history,
-                and_(
-                    history.from_model_id == model.id,
-                    history.tenant_id == tenant_id,
-                    model.migrated_to_model_id.is_(None),
-                    model.deleted_at.is_(None),
-                    history.status == "completed",
-                    # Older attempts with repeated entity types could report
-                    # zero moves even when the initial count was positive.
-                    or_(history.migrated_count > 0, history.affected_count > 0),
-                ),
-            )
+            .outerjoin(history, partial_migration_join(model, history))
             .where(
                 model.tenant_id == tenant_id,
                 or_(
@@ -765,32 +754,33 @@ class BaseModelMigrationService:
                 "different target. Complete the migration to its current target first."
             )
 
-        if self._continues_existing_cycle(pending, from_model_id, to_model_id):
-            return
+        predecessor = self._cycle_predecessor(pending, from_model_id)
         for source, destinations in pending.items():
-            if from_model_id in destinations:
+            if source != predecessor and from_model_id in destinations:
                 raise ValidationException(
                     "This model is the target of an unfinished migration from "
                     f"'{source}'. Finish that migration before moving this model."
                 )
 
     @staticmethod
-    def _continues_existing_cycle(
-        pending: dict[UUID, set[UUID]], source: UUID, target: UUID
-    ) -> bool:
-        """Let an old A → B → A finish one existing leg, never start a new one."""
-        if pending.get(source) != {target}:
-            return False
+    def _cycle_predecessor(pending: dict[UUID, set[UUID]], source: UUID) -> UUID | None:
+        """Only the edge closing an old cycle can yield to its next step.
+
+        In A → B → A, B must let A finish A → B to break the cycle.
+        An independent C → A still needs A until C has finished.
+        """
+        current = source
         seen: set[UUID] = set()
-        while target not in seen:
+        while current not in seen:
+            seen.add(current)
+            targets = pending.get(current)
+            if not targets or len(targets) != 1:
+                return None
+            (target,) = targets
             if target == source:
-                return True
-            seen.add(target)
-            next_targets = pending.get(target)
-            if not next_targets or len(next_targets) != 1:
-                return False
-            (target,) = next_targets
-        return False
+                return current
+            current = target
+        return None
 
     async def _has_remaining_source_references(
         self, from_model_id: UUID, tenant_id: UUID

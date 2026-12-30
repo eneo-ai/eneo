@@ -8,14 +8,15 @@ Once nothing references it anymore it can be hard-deleted. A transcription
 model's only direct usage reference is ``apps.transcription_model_id`` (FK
 ON DELETE SET NULL — so the database would *not* stop a delete; the explicit
 count below is the guard). Space links are config and were dropped on
-delete/migrate. Migration-history rows keep denormalized model names, so the
-SET NULL on their FK after hard-delete loses nothing user-visible.
+delete/migrate. History retains model names after deletion, but an open
+source still needs its target's ID to find the current successor.
 
 This worker runs weekly and removes only models that satisfy ALL of:
   1. deleted_at IS NOT NULL OR migrated_to_model_id IS NOT NULL
   2. No other transcription model points to it via migrated_to_model_id
      (the self-FK is RESTRICT — it would block the delete)
   3. Zero apps referencing it
+  4. No unfinished migration needs its link to a successor
 """
 
 import logging
@@ -25,12 +26,18 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from eneo.ai_models.migration.model_migration_history_repo import (
+    needed_for_partial_migration,
+)
 from eneo.ai_models.model_lifecycle_cleanup import (
     Candidate,
     run_model_lifecycle_cleanup,
 )
 from eneo.database.tables.ai_models_table import TranscriptionModels
 from eneo.database.tables.app_table import Apps
+from eneo.database.tables.transcription_model_migration_history_table import (
+    TranscriptionModelMigrationHistory,
+)
 from eneo.main.container.container import Container
 from eneo.worker.worker import Worker
 
@@ -52,6 +59,9 @@ async def _find_candidates(session: AsyncSession, limit: int) -> list[Candidate]
                 TranscriptionModels.migrated_to_model_id.isnot(None),
             ),
             TranscriptionModels.id.notin_(incoming_targets),
+            ~needed_for_partial_migration(
+                TranscriptionModels, TranscriptionModelMigrationHistory
+            ),
         )
         .order_by(TranscriptionModels.deleted_at.asc().nulls_last())
         .limit(limit)
