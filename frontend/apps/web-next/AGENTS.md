@@ -615,6 +615,18 @@ Shared behaviour outside `composites`:
   The scope owns that rescue (`useFocusRescue`, `src/lib/focus-rescue.ts`);
   other actions that may remove the focused element call the hook in the
   list or page that survives the change, never in the row.
+- Turning the pages of a cursor-paged list: Astryx's `Pagination` on
+  `usePaginatedQuery`, or on `useCursorPages` where the answer holds more than
+  the list (`src/lib/hooks/use-paginated-query.ts`). They keep the pager, and
+  the focus in it, while a page loads, when it cannot be read and when a refresh
+  leaves a single page; don't keep a stack of cursors by hand.
+- Turning the pages of a list with page numbers: Astryx's `Pagination` outside
+  the list's `QueryStateBoundary`, so that it also stays when a page cannot be
+  read, on `useNumberedPages` (`src/lib/hooks/use-numbered-pages.ts`). It counts
+  the pages and goes from a page past the end to the last one. Pass its
+  `hideData` to the boundary so an unusable cached page gets the usual loading
+  and error states. Use its `summary` and `range` for counts beside the rows,
+  and `lastPage` for the pager even when the counts are hidden.
 - Settings switches that save on toggle: `useSettingSwitch`
   (`src/features/admin/use-setting-switch.ts`) — optimistic, reverts on error,
   queues a press made during a save.

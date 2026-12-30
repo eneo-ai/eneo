@@ -11,13 +11,14 @@ import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
 import { useFormatter, useTranslations } from "use-intl";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
-import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
+import { QueryStateBoundary } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { MEDIA } from "@/lib/breakpoints";
 import { rolesQueryOptions } from "@/features/admin/roles/roles";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { PHONE_QUERY } from "@/lib/hooks/use-media-match";
+import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { useSearchDraft } from "@/lib/hooks/use-search-draft";
 import { cn } from "@/lib/utils";
 import { PasswordPolicyPanel } from "./password-policy-panel";
@@ -126,7 +127,7 @@ export function AdminUsersPage() {
       : [])
   ];
 
-  const { data, isPending, isPlaceholderData } = useQuery({
+  const usersQuery = useQuery({
     ...adminUsersQueryOptions(browserApi, {
       page,
       stateFilter,
@@ -137,26 +138,29 @@ export function AdminUsersPage() {
     placeholderData: keepPreviousData
   });
 
-  const users = data?.items ?? [];
-  const metadata = data?.metadata;
+  const { isPlaceholderData } = usersQuery;
+  const {
+    summary,
+    lastPage: totalPages,
+    hideData
+  } = useNumberedPages(usersQuery, {
+    list: { ...filters, page: undefined },
+    page,
+    countRows: (answer) => answer.metadata.total_count,
+    countPages: (answer) => answer.metadata.total_pages,
+    pageRows: ({ metadata, items }) => ({
+      offset: (metadata.page - 1) * metadata.page_size,
+      length: items.length
+    }),
+    turnTo: (page) => changeFilters({ page })
+  });
+  const metadata = summary?.metadata;
   const counts = metadata?.counts ?? {};
-  const totalPages = Math.max(1, metadata?.total_pages ?? 1);
-  const total = isPlaceholderData ? undefined : metadata?.total_count;
-
-  // A page past the end (its last user was deactivated or deleted, or an old
-  // link): show the last page rather than an empty list.
-  useEffect(() => {
-    if (metadata && !isPlaceholderData && filters.page > totalPages) {
-      const query = usersFiltersSearchParams({ ...filters, page: totalPages }).toString();
-      replaceUrl(query ? `${pathname}?${query}` : pathname);
-    }
-  }, [metadata, isPlaceholderData, filters, totalPages, pathname]);
+  const total = metadata?.total_count;
 
   // Past the backend's page cap the rest can only be reached by filtering.
   const capped =
-    metadata != null &&
-    !isPlaceholderData &&
-    metadata.total_count > metadata.total_pages * metadata.page_size;
+    metadata != null && metadata.total_count > metadata.total_pages * metadata.page_size;
 
   // Announce the result count once the results of a new search, tab or role
   // filter are in (WCAG 4.1.3); not on first load, not for page changes
@@ -196,21 +200,6 @@ export function AdminUsersPage() {
     // (Astryx keeps a disabled button focusable). Should it leave, focus moves
     // to the panel.
     rescue(panelRef.current);
-  }
-
-  let results: React.ReactNode;
-  if (isPending) {
-    results = <LoadingState rows={5} />;
-  } else if (users.length === 0) {
-    results = <EmptyState isAnnounced={false} title={t("no_users_found")} />;
-  } else {
-    results = (
-      <UserList
-        users={users}
-        label={tabLabel(stateFilter)}
-        onRemoved={() => rescue(panelRef.current)}
-      />
-    );
   }
 
   const nameField = (describedBy: string) => (
@@ -378,7 +367,21 @@ export function AdminUsersPage() {
         </div>
 
         <UserActionScope focusTarget={panelRef} onIssued={showIssued}>
-          <div aria-busy={isPlaceholderData || undefined}>{results}</div>
+          <div aria-busy={isPlaceholderData || undefined}>
+            <QueryStateBoundary query={usersQuery} hideData={hideData} rows={5}>
+              {(list) =>
+                list.items.length === 0 ? (
+                  <EmptyState isAnnounced={false} title={t("no_users_found")} />
+                ) : (
+                  <UserList
+                    users={list.items}
+                    label={tabLabel(stateFilter)}
+                    onRemoved={() => rescue(panelRef.current)}
+                  />
+                )
+              }
+            </QueryStateBoundary>
+          </div>
         </UserActionScope>
 
         {capped ? (

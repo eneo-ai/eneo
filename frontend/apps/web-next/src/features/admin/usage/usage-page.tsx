@@ -15,7 +15,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Search } from "lucide-react";
 import Link from "@/lib/link";
 import { useFormatter, useLocale, useTranslations } from "use-intl";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { TextInput } from "@/components/astryx/text-input";
 import { Table } from "@/components/astryx/table";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
@@ -25,7 +25,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { storageQueryOptions, type StorageModel } from "@/features/storage/storage";
 import { browserApi } from "@/lib/api/browser";
+import { useFocusRescue } from "@/lib/focus-rescue";
 import { formatBytes } from "@/lib/format";
+import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
 import { MemberStack } from "@/features/spaces/members/member-stack";
 import {
@@ -493,9 +495,18 @@ function UserTable({
   );
 }
 
-function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView }) {
+function UsersTab({
+  view,
+  onChange,
+  panelRef
+}: {
+  view: UsageView;
+  onChange: ChangeView;
+  panelRef: RefObject<HTMLDivElement | null>;
+}) {
   const t = useTranslations();
   const announce = useAnnounce();
+  const rescue = useFocusRescue();
   const { rates, ratecard } = useCostRates();
   const headingId = useId();
   // The search box is a draft until submitted; a search from the URL replaces it.
@@ -514,19 +525,23 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
     }),
     placeholderData: keepPreviousData
   });
-  const settled = usage.data !== undefined && !usage.isPlaceholderData;
-  const total = usage.data?.total_users ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / USER_USAGE_PAGE_SIZE));
-  const shown = t("pagination_showing_range", {
-    start: (view.page - 1) * USER_USAGE_PAGE_SIZE + 1,
-    end: Math.min(view.page * USER_USAGE_PAGE_SIZE, total),
-    total
+  const {
+    range,
+    lastPage: totalPages,
+    hideData,
+    isSettled
+  } = useNumberedPages(usage, {
+    list: [view.range, view.search],
+    page: view.page,
+    countRows: (answer) => answer.total_users,
+    countPages: (answer) => Math.ceil(answer.total_users / USER_USAGE_PAGE_SIZE),
+    pageRows: ({ users }) => ({
+      offset: (view.page - 1) * USER_USAGE_PAGE_SIZE,
+      length: users.length
+    }),
+    turnTo: (page) => onChange({ page })
   });
-
-  // A page past the end (an old link, or fewer users now): show the last page.
-  useEffect(() => {
-    if (settled && view.page > totalPages) onChange({ page: totalPages });
-  }, [onChange, settled, totalPages, view.page]);
+  const shown = range && t("pagination_showing_range", range);
 
   // Announce the results of a new search, sort or range; not the first load,
   // and not a page change (Pagination announces those).
@@ -539,10 +554,10 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
   ].join("|");
   const announcedFor = useRef(resultsFor);
   useEffect(() => {
-    if (!settled || announcedFor.current === resultsFor) return;
+    if (!isSettled || announcedFor.current === resultsFor) return;
     announcedFor.current = resultsFor;
-    announce(total > 0 ? shown : t("no_user_token_usage_data"));
-  }, [announce, resultsFor, settled, shown, t, total]);
+    announce(shown ?? t("no_user_token_usage_data"));
+  }, [announce, resultsFor, isSettled, shown, t]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -583,36 +598,44 @@ function UsersTab({ view, onChange }: { view: UsageView; onChange: ChangeView })
             }}
           />
         </form>
-        <QueryStateBoundary query={usage} rows={5}>
+        <QueryStateBoundary query={usage} hideData={hideData} rows={5}>
           {(result) =>
             result.users.length === 0 ? (
               <p className="text-muted-foreground text-sm">{t("no_user_token_usage_data")}</p>
             ) : (
               <div className="flex flex-col gap-4" aria-busy={usage.isPlaceholderData || undefined}>
                 <UserLevels users={result.users} total={result.total_tokens} range={view.range} />
-                <p className="text-muted-foreground text-sm tabular-nums">{shown}</p>
+                {shown && <p className="text-muted-foreground text-sm tabular-nums">{shown}</p>}
                 <UserTable
                   users={result.users}
                   view={view}
                   rates={rates}
                   labelledBy={headingId}
-                  onSort={(sortBy, sortOrder) => onChange({ sortBy, sortOrder })}
+                  onSort={(sortBy, sortOrder) => {
+                    onChange({ sortBy, sortOrder });
+                    rescue(panelRef.current);
+                  }}
                 />
                 <CostNote ratecard={ratecard} />
-                {/* Never disabled while a page loads: the previous page stays (aria-busy). */}
-                {total > USER_USAGE_PAGE_SIZE || view.page > 1 ? (
-                  <Pagination
-                    variant="input"
-                    page={Math.min(view.page, totalPages)}
-                    totalPages={totalPages}
-                    onChange={(page) => onChange({ page })}
-                    label={t("admin_users_pagination")}
-                  />
-                ) : null}
               </div>
             )
           }
         </QueryStateBoundary>
+        {/* Never disabled while a page loads: the previous page stays (aria-busy).
+            Outside the boundary: it stays when a page cannot be read. */}
+        {totalPages > 1 ? (
+          <Pagination
+            variant="input"
+            page={Math.min(view.page, totalPages)}
+            totalPages={totalPages}
+            onChange={(page) => {
+              onChange({ page });
+              // The pager leaves when a single page is left.
+              rescue(panelRef.current);
+            }}
+            label={t("admin_users_pagination")}
+          />
+        ) : null}
       </Card>
     </div>
   );
@@ -777,6 +800,7 @@ export function UsagePage() {
     );
   const baseId = useId();
   const panelId = `${baseId}-panel`;
+  const panelRef = useRef<HTMLDivElement>(null);
   const tabId = (value: UsageTab) => `${baseId}-tab-${value}`;
 
   return (
@@ -799,11 +823,18 @@ export function UsagePage() {
         </TabList>
         {/* One panel whose content follows the selected tab, so every tab's
             aria-controls points at an element that exists. */}
-        <div role="tabpanel" id={panelId} aria-labelledby={tabId(view.tab)} className="pt-4">
+        <div
+          ref={panelRef}
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={tabId(view.tab)}
+          tabIndex={-1}
+          className="focus-visible:outline-ring rounded-ax-element pt-4 focus-visible:outline-2 focus-visible:outline-offset-4"
+        >
           {view.tab === "tokens" ? (
             <TokensTab range={view.range} onRangeChange={(range) => change({ range })} />
           ) : view.tab === "users" ? (
-            <UsersTab view={view} onChange={change} />
+            <UsersTab view={view} onChange={change} panelRef={panelRef} />
           ) : (
             <StorageTab />
           )}

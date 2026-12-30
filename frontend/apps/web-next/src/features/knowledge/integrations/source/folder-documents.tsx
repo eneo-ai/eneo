@@ -19,12 +19,12 @@ import { Table } from "@/components/astryx/table";
 import { TextInput } from "@/components/astryx/text-input";
 import { ClientTime, useClientTimeText } from "@/components/composites/client-time";
 import { QueryStateBoundary } from "@/components/composites/query-state";
-import { LoadingState } from "@/components/composites/loading-state";
 import { browserApi } from "@/lib/api/browser";
 import { MEDIA } from "@/lib/breakpoints";
 import { formatBytes } from "@/lib/format";
 import { useFocusRescue } from "@/lib/focus-rescue";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useNumberedPages } from "@/lib/hooks/use-numbered-pages";
 import { useSpace } from "@/features/spaces/use-space";
 import type { IntegrationKnowledge } from "../../knowledge";
 import { BlobPreviewDialog } from "../../blobs";
@@ -272,22 +272,22 @@ export function FolderDocuments({
     onSortChange: (next) => {
       setSort(next.length > 0 ? next : DEFAULT_SORT);
       setPage(1);
+      rescue(sectionRef.current);
     },
     allowUnsortedState: false
   });
 
-  const data = documents.data;
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
-  const lastPage = data ? Math.max(1, Math.ceil(data.total_count / DOCUMENTS_PAGE_SIZE)) : 1;
-  // A sync that shrank the folder under the current page: show its last page.
-  if (data && !documents.isPlaceholderData && page > lastPage) setPage(lastPage);
-  // An empty page of a folder that has documents: one past the end, on its way to the last page.
-  const pastTheEnd =
-    data !== undefined &&
-    data.items.length === 0 &&
-    data.total_count > 0 &&
-    (documents.isPlaceholderData || page > lastPage);
+  const { range, lastPage, hideData, isSettled } = useNumberedPages(documents, {
+    list: [item.id, q],
+    page,
+    countRows: (answer) => answer.total_count,
+    sameTotals: (cached, latest) => cached.total_size === latest.total_size,
+    countPages: (answer) => Math.ceil(answer.total_count / DOCUMENTS_PAGE_SIZE),
+    pageRows: ({ offset, items }) => ({ offset, length: items.length }),
+    turnTo: setPage
+  });
 
   function changePage(next: number) {
     setPage(next);
@@ -305,19 +305,25 @@ export function FolderDocuments({
         : state === "never"
           ? t("integration_documents_empty_never_synced")
           : t("integration_documents_empty_synced");
-  const rangeText =
-    data && data.items.length > 0
-      ? t("integration_documents_showing_range", {
-          from: data.offset + 1,
-          to: data.offset + data.items.length,
-          total: data.total_count
-        })
-      : null;
+  const rangeText = range
+    ? t("integration_documents_showing_range", {
+        from: range.start,
+        to: range.end,
+        total: range.total
+      })
+    : null;
+  // Read the size from the same response as the visible rows. Even a fresh
+  // response can straddle a sync between the totals query and the row query.
+  const data = documents.data;
+  const totalSize =
+    isSettled && data && data.items.reduce((bytes, row) => bytes + row.size, 0) <= data.total_size
+      ? data.total_size
+      : undefined;
   // What a search or sort the reader started led to, once it is in. Astryx's
   // Pagination announces a page turn itself; the first load and a reload after
   // a sync are not results.
   const resultText = rangeText ?? (q !== "" ? emptyText : null);
-  const settled = data !== undefined && !documents.isFetching && !pastTheEnd;
+  const settled = isSettled && !documents.isFetching;
   const asked = `${q}|${active?.sortKey ?? ""}|${active?.direction ?? ""}`;
   const announcedView = useRef(asked);
   useEffect(() => {
@@ -455,56 +461,56 @@ export function FolderDocuments({
             />
           </div>
 
-          {pastTheEnd ? (
-            <LoadingState label={t("integration_documents_loading")} rows={5} />
-          ) : (
-            <QueryStateBoundary
-              query={documents}
-              rows={5}
-              loadingLabel={t("integration_documents_loading")}
-              errorTitle={t("integration_documents_load_failed")}
-            >
-              {(data) =>
-                data.items.length > 0 ? (
-                  <>
-                    <div aria-busy={documents.isFetching || undefined}>
-                      <Table
-                        data={data.items}
-                        columns={columns}
-                        idKey="id"
-                        aria-label={t("integration_documents_table_label", { name: item.name })}
-                        pinnedColumn="name"
-                        className="[--table-sticky-background:var(--color-ax-surface)]"
-                        plugins={{ sort: sortPlugin }}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                      <p className="text-ax-text-secondary">
-                        {rangeText} ·{" "}
-                        {t("integration_documents_total_size", {
-                          size: formatBytes(data.total_size, locale)
-                        })}
-                      </p>
-                      {/* Never disabled while a page loads: that would take focus from the
-                    pressed button. The previous page stays visible (aria-busy). */}
-                      {lastPage > 1 ? (
-                        <Pagination
-                          page={Math.min(page, lastPage)}
-                          totalPages={lastPage}
-                          onChange={changePage}
-                          variant={isNarrow ? "compact" : "pages"}
-                          size="sm"
-                          label={t("integration_documents_pagination_label", { name: item.name })}
-                        />
-                      ) : null}
-                    </div>
-                  </>
-                ) : (
-                  <p className="text-ax-text-secondary py-8 text-sm">{emptyText}</p>
-                )
-              }
-            </QueryStateBoundary>
-          )}
+          <QueryStateBoundary
+            query={documents}
+            hideData={hideData}
+            rows={5}
+            loadingLabel={t("integration_documents_loading")}
+            errorTitle={t("integration_documents_load_failed")}
+          >
+            {(data) =>
+              data.items.length > 0 ? (
+                <div aria-busy={documents.isFetching || undefined}>
+                  <Table
+                    data={data.items}
+                    columns={columns}
+                    idKey="id"
+                    aria-label={t("integration_documents_table_label", { name: item.name })}
+                    pinnedColumn="name"
+                    className="[--table-sticky-background:var(--color-ax-surface)]"
+                    plugins={{ sort: sortPlugin }}
+                  />
+                </div>
+              ) : (
+                <p className="text-ax-text-secondary py-8 text-sm">{emptyText}</p>
+              )
+            }
+          </QueryStateBoundary>
+
+          {rangeText !== null || lastPage > 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <p className="text-ax-text-secondary">
+                {totalSize !== undefined && rangeText !== null
+                  ? `${rangeText} · ${t("integration_documents_total_size", {
+                      size: formatBytes(totalSize, locale)
+                    })}`
+                  : rangeText}
+              </p>
+              {/* Never disabled while a page loads: that would take focus from the
+                  pressed button. The previous page stays visible (aria-busy).
+                  Outside the boundary: it stays when a page cannot be read. */}
+              {lastPage > 1 ? (
+                <Pagination
+                  page={Math.min(page, lastPage)}
+                  totalPages={lastPage}
+                  onChange={changePage}
+                  variant={isNarrow ? "compact" : "pages"}
+                  size="sm"
+                  label={t("integration_documents_pagination_label", { name: item.name })}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </>
       )}
     </section>

@@ -79,6 +79,16 @@ describe("assistant retention", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith({ data_retention_days: null }));
   });
 
+  it("shows the days as they were saved, also when that changed nothing", async () => {
+    show(makeSpace({ permissions: ["read", "edit"] }));
+
+    fireEvent.change(retention(), { target: { value: "014" } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ data_retention_days: 14 }));
+    await waitFor(() => expect((retention() as HTMLInputElement).value).toBe("14"));
+  });
+
   it("shows it read-only to an assistant editor who may not edit the space", async () => {
     const { container } = show(makeSpace({ permissions: ["read"] }));
 

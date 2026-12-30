@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EneoApiError } from "@/lib/api/errors";
-import { renderInApp } from "@/test/render";
+import { flushAnnouncements, recordAnnouncements, renderInApp } from "@/test/render";
 import { replaceUrl } from "@/test/navigation";
 
 const state = vi.hoisted(() => ({
@@ -14,7 +14,11 @@ const state = vi.hoisted(() => ({
   exportStatus: null as object | null,
   heldList: null as Promise<void> | null,
   requested: [] as string[],
-  searches: [] as unknown[]
+  searches: [] as unknown[],
+  total: 1,
+  /** Most tests only need one example per page. Use small full pages for row counts. */
+  fullPageSize: null as number | null,
+  pages: [] as unknown[]
 }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 vi.mock("@/lib/api/browser", () => ({
@@ -29,7 +33,10 @@ vi.mock("@/lib/api/browser", () => ({
         ? Promise.resolve({ data: { job_id: "job-1" }, response: new Response() })
         : Promise.reject(new EneoApiError("Session ended", { status: 401 }));
     },
-    GET: async (path: string, options?: { params?: { query?: { search?: string } } }) => {
+    GET: async (
+      path: string,
+      options?: { params?: { query?: { search?: string; page?: number } } }
+    ) => {
       state.requested.push(path);
       if (path.endsWith("/status")) {
         if (state.exportStatus && !state.failLogs)
@@ -37,7 +44,12 @@ vi.mock("@/lib/api/browser", () => ({
         return Promise.reject(new EneoApiError("Session ended", { status: 401 }));
       }
       if (path === "/api/v1/audit/logs") {
+        const page = options?.params?.query?.page ?? 1;
+        const total = state.total;
+        const pageSize = state.fullPageSize ?? 100;
+        const totalPages = Math.ceil(total / pageSize);
         state.searches.push(options?.params?.query?.search);
+        state.pages.push(page);
         await state.heldList;
         if (state.failLogs) {
           return Promise.reject(
@@ -47,11 +59,13 @@ vi.mock("@/lib/api/browser", () => ({
             })
           );
         }
+        const remaining = Math.max(0, total - (page - 1) * pageSize);
         return Promise.resolve({
           data: {
-            logs: [
-              {
-                id: "log-1",
+            logs: Array.from(
+              { length: Math.min(state.fullPageSize ?? 1, remaining) },
+              (_, index) => ({
+                id: `log-${page}-${index}`,
                 tenant_id: "tenant-1",
                 actor_id: "5d0c7a2e-0000-4000-8000-000000000001",
                 actor_type: "user",
@@ -59,17 +73,17 @@ vi.mock("@/lib/api/browser", () => ({
                 entity_type: "user",
                 entity_id: "5d0c7a2e-0000-4000-8000-000000000002",
                 timestamp: "2026-09-25T08:30:00Z",
-                description: "Användaren anna.lind@kommun.se skapades",
+                description: `Användaren anna.lind@kommun.se skapades (sida ${page})`,
                 metadata: {},
                 outcome: "success",
                 created_at: "2026-09-25T08:30:00Z",
                 updated_at: "2026-09-25T08:30:00Z"
-              }
-            ],
-            page: 1,
-            page_size: 100,
-            total_pages: 1,
-            total_count: 1
+              })
+            ),
+            page,
+            page_size: pageSize,
+            total_pages: totalPages,
+            total_count: total
           },
           response: new Response("{}")
         });
@@ -100,11 +114,179 @@ beforeEach(() => {
   state.heldList = null;
   state.requested = [];
   state.searches = [];
+  state.total = 1;
+  state.fullPageSize = null;
+  state.pages = [];
   window.history.replaceState(null, "", "/admin/audit");
 });
 afterEach(cleanup);
 
 describe("AuditPage", () => {
+  it("keeps the keyboard's place at the last page and the first, and says which page it is", async () => {
+    state.total = 150;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const pages = within(await screen.findByRole("navigation", { name: "Sidnumrering" }));
+    expect(screen.getByText("Sida 1 / 2 · 150")).toBeTruthy();
+    const next = pages.getByRole("button", { name: "Gå till nästa sida" });
+    const previous = pages.getByRole("button", { name: "Gå till föregående sida" });
+    const said = recordAnnouncements();
+
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages.at(-1)).toBe(2));
+    expect(await screen.findByText("Sida 2 / 2 · 150")).toBeTruthy();
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+    await flushAnnouncements();
+    expect(said).toContain("Sida 2 av 2");
+    fireEvent.click(next);
+    expect(window.location.search).toBe("?page=2");
+
+    previous.focus();
+    fireEvent.click(previous);
+    expect(await screen.findByText("Sida 1 / 2 · 150")).toBeTruthy();
+    expect(previous.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(previous);
+  });
+
+  it("says which page is in view while another one loads, and counts every press", async () => {
+    state.total = 250;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    let deliver!: () => void;
+    state.heldList = new Promise((resolve) => (deliver = resolve));
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages.at(-1)).toBe(2));
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages.at(-1)).toBe(3));
+
+    expect(screen.getByText(/skapades \(sida 1\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 3 · 250")).toBeTruthy();
+
+    deliver();
+    expect(await screen.findByText(/skapades \(sida 3\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 3 / 3 · 250")).toBeTruthy();
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+  });
+
+  it("keeps the pager, and the keyboard's place, when a page cannot be read", async () => {
+    state.total = 150;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    state.failLogs = true;
+    next.focus();
+    fireEvent.click(next);
+    await screen.findByRole("button", { name: "Försök igen" });
+    expect(document.activeElement).toBe(next);
+    expect(screen.getByText("Sida 2 / 2 · 150")).toBeTruthy();
+
+    // The way back leads to the page that could be read.
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByText(/skapades \(sida 1\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 2 · 150")).toBeTruthy();
+  });
+
+  it("keeps the pager without a conflicting total when the cached log page is too long", async () => {
+    state.total = 7;
+    state.fullPageSize = 3;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    fireEvent.click(next);
+    await screen.findByText("Sida 2 / 3 · 7");
+
+    // Retention removed three entries. Page three is gone and page two has just one left.
+    state.total = 4;
+    const third = Promise.withResolvers<void>();
+    state.heldList = third.promise;
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages).toEqual([1, 2, 3]));
+    const refresh = Promise.withResolvers<void>();
+    state.heldList = refresh.promise;
+    third.resolve();
+    await waitFor(() => expect(state.pages).toEqual([1, 2, 3, 2]));
+    function expectCachedLogs() {
+      expect(screen.getAllByText(/skapades \(sida 2\)/)).toHaveLength(3);
+      expect(screen.getByText("Sida 2 / 2")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Gå till föregående sida" })).toBeTruthy();
+    }
+    expectCachedLogs();
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expectCachedLogs();
+    state.heldList = null;
+    fireEvent.click(retry);
+    await screen.findByText("Sida 2 / 2 · 4");
+    expect(screen.getAllByText(/skapades \(sida 2\)/)).toHaveLength(1);
+  });
+
+  it("offers no pages of another list until that list has been read", async () => {
+    state.total = 250;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    await screen.findByRole("button", { name: "Gå till nästa sida" });
+    let deliver!: () => void;
+    state.heldList = new Promise((resolve) => (deliver = resolve));
+    act(() => replaceUrl("/admin/audit?actions=user_created"));
+    await waitFor(() => expect(state.pages).toEqual([1, 1]));
+    // The entries of the list before are in view meanwhile: how many they are says nothing here.
+    expect(screen.getByText(/skapades \(sida 1\)/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gå till nästa sida" })).toBeNull();
+    deliver();
+    expect(await screen.findByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+    expect(screen.getByText("Sida 1 / 3 · 250")).toBeTruthy();
+  });
+
+  it("shows the last page for an address past the end", async () => {
+    state.total = 150;
+    window.history.replaceState(null, "", "/admin/audit?page=9");
+    renderInApp(<AuditPage />, { route: "/admin/audit?page=9" });
+    let release = () => {};
+    state.heldList = new Promise((resolve) => (release = resolve));
+    await waitFor(() => expect(state.pages).toEqual([9, 2]));
+    // Page nine has no entries, which says nothing about the log.
+    expect(screen.queryByText("Inga granskningsloggar hittades")).toBeNull();
+    expect(screen.getByText("Laddar...")).toBeTruthy();
+    release();
+    expect(await screen.findByText(/skapades \(sida 2\)/)).toBeTruthy();
+    expect(screen.getByText("Sida 2 / 2 · 150")).toBeTruthy();
+    expect(window.location.search).toBe("?page=2");
+  });
+
+  it("reads a page that was past the end again once the log has grown to it", async () => {
+    state.total = 100;
+    window.history.replaceState(null, "", "/admin/audit?page=2");
+    renderInApp(<AuditPage />, { route: "/admin/audit?page=2" });
+    // Opening the log is an entry of its own, which the next answer counts.
+    state.total = 101;
+    expect(await screen.findByText("Sida 1 / 2 · 101")).toBeTruthy();
+    expect(state.pages).toEqual([2, 1]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText(/skapades \(sida 2\)/)).toBeTruthy();
+    expect(state.pages).toEqual([2, 1, 2]);
+    expect(screen.getByText("Sida 2 / 2 · 101")).toBeTruthy();
+  });
+
+  it("does not offer a page again that has just been found to be gone", async () => {
+    state.total = 101;
+    renderInApp(<AuditPage />, { route: "/admin/audit" });
+    const next = await screen.findByRole("button", { name: "Gå till nästa sida" });
+    // The oldest entry is removed while the first page is in view.
+    state.total = 100;
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(state.pages).toEqual([1, 2]));
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(await screen.findByText(/skapades \(sida 1\)/)).toBeTruthy();
+    // The first page is shown as it was read before that, but it is the only one now.
+    expect(screen.queryByRole("navigation", { name: "Sidnumrering" })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement?.contains(screen.getByRole("table"))).toBe(true)
+    );
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it("keeps the raw search draft when its trimmed value commits", async () => {
     renderInApp(<AuditPage />, { route: "/admin/audit" });
     await screen.findByRole("table", { name: "Granskningsloggar" });

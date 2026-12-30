@@ -24,7 +24,11 @@ export function PublicPage({
 }) {
   const t = useTranslations();
   return (
-    <main className="bg-secondary p-safe flex min-h-svh flex-col items-center justify-center gap-6">
+    <main
+      // Takes the keyboard's place when "Try again" goes (`useFocusHandover`).
+      tabIndex={-1}
+      className="bg-secondary p-safe flex min-h-svh flex-col items-center justify-center gap-6 focus:outline-none"
+    >
       <EneoWordMark className="h-8 w-auto" />
       <Card
         padding={6}

@@ -60,7 +60,7 @@ import {
   securityClassificationsQueryOptions,
   type SecurityClassification
 } from "@/features/admin/security-classifications/security-classifications";
-import { parseRetentionDays } from "@/features/spaces/retention-days";
+import { cleanRetentionDays, parseRetentionDays } from "@/features/spaces/retention-days";
 import { invalidateDeletedSpace, invalidateSpacesList, type Space } from "@/features/spaces/space";
 import { editorSummaries } from "@/features/spaces/editor-summaries";
 import { useSpace } from "@/features/spaces/use-space";
@@ -423,6 +423,7 @@ function RetentionSection() {
   const days = useAutosaveField({
     key: "retention-days",
     value: space.data_retention_days?.toString() ?? "",
+    normalize: cleanRetentionDays,
     save: (value) => update.mutateAsync({ data_retention_days: parseRetentionDays(value) }),
     // Empty means "keep forever".
     validate: (value) => parseRetentionDays(value) !== undefined
