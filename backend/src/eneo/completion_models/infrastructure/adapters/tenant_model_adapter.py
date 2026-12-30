@@ -2244,6 +2244,13 @@ class TenantModelAdapter(CompletionModelAdapter):
                     self.context_output_token_estimate: int | None = None
                     self.answer_rounds = _RoundJoiner()
                     self.reasoning_rounds = _RoundJoiner()
+                    # Across all rounds. Reasoning and tool calls prevent a
+                    # restart, but neither gives the person an answer.
+                    self.has_answer = False
+
+                def answer_chunk(self, text: str) -> Completion:
+                    self.has_answer = True
+                    return Completion(text=self.answer_rounds.join(text))
 
                 @property
                 def has_begun(self) -> bool:
@@ -2253,11 +2260,6 @@ class TenantModelAdapter(CompletionModelAdapter):
                         or self.reasoning_content
                         or self.has_tool_calls
                     )
-
-                @property
-                def is_blocked(self) -> bool:
-                    """As ``_is_blocked``, for an answer that is streamed."""
-                    return self.finish_reason == "content_filter" and not self.has_begun
 
                 def usage_completion(self, *, stop: bool) -> Completion:
                     usage = self.usage
@@ -2303,6 +2305,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                 pending step that nothing ever resolves, and that unresolved
                 status would be persisted.
                 """
+                nonlocal blocked
                 buffer = ""
                 inside_thinking = False
                 thinking_stripped = False
@@ -2335,6 +2338,10 @@ class TenantModelAdapter(CompletionModelAdapter):
                     except StopAsyncIteration:
                         break
                     except Exception as exc:
+                        if res.has_begun:
+                            # The latest request used the model, but its final
+                            # usage is unknown. A previous total is incomplete.
+                            blocked = None
                         if not res.has_begun and _refusal(exc) is not None:
                             # Nothing of the model was used.
                             finish_widget_model_call(s, 0, 0)
@@ -2474,7 +2481,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                             inside_thinking = True
                             pre_think = buffer.split("<think>")[0]
                             if pre_think.strip():
-                                yield Completion(text=res.answer_rounds.join(pre_think))
+                                yield res.answer_chunk(pre_think)
                             buffer = buffer[buffer.index("<think>") :]
 
                         if inside_thinking and "</think>" in buffer:
@@ -2483,14 +2490,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                             post_think = buffer.split("</think>", 1)[1].lstrip()
                             buffer = post_think
                             if buffer:
-                                yield Completion(text=res.answer_rounds.join(buffer))
+                                yield res.answer_chunk(buffer)
                                 buffer = ""
 
                         if not inside_thinking and buffer and not thinking_stripped:
-                            yield Completion(text=res.answer_rounds.join(buffer))
+                            yield res.answer_chunk(buffer)
                             buffer = ""
                         elif not inside_thinking and buffer and thinking_stripped:
-                            yield Completion(text=res.answer_rounds.join(buffer))
+                            yield res.answer_chunk(buffer)
                             buffer = ""
 
                     # Handle final chunk (flush buffer but don't yield stop yet)
@@ -2500,7 +2507,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                         if buffer and not inside_thinking:
                             cleaned = self._strip_thinking_content(buffer)
                             if cleaned:
-                                yield Completion(text=res.answer_rounds.join(cleaned))
+                                yield res.answer_chunk(cleaned)
                         buffer = ""
 
                 if request_usage is not None or res.usage is not None:
@@ -2556,6 +2563,14 @@ class TenantModelAdapter(CompletionModelAdapter):
                             arguments_delta=piece,
                         )
 
+                # Check every round, including follow-ups after a tool and
+                # the final request without tools. Only the initial request
+                # can be retried. Opening a stream is not evidence that the
+                # model ran, so keep known usage until a round has finished.
+                if res.finish_reason == "content_filter" and not res.has_answer:
+                    blocked = res.usage_completion(stop=True)
+                    raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
+                blocked = None
                 if current_execution_budget() is not None:
                     # Keep completed model-round usage before a child blocks in
                     # a tool or approval. Cancellation must not erase that work.
@@ -2565,7 +2580,6 @@ class TenantModelAdapter(CompletionModelAdapter):
             # Some providers refuse a request first when its stream is read. As
             # long as the model has not begun, it can be sent again.
             while True:
-                blocked = None
                 try:
                     async for comp in _drain_stream(
                         source_stream,
@@ -2579,9 +2593,6 @@ class TenantModelAdapter(CompletionModelAdapter):
                         else None,
                     ):
                         yield comp
-                    if result.is_blocked:
-                        blocked = result.usage_completion(stop=True)
-                        raise litellm_transport.PROVIDER_REJECTED_REQUEST.to_exception()
                     break
                 except Exception as exc:
                     refusal = None if result.has_begun else _refusal(exc)
@@ -2986,6 +2997,7 @@ class TenantModelAdapter(CompletionModelAdapter):
                             # can pass the file to another tool in this turn.
                             generated = _GeneratedFileChunks(images_for_call)
                             for chunk in generated.chunks:
+                                result.has_answer = True
                                 yield chunk
                             result_status = "succeeded"
                             if result_data.get("is_error"):

@@ -521,8 +521,9 @@ async def test_last_provider_finish_reason_survives_a_usage_only_chunk(reason):
     assert chunks[-1].usage.completion_tokens == 7
 
 
-async def _refused_midway():
-    yield _text_chunk("Avgiften ")
+async def _refused_stream(*, started: bool):
+    if started:
+        yield _text_chunk("Avgiften ")
     raise PROVIDER_REJECTED_REQUEST.to_exception()
 
 
@@ -533,12 +534,26 @@ async def _refused_midway():
         (PROVIDER_REJECTED_REQUEST.to_exception(), "provider_rejected_request", True),
         (httpx.ConnectError("refused"), "provider_unreachable", False),
         (
-            PreparedModelStream(_refused_midway(), [], {}, None, has_tools=False),
+            PreparedModelStream(
+                _refused_stream(started=False), [], {}, None, has_tools=False
+            ),
+            "provider_rejected_request",
+            True,
+        ),
+        (
+            PreparedModelStream(
+                _refused_stream(started=True), [], {}, None, has_tools=False
+            ),
             "provider_rejected_request",
             False,
         ),
     ],
-    ids=["refused for good", "then unreachable", "then refused midway"],
+    ids=[
+        "refused for good",
+        "then unreachable",
+        "refused on first read",
+        "then refused midway",
+    ],
 )
 async def test_a_question_that_was_blocked_tells_what_it_used_when_that_is_known(
     asked_again, reason, known
@@ -554,7 +569,9 @@ async def test_a_question_that_was_blocked_tells_what_it_used_when_that_is_known
     *_, error = await _collect(
         _make_completion_adapter(),
         blocked,
-        ask_again=AsyncMock(side_effect=[asked_again]),
+        ask_again=AsyncMock(
+            side_effect=[asked_again, PROVIDER_REJECTED_REQUEST.to_exception()]
+        ),
     )
 
     assert (error.response_type, error.error_reason) == (ResponseType.ERROR, reason)
@@ -2242,13 +2259,13 @@ async def test_completion_requests_carry_the_configured_timeout(
     assert transport.await_args.kwargs["timeout"] == 12.5
 
 
-async def _stream_rounds(rounds: list[list[SimpleNamespace]]):
+async def _stream_rounds(rounds: list[list[SimpleNamespace]], *, tools=None):
     """Stream scripted provider rounds; every round but the last calls a tool."""
     first_round, *follow_up_rounds = rounds
     stream = _AsyncChunkStream(
         first_round,
         eneo_context={
-            "mcp_proxy": _FakeMCPProxy(),
+            "mcp_proxy": tools if tools is not None else _FakeMCPProxy(),
             "messages": [],
             "kwargs": {},
             "has_tools": True,
@@ -2472,6 +2489,35 @@ async def test_iterate_stream_leaves_text_within_a_round_unchanged():
     )
     assert completions[pending_at - 1].text == "Let me check"
     assert completions[pending_at + 1].text == " the time."
+
+
+async def test_a_filter_after_only_reasoning_reports_a_refusal_without_restarting():
+    retry = AsyncMock()
+    stream = _AsyncChunkStream(
+        [_reasoning_chunk("Hm."), _text_chunk("", finish_reason="content_filter")]
+    )
+    chunks = await _collect(_make_completion_adapter(), stream, ask_again=retry)
+    assert chunks[-1].response_type == ResponseType.ERROR
+    assert chunks[-1].error_reason == "provider_rejected_request"
+    assert chunks[-1].finish_reason == "content_filter"
+    retry.assert_not_awaited()
+
+
+@pytest.mark.parametrize("image", [False, True], ids=["text", "an image"])
+async def test_a_filter_after_a_tool_keeps_the_answer_already_streamed(image):
+    first = [_tool_call_chunk()]
+    if not image:
+        first.insert(0, _text_chunk("Checking."))
+    chunks = await _stream_rounds(
+        [first, [_text_chunk("", finish_reason="content_filter")]],
+        tools=_ImageMCPProxy() if image else _FakeMCPProxy(),
+    )
+    assert not any(chunk.response_type == ResponseType.ERROR for chunk in chunks)
+    assert chunks[-1].finish_reason == "content_filter"
+    if image:
+        assert any(chunk.image is not None for chunk in chunks)
+    else:
+        assert _streamed_texts(chunks) == ["Checking."]
 
 
 async def test_iterate_stream_single_round_text_is_unchanged():

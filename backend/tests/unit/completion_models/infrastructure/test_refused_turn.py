@@ -806,10 +806,21 @@ async def test_a_question_is_sent_at_most_four_times(ask) -> None:
     assert all(stream.aclose.await_count for stream in provider.streams)
 
 
-async def test_a_question_is_not_started_over_once_a_tool_has_run(ask) -> None:
-    # The tool's answer makes the turn's second request too long. There is a
+@pytest.mark.parametrize(
+    ("blocked", "code"),
+    [(False, TOO_LONG), (True, REJECTED)],
+    ids=["length error", "content filter without an error"],
+)
+async def test_a_question_is_not_started_over_once_a_tool_has_run(
+    ask, blocked: bool, code: str
+) -> None:
+    # The tool's answer makes the provider refuse the second request. There is a
     # question to leave out, but starting over would run the tool again.
-    provider = _Provider(words=3_000)
+    provider = (
+        _Provider(unwanted="protokoll", silent=True)
+        if blocked
+        else _Provider(words=3_000)
+    )
     provider.tool_call = _Tools.name
     tools = _Tools()
 
@@ -819,7 +830,7 @@ async def test_a_question_is_not_started_over_once_a_tool_has_run(ask) -> None:
     ):
         await ask(provider, _said("ord " * 1_000, ""), tools=tools)
 
-    assert refusal.value.code == TOO_LONG
+    assert refusal.value.code == code
     assert tools.runs == 1
     assert len(provider.prompts) == 2
     assert _errors(records)
