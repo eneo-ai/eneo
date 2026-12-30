@@ -6,7 +6,7 @@ state before it, and has to end as if it had been asked for afterwards."""
 import asyncio
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -44,15 +44,17 @@ class Models:
     b: UUID
     c: UUID
 
-    async def migrate(
-        self, container, user, source: UUID, target: UUID, types=None
-    ) -> MigrationResult:
-        service = (
+    def service(self, container):
+        return (
             container.completion_model_migration_service()
             if self.table is CompletionModels
             else container.transcription_model_migration_service()
         )
-        return await service.migrate_model_usage(
+
+    async def migrate(
+        self, container, user, source: UUID, target: UUID, types=None
+    ) -> MigrationResult:
+        return await self.service(container).migrate_model_usage(
             from_model_id=source,
             to_model_id=target,
             entity_types=types,
@@ -298,6 +300,183 @@ async def test_an_app_edit_cannot_put_a_migrated_model_back(
         assert app.name == ("App" if choose_source else "Renamed")
         assert getattr(app, models.column) == models.b
     assert (await models.outcome(db_container))["moved"] == {"A": "B"}
+
+
+@pytest.mark.parametrize("next_target", ["a", "c"])
+async def test_finish_a_partial_move_before_retiring_its_target(
+    db_container, models, admin_user, next_target
+):
+    """The second request sees the first commit even if it started earlier."""
+    a, b, c = models.a, models.b, models.c
+    target = getattr(models, next_target)
+    with pytest.raises(ValidationException, match="unfinished migration"):
+        await _both(db_container, models, admin_user, (a, b, ["apps"]), (b, target))
+    async with db_container() as reader:
+        service = models.service(reader)
+        with pytest.raises(ValidationException, match="unfinished migration"):
+            await service.validate_migration(b, target, admin_user.tenant_id)
+    with pytest.raises(ValidationException, match="unfinished migration"):
+        async with db_container() as mover:
+            await models.migrate(mover, admin_user, b, target, ["apps"])
+    assert await models.outcome(db_container) == {
+        "app": "B",
+        "space": ["A"],
+        "moved": {},
+        "history": [("A", "B", "completed")],
+    }
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, b, ["spaces"])
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, b, c)
+    assert await models.outcome(db_container) == {
+        "app": "C",
+        "space": ["C"],
+        "moved": {"A": "B", "B": "C"},
+        "history": [
+            ("A", "B", "completed"),
+            ("A", "B", "completed"),
+            ("B", "C", "completed"),
+        ],
+    }
+
+
+async def test_empty_partial_attempt_does_not_reserve_either_model(
+    db_container, models, admin_user
+):
+    a, b, c = models.a, models.b, models.c
+    async with db_container() as setup:
+        await setup.session().execute(
+            sa.update(Apps).where(Apps.id == models.app_id).values({models.column: b})
+        )
+    async with db_container() as mover:
+        result = await models.migrate(mover, admin_user, a, b, ["apps"])
+        assert result.migrated_count == 0
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, b, c)
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, c)
+    state = await models.outcome(db_container)
+    assert state["app"] == "C"
+    assert state["space"] == ["C"]
+    assert state["moved"] == {"A": "C", "B": "C"}
+
+
+@pytest.mark.parametrize("returned", [False, True], ids=["onward", "back-to-source"])
+async def test_finish_an_old_partial_move_after_its_target_was_retired(
+    db_container,
+    models,
+    admin_user,
+    returned,
+    completion_model_factory,
+    transcription_model_factory,
+):
+    a, b, c = models.a, models.b, models.c
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, b, ["apps"])
+    # Persist the state left by an older server which allowed the second move.
+    destination = a if returned else c
+    async with db_container() as seed:
+        await seed.session().execute(
+            sa.update(models.table)
+            .where(models.table.id == b)
+            .values(migrated_to_model_id=destination)
+        )
+        await seed.session().execute(
+            sa.update(Apps)
+            .where(Apps.id == models.app_id)
+            .values({models.column: destination})
+        )
+    if not returned:
+        factory = (
+            completion_model_factory
+            if models.table is CompletionModels
+            else transcription_model_factory
+        )
+        async with db_container() as seed:
+            other = (await factory(seed.session(), "unrelated")).id
+        with pytest.raises(ValidationException, match="different target"):
+            async with db_container() as mover:
+                await models.migrate(mover, admin_user, a, other)
+    with pytest.raises(ValidationException, match="already been migrated"):
+        async with db_container() as mover:
+            await models.migrate(mover, admin_user, a, b)
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, c)
+    state = await models.outcome(db_container)
+    assert state["app"] == "C"
+    assert state["space"] == ["C"]
+    assert state["moved"]["A"] == "C"
+
+
+async def test_opposite_partial_moves_from_an_older_release_can_be_finished(
+    db_container, models, admin_user
+):
+    a, b, c = models.a, models.b, models.c
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, b, ["apps"])
+    # Before the guard, an unrelated app could also move B → A.
+    async with db_container() as seed:
+        seed.session().add(
+            models.history(
+                migration_id=uuid4(),
+                tenant_id=admin_user.tenant_id,
+                from_model_id=b,
+                to_model_id=a,
+                status="completed",
+                initiated_by=admin_user.id,
+                entity_types=["apps"],
+                affected_count=1,
+                migrated_count=1,
+            )
+        )
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, a, b)
+    async with db_container() as mover:
+        await models.migrate(mover, admin_user, b, c)
+    state = await models.outcome(db_container)
+    assert state["space"] == ["C"]
+    assert state["app"] == "C"
+
+
+@pytest.mark.parametrize("models", ["transcription"], indirect=True)
+async def test_resubmitting_the_current_transcription_model_is_not_a_new_assignment(
+    client, db_container, admin_user_api_key, admin_user, models
+):
+    """A PATCH may echo the old model but may never restore it after a change."""
+    async with db_container() as seed:
+        session = seed.session()
+        session.add(
+            SpacesUsers(space_id=models.space_id, user_id=admin_user.id, role="admin")
+        )
+        session.add(
+            SpacesTranscriptionModels(
+                space_id=models.space_id, transcription_model_id=models.b
+            )
+        )
+        await session.execute(
+            sa.update(TranscriptionModels)
+            .where(TranscriptionModels.id == models.a)
+            .values(migrated_to_model_id=models.b)
+        )
+
+    async def patch(name, model_id):
+        return await client.patch(
+            f"/api/v1/apps/{models.app_id}/",
+            headers={"X-API-Key": admin_user_api_key.key},
+            json={"name": name, "transcription_model": {"id": str(model_id)}},
+        )
+
+    renamed = await patch("Renamed", models.a)
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["transcription_model"]["id"] == str(models.a)
+    changed = await patch("Switched", models.b)
+    assert changed.status_code == 200, changed.text
+    stale = await patch("Stale", models.a)
+    assert stale.status_code == 400
+    async with db_container() as reader:
+        app = await reader.session().get(Apps, models.app_id)
+        assert app.name == "Switched"
+        assert app.transcription_model_id == models.b
 
 
 async def test_other_work_with_the_models_does_not_wait_for_a_migration(

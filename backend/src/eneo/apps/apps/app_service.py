@@ -456,6 +456,7 @@ class AppService:
             )
         if completion_model_id is not None or transcription_model_id is not None:
             await self.repo.lock_model_choices(
+                editing_app_id=app_id,
                 tenant_id=self.user.tenant_id,
                 completion_model_id=completion_model_id,
                 transcription_model_id=transcription_model_id,
