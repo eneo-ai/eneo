@@ -267,7 +267,9 @@ class ProviderRejectedRequestException(OpenAIException):
     at fault, not provider availability, and retrying cannot succeed.
     """
 
-    pass
+    # Whether the provider had answered an earlier request of the same turn.
+    # Tools may have run since then, so the turn must not be started over.
+    turn_started: bool = False
 
 
 class ClaudeException(Exception):

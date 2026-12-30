@@ -554,6 +554,9 @@ class Message(BaseModel):
 class Context(BaseModel):
     input: str
     token_count: int = 0
+    # What must be sent whatever there is room for: the instructions, the tools,
+    # the new question with its files, and the best source found for it.
+    required_token_count: int = 0
     prompt: str = ""
     messages: list[Message] = []
     images: list[File] = []
