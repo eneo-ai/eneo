@@ -80,9 +80,9 @@ def _skill_runtime_args() -> dict[str, object]:
     }
 
 
-async def test_non_streaming_answer_hands_back_the_files_its_tools_made():
-    """A complete answer returns its saved files with the text, so the
-    JSON response can list them as the stream and history do."""
+@pytest.mark.parametrize("linked", [True, False], ids=["kept", "deleted-before-save"])
+async def test_non_streaming_answer_returns_only_the_files_linked_to_it(linked: bool):
+    """The image exists when the tool finishes but may be gone by the answer save."""
     saved = File(
         id=uuid4(),
         name="generated_image.png",
@@ -96,6 +96,9 @@ async def test_non_streaming_answer_hands_back_the_files_its_tools_made():
     )
     service = _service()
     service.session_service = AsyncMock()
+    service.session_service.complete_question_with_answer.return_value = (
+        (saved,) if linked else ()
+    )
     service.file_service.save_image_from_bytes = AsyncMock(return_value=saved)
     response = SimpleNamespace(
         completion=SimpleNamespace(
@@ -131,7 +134,7 @@ async def test_non_streaming_answer_hands_back_the_files_its_tools_made():
 
     assert isinstance(answer, NonStreamingAnswer)
     assert answer.text == "Here is the chart."
-    assert answer.generated_files == (saved,)
+    assert answer.generated_files == ((saved,) if linked else ())
     persisted = service.session_service.complete_question_with_answer.await_args
     assert persisted is not None
     assert persisted.kwargs["generated_files"] == [saved]
