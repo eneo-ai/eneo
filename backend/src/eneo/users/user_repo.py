@@ -174,6 +174,30 @@ class UsersRepository:
 
         return await self._get_model_from_query(query, with_deleted=with_deleted)
 
+    async def get_users_by_username(
+        self,
+        username: str,
+        tenant_id: UUID,
+        *,
+        limit: int,
+        with_deleted: bool = False,
+    ) -> list[UserInDB]:
+        """The tenant's accounts with this username, live ones first.
+
+        Usernames have no unique index, in a tenant or between them; a caller
+        that must name one account asks for two to see that.
+        ``get_user_by_username`` looks in every tenant, so it only tells
+        whether a username is in use.
+        """
+        query = (
+            sa.select(Users)
+            .where(Users.tenant_id == tenant_id)
+            .where(Users.username == username)
+            .order_by(Users.deleted_at.is_not(None), Users.created_at, Users.id)
+            .limit(limit)
+        )
+        return await self._get_models_from_query(query, with_deleted=with_deleted)
+
     async def get_user_by_id(
         self, id: UUID, with_deleted: bool = False
     ) -> UserInDB | None:
