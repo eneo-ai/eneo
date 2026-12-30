@@ -241,8 +241,11 @@ this suite: the development server has neither production CSP nor hashed chunks.
 
 #### An open tab across a deployment
 
-`tests/two-release.spec.ts` exercises actual replacement builds. It is skipped
-unless `TWO_RELEASE_SWAP_CMD` names a local executable. The executable receives
+`tests/two-release.spec.ts` exercises actual replacement builds. It is a manual
+release check. CI verifies that all four cases can be listed and keeps them
+out of the single-build test count. Run them before releasing changes to
+deployment recovery or cached chunks. Set `TWO_RELEASE_SWAP_CMD` to a local
+executable for this run only. The executable receives
 one argument, `A` or `B`, and must replace the server on the same origin, wait
 until it is ready, and exit nonzero on failure. Keep the database, signing keys
 and seeded credentials unchanged between releases. Run this against an isolated
@@ -515,6 +518,12 @@ the route if content, geometry or measured violations change. Editor tests
 share an authenticated page only for API setup
 and use separate browser contexts and fresh records.
 
+The rotation check opens the dialogs listed on each selected route in
+`tests/responsive-routes.ts` and also tries newly discovered create buttons.
+Use `CONTRACT_ROUTES` to narrow the check to a route with an editable dialog.
+For the deactivated organisation screen the browser fixture simulates a
+suspended organisation at startup and verifies the heading before measuring.
+
 From the repository root with frontend dependencies installed, inspect a diff
 and verify the schedules without starting a stack.
 
@@ -615,6 +624,10 @@ Coverage is a local-only tool: run `scripts/coverage.sh` as above.
 
 ## Skills, Functions and document workflow acceptance
 
+CI checks the workflow model before starting the browser stacks. To run its
+standalone tests from the repository root, use
+`python3 -m unittest discover -s e2e -p 'test_*.py'`.
+
 `tests/tool-workflow.spec.ts` uses the opt-in `E2E_WORKFLOW_*` scenarios of
 the mock model with the real bundled runtime, file store and document workspace.
 The fixture in `e2e/fixtures/workflow.xlsx` has 600 amounts (1–600), totalling
@@ -626,11 +639,21 @@ a different origin from the frontend; `E2E_APP_CONTENT_ORIGIN` overrides its
 browser address for container-based runs. No separate remote content service is
 needed in this isolated setup. The tool runtime has no real external credentials.
 
-The MCP Apps host also has a real-browser protocol and isolation suite that
-needs no backend: `bun run test:mcp-apps` in `apps/web`
-(`scripts/mcp-apps.test.mjs`). It is not part of `test:all` or CI; run it when
-changing the host, the sandbox proxy, its CSP or a bundled view. See
-`docs/deployment/MCP_APPS.md` (Regression checks) for what it covers.
+The Svelte MCP Apps host has two manual browser checks outside `test:all`
+and CI. Run them when changing the host, sandbox proxy, its CSP or a bundled
+view. The protocol check uses the Python environment in `backend/.venv`
+to render the proxy. Neither check needs a running Eneo server. With backend,
+frontend and tool runtime dependencies and Chromium installed, run these
+commands from the repository root to test freshly built views.
+
+```bash
+bun run --cwd tool-runtime build:views
+bun run --cwd frontend/apps/web test:mcp-apps
+node --test --test-concurrency=1 frontend/apps/web/scripts/bundled-view-layout.test.mjs
+```
+
+See [MCP Apps regression checks](../docs/deployment/MCP_APPS.md#regression-checks)
+for the scenarios.
 
 Before release, repeat the following with the default deployed tool-capable model
 and one supported alternative. Use an approved test tenant and the synthetic

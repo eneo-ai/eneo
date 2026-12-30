@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { IntegrationKnowledge } from "@/features/knowledge/knowledge";
+import { makeIntegration } from "@/features/spaces/testing/space-fixture";
 import type { Schema } from "@/lib/api/models";
 import type { ChatPartner } from "@/lib/chat/types";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -10,6 +12,8 @@ import { PHONE_VIEWPORT, setViewport } from "@/test/setup-dom";
 import { Composer } from "./composer";
 import { ChatTools } from "./mcp-controls";
 import { ModelReasoningPicker } from "./model-reasoning-picker";
+import { partnerKnowledge } from "./partner-knowledge";
+import { ReadingContext } from "./reading-context";
 import { useAttachments } from "./use-attachments";
 
 afterEach(cleanup);
@@ -29,6 +33,7 @@ function Harness({
   initial = "",
   sendBlocked = null,
   unavailable = null,
+  knowledge = partner.knowledge,
   knowledgeMode,
   beforeAnswer = false
 }: {
@@ -39,6 +44,7 @@ function Harness({
   initial?: string;
   sendBlocked?: string | null;
   unavailable?: string | null;
+  knowledge?: ChatPartner["knowledge"];
   knowledgeMode?: "tool" | "inject";
   beforeAnswer?: boolean;
 }) {
@@ -57,7 +63,7 @@ function Harness({
       placeholder="Fråga Upphandlingsassistenten"
       attachments={attachments}
       onOpenFileDialog={vi.fn()}
-      knowledge={partner.knowledge}
+      knowledge={knowledge}
       knowledgeMode={knowledgeMode}
       beforeAnswer={beforeAnswer}
     />
@@ -280,6 +286,78 @@ describe("Composer", () => {
     expect(screen.getByText(/Kontrollera viktiga uppgifter/)).toBeTruthy();
   });
 
+  it("gives the note's room to the conversation while a phone's reader writes", async () => {
+    setViewport(PHONE_VIEWPORT);
+    renderComposer();
+    const field = screen.getByRole("textbox");
+    const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+
+    act(() => field.focus());
+    // Not during the tap itself: Send stays under the finger until the click.
+    expect(note.className).not.toContain("phone:hidden");
+    await waitFor(() => expect(note.className).toContain("phone:hidden"));
+
+    act(() => field.blur());
+    expect(note.className).toContain("phone:hidden");
+    await waitFor(() => expect(note.className).not.toContain("phone:hidden"));
+  });
+
+  it("keeps the note while writing with a mouse and a keyboard", async () => {
+    renderComposer();
+    act(() => screen.getByRole("textbox").focus());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(screen.getByText(/Kontrollera viktiga uppgifter/).className).not.toContain("hidden");
+  });
+
+  describe("while the reader is back in the conversation", () => {
+    function renderReading(props: Parameters<typeof Harness>[0] = {}) {
+      const stopReading = vi.fn();
+      const view = renderInApp(
+        <ReadingContext value={{ isReading: true, stopReading }}>
+          <Harness {...props} />
+        </ReadingContext>
+      );
+      const isOneRow = () => screen.getByRole("textbox").className.includes("phone:h-7");
+      return { ...view, stopReading, isOneRow };
+    }
+
+    it("is one row on a phone, whole again once the reader writes in it", async () => {
+      setViewport(PHONE_VIEWPORT);
+      const { container, stopReading, isOneRow } = renderReading({ initial: "Hej" });
+      expect(isOneRow()).toBe(true);
+      const note = screen.getByText(/Kontrollera viktiga uppgifter/);
+      expect(note.className).toContain("phone:hidden");
+      await expectNoAxeViolations(container);
+
+      act(() => screen.getByRole("textbox").focus());
+      // Not during the tap itself: Send stays under the finger until the click.
+      expect(isOneRow()).toBe(true);
+      expect(stopReading).not.toHaveBeenCalled();
+      await waitFor(() => expect(isOneRow()).toBe(false));
+      expect(stopReading).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays whole with a mouse and a keyboard", () => {
+      expect(renderReading().isOneRow()).toBe(false);
+    });
+
+    it.each([
+      ["the context is full", { sendBlocked: "Kontexten är full" }],
+      ["no model can answer", { unavailable: "Ingen modell" }]
+    ])("stays whole when %s", (_, props) => {
+      setViewport(PHONE_VIEWPORT);
+      expect(renderReading(props).isOneRow()).toBe(false);
+    });
+
+    it("says why an empty question cannot be sent, whole again", () => {
+      setViewport(PHONE_VIEWPORT);
+      const { isOneRow } = renderReading();
+      fireEvent.click(screen.getByRole("button", { name: "Skicka meddelande" }));
+      expect(isOneRow()).toBe(false);
+      expect(descriptionOf(screen.getByRole("textbox"))).toContain("Skriv");
+    });
+  });
+
   it("has no axe violations", async () => {
     const { container } = renderComposer({ initial: "Hej" });
     await expectNoAxeViolations(container);
@@ -293,6 +371,38 @@ it.each([
   renderInApp(<Harness knowledgeMode={mode} />);
   fireEvent.click(screen.getByRole("button", { name: /Kunskap: Upphandling/ }));
   expect(await screen.findByText(hint)).toBeTruthy();
+});
+
+describe("knowledge from SharePoint", () => {
+  const sharePoint = makeIntegration({ name: "Styrdokument" }) as unknown as IntegrationKnowledge;
+
+  it("is named in the composer of an assistant that has no other knowledge", () => {
+    renderComposer({ knowledge: partnerKnowledge({ integration_knowledge_list: [sharePoint] }) });
+    expect(screen.getByRole("button", { name: "Kunskap: Styrdokument" })).toBeTruthy();
+  });
+
+  it("is listed after collections and websites, each with its kind and name", async () => {
+    renderComposer({
+      knowledge: partnerKnowledge({
+        groups: [{ id: "g1", name: "Upphandling" }],
+        websites: [{ id: "w1", name: null, url: "https://www.riksdagen.se" }],
+        integration_knowledge_list: [sharePoint]
+      })
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Kunskap: Upphandling +2" }));
+    const popover = await screen.findByRole("dialog", { name: "Kunskap som assistenten söker i" });
+    const sources = within(popover).getAllByRole("listitem");
+    // The kind is an icon to the eye, so it is there in words for a screen reader.
+    expect(sources.map((source) => source.textContent)).toEqual([
+      "Samling: Upphandling",
+      "Webbplats: https://www.riksdagen.se",
+      "SharePoint: Styrdokument"
+    ]);
+    expect(sources[2]!.querySelector("img")?.getAttribute("src")).toBe(
+      "/integration-logos/sharepoint.png"
+    );
+    await expectNoAxeViolations(document.body);
+  });
 });
 
 describe("Composer panels", () => {

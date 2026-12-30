@@ -224,6 +224,17 @@ function parsePayload(requestBody = undefined) {
   return { header: { "Content-Type": contentType }, body: serialize(payload) };
 }
 
+/** What an error says to a log when the backend had nothing to say to the user. */
+const LOG_MESSAGES = {
+  /**
+   * The answer was cut off, or is the HTML page of a proxy in front of the backend. Its
+   * text belongs neither on the user's screen nor in a log.
+   */
+  unreadable: "The answer could not be read as JSON.",
+  serverError: "Upstream server error",
+  empty: "See details for more info."
+};
+
 /**
  * Parse the Resposes body
  *  - will return parsed json if body is present
@@ -235,20 +246,16 @@ function parsePayload(requestBody = undefined) {
  */
 async function parseResponse(response) {
   let parsed;
-  let text;
   try {
-    text = await response.text(); // Parse it as text
+    const text = await response.text(); // Parse it as text
     if (text !== "") {
       parsed = JSON.parse(text); //
     }
-  } catch (err) {
+  } catch {
     throw new PartialError(
       "RESPONSE",
       response.status,
-      {
-        message: `Could not parse server response (1).\n${text ? text : "No body received"}`,
-        eneo_error_code: 0
-      },
+      { message: LOG_MESSAGES.unreadable, eneo_error_code: 0 },
       response.headers
     );
   }
@@ -332,11 +339,8 @@ export class PartialError extends Error {
     const detailString = typeof detailRaw === "string" ? detailRaw : undefined;
     const message =
       status === 500
-        ? "Upstream server error"
-        : (parsedResponse?.message ??
-          detailObjectMessage ??
-          detailString ??
-          "See details for more info.");
+        ? LOG_MESSAGES.serverError
+        : (parsedResponse?.message ?? detailObjectMessage ?? detailString ?? LOG_MESSAGES.empty);
     super(message);
     /** @type {any | undefined} Server response parsed as JSON object (if possible). */
     this.detail = parsedResponse;
@@ -354,8 +358,32 @@ export class PartialError extends Error {
   }
 }
 
+// A fetch adapter can include the request in either the message or the code.
+// Only these exact codes may cross the transport boundary into diagnostics.
+const NETWORK_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT"
+]);
+
 /** An error thrown by the eneo.js client */
 export class EneoError extends Error {
+  /** @type {string | undefined} */
+  #networkCode;
+
+  get networkCode() {
+    return this.#networkCode;
+  }
+
   /**
    * Construct a new EneoError
    * @param {string} message Error message
@@ -384,17 +412,18 @@ export class EneoError extends Error {
   }
 
   /**
-   * Get a message that can be presented to users, ie. in an alert
+   * Get a message that can be presented to users, ie. in an alert. Empty when the backend
+   * did not answer or gave no reason: the caller then says in the user's language that it failed.
    */
   getReadableMessage() {
-    if (this.status === 422) {
-      // A 422 does not guarantee FastAPI's `detail` array: an unparseable body
-      // or a gateway-generated response leaves it missing, and reading through
-      // it would throw inside whatever is already reporting this error.
-      const first = Array.isArray(this.response?.detail) ? this.response.detail[0] : undefined;
-      return first?.ctx?.reason ?? first?.msg ?? "A validation error occured.";
-    }
-    return this.message;
+    if (this.stage === "CONNECTION" || this.stage === "UNKNOWN") return "";
+    // FastAPI says in this array what is wrong with a request. Eneo's own 422 has a message
+    // instead, and one from a gateway has neither.
+    const detail = this.status === 422 ? this.response?.detail : undefined;
+    const invalid = Array.isArray(detail) ? detail[0] : undefined;
+    const reason = invalid?.ctx?.reason ?? invalid?.msg;
+    if (reason) return reason;
+    return Object.values(LOG_MESSAGES).includes(this.message) ? "" : this.message;
   }
 
   /**
@@ -432,13 +461,18 @@ export class EneoError extends Error {
       );
     } else if (error instanceof Error) {
       normalized = new EneoError(
-        error.message,
+        "Connection failed",
         "CONNECTION",
         0,
         0,
         "No response text",
         requestInfo
       );
+      const { cause } = error;
+      if (cause && typeof cause === "object" && "code" in cause) {
+        const { code } = cause;
+        if (typeof code === "string" && NETWORK_CODES.has(code)) normalized.#networkCode = code;
+      }
     } else {
       normalized = new EneoError("UNKNOWN ERROR", "UNKNOWN", 0, 0, "No response text", requestInfo);
     }

@@ -14,6 +14,7 @@
   import { initReferenceContext } from "./ReferenceContext.js";
   import { setDefaultCodeLanguage } from "./CodeLanguageContext.js";
   import { cn } from "$lib/utils.js";
+  import { withoutCutOffInref } from "$lib/features/chat/inrefBuffer";
   import type { CustomRenderers } from "./CustomComponents.js";
   import type { InfoBlob } from "@eneo/eneo-js";
   import type { ClassValue } from "svelte/elements";
@@ -53,7 +54,7 @@
   });
   setDefaultCodeLanguage(() => defaultCodeLanguage);
 
-  const tokens = $derived(lexer.lex(source));
+  const tokens = $derived(lexer.lex(customRenderers.inref ? withoutCutOffInref(source) : source));
 </script>
 
 <div class={cn("prose text-lg break-words", cls)}>

@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const app = path.join(root, "frontend/apps/web-next");
 
 /** The cases a selection holds, keyed by their title path, with their tags. */
-function list(scope, ...args) {
+function list(scope, args = [], swapCommand = "") {
   const playwright = path.join(app, "node_modules/.bin/playwright");
   const options = ["test", "--list", "--pass-with-no-tests", "--reporter=json", ...args];
   const run = spawnSync(playwright, options, {
@@ -15,7 +15,10 @@ function list(scope, ...args) {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     // The config refuses to start without a target; listing never reaches it.
-    env: { ...process.env, E2E_WALK_SCOPE: scope, E2E_BASE_URL: process.env.E2E_BASE_URL ?? "http://localhost:8124" },
+    env: {
+      ...process.env, E2E_WALK_SCOPE: scope, TWO_RELEASE_SWAP_CMD: swapCommand,
+      E2E_BASE_URL: process.env.E2E_BASE_URL ?? "http://localhost:8124",
+    },
   });
   if (run.status !== 0) {
     // A spec that throws while loading (a viewport without a device group) is in the report.
@@ -48,8 +51,15 @@ function list(scope, ...args) {
 // Compare the actual Playwright selections with their intended coverage. The
 // full inventory and the broad phone leg must never inherit the sampled scope.
 const all = list("");
-const upload = list("", "--grep", "@upload-worker");
+const upload = list("", ["--grep", "@upload-worker"]);
 const problems = [];
+// Listing never invokes the swap command. Keep the manual release checks
+// discoverable without counting them as coverage of a single build.
+const release = list("", ["tests/two-release.spec.ts", "--no-deps"], "list-only");
+if (release.size !== 4) problems.push(`Expected four two-release cases, found ${release.size}`);
+if ([...all.values()].some(({ file }) => file === "two-release")) {
+  problems.push("Two-release checks must not run on the single-build stack");
+}
 // These cases share a file with many editor variants reserved for the queue.
 const editors = [...all.values()].filter(({ file, tags }) => file === "editor-sections" && tags.includes("pr-core"));
 if (editors.length < 2) problems.push("Missing core editor creation or draft recovery coverage");
@@ -62,7 +72,7 @@ function verify(scope, expected) {
   }
   const selections = [
     ...legs.map(({ leg, grep, grep_invert, walk_scope = "" }) => ({
-      leg, grep, cases: list(walk_scope, "--grep", grep, "--grep-invert", grep_invert),
+      leg, grep, cases: list(walk_scope, ["--grep", grep, "--grep-invert", grep_invert]),
     })),
     { leg: "upload phase", cases: upload },
   ];

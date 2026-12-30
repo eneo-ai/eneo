@@ -16694,6 +16694,8 @@ export interface components {
       group_id?: string | null;
       /** Website Id */
       website_id?: string | null;
+      /** Integration Knowledge Id */
+      integration_knowledge_id?: string | null;
       /** Original Available */
       original_available: boolean;
       /**
@@ -16746,6 +16748,8 @@ export interface components {
       group_id?: string | null;
       /** Website Id */
       website_id?: string | null;
+      /** Integration Knowledge Id */
+      integration_knowledge_id?: string | null;
       /** Original Available */
       original_available: boolean;
       /**
@@ -16772,6 +16776,8 @@ export interface components {
       group_id?: string | null;
       /** Website Id */
       website_id?: string | null;
+      /** Integration Knowledge Id */
+      integration_knowledge_id?: string | null;
       /** Original Available */
       original_available: boolean;
       /**
@@ -33102,6 +33108,8 @@ export interface operations {
                 group_id?: string | null;
                 /** Website Id */
                 website_id?: string | null;
+                /** Integration Knowledge Id */
+                integration_knowledge_id?: string | null;
                 /** Original Available */
                 original_available: boolean;
                 /**
@@ -33717,6 +33725,8 @@ export interface operations {
                 group_id?: string | null;
                 /** Website Id */
                 website_id?: string | null;
+                /** Integration Knowledge Id */
+                integration_knowledge_id?: string | null;
                 /** Original Available */
                 original_available: boolean;
                 /**
@@ -34716,6 +34726,8 @@ export interface operations {
                     group_id?: string | null;
                     /** Website Id */
                     website_id?: string | null;
+                    /** Integration Knowledge Id */
+                    integration_knowledge_id?: string | null;
                     /** Original Available */
                     original_available: boolean;
                     /**
@@ -35424,6 +35436,8 @@ export interface operations {
                     group_id?: string | null;
                     /** Website Id */
                     website_id?: string | null;
+                    /** Integration Knowledge Id */
+                    integration_knowledge_id?: string | null;
                     /** Original Available */
                     original_available: boolean;
                     /**
@@ -44131,6 +44145,8 @@ export interface operations {
                 group_id?: string | null;
                 /** Website Id */
                 website_id?: string | null;
+                /** Integration Knowledge Id */
+                integration_knowledge_id?: string | null;
                 /** Original Available */
                 original_available: boolean;
                 /**
@@ -59557,6 +59573,8 @@ export interface operations {
                 group_id?: string | null;
                 /** Website Id */
                 website_id?: string | null;
+                /** Integration Knowledge Id */
+                integration_knowledge_id?: string | null;
                 /** Original Available */
                 original_available: boolean;
                 /**
@@ -59739,6 +59757,8 @@ export interface operations {
                 group_id?: string | null;
                 /** Website Id */
                 website_id?: string | null;
+                /** Integration Knowledge Id */
+                integration_knowledge_id?: string | null;
                 /** Original Available */
                 original_available: boolean;
                 /**

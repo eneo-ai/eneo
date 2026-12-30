@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -62,6 +63,7 @@ from eneo.mcp_servers.infrastructure.proxy import (
     MCPProxySessionFactory,
 )
 from eneo.mcp_servers.infrastructure.tool_approval import get_approval_manager
+from eneo.observability.error_log import log_error
 from eneo.sessions.session import SessionInDB
 from eneo.settings.encryption_service import EncryptionService
 from eneo.tokens.token_utils import count_tokens, log_token_count_drift
@@ -833,11 +835,13 @@ class CompletionService:
                                         await approval_manager.cancel_approval(
                                             approval_id
                                         )
-                                    except Exception:
-                                        logger.warning(
+                                    except Exception as error:
+                                        log_error(
+                                            logger,
+                                            logging.WARNING,
                                             "Failed to cancel pending tool approval",
+                                            error=error,
                                             extra={"approval_id": approval_id},
-                                            exc_info=True,
                                         )
                         if mcp_proxy:
                             with finalizing("mcp proxy"):
@@ -852,11 +856,13 @@ class CompletionService:
                         await close_provider_stream(
                             stream_obj.stream, "prepared provider stream"
                         )
-                    except Exception:
+                    except Exception as error:
                         # The proxy is closed regardless.
-                        logger.warning(
+                        log_error(
+                            logger,
+                            logging.WARNING,
                             "Closing the prepared provider stream failed",
-                            exc_info=True,
+                            error=error,
                         )
                     finally:
                         if mcp_proxy:

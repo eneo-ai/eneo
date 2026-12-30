@@ -73,7 +73,7 @@ Audit queries support filters for:
 
 - actor (`actor_id`)
 - actions (single or multi-select)
-- date range
+- date range (`from_date` and `to_date`): points in time, both included. The apps send the first and the last instant of the chosen days in the administrator's time zone
 
 Free-text search matches the log `description` field. If you want reliable search for a name or identifier, include it in `description` or metadata. Eneo does not copy file and conversation names into logs, so a search for one finds nothing.
 
@@ -298,8 +298,8 @@ separate, explicit decision, never a side effect of expiry.
 #### Settings
 
 Every limit is an operator setting with a default. The worker and the API read them
-at start; restart after a change. A value outside its range or a failed cross-check
-stops the process at start with the reason.
+at start; recreate their containers after a change. A value outside its range or a
+failed cross-check stops the process at start with the reason.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -538,7 +538,7 @@ Endpoint: `POST /api/v1/audit/logs/export/async`
 - download: `GET /api/v1/audit/logs/export/{job_id}/download`
 - cancel: `POST /api/v1/audit/logs/export/{job_id}/cancel`
 
-Async exports are streamed and resilient for large datasets. Each tenant can have at most two async exports running at once. Export files are retained for 24 hours before cleanup.
+Each tenant can have two queued or running exports by default (`EXPORT_MAX_CONCURRENT_PER_TENANT`). Starting another returns `429`. Once the server accepts a cancellation, the job is `cancelled` and its slot is available immediately. A database query already in progress may still finish. If a worker stops unexpectedly, the job can occupy a slot until you cancel it or it expires. The default retention period is 24 hours (`EXPORT_MAX_AGE_HOURS`).
 
 For a completed export, the admin-protected status response includes `download_url`, the authenticated `/download` endpoint for API clients, usable while the export exists and the caller has an access session. It also includes `signed_download_url`, valid for 60 seconds, for browsers. Request fresh status when the user downloads the file. This signed URL streams only that export in its tenant and does not use the browser's session cookie. It works only while the access session it was issued under lasts, and its download is logged for the administrator it was issued to. Treat the URL as a temporary credential: signing out does not revoke it before its expiry.
 

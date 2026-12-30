@@ -31,6 +31,10 @@ from eneo.internal_mcp.foundation import (
 )
 from eneo.main.exceptions import NotFoundException
 from eneo.mcp_servers.domain.entities.mcp_server import MCPServer
+from eneo.mcp_servers.domain.resource_limits import (
+    RESOURCE_TEXT_MAX_BYTES,
+    utf8_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -365,9 +369,8 @@ def _document_page_content(
 ) -> list[TextContent | EmbeddedResource]:
     """One page of a document as citable content, with a resume notice.
 
-    The page is self-capped: the proxy's output truncation is destructive
-    (the whole result becomes an error blob), so oversized documents must be
-    sliced here and continued via ``offset``.
+    Eneo's MCP client cuts a longer text at its end, so the page is what fits
+    there. The notice counts from what was sent, not from ``page_cap``.
     """
     total = len(blob.text)
     page = blob.text[offset : offset + page_cap]
@@ -383,13 +386,19 @@ def _document_page_content(
         ]
 
     title = blob.title or "Untitled source"
+    # A longer title is cut: a page without room for text would never move on.
+    header = (
+        f"Title: {utf8_prefix(title, RESOURCE_TEXT_MAX_BYTES // 8)}\n"
+        f"document_id: {blob.id}\n\n"
+    )
+    page = utf8_prefix(page, RESOURCE_TEXT_MAX_BYTES - len(header.encode()))
     content: list[TextContent | EmbeddedResource] = [
         EmbeddedResource(
             type="resource",
             resource=TextResourceContents(
                 uri=AnyUrl(f"eneo://info-blob/{blob.id}"),
                 mimeType="text/plain",
-                text=f"Title: {title}\ndocument_id: {blob.id}\n\n{page}",
+                text=header + page,
                 _meta={
                     "title": title,
                     "info_blob_id": str(blob.id),
@@ -453,10 +462,16 @@ def _chunk_resource(
     document_id is repeated inside the text because the model never sees the
     resource uri or its ``_meta``. Source properties (SharePoint columns) go
     in the text header for the model and in ``_meta`` for the reference UI.
+    The React chat shows what follows the document_id line, so that line ends
+    the header.
     """
-    header_lines = [f"Title: {title}"]
-    header_lines.extend(format_source_metadata_lines(source_metadata))
-    header_lines.append(f"document_id: {info_blob_id}")
+    header = f"Title: {title}\n"
+    excerpt = f"document_id: {info_blob_id}\n\n{text}"
+    for line in format_source_metadata_lines(source_metadata):
+        # Eneo's MCP client cuts a longer text at its end, where the passage is,
+        # so a property goes in only if everything still fits.
+        if len(f"{header}{line}\n{excerpt}".encode()) <= RESOURCE_TEXT_MAX_BYTES:
+            header += f"{line}\n"
     resource_meta: dict[str, Any] = {
         "title": title,
         "info_blob_id": str(info_blob_id),
@@ -472,7 +487,7 @@ def _chunk_resource(
         resource=TextResourceContents(
             uri=AnyUrl(f"eneo://info-blob/{info_blob_id}#chunk-{chunk_no}"),
             mimeType="text/plain",
-            text="\n".join(header_lines) + f"\n\n{text}",
+            text=header + excerpt,
             # `title` is the generic meta key the reference UI reads for the
             # chip label (falls back to the uri host otherwise).
             _meta=resource_meta,

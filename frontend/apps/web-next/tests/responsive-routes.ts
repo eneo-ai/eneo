@@ -1,3 +1,5 @@
+import sv from "../src/lib/i18n/messages/sv.json";
+
 /**
  * Every route of the app, and how the responsive contract
  * (tests/responsive-contract.spec.ts) reaches it. The keys are the route
@@ -26,16 +28,18 @@ export type Fixtures = {
   widgetTemplate: string;
 };
 
-export type Entry = { url: (f: Fixtures) => string; auth?: "in" | "out" } | { skip: string };
+export type Entry =
+  { url: (f: Fixtures) => string; auth?: "in" | "out"; dialogs?: string[] } | { skip: string };
 
-const open = (path: string): Entry => ({ url: () => path });
+// Buttons that must open an editable dialog in the turn-and-resize walk.
+const open = (path: string, ...dialogs: string[]): Entry => ({ url: () => path, dialogs });
 const closed = (path: string): Entry => ({ url: () => path, auth: "out" });
 
 const allRoutes: Record<string, Entry> = {
   "/": { skip: "Redirects to the start page; the page it lands on is covered." },
   "/*": open("/nothing-here-at-all"),
   "/account": open("/account"),
-  "/account/api-keys": open("/account/api-keys"),
+  "/account/api-keys": open("/account/api-keys", sv.api_keys_create),
   "/account/appearance": open("/account/appearance"),
   "/account/copy-format": open("/account/copy-format"),
   "/account/integrations": open("/account/integrations"),
@@ -52,25 +56,32 @@ const allRoutes: Record<string, Entry> = {
   "/admin/insights": open("/admin/insights"),
   "/admin/insights/assistant/$": { skip: "Needs an assistant with conversations." },
   "/admin/integrations": open("/admin/integrations"),
-  "/admin/mcp-servers": open("/admin/mcp-servers"),
+  "/admin/mcp-servers": open("/admin/mcp-servers", sv.add_mcp_server),
   "/admin/mcp-servers/$": {
     skip: "Needs an MCP server fixture: creating one connects to a live MCP server."
   },
-  "/admin/models": open("/admin/models"),
+  "/admin/models": open(
+    "/admin/models",
+    sv.add_provider,
+    sv.admin_models_add_model_to.replace("{name}", "E2E Mock Provider")
+  ),
   "/admin/modules": open("/admin/modules"),
   "/admin/personal-assistant": open("/admin/personal-assistant"),
-  "/admin/prompt-library": open("/admin/prompt-library"),
-  "/admin/roles": open("/admin/roles"),
-  "/admin/security-classifications": open("/admin/security-classifications"),
+  "/admin/prompt-library": open("/admin/prompt-library", sv.governance_prompts_create_first),
+  "/admin/roles": open("/admin/roles", sv.create_role),
+  "/admin/security-classifications": open(
+    "/admin/security-classifications",
+    sv.create_security_classification
+  ),
   "/admin/settings": open("/admin/settings"),
   "/admin/skills": open("/admin/skills"),
-  "/admin/user-groups": open("/admin/user-groups"),
-  "/admin/storage": open("/admin/storage"),
+  "/admin/user-groups": open("/admin/user-groups", sv.create_user_group),
+  "/admin/storage": open("/admin/storage", sv.storage_connection_add_action),
   "/admin/templates": open("/admin/templates"),
   "/admin/tools": open("/admin/tools"),
   "/admin/usage": open("/admin/usage"),
   "/admin/usage/users/$": { url: (f) => `/admin/usage/users/${f.userId}` },
-  "/admin/users": open("/admin/users"),
+  "/admin/users": open("/admin/users", sv.create_user),
   "/admin/widgets": open("/admin/widgets"),
   "/admin/widgets/templates/$": { url: (f) => `/admin/widgets/templates/${f.widgetTemplate}` },
   "/dashboard": open("/dashboard"),
@@ -103,26 +114,27 @@ const allRoutes: Record<string, Entry> = {
   "/spaces/$/assistants/$/widget": { url: (f) => `${f.space}/assistants/${f.assistant}/widget` },
   "/spaces/$/chat": { url: (f) => `${f.space}/chat` },
   "/spaces/$/group-chats/$/edit": { url: (f) => `${f.space}/group-chats/${f.groupChat}/edit` },
-  "/spaces/$/knowledge": { url: (f) => `${f.space}/knowledge` },
+  "/spaces/$/knowledge": { url: (f) => `${f.space}/knowledge`, dialogs: [sv.create_collection] },
   "/spaces/$/knowledge/collections/$": {
-    url: (f) => `${f.space}/knowledge/collections/${f.collection}`
+    url: (f) => `${f.space}/knowledge/collections/${f.collection}`,
+    dialogs: [sv.add_text]
   },
   "/spaces/$/knowledge/integrations": { url: (f) => `${f.space}/knowledge/integrations` },
   "/spaces/$/knowledge/integrations/$": { skip: "Needs a connected integration." },
   "/spaces/$/knowledge/integrations/wrapper/$": { skip: "Needs a connected integration." },
   "/spaces/$/knowledge/websites/$": { url: (f) => `${f.space}/knowledge/websites/${f.website}` },
-  "/spaces/$/members": { url: (f) => `${f.space}/members` },
+  "/spaces/$/members": { url: (f) => `${f.space}/members`, dialogs: [sv.add_member] },
   "/spaces/$/overview": { url: (f) => `${f.space}/overview` },
   "/spaces/$/settings": { url: (f) => `${f.space}/settings` },
   "/spaces/$/skills": { url: (f) => `${f.space}/skills` },
   "/spaces/$/skills/$": { skip: "Needs a skill fixture." },
   "/spaces/$/skills/new": { url: (f) => `${f.space}/skills/new` },
-  "/spaces/list": open("/spaces/list"),
+  "/spaces/list": open("/spaces/list", sv.create_space),
   "/whats-new": open("/whats-new")
 };
 
 /** Routes the contract does not open yet. Lower it when a fixture lands; never raise it. */
-export const SKIP_BUDGET = 11;
+export const SKIP_BUDGET = 10;
 
 export const skipped = () => Object.entries(allRoutes).filter(([, entry]) => "skip" in entry);
 

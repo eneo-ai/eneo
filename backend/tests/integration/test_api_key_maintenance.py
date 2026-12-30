@@ -915,9 +915,11 @@ async def test_a_use_committed_while_the_run_skips_the_key_keeps_it_open(
     await set_unused_days(db_container, tenant_id, 7)
 
     async with db_container() as using:
-        used = await using.api_key_v2_repo().update_last_used_at(
-            key_id=key_id,
-            tenant_id=tenant_id,
+        keys = using.api_key_v2_repo()
+        key = await keys.get(key_id=key_id, tenant_id=tenant_id)
+        assert key is not None
+        used = await keys.update_last_used_at(
+            key=key,
             last_used_at=datetime.now(timezone.utc),
             min_interval_seconds=0,
         )

@@ -5,9 +5,10 @@ import copy
 import dataclasses
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timezone
 from functools import partial
+from time import monotonic
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import AsyncMock, Mock
@@ -23,7 +24,7 @@ from eneo.ai_models.completion_models.completion_model import (
     ResponseType,
     ToolCallMetadata,
 )
-from eneo.assistants import delegation
+from eneo.assistants import assistant_service, delegation
 from eneo.assistants.assistant import AssistantSpecialist
 from eneo.assistants.assistant_service import AssistantCompletionFileInputs
 from eneo.assistants.delegation import (
@@ -59,7 +60,7 @@ from eneo.questions.question import ConsultationInfo, Question
 from eneo.questions.question_protocol import to_question_public
 from eneo.sessions.session_service import SessionService
 from eneo.users.user import UserState
-from tests.log_capture import emitted
+from tests.log_capture import chained_error, emitted, logged_errors
 from tests.unit.test_mcp_proxy_session_resilience import _FakeMCPClient
 
 if TYPE_CHECKING:
@@ -67,6 +68,41 @@ if TYPE_CHECKING:
     from tests.unit.assistants.test_assistant_turn_preparation import TurnFixture
 
 pytest_plugins = ["tests.unit.assistants.test_assistant_turn_preparation"]
+
+
+LetTimePass = Callable[[float], Awaitable[None]]
+
+
+@pytest.fixture
+async def let_time_pass(monkeypatch: pytest.MonkeyPatch) -> LetTimePass:
+    """``asyncio.sleep`` that takes no time: the clocks move instead.
+
+    Both the budget and the event loop's deadlines see the time pass. A limit
+    of many seconds then expires where the test says so, never because the
+    machine was slow. Create the budget before the first call: its start is
+    read from the real clock.
+    """
+    loop = asyncio.get_running_loop()
+    passed = 0.0
+
+    def clock() -> float:
+        return monotonic() + passed
+
+    monkeypatch.setattr(loop, "time", clock)
+    monkeypatch.setattr(
+        "eneo.completion_models.domain.execution_budget.monotonic", clock
+    )
+
+    def move_clocks(seconds: float) -> None:
+        nonlocal passed
+        passed += seconds
+
+    async def sleep(seconds: float) -> None:
+        # Runs once the sleep is waiting, so deadlines before its end fire first.
+        loop.call_soon(move_clocks, seconds)
+        await asyncio.sleep(seconds)
+
+    return sleep
 
 
 def response(
@@ -1528,6 +1564,7 @@ async def test_consultation_history_preserves_repeated_steps_but_hides_raw_resul
 async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
     turn: TurnFixture,
     monkeypatch: pytest.MonkeyPatch,
+    let_time_pass: LetTimePass,
     knowledge_mode: str,
     stop: str | None,
     parent_upload: bool,
@@ -1667,7 +1704,9 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
             called.append(name)
             clients.append(self)
             assert name == "search_knowledge"
-            if stop:
+            if stop == "timeout":
+                await let_time_pass(31)
+            elif stop == "cancel":
                 started.set()
                 await asyncio.Event().wait()
             return {
@@ -1754,7 +1793,7 @@ async def test_specialist_keeps_skill_and_knowledge_in_existing_execution_path(
         monkeypatch.setattr(
             "eneo.assistants.assistant_service.ExecutionBudget",
             lambda: ExecutionBudget(
-                ExecutionLimits(duration_seconds=0.1, reserved_seconds=0)
+                ExecutionLimits(duration_seconds=30, reserved_seconds=0)
             ),
         )
     async with turn.service.repo.session.begin():
@@ -1983,12 +2022,14 @@ async def test_request_size_is_an_admission_limit_not_a_cumulative_charge(
     assert budget.largest_request_bytes < 200
 
 
-async def test_approval_wait_is_excluded_from_turn_and_consultation_deadlines():
+async def test_approval_wait_is_excluded_from_turn_and_consultation_deadlines(
+    let_time_pass: LetTimePass,
+):
     budget = ExecutionBudget(
         ExecutionLimits(
-            duration_seconds=0.4,
-            consultation_seconds=0.2,
-            reserved_seconds=0.05,
+            duration_seconds=40,
+            consultation_seconds=20,
+            reserved_seconds=5,
         )
     )
     async with asyncio.timeout(budget.child_seconds) as deadline:
@@ -1996,14 +2037,14 @@ async def test_approval_wait_is_excluded_from_turn_and_consultation_deadlines():
             before = deadline.when()
             assert before is not None
             async with budget.pause():
-                await asyncio.sleep(0.25)
+                await let_time_pass(25)
             after = deadline.when()
             assert after is not None
-            assert after - before >= 0.25
+            assert after - before >= 25
             assert not deadline.expired()
-            await asyncio.sleep(0.05)
-    assert budget.paused_seconds >= 0.25
-    assert budget.remaining_seconds > 0.25
+            await let_time_pass(5)
+    assert budget.paused_seconds >= 25
+    assert budget.remaining_seconds > 25
 
 
 async def test_awaiting_approval_names_only_the_calls_the_approval_decides():
@@ -2229,7 +2270,7 @@ async def test_specialists_with_unusable_configuration_are_left_out(
 @pytest.mark.parametrize(
     ("failure", "status", "reason"),
     [
-        (RuntimeError("provider setup exploded"), 500, "assistant_execution_failed"),
+        (chained_error(), 500, "assistant_execution_failed"),
         (
             BadRequestException(
                 "Attachments do not fit.", code="attachments_too_large"
@@ -2265,7 +2306,9 @@ async def test_execution_failures_end_the_orchestrated_stream_with_an_error_even
             stream=True,
             version=2,
         )
-    events = [event async for event in reply.answer]
+    with emitted(assistant_service.logger) as records:
+        events = [event async for event in reply.answer]
+    assert len(logged_errors(records)) == (status == 500)
     assert len(events) == 1
     (error,) = events
     assert error.response_type == ResponseType.ERROR
@@ -2449,6 +2492,35 @@ async def test_a_context_that_does_not_fit_is_not_a_refused_access(
     assert logged.__dict__["consultation_id"] == str(events[0].consultations[0].id)
 
 
+async def test_a_failed_consultation_is_logged_without_what_the_error_quotes():
+    parent, child = uuid4(), uuid4()
+
+    async def execute(request: ConsultationRequest) -> AsyncGenerator[Completion, None]:
+        raise chained_error()
+        yield  # pragma: no cover
+
+    runtime = AssistantDelegation(
+        parent_assistant_id=parent,
+        candidates=(AssistantCandidate(child, "IT", "IT requirements"),),
+        attachment_ids=frozenset(),
+        budget=ExecutionBudget(),
+        execute=execute,
+        authorize=AsyncMock(return_value=frozenset({child})),
+    )
+    with runtime.bind(), emitted(delegation.logger) as records:
+        events = [
+            event
+            async for event in runtime.call(
+                call_id="one", arguments=_consultation_arguments(child)
+            )
+        ]
+
+    assert events[-1].consultations[0].status == "failed"
+    (logged,) = logged_errors(records)
+    assert logged.levelno == logging.ERROR
+    assert logged.getMessage().startswith("Specialist consultation failed: ")
+
+
 async def test_a_file_too_large_for_the_specialist_is_explained_to_the_parent(
     turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
 ):
@@ -2609,9 +2681,11 @@ async def test_child_deadline_expiring_while_the_parent_is_busy_times_out_the_co
     assert budget.remaining_seconds > 1
 
 
-async def test_nested_pauses_account_the_waited_time_once():
+async def test_nested_pauses_account_the_waited_time_once(let_time_pass: LetTimePass):
     budget = ExecutionBudget(
-        ExecutionLimits(duration_seconds=5, consultation_seconds=1, reserved_seconds=0)
+        ExecutionLimits(
+            duration_seconds=500, consultation_seconds=100, reserved_seconds=0
+        )
     )
     async with asyncio.timeout(budget.child_seconds) as deadline:
         with budget.deadline(deadline):
@@ -2619,18 +2693,18 @@ async def test_nested_pauses_account_the_waited_time_once():
             assert before is not None
             async with budget.pause():
                 async with budget.pause():
-                    await asyncio.sleep(0.1)
+                    await let_time_pass(10)
                 # Still suspended: only the outermost pause resumes the clock.
                 assert deadline.when() is None
-                await asyncio.sleep(0.05)
+                await let_time_pass(5)
             after = deadline.when()
             assert after is not None
-            assert 0.15 <= after - before < 0.3
-    assert 0.15 <= budget.paused_seconds < 0.3
+            assert 15 <= after - before < 25
+    assert 15 <= budget.paused_seconds < 25
 
 
 async def test_turn_deadline_is_suspended_while_the_response_writer_holds_control(
-    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch
+    turn: TurnFixture, monkeypatch: pytest.MonkeyPatch, let_time_pass: LetTimePass
 ):
     """Time spent by the consumer between chunks is not the turn's execution time."""
     specialist = copy.deepcopy(turn.assistant)
@@ -2640,7 +2714,7 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
     monkeypatch.setattr(
         "eneo.assistants.assistant_service.ExecutionBudget",
         lambda: ExecutionBudget(
-            ExecutionLimits(duration_seconds=0.3, reserved_seconds=0)
+            ExecutionLimits(duration_seconds=30, reserved_seconds=0)
         ),
     )
 
@@ -2682,8 +2756,8 @@ async def test_turn_deadline_is_suspended_while_the_response_writer_holds_contro
         assert event.response_type != ResponseType.ERROR, event.error_reason
         if event.text:
             texts.append(event.text)
-        # Slow writer: three waits exceed the whole 0.3 s turn deadline.
-        await asyncio.sleep(0.2)
+        # Slow writer: three waits exceed the whole 30 s turn deadline.
+        await let_time_pass(20)
     assert "".join(texts) == "One two three."
     turn.history.complete_question_with_answer.assert_awaited_once()
 
