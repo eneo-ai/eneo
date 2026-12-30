@@ -33,6 +33,7 @@ from eneo.assistants.api.assistant_router import (
 from eneo.audit.domain.action_types import ActionType
 from eneo.audit.domain.entity_types import EntityType
 from eneo.main.exceptions import UnauthorizedException
+from eneo.main.stream_lifecycle import OwnedAsyncGenerator
 from eneo.sessions.session import (
     SessionFeedback,
     SessionInDB,
@@ -151,6 +152,35 @@ def mock_assistant_protocol(mock_response):
 
 class TestAskAssistant:
     """Tests for the POST /{id}/sessions/ endpoint."""
+
+    @pytest.mark.parametrize("failing_step", ["audit", "commit"])
+    async def test_releases_the_answer_when_the_request_fails_after_asking(
+        self, mock_container, mock_response, failing_step
+    ):
+        """The provider may be answering already, and nobody will read it."""
+        failure = RuntimeError(f"{failing_step} failed")
+        transaction = mock_container.session.return_value.begin.return_value
+        if failing_step == "audit":
+            mock_container.audit_service.return_value.log_async.side_effect = failure
+        else:
+            transaction.__aexit__.side_effect = failure
+        release = AsyncMock()
+
+        async def unread():
+            yield
+
+        mock_response.answer = OwnedAsyncGenerator(unread(), release=release)
+
+        with pytest.raises(RuntimeError) as raised:
+            await ask_assistant(
+                id=uuid.uuid4(),
+                ask=AskAssistant(question="Hello", stream=True),
+                version=1,
+                container=mock_container,
+            )
+
+        assert raised.value is failure
+        release.assert_awaited_once()
 
     async def test_extracts_session_id_from_session_object(
         self, mock_container, monkeypatch

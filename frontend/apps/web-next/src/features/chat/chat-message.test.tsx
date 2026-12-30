@@ -65,6 +65,28 @@ function renderMessages(ui: React.ReactNode) {
 }
 
 describe("ChatMessage", () => {
+  it.each(["incomplete", "complete", null] as const)(
+    "restores a saved answer with status %s without changing its text",
+    (status) => {
+      const [, saved] = mapSessionMessages([
+        {
+          id: "partial",
+          question: "När är det öppet?",
+          answer: "Biblioteket öppnar",
+          answer_status: status,
+          references: [],
+          files: [],
+          generated_files: [],
+          tools: { assistants: [] }
+        }
+      ]);
+      renderMessages(<ChatMessage message={saved!} assistant={assistant} />);
+      expect(screen.getByText("Biblioteket öppnar")).not.toBeNull();
+      const notice = screen.queryByText("Svaret avbröts och kan vara ofullständigt.");
+      expect(Boolean(notice)).toBe(status === "incomplete");
+    }
+  );
+
   it("keeps a document preview button when a heading uses its internal link ID", () => {
     const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };
     const message: EneoUIMessage = {
@@ -101,6 +123,27 @@ describe("ChatMessage", () => {
     fireEvent.click(chip);
     expect(open).toHaveBeenCalledWith(chip, { tab: "sources", source: 0 });
   });
+
+  it("shows no part of a citation that the answer was stopped in", () => {
+    const message: EneoUIMessage = {
+      ...answer,
+      parts: [{ type: "text", text: 'Se lagen <inref id="abcd' }]
+    };
+    renderMessages(<ChatMessage message={message} assistant={assistant} />);
+    expect(screen.getByText(/Se lagen/).textContent?.trim()).toBe("Se lagen");
+  });
+
+  it.each([false, true])(
+    "keeps the text after a citation that is never finished (streaming: %s)",
+    (isStreaming) => {
+      const text = 'Ansök <inref id="abcd1234"/\n\nSista dagen är **31 mars**.';
+      const message: EneoUIMessage = { ...answer, parts: [{ type: "text", text }] };
+      const { container } = renderMessages(
+        <ChatMessage message={message} assistant={assistant} isStreaming={isStreaming} />
+      );
+      expect(container.textContent).toContain("Sista dagen är 31 mars.");
+    }
+  );
 
   it("keeps authored fragments, HTML attributes, links and code separate from answer controls", () => {
     const file = { id: "file-1", name: "Plan.pdf", mimetype: "application/pdf", size: 33 };

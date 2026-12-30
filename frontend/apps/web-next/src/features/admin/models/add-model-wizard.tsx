@@ -279,11 +279,11 @@ export function AddModelWizard({
 
   // Resolve the provider the model step adds to, plus its type (drives the catalog).
   const targetProviderId = mode === "existing" ? existingId : (providerId ?? "");
-  const createdProvider = providerId
-    ? providers.data?.find((provider) => provider.id === providerId)
-    : undefined;
+  // One that was just created is not in the list until that has been loaded again.
+  const created = createProviderMut.data;
   const existingProvider =
-    providers.data?.find((provider) => provider.id === existingId) ?? createdProvider;
+    providers.data?.find((provider) => provider.id === existingId) ??
+    (created?.id === existingId ? created : undefined);
   const targetProviderType =
     mode === "existing" ? (existingProvider?.provider_type ?? "") : providerType;
   const targetProviderModes = fixedKind

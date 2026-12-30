@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EneoApiError } from "@/lib/api/errors";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderInApp, testAppContext } from "@/test/render";
 import { setViewport } from "@/test/setup-dom";
@@ -52,7 +53,14 @@ const users = [
   })
 ];
 
-type Page = { items: unknown[]; totalPages?: number; page?: number; totalCount?: number };
+type Page = {
+  items: unknown[];
+  totalPages?: number;
+  page?: number;
+  pageSize?: number;
+  totalCount?: number;
+  active?: number;
+};
 
 /** Answers the users endpoint with `pages(query)`, the roles endpoint with one role. */
 function serve(pages: (query: Record<string, unknown>) => Page) {
@@ -72,16 +80,18 @@ function serve(pages: (query: Record<string, unknown>) => Page) {
         items,
         totalPages = 1,
         page = Number(query.page),
-        totalCount = items.length
+        pageSize = 100,
+        totalCount = items.length,
+        active = 1
       } = pages(query);
       return ok({
         items,
         metadata: {
           page,
-          page_size: 100,
+          page_size: pageSize,
           total_pages: totalPages,
           total_count: totalCount,
-          counts: { active: 1, inactive: 3 },
+          counts: { active, inactive: 3 },
           has_next: page < totalPages,
           has_previous: page > 1
         }
@@ -560,6 +570,66 @@ describe("AdminUsersPage paging", () => {
     expect(document.activeElement).toBe(next);
   });
 
+  /** The users cannot be read until `mend` is called. */
+  function breakUsers() {
+    const answer = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation((path: string, init: unknown) =>
+      path === "/api/v1/admin/users/"
+        ? Promise.reject(new EneoApiError("away", { status: 503 }))
+        : answer(path, init)
+    );
+    return () => api.GET.mockImplementation(answer);
+  }
+
+  it("says that the users could not be read, not that there are none", async () => {
+    serve(() => ({ items: users }));
+    const mend = breakUsers();
+    renderUsers();
+    const retry = await screen.findByRole("button", { name: "Försök igen" });
+    expect(screen.queryByText("Inga användare hittades")).toBeNull();
+    mend();
+    retry.focus();
+    fireEvent.click(retry);
+    // A second press, while the first one is on its way.
+    fireEvent.keyDown(retry, { key: "Enter" });
+    expect(document.activeElement).toBe(retry);
+    expect(await screen.findByText("anna.lind@kommun.se")).toBeTruthy();
+    // The button is gone: the keyboard is at the users it brought.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tabpanel")));
+  });
+
+  it("keeps the pager, and the keyboard's place, when a page cannot be read", async () => {
+    serve((query) => ({ items: [user({ email: `sida${query.page}@kommun.se` })], totalPages: 2 }));
+    renderUsers();
+    await screen.findByText("sida1@kommun.se");
+    breakUsers();
+    const next = screen.getByRole("button", { name: "Gå till nästa sida" });
+    next.focus();
+    fireEvent.click(next);
+    await screen.findByRole("button", { name: "Försök igen" });
+    expect(document.activeElement).toBe(next);
+    fireEvent.click(screen.getByRole("button", { name: "Gå till föregående sida" }));
+    expect(await screen.findByText("sida1@kommun.se")).toBeTruthy();
+  });
+
+  it("offers no pages of another list until that list has been read", async () => {
+    serve((query) => ({ items: [user({ email: `sida${query.page}@kommun.se` })], totalPages: 3 }));
+    renderUsers();
+    await screen.findByText("sida1@kommun.se");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    const serveNow = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(async (path: string, init: unknown) => {
+      if (path === "/api/v1/admin/users/") await pending;
+      return serveNow(path, init);
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /^Inaktiva/ }));
+    expect(screen.getByText("sida1@kommun.se")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gå till nästa sida" })).toBeNull();
+    await act(async () => release());
+    expect(await screen.findByRole("button", { name: "Gå till nästa sida" })).toBeTruthy();
+  });
+
   it("shows the last page instead of an empty one when the page runs past the end", async () => {
     searchParams.value = "page=4";
     serve((query) =>
@@ -571,6 +641,95 @@ describe("AdminUsersPage paging", () => {
 
     expect(await screen.findByText("sida2@kommun.se")).toBeTruthy();
     expect(api.GET).toHaveBeenCalledWith("/api/v1/admin/users/", usersQuery({ page: 2 }));
+  });
+
+  it("reads a page that was past the end again once there are users on it", async () => {
+    let totalPages = 1;
+    serve((query) => ({
+      items:
+        Number(query.page) > totalPages ? [] : [user({ email: `sida${query.page}@kommun.se` })],
+      totalPages,
+      totalCount: totalPages === 1 ? 100 : 101
+    }));
+    searchParams.value = "page=2";
+    renderUsers();
+    // Someone has joined by the time the last page is read.
+    totalPages = 2;
+    expect(await screen.findByText("sida1@kommun.se")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("sida2@kommun.se")).toBeTruthy();
+  });
+
+  it("counts the users in one way, also beside a page that was read earlier", async () => {
+    let total = 101;
+    serve((query) => ({
+      items:
+        Number(query.page) > total / 100 + 1 ? [] : [user({ email: `sida${query.page}@x.se` })],
+      totalPages: Math.ceil(total / 100),
+      totalCount: total,
+      active: total
+    }));
+    renderUsers();
+    expect(await screen.findByText("101 användare")).toBeTruthy();
+
+    // Someone else deactivates the last user, so page two is gone when it is turned to.
+    total = 100;
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    expect(await screen.findByText("100 användare")).toBeTruthy();
+    expect(await screen.findByText("sida1@x.se")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^Aktiva/ }).textContent).toContain("100");
+  });
+
+  it("withholds both counts when the cached users outnumber the active accounts", async () => {
+    searchParams.value = "";
+    const pageSize = 3;
+    let active = 4;
+    const accounts = Array.from({ length: active }, (_, i) =>
+      user({ id: String(i), email: `user${i}@x.se` })
+    );
+    serve(({ page }) => {
+      const offset = (Number(page) - 1) * pageSize;
+      return {
+        pageSize,
+        items: accounts.slice(offset, Math.min(offset + pageSize, active)),
+        totalPages: Math.ceil(active / pageSize),
+        totalCount: active,
+        active
+      };
+    });
+    renderUsers();
+    await screen.findByText("4 användare");
+
+    // Two accounts were deactivated. The second page redirects to a cached, full first page.
+    active = 2;
+    const refresh = Promise.withResolvers<void>();
+    const serveNow = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(
+      async (path: string, init?: { params?: { query?: { page: number } } }) => {
+        if (path === "/api/v1/admin/users/" && init?.params?.query?.page === 1)
+          await refresh.promise;
+        return serveNow(path, init);
+      }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await waitFor(() =>
+      expect(api.GET.mock.calls.filter(([path]) => path === "/api/v1/admin/users/")).toHaveLength(3)
+    );
+    function expectCachedUsers() {
+      expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(pageSize);
+      expect(screen.queryByText(/^\d+ användare$/)).toBeNull();
+      expect(within(screen.getByRole("tablist")).queryByText(/^\d+$/)).toBeNull();
+    }
+    expectCachedUsers();
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expectCachedUsers();
+    api.GET.mockImplementation(serveNow);
+    fireEvent.click(retry);
+    await screen.findByText("2 användare");
+    expect(within(screen.getByRole("tablist")).getByText("2")).toBeTruthy();
+    expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(2);
   });
 
   it("fits a phone: page x of y instead of page numbers below the sm breakpoint", async () => {

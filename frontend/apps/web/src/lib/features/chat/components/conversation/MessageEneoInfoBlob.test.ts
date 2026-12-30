@@ -2,6 +2,7 @@ import type { InfoBlob } from "@eneo/eneo-js";
 import { render } from "svelte/server";
 import { expect, it, vi } from "vitest";
 import { Markdown } from "$lib/components/markdown/index";
+import CITATION_FORMS from "../../../../../../../../../backend/tests/fixtures/citation_forms.json";
 import MessageEneoInfoBlob from "./MessageEneoInfoBlob.svelte";
 
 const message = vi.hoisted(() => ({ references: [] as unknown[] }));
@@ -23,16 +24,28 @@ function reference(url: string | null): InfoBlob {
   } as unknown as InfoBlob;
 }
 
-function citation(url: string | null): string {
+function citation(url: string | null, tag = '<inref id="aaaaaaaa"/>'): string {
   message.references = [reference(url)];
   return render(Markdown, {
     props: {
-      source: 'Se <inref id="aaaaaaaa"/>',
+      source: `Se ${tag}.`,
       references: message.references as InfoBlob[],
       customRenderers: { inref: MessageEneoInfoBlob }
     }
   }).body;
 }
+
+it.each([
+  ...CITATION_FORMS.map((form) => form.replace("{}", "aaaaaaaa")),
+  '<inref id="AAAAAAAA"/>'
+])("shows the source of %j, and nothing else", (tag) => {
+  const text = citation(null, tag)
+    .replace(/<!--.*?-->|<[^>]*>/gs, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  expect(text).toBe("Se 1: Riktlinje .");
+});
 
 it("links a citation to a stored http(s) address", () => {
   expect(citation("https://kommun.se/riktlinje")).toContain('href="https://kommun.se/riktlinje"');

@@ -43,6 +43,7 @@ class Questions(BasePublic):
 
     question: Mapped[str] = mapped_column()
     answer: Mapped[str] = mapped_column()
+    answer_status: Mapped[str | None] = mapped_column(nullable=True)
     num_tokens_question: Mapped[int] = mapped_column()
     num_tokens_answer: Mapped[int] = mapped_column()
     context_prompt_tokens: Mapped[Optional[int]] = mapped_column(nullable=True)

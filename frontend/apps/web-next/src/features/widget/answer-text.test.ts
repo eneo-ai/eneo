@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { answerText } from "./answer-text";
 
 describe("answerText", () => {
+  it("reads a date after a broken citation", () => {
+    expect(answerText('Ansök <inref id="a5477f85.31/03.')).toContain("31/03.");
+  });
+
   it("reads the words without Markdown syntax or citation markers", () => {
     expect(
       answerText(
-        'Biblioteket har **öppet** 9–17 <inref id="doc-1"/>. Se [webben](https://kommun.se) och `kod`.'
+        'Biblioteket har **öppet** 9–17 <inref id="a5477f85"/>. Se [webben](https://kommun.se) och `kod`.'
       )
     ).toBe("Biblioteket har öppet 9–17. Se webben och kod.");
   });
@@ -47,6 +51,10 @@ describe("answerText", () => {
 
   it("is empty for an answer with nothing to read", () => {
     expect(answerText("")).toBe("");
-    expect(answerText('<inref id="doc-1"/>')).toBe("");
+    expect(answerText('<inref id="a5477f85"/>')).toBe("");
+  });
+
+  it("does not read out a reference that the answer was stopped in", () => {
+    expect(answerText('Öppet 9–17 <inref id="a54')).toBe("Öppet 9–17");
   });
 });

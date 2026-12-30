@@ -12,3 +12,8 @@ export function parseRetentionDays(value: string): number | null | undefined {
   const days = Number(value);
   return days >= 1 && days <= RETENTION_MAX_DAYS ? days : undefined;
 }
+
+/** What is typed as it is saved: `007` is 7. Text that is not valid stays as it is. */
+export function cleanRetentionDays(value: string): string {
+  return parseRetentionDays(value)?.toString() ?? value;
+}

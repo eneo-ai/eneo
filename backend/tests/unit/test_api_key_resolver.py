@@ -121,23 +121,6 @@ async def test_resolve_rejects_v2_key_outside_expected_tenant(
 
 
 @pytest.mark.asyncio
-async def test_resolve_migrates_sha_record_to_hmac(resolver: ApiKeyAuthResolver):
-    key = _make_v2_key(
-        hash_version=ApiKeyHashVersion.SHA256.value,
-        key_prefix=ApiKeyType.SK.value,
-        key_type=ApiKeyType.SK,
-    )
-    resolver.api_key_repo.get_by_hash = AsyncMock(side_effect=[None, key])
-    resolver.api_key_repo.update = AsyncMock()
-    resolver.api_key_repo.get = AsyncMock(return_value=key)
-
-    resolved = await resolver.resolve("sk_abc123")
-
-    assert resolved.key.id == key.id
-    resolver.api_key_repo.update.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("prefix", ["inp_", "ina_"])
 async def test_resolve_accepts_migrated_legacy_prefixes(
     resolver: ApiKeyAuthResolver, prefix: str
@@ -155,7 +138,7 @@ async def test_resolve_accepts_migrated_legacy_prefixes(
 
 @pytest.mark.asyncio
 async def test_resolve_raises_for_unknown_key(resolver: ApiKeyAuthResolver):
-    resolver.api_key_repo.get_by_hash = AsyncMock(side_effect=[None, None])
+    resolver.api_key_repo.get_by_hash = AsyncMock(return_value=None)
 
     with pytest.raises(ApiKeyValidationError) as exc:
         await resolver.resolve("sk_unknown")

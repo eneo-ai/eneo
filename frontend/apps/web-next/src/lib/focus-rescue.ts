@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
 /*
  * When an action removes the focused element (a row that left the list after
@@ -44,7 +44,8 @@ function isHiddenMenu(menu: Element): boolean {
  * Where Astryx put focus when a dialog closed with its opener gone: its own
  * stand-in for the opener (a neighbour of it, an ancestor, the page's main
  * region). The page that removed the opener knows better where focus belongs,
- * so focus there counts as lost until it moves or the user acts.
+ * so focus there counts as lost until it moves or the user acts. The same goes
+ * for what took focus after a part that left (`useFocusHandover`).
  */
 let standIn: Element | null = null;
 /** What a rescue focused last. A report that comes after it must not take it for a stand-in. */
@@ -238,4 +239,39 @@ export function useFocusRescue(): (target: FocusRescueTarget) => void {
     return rescuer.unmount;
   }, [rescuer]);
   return rescuer.rescue;
+}
+
+/**
+ * Where the focus of a part that leaves can go: the nearest element around it that
+ * takes focus (a panel or a list with tabIndex -1, else the page's `main`), or the
+ * title of the dialog it is in.
+ */
+function placeAround(part: HTMLElement): HTMLElement | null {
+  const place = part.parentElement?.closest<HTMLElement>("[tabindex], dialog") ?? null;
+  return place?.matches("dialog:not([tabindex])")
+    ? place.querySelector<HTMLElement>(":is(h1, h2, h3)[tabindex]")
+    : place;
+}
+
+/**
+ * Hands focus on when the calling component leaves the page with it: `part` is its
+ * element. For a part that goes by itself once something has loaded, on whatever page
+ * it is ("Try again"): there is no time limit, and what the user presses meanwhile does
+ * not end it, as it does a rescue. A page that knows a better place still decides: its
+ * rescue goes first, and one it asks for later moves focus on.
+ */
+export function useFocusHandover(part: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const element = part.current;
+    return () => {
+      // React takes the element out after this, so focus is still in it.
+      if (!element?.contains(document.activeElement)) return;
+      const place = placeAround(element);
+      requestAnimationFrame(() => {
+        if (!place?.isConnected || !isFocusLost()) return;
+        place.focus({ preventScroll: true });
+        notifyOpenerGone();
+      });
+    };
+  }, [part]);
 }

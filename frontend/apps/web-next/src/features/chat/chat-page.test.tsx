@@ -748,12 +748,21 @@ describe("ChatPage while an answer streams", () => {
       );
       if (newerDraft) fireEvent.change(composer(), { target: { value: "Mitt nästa utkast" } });
       await act(async () => {
-        stream.enqueue({ type: "data-error", data: { code: 9003 } });
-        stream.enqueue({ type: "error", errorText: "Context window exceeded" });
+        stream.enqueue({
+          type: "data-error",
+          data: { code: 400, reason: "provider_context_window_exceeded" }
+        });
+        stream.enqueue({ type: "error", errorText: "Backend text" });
         stream.close();
       });
-      await screen.findByText(/Din input är för stor för denna modell/);
+      await screen.findByText(/^Det här är mer än modellen klarar/);
       expect(composer().value).toBe(newerDraft ? "Mitt nästa utkast" : "Vilken gräns gäller?");
+      // Said of the refused question, never of what was written after it, and
+      // still there while the question is being shortened.
+      const kept = () => screen.queryByText("Det du skrev finns kvar i textfältet.") !== null;
+      expect(kept()).toBe(!newerDraft);
+      fireEvent.change(composer(), { target: { value: "Vilken gräns?" } });
+      expect(kept()).toBe(!newerDraft);
       const log = within(screen.getByRole("log"));
       expect(log.getByText("Vilken gräns gäller?")).toBeTruthy();
       expect(log.getByRole("button", { name: "Ny konversation" })).toBeTruthy();

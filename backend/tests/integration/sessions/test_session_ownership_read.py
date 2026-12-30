@@ -27,7 +27,8 @@ from tests.integration.flows.statement_capture_support import (
 
 pytestmark = pytest.mark.integration
 
-_TURNS = re.compile(r"\bFROM questions\s")
+# A deletion locks the turns by their ids, which reads none of them.
+_TURNS = re.compile(r"(?<!SELECT questions\.id \n)\bFROM questions\s")
 
 
 @pytest.fixture

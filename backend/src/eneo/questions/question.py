@@ -352,7 +352,12 @@ class QuestionAdd(QuestionBase):
         return self
 
 
+# Null for older answers and while the first answer is still being written.
+AnswerStatus = Literal["complete", "incomplete"]
+
+
 class Question(QuestionAdd, InDB):
+    answer_status: AnswerStatus | None = None
     widget_specialist_answers: list[WidgetSpecialistAnswer] = Field(
         default_factory=list[WidgetSpecialistAnswer]
     )
@@ -407,6 +412,10 @@ class Question(QuestionAdd, InDB):
 
 
 class Message(QuestionBase, InDB):
+    answer_status: AnswerStatus | None = Field(
+        default=None,
+        description="Whether the answer finished. Null when no outcome was recorded.",
+    )
     widget_specialist_answers: list[WidgetSpecialistAnswer] = Field(
         default_factory=list[WidgetSpecialistAnswer]
     )

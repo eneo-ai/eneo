@@ -3,6 +3,9 @@ import { expect, test } from "./csp";
 import { sessionResponseHeaders } from "./helpers";
 import type { ActionConfig, AuditLog, CategoryConfig } from "../src/features/admin/audit/audit";
 
+// A reader in Sweden: the day there starts the evening before in UTC.
+test.use({ timezoneId: "Europe/Stockholm" });
+
 test("combines actor, action, text and dates through the real audit API and restores an expired access gate", async ({
   page,
   context
@@ -58,8 +61,9 @@ test("combines actor, action, text and dates through the real audit API and rest
   const query = new URL(response.url()).searchParams;
   expect(query.get("actions")).toBe(log!.action);
   expect(query.get("search")).toBe(text);
-  expect(query.get("from_date")).toBe("2020-01-01");
-  expect(query.get("to_date")).toBe("2099-01-01");
+  // The chosen days, from the reader's midnight to the last instant before the next one.
+  expect(query.get("from_date")).toBe("2019-12-31T23:00:00.000Z");
+  expect(query.get("to_date")).toBe("2099-01-01T22:59:59.999999Z");
   const result = (await response.json()) as { logs: AuditLog[]; total_count: number };
   expect(result.total_count).toBeGreaterThan(0);
   expect(

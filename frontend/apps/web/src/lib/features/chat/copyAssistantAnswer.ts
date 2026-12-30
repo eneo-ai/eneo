@@ -2,18 +2,15 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 
 import type { Settings } from "@eneo/eneo-js";
+import { stripInrefs } from "./inrefBuffer";
 
 export type AssistantCopyFormat = "markdown" | "richtext";
 
 const DEFAULT_COPY_FORMAT: AssistantCopyFormat = "markdown";
 const COPY_FORMAT_SETTING_KEY = "preferred_text_format";
 
-function sanitizeMarkdownForHtml(markdown: string): string {
-  return markdown.replace(/<inref\s+id="[^"]+"(?:\s*\/?>|\s*><\/inref>)/g, "");
-}
-
 function getSanitizedRichTextHtml(markdown: string): string {
-  const rendered = marked.parse(sanitizeMarkdownForHtml(markdown), {
+  const rendered = marked.parse(markdown, {
     gfm: true,
     breaks: true
   }) as string;
@@ -44,12 +41,13 @@ export function setPreferredAssistantCopyFormat(
 }
 
 export async function copyAssistantAnswer(answer: string, format: AssistantCopyFormat) {
+  const markdown = stripInrefs(answer);
   if (format === "markdown") {
-    await navigator.clipboard.writeText(answer);
+    await navigator.clipboard.writeText(markdown);
     return;
   }
 
-  const html = getSanitizedRichTextHtml(answer);
+  const html = getSanitizedRichTextHtml(markdown);
   const plainText = getPlainTextFromHtml(html);
 
   if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {

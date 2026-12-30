@@ -772,6 +772,9 @@
       file: MessageDocumentLink
     }}
   />
+  {#if message.answer_status === "incomplete"}
+    <p class="text-secondary text-sm">{m.chat_answer_incomplete()}</p>
+  {/if}
   {#if message.consultations?.length}
     <ConsultationTrace consultations={message.consultations} streaming={isStreamingTurn} />
   {/if}

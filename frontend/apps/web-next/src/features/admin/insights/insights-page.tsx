@@ -170,40 +170,53 @@ function Delta({ current, prior }: { current: number; prior?: number }) {
 function ActivityCards({ range, compare }: { range: InsightRange; compare: boolean }) {
   const t = useTranslations();
   const format = useFormatter();
-  const { data, isPending } = useQuery(
-    insightActivityQueryOptions(browserApi, insightPeriod(range))
-  );
+  const query = useQuery(insightActivityQueryOptions(browserApi, insightPeriod(range)));
   const prior = useQuery({
     ...insightActivityQueryOptions(browserApi, insightPeriod(previousInsightRange(range))),
     enabled: compare
   });
-  if (isPending) return <LoadingState rows={1} height={96} />;
-  if (!data) return null;
   const priorData = compare ? prior.data : undefined;
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      <Card className="flex flex-col gap-1 p-4 sm:p-6">
-        <span className="text-muted-foreground text-sm">{t("active_assistants")}</span>
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tabular-nums">
-            {format.number(data.active_assistant_count)} /{" "}
-            {format.number(data.total_trackable_assistants)}
-          </span>
-          <Delta current={data.active_assistant_count} prior={priorData?.active_assistant_count} />
-        </span>
-      </Card>
-      <Card className="flex flex-col gap-1 p-4 sm:p-6">
-        <span className="text-muted-foreground text-sm">{t("active_users")}</span>
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tabular-nums">
-            {format.number(data.active_user_count)}
-          </span>
-          <Delta current={data.active_user_count} prior={priorData?.active_user_count} />
-        </span>
-      </Card>
-      <Stat label={t("total_assistants")} value={format.number(data.total_trackable_assistants)} />
-    </div>
+    <QueryStateBoundary query={query} rows={1} height={96}>
+      {(data) => (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Card className="flex flex-col gap-1 p-4 sm:p-6">
+              <span className="text-muted-foreground text-sm">{t("active_assistants")}</span>
+              <span className="flex items-baseline gap-2">
+                <span className="text-3xl font-semibold tabular-nums">
+                  {format.number(data.active_assistant_count)} /{" "}
+                  {format.number(data.total_trackable_assistants)}
+                </span>
+                <Delta
+                  current={data.active_assistant_count}
+                  prior={priorData?.active_assistant_count}
+                />
+              </span>
+            </Card>
+            <Card className="flex flex-col gap-1 p-4 sm:p-6">
+              <span className="text-muted-foreground text-sm">{t("active_users")}</span>
+              <span className="flex items-baseline gap-2">
+                <span className="text-3xl font-semibold tabular-nums">
+                  {format.number(data.active_user_count)}
+                </span>
+                <Delta current={data.active_user_count} prior={priorData?.active_user_count} />
+              </span>
+            </Card>
+            <Stat
+              label={t("total_assistants")}
+              value={format.number(data.total_trackable_assistants)}
+            />
+          </div>
+          {compare ? (
+            <QueryStateBoundary query={prior} rows={1}>
+              {() => null}
+            </QueryStateBoundary>
+          ) : null}
+        </>
+      )}
+    </QueryStateBoundary>
   );
 }
 

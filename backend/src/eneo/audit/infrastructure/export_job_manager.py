@@ -1,11 +1,13 @@
 """Redis-backed manager for tracking async audit log export jobs."""
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, cast
 from uuid import UUID
 
 import redis.asyncio as aioredis
+from redis.asyncio.client import Pipeline
 
 from eneo.audit.domain.export_job import (
     ExportJob,
@@ -24,11 +26,8 @@ class ExportJobManager:
     Key pattern: audit_export:{tenant_id}:{job_id}
     TTL: 24 hours (configurable via export_max_age_hours)
 
-    Provides atomic operations for:
-    - Job creation and tracking
-    - Progress updates
-    - Cancellation signaling
-    - Concurrency limiting per tenant
+    The API and worker share a single job record. A cancellation is a terminal
+    transition on that record, so it cannot expire independently of the job.
     """
 
     KEY_PREFIX = "audit_export"
@@ -99,22 +98,53 @@ class ExportJobManager:
         return job
 
     async def get_job(self, tenant_id: UUID, job_id: UUID) -> Optional[ExportJob]:
-        """Get job status by ID.
+        return await self._read_job(self._job_key(tenant_id, job_id))
 
-        Args:
-            tenant_id: Tenant ID (for key construction and validation)
-            job_id: Job ID to retrieve
+    @staticmethod
+    def _decode_job(data: str | bytes) -> ExportJob:
+        job = ExportJob.from_redis_dict(cast(ExportJobRedisDict, json.loads(data)))
+        # An earlier API could leave a queued job pending with only the flag set.
+        if job.cancelled:
+            job.status = ExportJobStatus.CANCELLED
+        return job
 
-        Returns:
-            ExportJob if found, None otherwise
+    async def _read_job(self, key: str) -> Optional[ExportJob]:
+        data = await self.redis.get(key)
+        return self._decode_job(data) if data else None
+
+    async def _update_active_job(
+        self, tenant_id: UUID, job_id: UUID, change: Callable[[ExportJob], None]
+    ) -> Optional[ExportJob]:
+        """Return the winning state, even when another writer finished first.
+
+        Redis watches the job and retries the read and change if it was modified
+        before EXEC. A late writer cannot revive a cancelled or expired export.
         """
         key = self._job_key(tenant_id, job_id)
-        data = await self.redis.get(key)
 
-        if not data:
-            return None
+        async def update(pipe: Pipeline) -> Optional[ExportJob]:
+            data = await pipe.get(key)
+            if not data:
+                return None
+            job = self._decode_job(data)
+            if job.is_terminal():
+                return job
 
-        return ExportJob.from_redis_dict(cast(ExportJobRedisDict, json.loads(data)))
+            change(job)
+            value = json.dumps(job.to_redis_dict())
+            pipe.multi()
+            if job.status is ExportJobStatus.CANCELLED:
+                pipe.set(key, value, keepttl=True)
+            else:
+                pipe.setex(key, self._calculate_ttl_seconds(), value)
+            return job
+
+        # With value_from_callable Redis returns the callback result, not the
+        # list of replies from EXEC included in the client's return annotation.
+        return cast(
+            ExportJob | None,
+            await self.redis.transaction(update, key, value_from_callable=True),
+        )
 
     async def update_progress(
         self,
@@ -136,34 +166,23 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
-        if not job:
-            return None
 
-        job.processed_records = processed_records
-        job.total_records = total_records
+        def report(job: ExportJob) -> None:
+            job.processed_records = processed_records
+            job.total_records = total_records
 
-        # Calculate progress percentage
-        if total_records > 0:
-            job.progress = min(99, int((processed_records / total_records) * 100))
-        else:
-            job.progress = 0
+            # Calculate progress percentage
+            if total_records > 0:
+                job.progress = min(99, int((processed_records / total_records) * 100))
+            else:
+                job.progress = 0
 
-        # Ensure job is in PROCESSING state
-        if job.status == ExportJobStatus.PENDING:
-            job.status = ExportJobStatus.PROCESSING
-            job.started_at = datetime.now(timezone.utc)
+            # Ensure job is in PROCESSING state
+            if job.status == ExportJobStatus.PENDING:
+                job.status = ExportJobStatus.PROCESSING
+                job.started_at = datetime.now(timezone.utc)
 
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
-        await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
-        )
-
-        return job
+        return await self._update_active_job(tenant_id, job_id, report)
 
     async def mark_processing(
         self,
@@ -179,31 +198,12 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
-        if not job:
-            return None
 
-        job.status = ExportJobStatus.PROCESSING
-        job.started_at = datetime.now(timezone.utc)
+        def start(job: ExportJob) -> None:
+            job.status = ExportJobStatus.PROCESSING
+            job.started_at = datetime.now(timezone.utc)
 
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
-        await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
-        )
-
-        logger.info(
-            "Export job started processing",
-            extra={
-                "job_id": str(job_id),
-                "tenant_id": str(tenant_id),
-            },
-        )
-
-        return job
+        return await self._update_active_job(tenant_id, job_id, start)
 
     async def complete_job(
         self,
@@ -225,39 +225,17 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
-        if not job:
-            return None
 
-        job.status = ExportJobStatus.COMPLETED
-        job.progress = 100
-        job.processed_records = total_records
-        job.total_records = total_records
-        job.file_path = file_path
-        job.file_size_bytes = file_size_bytes
-        job.completed_at = datetime.now(timezone.utc)
+        def complete(job: ExportJob) -> None:
+            job.status = ExportJobStatus.COMPLETED
+            job.progress = 100
+            job.processed_records = total_records
+            job.total_records = total_records
+            job.file_path = file_path
+            job.file_size_bytes = file_size_bytes
+            job.completed_at = datetime.now(timezone.utc)
 
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
-        await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
-        )
-
-        logger.info(
-            "Export job completed",
-            extra={
-                "job_id": str(job_id),
-                "tenant_id": str(tenant_id),
-                "file_path": file_path,
-                "file_size_bytes": file_size_bytes,
-                "total_records": total_records,
-            },
-        )
-
-        return job
+        return await self._update_active_job(tenant_id, job_id, complete)
 
     async def fail_job(
         self,
@@ -275,118 +253,34 @@ class ExportJobManager:
         Returns:
             Updated ExportJob if found, None otherwise
         """
-        job = await self.get_job(tenant_id, job_id)
-        if not job:
-            return None
 
-        job.status = ExportJobStatus.FAILED
-        job.error_message = error_message
-        job.completed_at = datetime.now(timezone.utc)
+        def fail(job: ExportJob) -> None:
+            job.status = ExportJobStatus.FAILED
+            job.error_message = error_message
+            job.completed_at = datetime.now(timezone.utc)
 
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
-        await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
-        )
-
-        logger.error(
-            "Export job failed",
-            extra={
-                "job_id": str(job_id),
-                "tenant_id": str(tenant_id),
-                "error_message": error_message,
-            },
-        )
-
-        return job
+        return await self._update_active_job(tenant_id, job_id, fail)
 
     async def set_cancelled(
         self,
         tenant_id: UUID,
         job_id: UUID,
     ) -> bool:
-        """Signal a job to be cancelled.
+        """Accept cancellation once and acknowledge a retry of the same request."""
 
-        Sets the cancelled flag which the worker checks periodically.
-        The worker will then stop processing and mark the job as CANCELLED.
+        def cancel(job: ExportJob) -> None:
+            job.status = ExportJobStatus.CANCELLED
+            job.cancelled = True
+            job.completed_at = datetime.now(timezone.utc)
 
-        Args:
-            tenant_id: Tenant ID
-            job_id: Job ID
-
-        Returns:
-            True if job was found and can be cancelled, False otherwise
-        """
-        job = await self.get_job(tenant_id, job_id)
-        if not job:
+        job = await self._update_active_job(tenant_id, job_id, cancel)
+        if job is None or job.status is not ExportJobStatus.CANCELLED:
             return False
-
-        if not job.can_be_cancelled():
-            return False
-
-        job.cancelled = True
-
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
-        await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
-        )
-
         logger.info(
-            "Export job cancellation requested",
-            extra={
-                "job_id": str(job_id),
-                "tenant_id": str(tenant_id),
-            },
+            "Export cancellation accepted",
+            extra={"job_id": str(job_id), "tenant_id": str(tenant_id)},
         )
-
         return True
-
-    async def mark_cancelled(
-        self,
-        tenant_id: UUID,
-        job_id: UUID,
-    ) -> Optional[ExportJob]:
-        """Mark job as cancelled (called by worker when it stops).
-
-        Args:
-            tenant_id: Tenant ID
-            job_id: Job ID
-
-        Returns:
-            Updated ExportJob if found, None otherwise
-        """
-        job = await self.get_job(tenant_id, job_id)
-        if not job:
-            return None
-
-        job.status = ExportJobStatus.CANCELLED
-        job.completed_at = datetime.now(timezone.utc)
-
-        key = self._job_key(tenant_id, job_id)
-        ttl = self._calculate_ttl_seconds()
-
-        await self.redis.setex(
-            key,
-            ttl,
-            json.dumps(job.to_redis_dict()),
-        )
-
-        logger.info(
-            "Export job cancelled",
-            extra={
-                "job_id": str(job_id),
-                "tenant_id": str(tenant_id),
-            },
-        )
-
-        return job
 
     async def is_cancelled(
         self,
@@ -405,13 +299,10 @@ class ExportJobManager:
             True if job should be cancelled, False otherwise
         """
         job = await self.get_job(tenant_id, job_id)
-        if not job:
-            return True  # Job not found, treat as cancelled
-
-        return job.cancelled
+        return job is None or job.status is ExportJobStatus.CANCELLED
 
     async def count_active_jobs(self, tenant_id: UUID) -> int:
-        """Count active (non-terminal) export jobs for a tenant.
+        """Count the export jobs of a tenant that wait or run.
 
         Used for concurrency limiting.
 
@@ -419,7 +310,7 @@ class ExportJobManager:
             tenant_id: Tenant ID
 
         Returns:
-            Number of pending or processing jobs
+            Number of pending or processing jobs, as `get_job` tells it
         """
         pattern = self._tenant_jobs_pattern(tenant_id)
         cursor = 0
@@ -433,11 +324,9 @@ class ExportJobManager:
             )
 
             for key in keys:
-                data = await self.redis.get(key)
-                if data:
-                    job = ExportJob.from_redis_dict(json.loads(data))
-                    if not job.is_terminal():
-                        active_count += 1
+                job = await self._read_job(key)
+                if job and not job.is_terminal():
+                    active_count += 1
 
             if cursor == 0:
                 break
@@ -481,11 +370,9 @@ class ExportJobManager:
             )
 
             for key in keys:
-                data = await self.redis.get(key)
-                if data:
-                    job = ExportJob.from_redis_dict(json.loads(data))
-                    if job.expires_at <= now:
-                        expired_jobs.append(job)
+                job = await self._read_job(key)
+                if job and job.expires_at <= now:
+                    expired_jobs.append(job)
 
             if cursor == 0:
                 break

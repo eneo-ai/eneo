@@ -648,7 +648,7 @@ describe("ChatService failed answers", () => {
     await chat.askQuestion("Hello");
 
     expect(chat.currentConversation.messages.at(-1)?.answer).toBe(
-      m.provider_failure_connection_lost()
+      `Hej\n\n${m.provider_failure_connection_lost()}`
     );
   });
 
@@ -674,9 +674,10 @@ describe("ChatService failed answers", () => {
 
     it.each([
       { scenario: "before the first frame", displayed: "", pending: "Partial answer" },
-      { scenario: "between frames", displayed: "First part", pending: " tail<inref" },
+      { scenario: "between frames", displayed: "First part", pending: " tail" },
+      { scenario: "in a citation", displayed: "First part", pending: ' tail<inref id="a5' },
       { scenario: "with only a pending citation", displayed: "", pending: "<inref" }
-    ])("shows only the error $scenario", async ({ displayed, pending }) => {
+    ])("keeps the text above the error when it fails $scenario", async ({ displayed, pending }) => {
       const ask = vi.fn().mockImplementation(async ({ callbacks }) => {
         await callbacks.onOpen();
         callbacks.onFirstChunk({
@@ -696,9 +697,10 @@ describe("ChatService failed answers", () => {
 
       await chat.askQuestion("Hello");
 
+      const read = displayed + pending.split("<")[0];
       expect(chat.currentConversation.messages).toHaveLength(1);
       expect(chat.currentConversation.messages[0].answer).toBe(
-        m.provider_failure_connection_lost()
+        (read && `${read}\n\n`) + m.provider_failure_connection_lost()
       );
     });
 
