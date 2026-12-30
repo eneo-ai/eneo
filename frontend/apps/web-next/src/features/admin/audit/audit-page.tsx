@@ -5,7 +5,6 @@ import { pushUrl, replaceUrl, usePathname, useSearchParams } from "@/lib/navigat
 import { useTranslations } from "use-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
-import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
 import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
@@ -51,7 +50,6 @@ function LogsTab() {
     placeholderData: keepPreviousData
   });
   const { data, error, isPlaceholderData } = logsQuery;
-  const failed = blockingError(logsQuery);
 
   // 401 = no active access session; show the justification gate instead. When
   // the session ends while the log is open, focus follows to the gate.
@@ -73,18 +71,19 @@ function LogsTab() {
     replaceUrl(query ? `${pathname}?${query}` : pathname);
   }
 
-  const {
-    answer: counted,
-    lastPage,
-    isPastTheEnd
-  } = useNumberedPages(logsQuery, {
+  const { summary, lastPage, hideData } = useNumberedPages(logsQuery, {
     list: { ...filters, page: undefined },
     page: filters.page,
     countRows: (answer) => answer.total_count,
     countPages: (answer) => answer.total_pages,
+    pageRows: (answer) => ({
+      offset: (answer.page - 1) * answer.page_size,
+      length: answer.logs.length
+    }),
     turnTo: (page) => patchFilters({ page })
   });
-  const shownPage = data && !failed ? data.page : filters.page;
+  const failed = blockingError(logsQuery, hideData);
+  const shownPage = data && !hideData && !failed ? data.page : filters.page;
 
   return (
     <>
@@ -113,11 +112,9 @@ function LogsTab() {
             aria-busy={isPlaceholderData || undefined}
             className={cn(isPlaceholderData && !failed && "opacity-60 transition-opacity")}
           >
-            <QueryStateBoundary query={logsQuery} rows={5}>
+            <QueryStateBoundary query={logsQuery} hideData={hideData} rows={5}>
               {(page) =>
-                isPastTheEnd ? (
-                  <LoadingState rows={5} />
-                ) : page.logs.length === 0 ? (
+                page.logs.length === 0 ? (
                   <EmptyState title={t("audit_no_logs_found")} />
                 ) : (
                   <AuditTable logs={page.logs} />
@@ -126,11 +123,12 @@ function LogsTab() {
             </QueryStateBoundary>
           </div>
 
-          {counted && lastPage > 1 && (
+          {lastPage > 1 && (
             <div className="flex items-center justify-between">
               {/* The page in view: while the next one loads, still the one before it. */}
               <span className="text-muted-foreground text-sm">
-                {t("page")} {Math.min(shownPage, lastPage)} / {lastPage} · {counted.total_count}
+                {t("page")} {Math.min(shownPage, lastPage)} / {lastPage}
+                {summary && ` · ${summary.total_count}`}
               </span>
               <Pagination
                 variant="none"

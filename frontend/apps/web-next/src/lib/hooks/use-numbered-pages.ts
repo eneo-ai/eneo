@@ -45,6 +45,7 @@ export function useNumberedPages<T>(
     page,
     countRows,
     countPages,
+    pageRows,
     turnTo
   }: {
     /** What the number of pages depends on: the filters, not the order or the page. */
@@ -54,6 +55,8 @@ export function useNumberedPages<T>(
     countRows: (answer: T) => number;
     /** How many pages an answer says that there are. */
     countPages: (answer: T) => number;
+    /** The actual rows returned, before reconciling them with any later count. */
+    pageRows: (answer: T) => { offset: number; length: number };
     /** Goes to the last page, from one past the end. */
     turnTo: (page: number) => void;
   }
@@ -64,7 +67,8 @@ export function useNumberedPages<T>(
   const lastPage = Math.max(1, answer === undefined ? 1 : countPages(answer));
 
   const isRead = data !== undefined && !isPlaceholderData;
-  const isOutdated = isRead && answer !== undefined && countRows(data) !== countRows(answer);
+  const total = answer === undefined ? undefined : countRows(answer);
+  const isOutdated = isRead && total !== undefined && countRows(data) !== total;
   // Past the end by its own count, or by that of a page that was read later.
   const isGone = isRead && page > Math.min(lastPage, Math.max(1, countPages(data)));
   const [gone, setGone] = useState<T>();
@@ -85,30 +89,29 @@ export function useNumberedPages<T>(
     return () => queryClient.removeQueries({ predicate: ({ state }) => state.data === data });
   }, [queryClient, isGone, data]);
 
+  const rows = data === undefined ? undefined : pageRows(data);
+  // An old empty page isn't evidence of an empty list. Let the query boundary
+  // handle the read and any failure as it would if there were no cached page.
+  const hideData =
+    isGone ||
+    (isPlaceholderData && data === gone) ||
+    (rows?.length === 0 && (isPlaceholderData || isOutdated));
+
+  // A nonempty cached page stays visible. Its last row must fit the latest
+  // total before we can print that total anywhere alongside it, even in a tab.
+  const end = rows ? rows.offset + rows.length : 0;
+  const canShowTotal = !hideData && total !== undefined && end <= total;
+  const range =
+    isRead && canShowTotal && rows && rows.length > 0
+      ? { start: rows.offset + 1, end, total }
+      : null;
+
   return {
-    /**
-     * The last answer about the list. What is said about the whole of it comes from here, as
-     * the number of pages does: the page in view may have been read earlier.
-     */
-    answer,
+    /** The pager follows the latest answer even when its total cannot be displayed. */
     lastPage,
-    /**
-     * Describe the rows actually on screen. A placeholder belongs to another page,
-     * and a cached page can extend past the latest count even after a failed refresh.
-     * Keep the rows and pager in both cases, but never shorten the range to fit.
-     */
-    visibleRange(offset: number, length: number) {
-      if (!isRead || isGone || answer === undefined || length === 0) return null;
-      const total = countRows(answer);
-      const end = offset + length;
-      return end <= total ? { start: offset + 1, end, total } : null;
-    },
-    /**
-     * What is in view is a page past the end, also while the last page loads: that it
-     * has no rows says nothing about the list.
-     */
-    isPastTheEnd: data !== undefined && data === gone,
-    /** What is in view is this page, and it counts what the last answer counts. */
-    isSettled: isRead && !isGone && !isOutdated
+    summary: canShowTotal ? answer : undefined,
+    range,
+    hideData,
+    isSettled: isRead && canShowTotal && !isOutdated
   };
 }

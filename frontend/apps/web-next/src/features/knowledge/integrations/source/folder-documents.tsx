@@ -19,7 +19,6 @@ import { Table } from "@/components/astryx/table";
 import { TextInput } from "@/components/astryx/text-input";
 import { ClientTime, useClientTimeText } from "@/components/composites/client-time";
 import { QueryStateBoundary } from "@/components/composites/query-state";
-import { LoadingState } from "@/components/composites/loading-state";
 import { browserApi } from "@/lib/api/browser";
 import { MEDIA } from "@/lib/breakpoints";
 import { formatBytes } from "@/lib/format";
@@ -273,24 +272,19 @@ export function FolderDocuments({
     onSortChange: (next) => {
       setSort(next.length > 0 ? next : DEFAULT_SORT);
       setPage(1);
+      rescue(sectionRef.current);
     },
     allowUnsortedState: false
   });
 
-  const data = documents.data;
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
-  const {
-    answer: counted,
-    visibleRange,
-    lastPage,
-    isPastTheEnd,
-    isSettled
-  } = useNumberedPages(documents, {
+  const { summary, range, lastPage, hideData, isSettled } = useNumberedPages(documents, {
     list: [item.id, q],
     page,
     countRows: (answer) => answer.total_count,
     countPages: (answer) => Math.ceil(answer.total_count / DOCUMENTS_PAGE_SIZE),
+    pageRows: ({ offset, items }) => ({ offset, length: items.length }),
     turnTo: setPage
   });
 
@@ -310,7 +304,6 @@ export function FolderDocuments({
         : state === "never"
           ? t("integration_documents_empty_never_synced")
           : t("integration_documents_empty_synced");
-  const range = data && visibleRange(data.offset, data.items.length);
   const rangeText = range
     ? t("integration_documents_showing_range", {
         from: range.start,
@@ -462,14 +455,13 @@ export function FolderDocuments({
 
           <QueryStateBoundary
             query={documents}
+            hideData={hideData}
             rows={5}
             loadingLabel={t("integration_documents_loading")}
             errorTitle={t("integration_documents_load_failed")}
           >
             {(data) =>
-              isPastTheEnd ? (
-                <LoadingState label={t("integration_documents_loading")} rows={5} />
-              ) : data.items.length > 0 ? (
+              data.items.length > 0 ? (
                 <div aria-busy={documents.isFetching || undefined}>
                   <Table
                     data={data.items}
@@ -490,9 +482,9 @@ export function FolderDocuments({
           {rangeText !== null || lastPage > 1 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <p className="text-ax-text-secondary">
-                {counted && rangeText !== null
+                {summary && rangeText !== null
                   ? `${rangeText} · ${t("integration_documents_total_size", {
-                      size: formatBytes(counted.total_size, locale)
+                      size: formatBytes(summary.total_size, locale)
                     })}`
                   : null}
               </p>

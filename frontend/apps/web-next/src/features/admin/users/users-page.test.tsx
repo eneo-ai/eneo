@@ -679,6 +679,55 @@ describe("AdminUsersPage paging", () => {
     expect(screen.getByRole("tab", { name: /^Aktiva/ }).textContent).toContain("100");
   });
 
+  it("withholds both counts when the cached users outnumber the active accounts", async () => {
+    searchParams.value = "";
+    let active = 101;
+    const accounts = Array.from({ length: active }, (_, i) =>
+      user({ id: String(i), email: `user${i}@x.se` })
+    );
+    serve(({ page }) => {
+      const offset = (Number(page) - 1) * 100;
+      return {
+        items: accounts.slice(offset, Math.min(offset + 100, active)),
+        totalPages: Math.ceil(active / 100),
+        totalCount: active,
+        active
+      };
+    });
+    renderUsers();
+    await screen.findByText("101 användare");
+
+    // Two accounts were deactivated. The second page redirects to a cached, full first page.
+    active = 99;
+    const refresh = Promise.withResolvers<void>();
+    const serveNow = api.GET.getMockImplementation()!;
+    api.GET.mockImplementation(
+      async (path: string, init?: { params?: { query?: { page: number } } }) => {
+        if (path === "/api/v1/admin/users/" && init?.params?.query?.page === 1)
+          await refresh.promise;
+        return serveNow(path, init);
+      }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gå till nästa sida" }));
+    await waitFor(() =>
+      expect(api.GET.mock.calls.filter(([path]) => path === "/api/v1/admin/users/")).toHaveLength(3)
+    );
+    function expectCachedUsers() {
+      expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(100);
+      expect(screen.queryByText(/^\d+ användare$/)).toBeNull();
+      expect(within(screen.getByRole("tablist")).queryByText(/^\d+$/)).toBeNull();
+    }
+    expectCachedUsers();
+    refresh.reject(new Error("offline"));
+    const retry = await screen.findByRole("button", { name: /^Försök igen/ });
+    expectCachedUsers();
+    api.GET.mockImplementation(serveNow);
+    fireEvent.click(retry);
+    await screen.findByText("99 användare");
+    expect(within(screen.getByRole("tablist")).getByText("99")).toBeTruthy();
+    expect(screen.getAllByText(/^user\d+@x\.se$/)).toHaveLength(99);
+  });
+
   it("fits a phone: page x of y instead of page numbers below the sm breakpoint", async () => {
     setViewport("phone");
     serve(() => ({ items: users, totalPages: 12 }));

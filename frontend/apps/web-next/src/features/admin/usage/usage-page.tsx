@@ -19,7 +19,6 @@ import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "rea
 import { TextInput } from "@/components/astryx/text-input";
 import { Table } from "@/components/astryx/table";
 import { EntityAvatar } from "@/components/composites/entity-avatar";
-import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
 import { blockingError, QueryStateBoundary } from "@/components/composites/query-state";
 import { Button } from "@/components/ui/button";
@@ -527,18 +526,21 @@ function UsersTab({
     placeholderData: keepPreviousData
   });
   const {
-    visibleRange,
+    range,
     lastPage: totalPages,
-    isPastTheEnd,
+    hideData,
     isSettled
   } = useNumberedPages(usage, {
     list: [view.range, view.search],
     page: view.page,
     countRows: (answer) => answer.total_users,
     countPages: (answer) => Math.ceil(answer.total_users / USER_USAGE_PAGE_SIZE),
+    pageRows: ({ users }) => ({
+      offset: (view.page - 1) * USER_USAGE_PAGE_SIZE,
+      length: users.length
+    }),
     turnTo: (page) => onChange({ page })
   });
-  const range = visibleRange((view.page - 1) * USER_USAGE_PAGE_SIZE, usage.data?.users.length ?? 0);
   const shown = range && t("pagination_showing_range", range);
 
   // Announce the results of a new search, sort or range; not the first load,
@@ -596,11 +598,9 @@ function UsersTab({
             }}
           />
         </form>
-        <QueryStateBoundary query={usage} rows={5}>
+        <QueryStateBoundary query={usage} hideData={hideData} rows={5}>
           {(result) =>
-            isPastTheEnd ? (
-              <LoadingState rows={5} />
-            ) : result.users.length === 0 ? (
+            result.users.length === 0 ? (
               <p className="text-muted-foreground text-sm">{t("no_user_token_usage_data")}</p>
             ) : (
               <div className="flex flex-col gap-4" aria-busy={usage.isPlaceholderData || undefined}>
@@ -611,7 +611,10 @@ function UsersTab({
                   view={view}
                   rates={rates}
                   labelledBy={headingId}
-                  onSort={(sortBy, sortOrder) => onChange({ sortBy, sortOrder })}
+                  onSort={(sortBy, sortOrder) => {
+                    onChange({ sortBy, sortOrder });
+                    rescue(panelRef.current);
+                  }}
                 />
                 <CostNote ratecard={ratecard} />
               </div>

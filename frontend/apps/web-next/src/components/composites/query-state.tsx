@@ -46,9 +46,10 @@ export function blockingError(
     | "dataUpdatedAt"
     | "isFetchedAfterMount"
     | "isPlaceholderData"
-  >
+  >,
+  hideData = false
 ): boolean {
-  if (query.data !== undefined && !query.isPlaceholderData) return false;
+  if (!hideData && query.data !== undefined && !query.isPlaceholderData) return false;
   return query.isError || (query.isFetchedAfterMount && query.errorUpdatedAt > query.dataUpdatedAt);
 }
 
@@ -161,6 +162,8 @@ type LoadingProps = Pick<LoadingStateProps, "rows" | "variant" | "height"> & {
 type SingleQueryProps<T> = LoadingProps & {
   /** The query the content depends on. */
   query: QueryLike<T>;
+  /** The cached result cannot stand in for the pending read, even if that read fails. */
+  hideData?: boolean;
   /** The content, once the query has data. */
   children: (data: T) => ReactNode;
   queries?: never;
@@ -172,6 +175,7 @@ type ManyQueriesProps = LoadingProps & {
   /** The content, once every query has data (read it from the queries). */
   children: () => ReactNode;
   query?: never;
+  hideData?: never;
 };
 
 export type QueryStateBoundaryProps<T> = SingleQueryProps<T> | ManyQueriesProps;
@@ -196,7 +200,7 @@ export type QueryStateBoundaryProps<T> = SingleQueryProps<T> | ManyQueriesProps;
 export function QueryStateBoundary<T>(props: QueryStateBoundaryProps<T>) {
   const { rows, variant, height, loadingLabel, errorTitle } = props;
   const queries: readonly QueryLike[] = props.queries ?? [props.query];
-  const blocking = queries.filter(blockingError);
+  const blocking = queries.filter((query) => blockingError(query, props.hideData));
   if (blocking.length > 0) {
     return (
       <ListError
@@ -209,7 +213,7 @@ export function QueryStateBoundary<T>(props: QueryStateBoundaryProps<T>) {
       />
     );
   }
-  if (queries.some((query) => query.isPending)) {
+  if (props.hideData || queries.some((query) => query.isPending)) {
     return <LoadingState rows={rows} variant={variant} height={height} label={loadingLabel} />;
   }
   return (

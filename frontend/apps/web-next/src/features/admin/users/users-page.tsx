@@ -11,7 +11,6 @@ import { replaceUrl, usePathname, useSearchParams } from "@/lib/navigation";
 import { useFormatter, useTranslations } from "use-intl";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/composites/empty-state";
-import { LoadingState } from "@/components/composites/loading-state";
 import { PageHeader } from "@/components/composites/page-header";
 import { QueryStateBoundary } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
@@ -139,20 +138,24 @@ export function AdminUsersPage() {
     placeholderData: keepPreviousData
   });
 
-  const { data, isPlaceholderData } = usersQuery;
+  const { isPlaceholderData } = usersQuery;
   const {
-    answer: counted,
+    summary,
     lastPage: totalPages,
-    isPastTheEnd
+    hideData
   } = useNumberedPages(usersQuery, {
     list: { ...filters, page: undefined },
     page,
     countRows: (answer) => answer.metadata.total_count,
     countPages: (answer) => answer.metadata.total_pages,
+    pageRows: ({ metadata, items }) => ({
+      offset: (metadata.page - 1) * metadata.page_size,
+      length: items.length
+    }),
     turnTo: (page) => changeFilters({ page })
   });
-  const metadata = counted?.metadata;
-  const counts = (metadata ?? data?.metadata)?.counts ?? {};
+  const metadata = summary?.metadata;
+  const counts = metadata?.counts ?? {};
   const total = metadata?.total_count;
 
   // Past the backend's page cap the rest can only be reached by filtering.
@@ -365,11 +368,9 @@ export function AdminUsersPage() {
 
         <UserActionScope focusTarget={panelRef} onIssued={showIssued}>
           <div aria-busy={isPlaceholderData || undefined}>
-            <QueryStateBoundary query={usersQuery} rows={5}>
+            <QueryStateBoundary query={usersQuery} hideData={hideData} rows={5}>
               {(list) =>
-                isPastTheEnd ? (
-                  <LoadingState rows={5} />
-                ) : list.items.length === 0 ? (
+                list.items.length === 0 ? (
                   <EmptyState isAnnounced={false} title={t("no_users_found")} />
                 ) : (
                   <UserList

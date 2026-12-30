@@ -24,13 +24,14 @@ function known(...views: View[]) {
       page: 1,
       countRows: ({ pages }) => pages,
       countPages: ({ pages }) => pages,
+      pageRows: () => ({ offset: 0, length: 1 }),
       turnTo: () => {}
     })
   );
   return queries.map((query) => {
     inView = query;
     rerender();
-    return result.current.answer?.pages;
+    return result.current.summary?.pages;
   });
 }
 
@@ -52,20 +53,21 @@ function show({ rows, page: opened }: { rows: number; page: number }) {
       },
       placeholderData: keepPreviousData
     });
-    const { lastPage, isPastTheEnd, isSettled } = useNumberedPages(query, {
+    const { lastPage, hideData, isSettled } = useNumberedPages(query, {
       list: "a",
       page,
       countRows: ({ count }) => count,
       countPages: ({ count }) => Math.ceil(count / 2),
+      pageRows: ({ items }) => ({ offset: (page - 1) * 2, length: items.length }),
       turnTo: setPage
     });
-    return { page, setPage, items: query.data?.items, lastPage, isPastTheEnd, isSettled };
+    return { page, setPage, items: query.data?.items, lastPage, hideData, isSettled };
   });
   return {
     server,
     inView: () => {
-      const { page, items, lastPage, isPastTheEnd } = view.result.current;
-      return { page, items, lastPage, isPastTheEnd };
+      const { page, items, lastPage, hideData } = view.result.current;
+      return { page, items, lastPage, hideData };
     },
     isSettled: () => view.result.current.isSettled,
     shows: (items: number[]) => waitFor(() => expect(view.result.current.items).toEqual(items)),
@@ -123,16 +125,16 @@ describe("useNumberedPages", () => {
     await waitFor(() => expect(list.server.asked).toEqual([9]));
     const release = list.hold();
     await waitFor(() => expect(list.server.asked).toEqual([9, 2]));
-    expect(list.inView()).toEqual({ page: 2, items: [], lastPage: 2, isPastTheEnd: true });
+    expect(list.inView()).toEqual({ page: 2, items: [], lastPage: 2, hideData: true });
     await release();
     await list.shows([3]);
-    expect(list.inView()).toEqual({ page: 2, items: [3], lastPage: 2, isPastTheEnd: false });
+    expect(list.inView()).toEqual({ page: 2, items: [3], lastPage: 2, hideData: false });
   });
 
   it("says that a list is empty, not that it loads, when it has no pages at all", async () => {
     const list = show({ rows: 0, page: 1 });
     await list.shows([]);
-    expect(list.inView()).toEqual({ page: 1, items: [], lastPage: 1, isPastTheEnd: false });
+    expect(list.inView()).toEqual({ page: 1, items: [], lastPage: 1, hideData: false });
   });
 
   it("reads a page that was past the end again once the list has grown to it", async () => {
@@ -140,12 +142,12 @@ describe("useNumberedPages", () => {
     await waitFor(() => expect(list.server.asked).toEqual([2]));
     list.server.rows = 3;
     await list.shows([1, 2]);
-    expect(list.inView()).toEqual({ page: 1, items: [1, 2], lastPage: 2, isPastTheEnd: false });
+    expect(list.inView()).toEqual({ page: 1, items: [1, 2], lastPage: 2, hideData: false });
 
     const release = list.hold();
     list.turnTo(2);
     // As with any other page, the one before it stays in view while it loads.
-    expect(list.inView()).toEqual({ page: 2, items: [1, 2], lastPage: 2, isPastTheEnd: false });
+    expect(list.inView()).toEqual({ page: 2, items: [1, 2], lastPage: 2, hideData: false });
     await release();
     await list.shows([3]);
     expect(list.server.asked).toEqual([2, 1, 2]);
@@ -168,7 +170,7 @@ describe("useNumberedPages", () => {
 
     list.turnTo(2);
     await list.shows([3, 4]);
-    expect(list.inView()).toEqual({ page: 2, items: [3, 4], lastPage: 3, isPastTheEnd: false });
+    expect(list.inView()).toEqual({ page: 2, items: [3, 4], lastPage: 3, hideData: false });
     expect(list.server.asked).toEqual([1, 2, 1, 2]);
   });
 
