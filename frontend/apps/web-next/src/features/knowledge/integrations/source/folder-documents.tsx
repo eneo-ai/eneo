@@ -279,10 +279,11 @@ export function FolderDocuments({
 
   const state = itemState(item, progress, queued);
   const live = progress[item.id];
-  const { summary, range, lastPage, hideData, isSettled } = useNumberedPages(documents, {
+  const { range, lastPage, hideData, isSettled } = useNumberedPages(documents, {
     list: [item.id, q],
     page,
     countRows: (answer) => answer.total_count,
+    sameTotals: (cached, latest) => cached.total_size === latest.total_size,
     countPages: (answer) => Math.ceil(answer.total_count / DOCUMENTS_PAGE_SIZE),
     pageRows: ({ offset, items }) => ({ offset, length: items.length }),
     turnTo: setPage
@@ -311,6 +312,13 @@ export function FolderDocuments({
         total: range.total
       })
     : null;
+  // Read the size from the same response as the visible rows. Even a fresh
+  // response can straddle a sync between the totals query and the row query.
+  const data = documents.data;
+  const totalSize =
+    isSettled && data && data.items.reduce((bytes, row) => bytes + row.size, 0) <= data.total_size
+      ? data.total_size
+      : undefined;
   // What a search or sort the reader started led to, once it is in. Astryx's
   // Pagination announces a page turn itself; the first load and a reload after
   // a sync are not results.
@@ -482,11 +490,11 @@ export function FolderDocuments({
           {rangeText !== null || lastPage > 1 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <p className="text-ax-text-secondary">
-                {summary && rangeText !== null
+                {totalSize !== undefined && rangeText !== null
                   ? `${rangeText} · ${t("integration_documents_total_size", {
-                      size: formatBytes(summary.total_size, locale)
+                      size: formatBytes(totalSize, locale)
                     })}`
-                  : null}
+                  : rangeText}
               </p>
               {/* Never disabled while a page loads: that would take focus from the
                   pressed button. The previous page stays visible (aria-busy).

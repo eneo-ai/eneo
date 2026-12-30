@@ -36,7 +36,7 @@ function useLastAnswer<T>(
  * `query` reads the page, with `keepPreviousData` as its `placeholderData`.
  *
  * Each page is read by itself and kept for a while. One that is in view again from
- * the cache is read again when a later answer has counted other rows.
+ * the cache is read again when a later answer reports different totals.
  */
 export function useNumberedPages<T>(
   query: PageQuery<T>,
@@ -44,6 +44,7 @@ export function useNumberedPages<T>(
     list,
     page,
     countRows,
+    sameTotals,
     countPages,
     pageRows,
     turnTo
@@ -53,6 +54,8 @@ export function useNumberedPages<T>(
     page: number;
     /** How many rows an answer says that the list has. */
     countRows: (answer: T) => number;
+    /** Additional list totals that must agree even when the row count hasn't changed. */
+    sameTotals?: (cached: T, latest: T) => boolean;
     /** How many pages an answer says that there are. */
     countPages: (answer: T) => number;
     /** The actual rows returned, before reconciling them with any later count. */
@@ -68,7 +71,10 @@ export function useNumberedPages<T>(
 
   const isRead = data !== undefined && !isPlaceholderData;
   const total = answer === undefined ? undefined : countRows(answer);
-  const isOutdated = isRead && total !== undefined && countRows(data) !== total;
+  const isOutdated =
+    isRead &&
+    answer !== undefined &&
+    (countRows(data) !== total || sameTotals?.(data, answer) === false);
   // Past the end by its own count, or by that of a page that was read later.
   const isGone = isRead && page > Math.min(lastPage, Math.max(1, countPages(data)));
   const [gone, setGone] = useState<T>();
