@@ -69,9 +69,14 @@ export function OrganizationSkillPublication({
   // restart or the recovery button. Busy, a button stays enabled so it keeps
   // focus; a second press is ignored.
   const [running, setRunning] = useState<"publication" | "restart" | "recover" | null>(null);
-  const busy = running !== null;
   const [error, setError] = useState<unknown>(null);
   const [rollout, setRollout] = useState<RolloutProgress | null>(null);
+  // Restart and recovery own the update from the first count. Opening a modal
+  // while it is pending would put Stop behind the dialog when the batches start.
+  const updatingBindings =
+    running === "restart" || running === "recover" || rollout?.status === "running";
+  const publishing = running === "publication";
+  const publicationUnavailable = unsaved || updatingBindings;
   const heading = useRef<HTMLHeadingElement>(null);
   const rolloutHeading = useRef<HTMLHeadingElement>(null);
   const rescueFocus = useFocusRescue();
@@ -96,8 +101,8 @@ export function OrganizationSkillPublication({
   }, []);
 
   useEffect(() => {
-    onRolloutRunningChange?.(rollout?.status === "running");
-  }, [rollout?.status, onRolloutRunningChange]);
+    onRolloutRunningChange?.(updatingBindings);
+  }, [updatingBindings, onRolloutRunningChange]);
 
   /** For what takes the button that was pressed off the page. */
   function rescueToHeading() {
@@ -208,7 +213,7 @@ export function OrganizationSkillPublication({
   }
 
   async function changePublication() {
-    if (!action || busy || unsaved || rollout?.status === "running") return;
+    if (!action || publishing || publicationUnavailable) return;
     setRunning("publication");
     setError(null);
     const scope: RolloutScope = { assistants: false, apps: false, personalChat: false };
@@ -262,7 +267,7 @@ export function OrganizationSkillPublication({
   async function retryRollout(control: "restart" | "recover") {
     if (control === "restart" && !canRestart) return;
     const revisionId = control === "restart" ? rollout?.revisionId : publishedRevisionId;
-    if (!revisionId || rollout?.status === "running" || busy) return;
+    if (!revisionId || action || updatingBindings) return;
     setRunning(control);
     try {
       const usage = await adoption.refetch();
@@ -321,7 +326,6 @@ export function OrganizationSkillPublication({
   const status = skill.publication_state;
   const canPublish = status !== "published";
   const canUnpublish = status === "published" || status === "update_pending";
-  const unavailable = unsaved || rollout?.status === "running";
 
   return (
     <section className="space-y-4" aria-labelledby="organization-skill-publication-heading">
@@ -360,7 +364,7 @@ export function OrganizationSkillPublication({
       </dl>
       <div className="flex flex-wrap gap-2">
         {canPublish && (
-          <Button disabled={unavailable} onClick={openPublication}>
+          <Button disabled={publicationUnavailable} onClick={openPublication}>
             {t(
               status === "update_pending"
                 ? "organization_skills_publish_update_action"
@@ -371,7 +375,7 @@ export function OrganizationSkillPublication({
         {canUnpublish && (
           <Button
             variant="outline"
-            disabled={unavailable}
+            disabled={publicationUnavailable}
             onClick={() => {
               setError(null);
               setAction({ kind: "unpublish" });
@@ -472,7 +476,7 @@ export function OrganizationSkillPublication({
       <AlertDialog
         open={action !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setAction(null);
+          if (!open && !publishing) setAction(null);
         }}
       >
         <AlertDialogContent>
@@ -508,7 +512,7 @@ export function OrganizationSkillPublication({
                     type="checkbox"
                     className="accent-primary size-4"
                     checked={selected[key]}
-                    disabled={busy}
+                    disabled={publishing}
                     onChange={(event) => setSelected({ ...selected, [key]: event.target.checked })}
                   />
                   {label}
@@ -525,14 +529,14 @@ export function OrganizationSkillPublication({
             <ListError error={error} title={t("organization_skills_publication_error_title")} />
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>{t("cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={publishing}>{t("cancel")}</AlertDialogCancel>
             <Button
               variant={action?.kind === "unpublish" ? "destructive" : "default"}
               className="h-auto min-h-9 whitespace-normal"
-              aria-busy={running === "publication" || undefined}
+              aria-busy={publishing || undefined}
               onClick={() => void changePublication()}
             >
-              {running === "publication"
+              {publishing
                 ? t("saving")
                 : action?.kind === "unpublish"
                   ? t("organization_skills_unpublish_action")

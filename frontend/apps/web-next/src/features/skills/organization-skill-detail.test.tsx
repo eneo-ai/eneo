@@ -541,13 +541,79 @@ describe("organisation skill detail", () => {
     );
   });
 
-  describe("a page that is left while it waits", () => {
+  describe("waiting to start an update", () => {
     const usage = {
       ...adoptionPage,
       summary: { ...adoptionPage.summary!, behind_published_count: 2 }
     };
     const updates = () => post.mock.calls.filter(([path]) => path.endsWith("/advance/"));
     const button = (name: string) => screen.findByRole("button", { name });
+
+    async function startWhileCounting(control: string, value = publishedSkill) {
+      const catalogue = {
+        revision_number: currentRevision.revision_number,
+        revision_id: currentRevision.id,
+        revision: currentRevision
+      };
+      get.mockImplementation((path: string) => ok(path.endsWith("/adoption/") ? usage : catalogue));
+      show(<OrganizationSkillPublication skill={value} unsaved={false} />);
+      if (control === "restart") {
+        post.mockRejectedValueOnce(new Error("Request interrupted"));
+        fireEvent.click(await button("organization_skills_rollout_recovery_action"));
+        await restartButton();
+        post.mockClear();
+      }
+
+      const count = Promise.withResolvers<void>();
+      get.mockImplementation((path: string) =>
+        path.endsWith("/adoption/") ? count.promise.then(() => ok(usage)) : ok(catalogue)
+      );
+      const start = await button(`organization_skills_rollout_${control}`);
+      start.focus();
+      fireEvent.click(start);
+      await waitFor(() => expect(start.getAttribute("aria-busy")).toBe("true"));
+      return { start, finishCounting: count.resolve };
+    }
+
+    it.each(["recovery_action", "restart"])(
+      "keeps publication dialogs out of the way of Stop while %s counts bindings",
+      async (control) => {
+        const { start, finishCounting } = await startWhileCounting(control, {
+          ...publishedSkill,
+          publication_state: "update_pending",
+          current_revision_number: 3,
+          current_revision_id: "rev-3"
+        });
+        const batch = Promise.withResolvers<void>();
+        post.mockImplementationOnce(() =>
+          batch.promise.then(() =>
+            ok({
+              counts: { advanced: 1, concurrent_change: 0, incompatible: 0 },
+              outcomes: [],
+              next_cursor: "more"
+            })
+          )
+        );
+        const unpublish = await button("organization_skills_unpublish_action");
+        fireEvent.click(unpublish);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        fireEvent.click(await button("organization_skills_publish_update_action"));
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(document.activeElement).toBe(start);
+
+        await act(async () => finishCounting());
+        const stop = await button("organization_skills_rollout_stop");
+        fireEvent.click(unpublish);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        stop.focus();
+        fireEvent.click(stop);
+        await act(async () => batch.resolve());
+        await restartButton();
+        expect(updates()).toHaveLength(1);
+        fireEvent.click(unpublish);
+        expect(screen.getByRole("alertdialog")).toBeTruthy();
+      }
+    );
 
     /** Nobody can follow or stop an update there, so none may begin. */
     async function leaveBeforeThe(answer: () => void) {
@@ -561,27 +627,8 @@ describe("organisation skill detail", () => {
     it.each(["recovery_action", "restart"])(
       "begins no update from %s once the bindings are counted",
       async (control) => {
-        let count: (() => void) | null = null;
-        let isSlow = false;
-        get.mockImplementation((path: string) => {
-          if (!path.endsWith("/adoption/")) return ok({});
-          if (!isSlow) return ok(usage);
-          return new Promise((resolve) => {
-            count = () => resolve(ok(usage));
-          });
-        });
-        show(<OrganizationSkillPublication skill={publishedSkill} unsaved={false} />);
-        if (control === "restart") {
-          post.mockRejectedValueOnce(new Error("Request interrupted"));
-          fireEvent.click(await button("organization_skills_rollout_recovery_action"));
-          await button("organization_skills_rollout_restart");
-          post.mockClear();
-        }
-        isSlow = true;
-        fireEvent.click(await button(`organization_skills_rollout_${control}`));
-        await waitFor(() => expect(count).not.toBeNull());
-
-        await leaveBeforeThe(count!);
+        const { finishCounting } = await startWhileCounting(control);
+        await leaveBeforeThe(finishCounting);
       }
     );
 
