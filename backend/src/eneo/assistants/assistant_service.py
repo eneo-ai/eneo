@@ -3091,6 +3091,7 @@ class AssistantService:
         initial_skill_context_tokens: int,
         version: int = 1,
         assistant_selector_tokens: int = 0,
+        on_files_saved: Callable[[tuple[File, ...]], None] | None = None,
     ) -> NonStreamingAnswer | AsyncGenerator[Completion, None]:
         # Capture tenant_id outside the generator so the abort-path background save
         # doesn't depend on self.user being safely accessible during teardown.
@@ -3358,7 +3359,7 @@ class AssistantService:
                     skill_provenance, skill_activation = _final_skill_runtime_state()
                     tool_calls = _stored_tool_steps(observed_steps)
                     _attach_generated_file_ids(tool_calls, generated_file_ids_by_call)
-                    await self.session_service.complete_question_with_answer(
+                    linked = await self.session_service.complete_question_with_answer(
                         question_id=question_id,
                         answer_status="incomplete"
                         if failure is not None
@@ -3382,6 +3383,8 @@ class AssistantService:
                         skill_activation=skill_activation,
                     )
                     completed = True
+                    if on_files_saved is not None:
+                        on_files_saved(linked)
                     if failure is not None:
                         yield failure
 
@@ -3654,7 +3657,7 @@ class AssistantService:
             )
 
             skill_provenance, skill_activation = _final_skill_runtime_state()
-            await self.session_service.complete_question_with_answer(
+            linked = await self.session_service.complete_question_with_answer(
                 question_id=question_id,
                 answer=final_answer,
                 num_tokens_question=num_tokens_question,
@@ -3683,9 +3686,7 @@ class AssistantService:
                 skill_activation=skill_activation,
             )
 
-            return NonStreamingAnswer(
-                text=final_answer, generated_files=tuple(generated_files)
-            )
+            return NonStreamingAnswer(text=final_answer, generated_files=linked)
 
     async def _build_completion_file_inputs(
         self,
@@ -4911,6 +4912,7 @@ class AssistantService:
                                         prepared.initial_skill_context_tokens
                                     ),
                                     version=version,
+                                    on_files_saved=reply.generated_files.extend,
                                 )
                                 if isinstance(handled, NonStreamingAnswer):
                                     raise TypeError(
@@ -4958,8 +4960,9 @@ class AssistantService:
 
             # Execution starts when consumed, after the request's preparation
             # transaction has committed. Non-streaming HTTP clients drain this
-            # same execution before serialization.
-            return AssistantResponse(
+            # same execution before serialization. A file can be deleted after
+            # its stream event, so only the save can populate the JSON file list.
+            reply = AssistantResponse(
                 created_at=question_created_at,
                 stated_context=stated_context,
                 question=question,
@@ -4978,6 +4981,7 @@ class AssistantService:
                 description=assistant_to_ask.description,
                 question_id=question_id,
             )
+            return reply
 
         try:
             response, datastore_result = await self._execute_turn(

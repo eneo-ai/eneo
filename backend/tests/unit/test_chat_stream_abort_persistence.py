@@ -949,7 +949,7 @@ async def test_non_streaming_handle_response_persists_context_without_changing_c
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
-    session_service_mock.complete_question_with_answer = AsyncMock()
+    session_service_mock.complete_question_with_answer = AsyncMock(return_value=())
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService
@@ -1005,7 +1005,7 @@ async def test_non_streaming_handle_response_persists_tool_calls_for_replay():
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
-    session_service_mock.complete_question_with_answer = AsyncMock()
+    session_service_mock.complete_question_with_answer = AsyncMock(return_value=())
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService
@@ -1058,7 +1058,7 @@ async def test_non_streaming_answer_without_tools_is_saved_as_returned(
         extended_logging=None,
     )
     session_service_mock = AsyncMock()
-    session_service_mock.complete_question_with_answer = AsyncMock()
+    session_service_mock.complete_question_with_answer = AsyncMock(return_value=())
     svc = _make_assistant_service_for_streaming(session_service_mock)
 
     from eneo.assistants.assistant_service import AssistantService

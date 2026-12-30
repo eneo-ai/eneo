@@ -172,7 +172,7 @@ async def persist_partial_question_answer(
                 info_blob_chunks=info_blob_chunks,
                 mcp_tool_references=mcp_tool_references,
             )
-        if not saved:
+        if saved is None:
             return
         logger.info(
             "Persisted partial chat answer on stream abort",
@@ -740,8 +740,8 @@ class SessionService:
         reasoning: str | None = None,
         skill_provenance: Sequence[SkillExecutionReference] | None = None,
         skill_activation: SkillActivationEvidence | None = None,
-    ) -> None:
-        """Update a placeholder Question row with the final assistant answer.
+    ) -> tuple[File, ...]:
+        """Save the final answer and return the generated files linked to it.
 
         A log needs `history_revision`, the conversation's revision when the
         answer's history was read. A question removed meanwhile stays removed:
@@ -749,7 +749,7 @@ class SessionService:
         """
         completion_model_id = completion_model.id if completion_model else None
         async with self._write_transaction():
-            await self.question_repo.update_with_answer(
+            linked_files = await self.question_repo.update_with_answer(
                 question_id=question_id,
                 answer_status=answer_status,
                 tenant_id=self.user.tenant_id,
@@ -771,6 +771,7 @@ class SessionService:
                 skill_provenance=skill_provenance,
                 skill_activation=skill_activation,
             )
+        return linked_files or ()
 
     async def leave_feedback(
         self,

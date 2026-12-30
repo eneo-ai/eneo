@@ -2954,11 +2954,12 @@ async def test_what_is_left_when_an_answer_has_ended_does_not_count(
     async def close(*args: object) -> None:
         await take("close")
 
-    async def save(**kwargs: object) -> None:
+    async def save(**kwargs: object) -> tuple[()]:
         if slow == "second save":
             raise RuntimeError("The database is gone.")
         await take("save")
         saved.append(kwargs["answer"])
+        return ()
 
     async def save_again(**kwargs: object) -> None:
         await take("second save")
