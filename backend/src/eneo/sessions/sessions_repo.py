@@ -966,6 +966,14 @@ class SessionRepository:
         removed content comes back without its name and feedback, which no
         read returns either.
         """
+        # Locked before its files are read. A question or an answer that is being
+        # saved holds one of these rows, so by then its files are linked.
+        await self.session.execute(
+            sa.select(Sessions.id).where(Sessions.id == id).with_for_update()
+        )
+        await self.session.execute(
+            sa.select(Questions.id).where(Questions.session_id == id).with_for_update()
+        )
         file_ids = list(
             await self.session.scalars(
                 sa.select(QuestionsFiles.file_id)

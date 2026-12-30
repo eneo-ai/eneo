@@ -304,12 +304,16 @@ class Completion:
     # same turn. Never persisted.
     reference_url: Optional[str] = None
     stop: bool = False
-    # The stream ending does not imply the provider finished its answer.
+    # The stream ending does not imply the provider finished its answer. On an
+    # ERROR event: the provider ended the answer, and what it used is known.
     finish_reason: StreamFinishReason | None = None
     error: Optional[str] = None
     error_code: Optional[int] = None
     # Public reason for an ERROR event, e.g. ``provider_unreachable``.
     error_reason: Optional[str] = None
+    # The exception behind an ERROR event that the HTTP API has an answer for,
+    # raised again for a client that does not stream. Never sent or stored.
+    error_cause: Exception | None = None
     usage: Optional[TokenUsage] = None
     # Cumulative request-payload count when at least one provider round omitted
     # prompt usage. Provider-reported usage remains separate and authoritative.

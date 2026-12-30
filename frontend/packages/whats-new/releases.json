@@ -294,6 +294,22 @@
           }
         },
         {
+          "id": "stopped-answers-keep-their-sources",
+          "type": "fixed",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Keep what you got of an answer that is cut off",
+            "sv": "Behåll det du fått av ett svar som bryts"
+          },
+          "body": {
+            "en": "If an answer is cut off, the text so far stays in the chat, with the reason below it. When you reopen the conversation, you can see that the answer was interrupted and still follow its sources, even if you stopped it yourself.",
+            "sv": "Om ett svar bryts står texten kvar i chatten, med orsaken under. När du öppnar samtalet igen ser du att svaret avbröts och kan fortfarande följa källorna, även om du själv stoppade svaret."
+          }
+        },
+        {
           "id": "sso-sign-in-refusal-reasons",
           "aliases": ["beta-sign-in-reference-copy"],
           "type": "improved",

@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from uuid import UUID
@@ -11,6 +11,7 @@ from eneo.completion_models.domain.ambient_context import StatedContext
 from eneo.data_retention.derivations import copy_session_valid, readable_sessions
 from eneo.database.database import AsyncSession
 from eneo.database.repositories.base import BaseRepositoryDelegate
+from eneo.database.tables.files_table import Files
 from eneo.database.tables.info_blobs_table import InfoBlobs
 from eneo.database.tables.logging_table import logging_table
 from eneo.database.tables.mcp_tool_references_table import (
@@ -25,10 +26,17 @@ from eneo.database.tables.sessions_table import Sessions
 from eneo.database.tables.users_table import Users
 from eneo.files.file_content_loader import FileContentLoader
 from eneo.files.file_models import File
+from eneo.files.unused_file_cleanup import delete_unused_root_files
 from eneo.info_blobs.info_blob import InfoBlobChunkInDBWithScore
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
+from eneo.libs.json_text import escape_null_characters
 from eneo.logging.logging import LoggingDetails
-from eneo.questions.question import ConsultationInfo, Question, QuestionAdd
+from eneo.questions.question import (
+    AnswerStatus,
+    ConsultationInfo,
+    Question,
+    QuestionAdd,
+)
 from eneo.questions.question_file_projection import attach_question_files
 from eneo.sessions.sessions_repo import reportable_session
 from eneo.skills.domain.skill import (
@@ -57,6 +65,13 @@ class QuestionSessionPartner(NamedTuple):
 
 
 class QuestionRepository:
+    """Stores questions with their answers.
+
+    Models and tools write most of that text. PostgreSQL refuses a NUL
+    character, and the whole answer with it, so each write of a question or its
+    sources goes through `escape_null_characters`.
+    """
+
     def __init__(
         self,
         session: AsyncSession,
@@ -87,7 +102,11 @@ class QuestionRepository:
         await self.session.execute(
             sa.update(Questions)
             .where(Questions.id == question_id, Questions.tenant_id == tenant_id)
-            .values(consultations=[item.storage_record() for item in consultations])
+            .values(
+                consultations=escape_null_characters(
+                    [item.storage_record() for item in consultations]
+                )
+            )
         )
 
     async def set_stated_context(
@@ -168,9 +187,33 @@ class QuestionRepository:
 
         return await self.session.scalar(stmt)
 
+    async def _still_there(
+        self, table: type[InfoBlobs] | type[Files], ids: Iterable[UUID]
+    ) -> set[UUID]:
+        """What an answer can refer to, held until the answer is saved.
+
+        A document or an image that was deleted while the answer was written has
+        to be left out, or its foreign key would refuse the whole answer.
+        """
+        return set(
+            await self.session.scalars(
+                sa.select(table.id)
+                .where(table.id.in_(ids))
+                .order_by(table.id)
+                .with_for_update(read=True, key_share=True)
+            )
+        )
+
     async def _add_references(
         self, question_id: int, chunks: list[InfoBlobChunkInDBWithScore]
     ) -> list[InfoBlobReferences]:
+        """Store the sources of an answer that are still there."""
+        if not chunks:
+            return []
+        kept = await self._still_there(
+            InfoBlobs, [chunk.info_blob_id for chunk in chunks]
+        )
+        chunks = [chunk for chunk in chunks if chunk.info_blob_id in kept]
         if not chunks:
             return []
 
@@ -214,8 +257,33 @@ class QuestionRepository:
             )
         )
 
+    async def _add_made_files(
+        self, question_id: UUID, files: Sequence[File]
+    ) -> tuple[File, ...]:
+        """Attach the files a turn made that are still there.
+
+        The step that made them keeps the ids of the others too: its result
+        names each file by its place among them.
+        """
+        kept = await self._still_there(Files, [file.id for file in files])
+        linked = tuple(file for file in files if file.id in kept)
+        if linked:
+            await self._add_files(
+                question_id=question_id, files=linked, file_type="assistant"
+            )
+        return linked
+
+    async def _drop_made_files(self, files: Sequence[File] | None) -> None:
+        """Delete the files a turn made for a question that has been removed.
+
+        Its conversation takes along only the files that it links to, and these
+        were not linked yet.
+        """
+        if files:
+            await delete_unused_root_files(self.session, [file.id for file in files])
+
     async def _add_files(
-        self, question_id: UUID, files: list[File], file_type: str = "user"
+        self, question_id: UUID, files: Sequence[File], file_type: str = "user"
     ):
         stmt = sa.insert(QuestionsFiles).values(
             [
@@ -231,16 +299,18 @@ class QuestionRepository:
     ):
         stmt = sa.insert(McpToolReferencesTable).values(
             [
-                dict(
-                    id=ref.id,
-                    question_id=question_id,
-                    tool_call_id=ref.tool_call_id,
-                    mcp_tool_name=ref.mcp_tool_name,
-                    uri=ref.uri,
-                    mime_type=ref.mime_type,
-                    content=ref.content,
-                    meta=ref.meta,
-                    order=ref.order,
+                escape_null_characters(
+                    dict(
+                        id=ref.id,
+                        question_id=question_id,
+                        tool_call_id=ref.tool_call_id,
+                        mcp_tool_name=ref.mcp_tool_name,
+                        uri=ref.uri,
+                        mime_type=ref.mime_type,
+                        content=ref.content,
+                        meta=ref.meta,
+                        order=ref.order,
+                    )
                 )
                 for ref in mcp_tool_references
             ]
@@ -357,6 +427,7 @@ class QuestionRepository:
         question_id: UUID,
         tenant_id: UUID,
         answer: str,
+        answer_status: AnswerStatus = "complete",
         num_tokens_question: int | None = None,
         num_tokens_answer: int | None = None,
         context_prompt_tokens: int | None = None,
@@ -373,7 +444,7 @@ class QuestionRepository:
         mcp_tool_references: list["McpToolReference"] | None = None,
         skill_provenance: Sequence[SkillExecutionReference] | None = None,
         skill_activation: SkillActivationEvidence | None = None,
-    ) -> bool:
+    ) -> tuple[File, ...] | None:
         """Update an existing placeholder Question row with the final or partial answer.
 
         Used both for normal stream completion (full answer + token counts + late-bound rows)
@@ -382,8 +453,10 @@ class QuestionRepository:
         tenant_id is required in the WHERE clause to defend against cross-tenant writes if a
         caller ever supplies a stale question_id.
 
-        Returns whether the question was still there; nothing is stored when it
-        was removed. A log is stored only with its question. `history_revision`
+        Return the files linked by this write, in generation order. An empty
+        tuple is a saved answer without files. None means the question was
+        removed or already finished, so only unreferenced files were discarded.
+        A log is stored only with its question. `history_revision`
         is the conversation's revision when the answer's history was read: if
         it changed, a turn the answer was generated from was removed, and the
         log is stored with its request body cleared.
@@ -404,11 +477,15 @@ class QuestionRepository:
                 .with_for_update(read=True, of=Sessions)
             )
             if revision is None:
-                return False
+                await self._drop_made_files(generated_files)
+                return None
             if revision != history_revision:
                 logging_details = LoggingDetails(model_kwargs={})
 
-        update_values: dict[str, Any] = {"answer": answer}
+        update_values: dict[str, Any] = {
+            "answer": answer,
+            "answer_status": answer_status,
+        }
         if num_tokens_question is not None:
             update_values["num_tokens_question"] = num_tokens_question
         if num_tokens_answer is not None:
@@ -441,11 +518,15 @@ class QuestionRepository:
             sa.update(Questions)
             .where(Questions.id == question_id)
             .where(Questions.tenant_id == tenant_id)
-            .values(**update_values)
+            # A cancellation during commit can start a backup save even
+            # though the original write reached the database.
+            .where(Questions.answer_status.is_(None))
+            .values(**escape_null_characters(update_values))
             .returning(Questions.id)
         )
         if (await self.session.execute(update_stmt)).one_or_none() is None:
-            return False
+            await self._drop_made_files(generated_files)
+            return None
 
         if logging_details is not None:
             log_stmt = (  # pyright: ignore[reportUnknownVariableType]  # logging_table is imperatively mapped
@@ -467,18 +548,17 @@ class QuestionRepository:
                 question_id=question_id,  # type: ignore[arg-type]  # helper annotated as int but ID is UUID
                 chunks=info_blob_chunks,
             )
+        linked_files: tuple[File, ...] = ()
         if generated_files:
-            await self._add_files(
-                question_id=question_id,  # type: ignore[arg-type]  # helper annotated as int but ID is UUID
-                files=list(generated_files),
-                file_type="assistant",
+            linked_files = await self._add_made_files(
+                question_id=question_id, files=generated_files
             )
         if mcp_tool_references:
             await self._add_mcp_tool_references(
                 mcp_tool_references=mcp_tool_references,
                 question_id=question_id,
             )
-        return True
+        return linked_files
 
     @staticmethod
     def _serialize_skill_runtime_state(
@@ -558,7 +638,11 @@ class QuestionRepository:
             if question.skill_activation is not None
             else None
         )
-        stmt = sa.insert(Questions).values(**question_values).returning(Questions)
+        stmt = (
+            sa.insert(Questions)
+            .values(**escape_null_characters(question_values))
+            .returning(Questions)
+        )
 
         stmt = self._add_options(stmt)
 
@@ -574,10 +658,8 @@ class QuestionRepository:
             )
 
         if generated_files:
-            await self._add_files(
-                question_id=question_record.id,
-                files=generated_files,
-                file_type="assistant",
+            await self._add_made_files(
+                question_id=question_record.id, files=generated_files
             )
 
         if mcp_tool_references:

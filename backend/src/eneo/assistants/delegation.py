@@ -164,6 +164,8 @@ class AssistantDelegation:
         # the orchestrator only learns that some expertise is unavailable.
         self.unavailable_candidates = unavailable_candidates
         self.consultations: list[AssistantConsultation] = []
+        # Set when the turn stops early: the save of what it had by then.
+        self.partial_save: asyncio.Task[None] | None = None
         self._results: dict[str, str | EvidencePage] = {}
         self._result_references: dict[str, list[McpToolReference]] = {}
         self._pending_checks: list[

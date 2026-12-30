@@ -135,7 +135,11 @@ class WidgetAnswer(AsyncIterator[Completion]):
                     chunk = await anext(self._answer, None)
                 if chunk is None:
                     break
-                failed |= chunk.response_type == ResponseType.ERROR
+                # What an answer has used is known when the provider ended it.
+                failed |= (
+                    chunk.response_type == ResponseType.ERROR
+                    and chunk.finish_reason is None
+                )
                 if self._observer is not None:
                     await self._observer.observe(chunk)
                 for visible in await self._view.stream_events(chunk, self._widget_repo):

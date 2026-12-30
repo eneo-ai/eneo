@@ -204,6 +204,7 @@ export type EneoMessageMetadata = {
   createdAt?: string | null;
   /** A saved answer's stated context; a live answer has it in its session data. */
   statedContext?: StatedContext | null;
+  answerStatus?: Schema<"Message">["answer_status"];
   /** A saved answer's rating by the conversation's owner. */
   feedback?: AnswerRating;
 };
