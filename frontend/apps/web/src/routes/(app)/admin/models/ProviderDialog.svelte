@@ -256,6 +256,12 @@
       error = m.provider_name_required();
       return;
     }
+    // HTML `required` accepts blanks, which buildPayload() then drops.
+    const keyField = fields.find((field) => field.name === "api_key");
+    if (keyField?.required && !provider.masked_api_key && !(fieldValues.api_key ?? "").trim()) {
+      error = m.api_credentials_required_for_provider();
+      return;
+    }
     if (keyRequiredForEndpointChange && !(fieldValues.api_key ?? "").trim()) {
       error = m.provider_endpoint_change_requires_key();
       return;

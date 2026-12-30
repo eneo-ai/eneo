@@ -23,6 +23,11 @@ vi.mock("$lib/core/Eneo", () => ({
               { name: "api_key", required: false, secret: true, in: "credentials" },
               { name: "endpoint", required: true, secret: false, in: "config" }
             ]
+          },
+          openai: {
+            modes: ["completion"],
+            models: {},
+            fields: [{ name: "api_key", required: true, secret: true, in: "credentials" }]
           }
         },
         default_fields: []
@@ -31,11 +36,11 @@ vi.mock("$lib/core/Eneo", () => ({
   })
 }));
 
-function renderDialog(maskedApiKey: string | null) {
+function renderDialog(maskedApiKey: string | null, providerType = "hosted_vllm") {
   const provider = {
     id: "provider-1",
     name: "Gateway",
-    provider_type: "hosted_vllm",
+    provider_type: providerType,
     is_active: true,
     config: { endpoint: "http://gateway.test/v1" },
     masked_api_key: maskedApiKey,
@@ -69,6 +74,16 @@ describe("ProviderDialog API key", () => {
     await save();
 
     expect((await sentPayload()).credentials).toBeUndefined();
+  });
+
+  it("refuses a blank key when the provider requires one", async () => {
+    renderDialog(null, "openai");
+
+    await apiKeyInput().fill("   ");
+    await save();
+
+    await expect.element(page.getByText(m.api_credentials_required_for_provider())).toBeVisible();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("leaves a stored key alone when it is not being changed", async () => {
