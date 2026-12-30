@@ -1,3 +1,32 @@
+diff --git a/dist/Chat/index.d.ts b/dist/Chat/index.d.ts
+index 4846200b16fad8371c93440dae20b3eefab4fd3f..fb0c1ba3188f71615547cc368ba8f682b8d09f9d 100644
+--- a/dist/Chat/index.d.ts
++++ b/dist/Chat/index.d.ts
+@@ -40,6 +40,9 @@ export { ChatLayout } from './ChatLayout.js';
+ export { ChatLayoutScrollButton } from './ChatLayoutScrollButton.js';
+ export type { ChatLayoutScrollButtonProps } from './ChatLayoutScrollButton.js';
+ export type { ChatLayoutProps } from './ChatLayout.js';
++// Eneo patch: exported for ConversationLayout, which docks its own composer.
++export { useChatKeyboard } from './useChatKeyboard.js';
++export { KeyboardSurfaceContext } from './keyboardSurface.js';
+ export { useSpeechRecognition } from './useSpeechRecognition.js';
+ export type { UseSpeechRecognitionOptions, UseSpeechRecognitionReturn, } from './useSpeechRecognition.js';
+ export { useChatDictation } from './useChatDictation.js';
+diff --git a/dist/Chat/index.js b/dist/Chat/index.js
+index f73364339fbf3f1e9ef306f8b4939909dc497cdb..c289f7953ee55371fcdda6a626d708052cfd1c67 100644
+--- a/dist/Chat/index.js
++++ b/dist/Chat/index.js
+@@ -24,6 +24,9 @@ export { useChatLayoutContext, useChatComposerContext } from "./ChatContext.js";
+ export { ChatToolCalls } from "./ChatToolCalls.js";
+ export { ChatLayout } from "./ChatLayout.js";
+ export { ChatLayoutScrollButton } from "./ChatLayoutScrollButton.js";
++// Eneo patch: exported for ConversationLayout, which docks its own composer.
++export { useChatKeyboard } from "./useChatKeyboard.js";
++export { KeyboardSurfaceContext } from "./keyboardSurface.js";
+ export { useSpeechRecognition } from "./useSpeechRecognition.js";
+ export { useChatDictation } from "./useChatDictation.js";
+ export { ChatDictationButton } from "./ChatDictationButton.js";
+\ No newline at end of file
 diff --git a/dist/CommandPalette/CommandPaletteItem.js b/dist/CommandPalette/CommandPaletteItem.js
 index 861bd9aba0826b5dfc86f8e6a32bb2ced3fd69b2..b0b92c78a40ddc1bd7292ab630946370f68cc546 100644
 --- a/dist/CommandPalette/CommandPaletteItem.js
@@ -343,6 +372,20 @@ index 4e1f2fbf76ac49ae00fc9a3b3966d7bf0bb63079..5fa15dd130617941c8b64affe52378b3
  }
  function stripCurrency(text) {
    let out = text.trim();
+diff --git a/src/Chat/index.ts b/src/Chat/index.ts
+index 4a5f4f6ee301ed6c776f67ef87c09f2648dccfae..a5e7ee68206ce218f2a4defabf85d2432b626619 100644
+--- a/src/Chat/index.ts
++++ b/src/Chat/index.ts
+@@ -97,6 +97,9 @@ export {ChatLayout} from './ChatLayout';
+ export {ChatLayoutScrollButton} from './ChatLayoutScrollButton';
+ export type {ChatLayoutScrollButtonProps} from './ChatLayoutScrollButton';
+ export type {ChatLayoutProps} from './ChatLayout';
++// Eneo patch: exported for ConversationLayout, which docks its own composer.
++export {useChatKeyboard} from './useChatKeyboard';
++export {KeyboardSurfaceContext} from './keyboardSurface';
+ 
+ export {useSpeechRecognition} from './useSpeechRecognition';
+ export type {
 diff --git a/src/CommandPalette/CommandPaletteItem.tsx b/src/CommandPalette/CommandPaletteItem.tsx
 index 7afe8def723f6658ca52701e20ccf5dd8ab184df..aab710eb4c69c209099ab745c83e1c49876655f4 100644
 --- a/src/CommandPalette/CommandPaletteItem.tsx
