@@ -156,10 +156,15 @@
   const endpointChanged = $derived(
     comparableEndpoint(fieldValues.endpoint ?? "") !== seededEndpoint
   );
-  const keyRequiredForEndpointChange = $derived(
-    Boolean(provider?.masked_api_key) && endpointChanged
+  const hasStoredApiKey = $derived(Boolean(provider?.masked_api_key));
+  const keyRequiredForEndpointChange = $derived(hasStoredApiKey && endpointChanged);
+  const showApiKeyInput = $derived(
+    !hasStoredApiKey || isEditingApiKey || keyRequiredForEndpointChange
   );
-  const showApiKeyInput = $derived(isEditingApiKey || keyRequiredForEndpointChange);
+  const apiKeyRequired = $derived(
+    keyRequiredForEndpointChange ||
+      (!hasStoredApiKey && fields.some((field) => field.name === "api_key" && field.required))
+  );
   // The same rule for stored secret header values and fallbacks.
   const secretsRequiredForEndpointChange = $derived(
     headersEditable && endpointChanged ? secretsKeptFromStorage(headerRows) : []
@@ -190,9 +195,7 @@
     isEditingApiKey = false;
     error = null;
 
-    // Seed config fields. The api_key field intentionally starts empty —
-    // the existing key is shown masked and only replaced if the user clicks
-    // "Change" and types a new value.
+    // Keep the masked display value out of the editable fields.
     const next: Record<string, string> = { api_key: "" };
     if (provider.config) {
       for (const [key, val] of Object.entries(provider.config)) {
@@ -223,10 +226,8 @@
       const value = (fieldValues[field.name] ?? "").trim();
 
       if (field.name === "api_key") {
-        // A stored key is only replaced when its input is open. Without a
-        // stored key the input is always shown, so whatever it holds is sent.
-        const keyHidden = Boolean(provider?.masked_api_key) && !showApiKeyInput;
-        if (keyHidden || !value) continue;
+        // Restoring the original endpoint can hide a key the user already typed.
+        if (!showApiKeyInput || !value) continue;
         credentials[field.name] = value;
         continue;
       }
@@ -257,13 +258,10 @@
       return;
     }
     // HTML `required` accepts blanks, which buildPayload() then drops.
-    const keyField = fields.find((field) => field.name === "api_key");
-    if (keyField?.required && !provider.masked_api_key && !(fieldValues.api_key ?? "").trim()) {
-      error = m.api_credentials_required_for_provider();
-      return;
-    }
-    if (keyRequiredForEndpointChange && !(fieldValues.api_key ?? "").trim()) {
-      error = m.provider_endpoint_change_requires_key();
+    if (apiKeyRequired && !fieldValues.api_key?.trim()) {
+      error = keyRequiredForEndpointChange
+        ? m.provider_endpoint_change_requires_key()
+        : m.api_credentials_required_for_provider();
       return;
     }
     if (secretsRequiredForEndpointChange.length > 0) {
@@ -343,7 +341,7 @@
                   {formatFieldLabel(field.name)}
                 </Field.Label>
 
-                {#if provider.masked_api_key && !showApiKeyInput}
+                {#if !showApiKeyInput}
                   <div
                     class="border-border bg-muted/40 hover:border-foreground/30 flex items-center justify-between rounded-lg border px-4 py-2.5 transition-colors duration-150"
                   >
@@ -366,14 +364,13 @@
                     bind:value={fieldValues[field.name]}
                     placeholder={getFieldPlaceholder(field.name, provider.provider_type)}
                     autocomplete="new-password"
-                    required={(field.required && !provider.masked_api_key) ||
-                      keyRequiredForEndpointChange}
+                    required={apiKeyRequired}
                   />
                   {#if keyRequiredForEndpointChange}
                     <Field.Description>
                       {m.provider_endpoint_change_requires_key()}
                     </Field.Description>
-                  {:else if provider.masked_api_key}
+                  {:else if hasStoredApiKey}
                     <button
                       type="button"
                       class="text-muted-foreground hover:text-primary text-left text-xs underline transition-colors"
