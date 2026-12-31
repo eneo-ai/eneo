@@ -51,12 +51,13 @@ const impactedEntities = (
 }));
 
 function show({
-  codes = ["security_classification_insufficient"],
+  codes = ["security_classification_insufficient:1:Publik"],
   warnings = ["Lower classification"],
   items = impactedEntities,
   spaces = 1,
   kind = "completion",
   sourceModel = source,
+  classification = "Publik",
   readFailure
 }: {
   codes?: string[];
@@ -65,6 +66,7 @@ function show({
   spaces?: number;
   kind?: MigratableModelKind;
   sourceModel?: AdminModel;
+  classification?: string | null;
   readFailure?: string;
 } = {}) {
   api.GET.mockImplementation((path: string) => {
@@ -89,7 +91,10 @@ function show({
   const queryClient = testQueryClient();
   const models = [
     source,
-    model("m-new", "gpt-5"),
+    {
+      ...model("m-new", "gpt-5"),
+      security_classification: classification === null ? null : { name: classification }
+    },
     model("m-other", "replacement-two"),
     { ...model("global", "Global model"), provider_id: null }
   ];
@@ -214,6 +219,26 @@ it.each(["completion", "transcription"] as const)(
         body: { to_model_id: "m-new", confirm_migration: true, force_override: true }
       })
     );
+  }
+);
+
+it.each([
+  // The code is the same with and without a classification called "none".
+  ["none", "none", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (none)."],
+  [null, "none", "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."],
+  // Classified by someone else after the list was read.
+  [null, "Publik", "1 yta kräver en högre säkerhetsklassificering än målmodellen har (Publik)."],
+  // Its classification was removed after the list was read.
+  ["Publik", "none", "Målmodellen saknar säkerhetsklassificering, men 1 yta kräver en."]
+])(
+  "with %s in the list and %s in the answer, tells what the target model lacks",
+  async (classification, answered, text) => {
+    const { dialog } = show({
+      codes: [`security_classification_insufficient:1:${answered}`],
+      classification
+    });
+    await choose(dialog);
+    expect(await within(dialog).findByText(text)).toBeTruthy();
   }
 );
 

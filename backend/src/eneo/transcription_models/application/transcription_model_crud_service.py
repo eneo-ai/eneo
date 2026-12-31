@@ -44,7 +44,7 @@ class TranscriptionModelCRUDService:
     async def get_available_transcription_models(self):
         transcription_models = await self.transcription_model_repo.all()
 
-        return [model for model in transcription_models if model.can_access]
+        return [model for model in transcription_models if model.can_be_chosen]
 
     async def get_default_transcription_model(self) -> Optional["TranscriptionModel"]:
         transcription_models = await self.get_available_transcription_models()

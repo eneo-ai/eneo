@@ -14,7 +14,9 @@ class TranscriptionModelService:
 
     async def get_default_model(self) -> Optional[TranscriptionModel]:
         transcription_models = await self.transcription_model_repo.all()
-        available_models = [model for model in transcription_models if model.can_access]
+        available_models = [
+            model for model in transcription_models if model.can_be_chosen
+        ]
 
         # First try to get the org default model
         for model in available_models:

@@ -607,12 +607,26 @@
           "area": "admin",
           "audience": "admin",
           "title": {
-            "en": "See which model migrations a system administrator starts",
-            "sv": "Se vilka modellbyten en systemadministratör startar"
+            "en": "See who started a model migration and what stops it",
+            "sv": "Se vem som startade ett modellbyte och vad som hindrar det"
           },
           "body": {
-            "en": "In the model migration history, you now see “System” for new migrations started by a system administrator. Previously, a user in your organisation could appear to have started the migration.",
-            "sv": "I migreringshistoriken för modeller ser du nu ”System” när en systemadministratör startar ett nytt modellbyte. Tidigare kunde en användare i din organisation stå som ansvarig för bytet."
+            "en": "When a system administrator migrates one of your models, the migration history now says “System” instead of naming a user in your organisation, and the audit log has an entry about it. When spaces require a higher security classification than the new model has, the warning now names the new model’s own classification, or says that it has none. It also counts spaces that require the lowest classification, which it left out before.",
+            "sv": "När en systemadministratör byter en av era modeller står det nu ”System” i migreringshistoriken i stället för en användare i din organisation, och bytet finns i granskningsloggen. När ytor kräver högre säkerhetsklassificering än den nya modellen har visar varningen nu vilken klassificering modellen har, eller att den saknar en. Den räknar också ytor som kräver den lägsta klassificeringen, vilket den inte gjorde tidigare."
+          }
+        },
+        {
+          "id": "default-model-follows-migration",
+          "type": "fixed",
+          "area": "admin",
+          "audience": "admin",
+          "title": {
+            "en": "The default model follows a migration",
+            "sv": "Standardmodellen följer med vid ett modellbyte"
+          },
+          "body": {
+            "en": "When you migrate your organisation’s default chat or transcription model, the new model becomes the default. New spaces and apps no longer get a transcription model that has been migrated.",
+            "sv": "När du byter organisationens standardmodell för chatt eller transkribering blir den nya modellen standard. Nya ytor och appar får inte längre en transkriberingsmodell som har bytts ut."
           }
         },
         {

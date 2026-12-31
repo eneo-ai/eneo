@@ -431,6 +431,35 @@ class TestConvertToPublicModels:
         assert result[1].status == "failed"
         assert result[1].error_message == "Something went wrong"
 
+    @pytest.mark.asyncio
+    async def test_a_stored_database_error_is_not_shown(self):
+        """Rows written before 2.4 hold the driver's text with its statement."""
+        service = self._make_service()
+        service._get_model_names = AsyncMock(return_value={})
+        service._get_user_names = AsyncMock(return_value={})
+        refusal = (
+            "Migration has compatibility issues: Target model lacks vision support. "
+            "Set confirm_migration=true to proceed anyway."
+        )
+        records = [
+            _make_db_record(status="failed", error_message=message)
+            for message in (
+                "(sqlalchemy.dialects.postgresql.asyncpg.Error) <class "
+                "'asyncpg.exceptions.DeadlockDetectedError'>: deadlock detected\n"
+                "[SQL: UPDATE assistants SET completion_model_id=$1]",
+                refusal,
+                None,
+            )
+        ]
+
+        result = await service._convert_to_public_models(records)
+
+        assert [row.error_message for row in result] == [
+            "Database error",
+            refusal,
+            None,
+        ]
+
 
 class TestModelMigrationHistoryPydanticModel:
     """Tests for the ModelMigrationHistory Pydantic model serialization."""

@@ -15,6 +15,14 @@ describe("model migration warning codes", () => {
     ).toBe(
       'migration_warning_security_classification_insufficient:{"count":3,"classification":"Confidential"}'
     );
+    expect(
+      migrationWarningLabel(t, "", "security_classification_insufficient:1:Internal: restricted")
+    ).toBe(
+      'migration_warning_security_classification_insufficient:{"count":1,"classification":"Internal: restricted"}'
+    );
+    expect(migrationWarningLabel(t, "", "security_classification_insufficient:2:none")).toBe(
+      'migration_warning_security_classification_missing:{"count":2}'
+    );
 
     expect(migrationWarningLabel(t, "Target model lacks vision support", "lacks_vision")).toBe(
       "migration_warning_lacks_vision"
