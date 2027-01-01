@@ -1,6 +1,61 @@
+diff --git a/dist/chunks/mermaid.core/chunk-JQJVKLGR.mjs b/dist/chunks/mermaid.core/chunk-JQJVKLGR.mjs
+--- a/dist/chunks/mermaid.core/chunk-JQJVKLGR.mjs
++++ b/dist/chunks/mermaid.core/chunk-JQJVKLGR.mjs
+@@ -11,5 +11,5 @@
+   JSON_SCHEMA,
+   load
+-} from "./chunk-ZIRB5QZD.mjs";
++} from "js-yaml";
+ import {
+   getRegisteredLayoutAlgorithm,
+diff --git a/dist/chunks/mermaid.core/flowDiagram-UKHOOZJN.mjs b/dist/chunks/mermaid.core/flowDiagram-UKHOOZJN.mjs
+--- a/dist/chunks/mermaid.core/flowDiagram-UKHOOZJN.mjs
++++ b/dist/chunks/mermaid.core/flowDiagram-UKHOOZJN.mjs
+@@ -6,5 +6,4 @@
+ import "./chunk-XXDRQBXY.mjs";
+ import "./chunk-KBJHAD2P.mjs";
+-import "./chunk-ZIRB5QZD.mjs";
+ import "./chunk-J7OUQ5F2.mjs";
+ import "./chunk-2GRJ4B5K.mjs";
+diff --git a/dist/chunks/mermaid.core/kanban-definition-27J2QSJJ.mjs b/dist/chunks/mermaid.core/kanban-definition-27J2QSJJ.mjs
+--- a/dist/chunks/mermaid.core/kanban-definition-27J2QSJJ.mjs
++++ b/dist/chunks/mermaid.core/kanban-definition-27J2QSJJ.mjs
+@@ -8,5 +8,5 @@
+   JSON_SCHEMA,
+   load
+-} from "./chunk-ZIRB5QZD.mjs";
++} from "js-yaml";
+ import {
+   insertCluster,
+diff --git a/dist/chunks/mermaid.core/sequenceDiagram-SI44F4Z6.mjs b/dist/chunks/mermaid.core/sequenceDiagram-SI44F4Z6.mjs
+--- a/dist/chunks/mermaid.core/sequenceDiagram-SI44F4Z6.mjs
++++ b/dist/chunks/mermaid.core/sequenceDiagram-SI44F4Z6.mjs
+@@ -5,5 +5,5 @@
+   JSON_SCHEMA,
+   load
+-} from "./chunk-ZIRB5QZD.mjs";
++} from "js-yaml";
+ import {
+   drawBackgroundRect,
+diff --git a/dist/chunks/mermaid.core/swimlanesDiagram-ULZ7WXOC.mjs b/dist/chunks/mermaid.core/swimlanesDiagram-ULZ7WXOC.mjs
+--- a/dist/chunks/mermaid.core/swimlanesDiagram-ULZ7WXOC.mjs
++++ b/dist/chunks/mermaid.core/swimlanesDiagram-ULZ7WXOC.mjs
+@@ -6,5 +6,4 @@
+ import "./chunk-XXDRQBXY.mjs";
+ import "./chunk-KBJHAD2P.mjs";
+-import "./chunk-ZIRB5QZD.mjs";
+ import "./chunk-J7OUQ5F2.mjs";
+ import "./chunk-2GRJ4B5K.mjs";
 diff --git a/dist/mermaid.core.mjs b/dist/mermaid.core.mjs
 --- a/dist/mermaid.core.mjs
 +++ b/dist/mermaid.core.mjs
+@@ -5,5 +5,5 @@
+   JSON_SCHEMA,
+   load
+-} from "./chunks/mermaid.core/chunk-ZIRB5QZD.mjs";
++} from "js-yaml";
+ import {
+   registerLayoutLoaders
 @@ -1319,6 +1319,9 @@
    const diagramClassDefs = diag.renderer.getClasses?.(text, diag);
    const rules = createUserStyles(config, diagramType, diagramClassDefs, idSelector);
