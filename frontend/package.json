@@ -60,6 +60,9 @@
     "apps/*",
     "packages/*"
   ],
+  "dependencies": {
+    "js-yaml": "4.3.3"
+  },
   "devDependencies": {
     "knip": "^6.23.0",
     "prettier": "3.9.4",

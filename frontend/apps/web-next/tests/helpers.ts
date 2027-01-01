@@ -17,12 +17,15 @@ export function uniqueName(prefix: string) {
   return `${prefix} ${Date.now()} ${counter}`;
 }
 
-/** Resolve a production asset by its source module, independently of hashed chunk names. */
-export function productionAsset(source: string): string {
-  const report: BundleReport = JSON.parse(
+export function productionBundle(): BundleReport {
+  return JSON.parse(
     readFileSync(path.resolve("node_modules/.cache/vite-bundle-report.json"), "utf8")
   );
-  const chunks = report.chunks.filter((chunk) => Object.hasOwn(chunk.modules, source));
+}
+
+/** Resolve a production asset by its source module, independently of hashed chunk names. */
+export function productionAsset(source: string): string {
+  const chunks = productionBundle().chunks.filter((chunk) => Object.hasOwn(chunk.modules, source));
   expect(chunks, `one built chunk for ${source}`).toHaveLength(1);
   return `/${chunks[0]!.fileName}`;
 }
