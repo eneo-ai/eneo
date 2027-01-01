@@ -17,6 +17,7 @@ from eneo.database.tables.app_table import Apps
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.service_table import Services
 from eneo.database.tables.spaces_table import SpacesCompletionModels
+from eneo.database.tables.tenant_table import Tenants
 from eneo.main.exceptions import ValidationException
 
 
@@ -573,9 +574,10 @@ class TestCompletionModelMigration:
                     confirm_migration=True,
                 )
 
-            # Verify error message indicates validation failure
-            # Note: When model doesn't exist in repo, it's caught and wrapped in generic error
-            assert "validation failed" in str(exc_info.value).lower()
+            assert str(exc_info.value) == (
+                "Source model not found: your organization has no model with ID "
+                f"'{fake_source_id}'."
+            )
 
     async def test_reject_migration_nonexistent_target_model(
         self,
@@ -605,9 +607,10 @@ class TestCompletionModelMigration:
                     confirm_migration=True,
                 )
 
-            # Verify error message indicates validation failure
-            # Note: When model doesn't exist in repo, it's caught and wrapped in generic error
-            assert "validation failed" in str(exc_info.value).lower()
+            assert str(exc_info.value) == (
+                "Target model not found: your organization has no model with ID "
+                f"'{fake_target_id}'."
+            )
 
     async def test_reject_migration_from_global_source_model(
         self,
@@ -785,6 +788,8 @@ class TestCompletionModelMigration:
                 session, "gpt-4o", provider="openai", family="openai"
             )
 
+            tenant = await session.get_one(Tenants, admin_user.tenant_id)
+            tenant.security_enabled = True
             classification = SecurityClassification(
                 tenant_id=admin_user.tenant_id,
                 name="confidential",
@@ -837,6 +842,8 @@ class TestCompletionModelMigration:
                 session, "gpt-4o", provider="openai", family="openai"
             )
 
+            tenant = await session.get_one(Tenants, admin_user.tenant_id)
+            tenant.security_enabled = True
             classification = SecurityClassification(
                 tenant_id=admin_user.tenant_id,
                 name="confidential",

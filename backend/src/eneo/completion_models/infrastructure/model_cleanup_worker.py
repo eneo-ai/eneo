@@ -14,6 +14,7 @@ This worker runs weekly and removes only models that satisfy ALL of:
   2. Zero questions referencing it
   3. Zero active entity references (assistants, apps, services, spaces, non-deleted templates)
   4. No other model has migrated_to_model_id pointing to it
+  5. No unfinished migration needs its link to a successor
 
 The RESTRICT FK on questions.completion_model_id acts as a final safety net:
 even if the checks above have a bug, the database will refuse the delete.
@@ -31,7 +32,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from eneo.ai_models.completion_models.completion_models_repo import (
     CompletionModelsRepository,
 )
+from eneo.ai_models.migration.model_migration_history_repo import (
+    needed_for_partial_migration,
+)
 from eneo.database.tables.ai_models_table import CompletionModels
+from eneo.database.tables.completion_model_migration_history_table import (
+    CompletionModelMigrationHistory,
+)
 from eneo.database.tables.questions_table import Questions
 from eneo.main.container.container import Container
 from eneo.worker.worker import Worker
@@ -64,6 +71,7 @@ async def _find_removable_models(
       - deleted_at IS NOT NULL OR migrated_to_model_id IS NOT NULL
       - no questions reference it
       - no other model references it via migrated_to_model_id
+      - no open source needs it to resolve a partial migration
 
     Capped at ``limit`` so a single weekly invocation can't lock the table
     for an unbounded duration on first run after a backlog. Subsequent
@@ -109,6 +117,9 @@ async def _find_removable_models(
             ),
             sa.func.coalesce(questions_count.c.cnt, 0) == 0,
             sa.func.coalesce(migration_refs.c.cnt, 0) == 0,
+            ~needed_for_partial_migration(
+                CompletionModels, CompletionModelMigrationHistory
+            ),
         )
         .order_by(CompletionModels.deleted_at.asc().nulls_last())
         .limit(limit)

@@ -245,7 +245,7 @@ class Space:
             [
                 transcription_model
                 for transcription_model in self.transcription_models
-                if transcription_model.can_access
+                if transcription_model.can_be_chosen
             ],
             key=lambda model: datetime_or_utc_min(model.created_at),
             reverse=True,
@@ -274,14 +274,17 @@ class Space:
         return self.get_latest_embedding_model()
 
     def get_default_transcription_model(self) -> Optional[TranscriptionModel]:
-        """Get the default transcription model from the space.
-        Returns the default model if it exists, otherwise returns the latest model."""
+        """Get the model that transcribes a recording uploaded to the space.
+
+        The organisation's default, otherwise the latest model. A space that has
+        only a migrated model goes on using it, as the apps there do.
+        """
         if not self.transcription_models:
             return None
 
         # First try to get the org default model
         model = filter(
-            lambda m: m.is_org_default and m.can_access, self.transcription_models
+            lambda m: m.is_org_default and m.can_be_chosen, self.transcription_models
         )
         default_model = next(model, None)
 
@@ -289,7 +292,9 @@ class Space:
             return default_model
 
         # Get the most recently added model as a fallback
-        return self.get_latest_transcription_model()
+        return self.get_latest_transcription_model() or next(
+            (model for model in self.transcription_models if model.can_access), None
+        )
 
     @property
     def embedding_models(self):
