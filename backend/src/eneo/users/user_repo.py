@@ -152,6 +152,21 @@ class UsersRepository:
         )
         return await self._get_models_from_query(query, include_system_user=True)
 
+    async def get_user_without_username_by_email(
+        self, email: str, tenant_id: UUID
+    ) -> UserInDB | None:
+        """The tenant's account, removed or not, that has only this address
+        for a name. None when the address names several."""
+        query = (
+            sa.select(Users)
+            .where(Users.tenant_id == tenant_id)
+            .where(Users.username.is_(None))
+            .where(sa.func.lower(Users.email) == email.lower())
+            .limit(2)
+        )
+        users = await self._get_models_from_query(query, with_deleted=True)
+        return users[0] if len(users) == 1 else None
+
     async def has_removed_user_by_email(self, email: str, tenant_id: UUID) -> bool:
         """Keep removed tenant members from being recreated by JIT login.
 

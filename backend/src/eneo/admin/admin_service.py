@@ -364,6 +364,11 @@ class AdminService:
         user_in_db = await self.user_repo.get_user_by_username(
             username, with_deleted=True
         )
+        if user_in_db is None:
+            # The user lists name an account without a username by its email.
+            user_in_db = await self.user_repo.get_user_without_username_by_email(
+                username, self.user.tenant_id
+            )
 
         if user_in_db is None:
             logger.warning(f"User {username} not found for reactivation")
