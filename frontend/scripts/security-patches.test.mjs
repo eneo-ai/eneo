@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
+import { YAMLException } from "js-yaml";
 
 // Exercise the patched copy reached through the actual dependency chain.
 const docs = createRequire(
@@ -24,6 +26,26 @@ const queryDevtools = createRequire(
 );
 const solid = createRequire(queryDevtools.resolve("solid-js"));
 const { serialize, serializeAsync } = solid("seroval");
+
+test("Mermaid parses metadata with the audited js-yaml package", async () => {
+  const diagrams = createRequire(
+    docs.resolve("@theguild/remark-mermaid/package.json"),
+  );
+  const { default: mermaid } = await import(
+    pathToFileURL(diagrams.resolve("mermaid")).href
+  );
+  const flow = "flowchart LR\nA --> B";
+  const parsed = await mermaid.parse(
+    `---\nconfig:\n  theme: forest\n---\n${flow}`,
+  );
+  assert.equal(parsed.config.theme, "forest");
+
+  // The embedded parser also rejects bad YAML, but owns a different error class.
+  await assert.rejects(
+    mermaid.parse(`---\ntitle: [bad\n---\n${flow}`),
+    (error) => error instanceof YAMLException,
+  );
+});
 
 function nestedAst() {
   let ast = { type: "text", value: "a" };
