@@ -223,7 +223,7 @@ it.each([
   ]
 ] as const)("takes no %s when the app %s, but says what it needs", async (type, _, model) => {
   const { container } = renderInApp(
-    <RunView app={app([{ type }], model)} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={app([{ type }], model)} resultHref={(id) => `/runs/${id}`} />
   );
   expect(
     screen.getByText(
@@ -240,7 +240,11 @@ it.each([
 
 it("runs an app that takes no audio without a transcription model", () => {
   renderInApp(
-    <RunView app={app([{ type: "text-field" }], null)} resultHref={(id) => `/runs/${id}`} />
+    <RunView
+      runActive
+      app={app([{ type: "text-field" }], null)}
+      resultHref={(id) => `/runs/${id}`}
+    />
   );
   expect(screen.getByRole("textbox", { name: "Skriv din fråga här" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Kör appen" })).toBeTruthy();
