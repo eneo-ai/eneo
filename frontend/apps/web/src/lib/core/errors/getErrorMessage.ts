@@ -142,6 +142,7 @@ const ANSWER_FAILURE_MESSAGES: Record<string, () => string> = {
   provider_rate_limited: () => m.provider_failure_rate_limited(),
   provider_model_not_found: () => m.provider_failure_model_not_found(),
   provider_rejected_request: () => m.provider_failure_rejected_request(),
+  provider_context_window_exceeded: () => m.context_window_exceeded(),
   provider_error: () => m.eneo_error_9010(),
   stream_error: () => m.chat_answer_failed_internal(),
   // Refused before anything is saved: every specialist is a draft for this user
@@ -193,7 +194,8 @@ function getIntegrationFailureMessage(error: EneoError): string | undefined {
  * Resolution order:
  * 1. Eneo backend error with a mapped error code → localized i18n message
  * 2. Eneo backend error without mapping → backend's readable message (English fallback)
- * 3. Other errors → `fallback`, or the generic "Something went wrong"
+ * 3. Other errors → `fallback`, or that the server could not be reached, or the generic
+ *    "Something went wrong"
  *
  * Pass `fallback` when the call site knows what failed — "The Skill could not be
  * deleted" beats "Something went wrong" for a network error or a thrown string.
@@ -216,6 +218,7 @@ export function getErrorMessage(error: unknown, fallback?: string): string {
     if (readable) {
       return readable;
     }
+    if (error.stage === "CONNECTION") return fallback ?? m.error_connecting_to_server();
   }
   return fallback ?? m.request_failed();
 }

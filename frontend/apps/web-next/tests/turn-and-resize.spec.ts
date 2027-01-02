@@ -14,7 +14,7 @@ import { ROUTES, type Fixtures } from "./responsive-routes";
  * bug found in the responsive pass: a layout that swaps a component at a breakpoint
  * rebuilds it, and a recording or a half-typed form is gone.
  *
- * CONTRACT_ROUTES=<regexp> narrows the routes; a route with no such button is skipped.
+ * CONTRACT_ROUTES=<regexp> narrows the routes and their required dialogs together.
  */
 
 const PHONE = { width: 390, height: 844 };
@@ -57,36 +57,43 @@ test(
     });
     const page = await context.newPage();
     const problems: string[] = [];
-    let opened = 0;
     const covered: string[] = [];
+    const filter = process.env.CONTRACT_ROUTES && new RegExp(process.env.CONTRACT_ROUTES);
 
     for (const [pattern, entry] of Object.entries(ROUTES)) {
       if ("skip" in entry || entry.auth === "out") continue;
-      if (process.env.CONTRACT_ROUTES && !new RegExp(process.env.CONTRACT_ROUTES).test(pattern))
-        continue;
+      if (filter && !filter.test(pattern)) continue;
+      const required = entry.dialogs ?? [];
       try {
         await openRoute(page, entry.url(fixtures), true);
-      } catch {
+      } catch (error) {
+        if (required.length)
+          throw new Error(`${pattern}: could not check ${required.join(", ")}`, { cause: error });
         continue; // the contract reports a screen that does not open
       }
-      for (const name of await openerNames(page)) {
+      // Discovery can find new forms. Its name pattern and three-button limit
+      // must never decide whether a known form is exercised.
+      const names = new Set([...required, ...(await openerNames(page))]);
+      for (const name of names) {
+        const where = `${pattern} › ${name}`;
+        const mandatory = required.includes(name);
         await page.setViewportSize(PHONE);
         await openRoute(page, entry.url(fixtures), true);
         const opener = page.getByRole("main").getByRole("button", { name, exact: true }).first();
-        if (!(await opener.isVisible().catch(() => false))) continue;
+        if (mandatory) await expect(opener, where).toBeVisible();
+        else if (!(await opener.isVisible())) continue;
         await opener.click();
         const dialog = page.getByRole("dialog").last();
-        if (!(await dialog.isVisible({ timeout: 1500 }).catch(() => false))) continue;
+        if (mandatory) await expect(dialog, where).toBeVisible();
+        else if (!(await dialog.isVisible())) continue;
         const field = dialog
           .locator("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea")
           .first();
-        if (!(await field.isVisible().catch(() => false))) {
+        if (mandatory) await expect(field, where).toBeEditable();
+        else if (!(await field.isVisible())) {
           await page.keyboard.press("Escape");
           continue;
         }
-        opened++;
-        const where = `${pattern} › ${name}`;
-        covered.push(where);
         await field.evaluate((element, mark) => element.setAttribute(mark, "1"), MARK);
         await field.fill("Tur och retur");
         await field.focus();
@@ -105,18 +112,14 @@ test(
           if (!(await marked.evaluate((element) => element === document.activeElement)))
             problems.push(`${where}: focus left the field at ${size.name}`);
         }
+        covered.push(where);
         await page.keyboard.press("Escape");
       }
     }
     await context.close();
     test.info().annotations.push({ type: "dialogs", description: covered.join("; ") });
-    console.log(`turn-and-resize covered ${opened} dialogs: ${covered.join("; ")}`);
+    console.log(`turn-and-resize covered ${covered.length} dialogs: ${covered.join("; ")}`);
     expect(problems, problems.join("\n")).toEqual([]);
-    // A narrowed run (CONTRACT_ROUTES) opens few; the whole run must still find its dialogs.
-    if (!process.env.CONTRACT_ROUTES) {
-      expect(opened, "the opener pattern found too few dialogs").toBeGreaterThan(
-        process.env.E2E_WALK_SCOPE ? 0 : 5
-      );
-    }
+    expect(covered, "No editable dialog was exercised on the selected routes").not.toHaveLength(0);
   }
 );

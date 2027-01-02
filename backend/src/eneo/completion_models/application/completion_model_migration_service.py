@@ -70,7 +70,7 @@ class CompletionModelMigrationService(BaseModelMigrationService):
     ) -> ValidationResult:
         from_model = await self.model_repo.one(model_id=from_model_id)
         to_model = await self.model_repo.one(model_id=to_model_id)
-        self._ensure_source_model_not_already_migrated(from_model)
+        self._ensure_not_already_migrated(from_model, to_model)
 
         issues: list[str] = []
         issue_codes: list[str] = []
@@ -107,26 +107,13 @@ class CompletionModelMigrationService(BaseModelMigrationService):
             issues.append("Target model lacks tool calling support")
             issue_codes.append("lacks_tool_calling")
 
-        target_level = (
-            to_model.security_classification.security_level
-            if to_model.security_classification
-            else 0
+        blocker = await self._insufficient_classification(
+            from_model_id, to_model, tenant_id
         )
-        insufficient_spaces = await self._count_spaces_with_insufficient_classification(
-            from_model_id, target_level, tenant_id
-        )
-        if insufficient_spaces > 0:
-            target_name = (
-                to_model.security_classification.name
-                if to_model.security_classification
-                else "none"
-            )
-            blockers.append(
-                f"Target model classification is too low for {insufficient_spaces} spaces that require {target_name} or higher"
-            )
-            blocker_codes.append(
-                f"security_classification_insufficient:{insufficient_spaces}:{target_name}"
-            )
+        if blocker is not None:
+            message, code = blocker
+            blockers.append(message)
+            blocker_codes.append(code)
 
         info_warnings = [
             "Assistant model parameters (kwargs) will be reset to defaults"
@@ -231,13 +218,15 @@ class CompletionModelMigrationService(BaseModelMigrationService):
         await self.session.flush()
         try:
             async with self.session.begin_nested():
-                await self.usage_service.update_usage_stats_incremental(
-                    tenant_id, from_model_id
-                )
                 if migrated_count > threshold:
+                    await self.usage_service.update_usage_stats_incremental(
+                        tenant_id, from_model_id
+                    )
                     return (False, True)
+                # One pass: a source counted on its own first could deadlock
+                # with another recount.
                 outcome = await self.usage_service.recalculate_all_usage_stats(
-                    tenant_id
+                    tenant_id, including=from_model_id
                 )
             return (outcome.success, not outcome.success)
         except Exception as e:

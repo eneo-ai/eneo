@@ -30,8 +30,12 @@ export function AiSection({ app }: { app: App }) {
     value: app.transcription_model?.id ?? "",
     patch: (id) => ({ transcription_model: id ? { id } : null })
   });
-  // The space and the app keep a model that may no longer be used, so it is not offered.
-  const transcriptionModels = space.transcription_models.filter((model) => model.usable_in_space);
+  // A migrated model can stay on its app, but cannot be assigned to another.
+  const transcriptionModels = space.transcription_models.filter(
+    (model) =>
+      model.usable_in_space &&
+      (!model.migrated_to_model_id || model.id === app.transcription_model?.id)
+  );
   const canTranscribe = transcriptionModels.length > 0;
   const transcriptionId = transcriptionModels.some(({ id }) => id === transcription.value)
     ? transcription.value

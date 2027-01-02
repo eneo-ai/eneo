@@ -5,6 +5,8 @@
 /** @typedef {import('../types/resources').PromptSparse} PromptSparse */
 /** @typedef {import('../client/client').EneoError} EneoError */
 
+import { failedAnswer } from "./conversation-stream.js";
+
 /**
  * @param {import('../client/client').Client} client Provide a client with which to call the endpoints
  */
@@ -214,6 +216,7 @@ export function initAssistants(client) {
           },
           onMessage: (ev, controller) => {
             if (ev.data == "") return;
+            if (ev.event === "error") throw failedAnswer(JSON.parse(ev.data));
             try {
               const data = JSON.parse(ev.data);
               response = data;

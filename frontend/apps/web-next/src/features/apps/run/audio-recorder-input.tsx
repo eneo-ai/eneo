@@ -1,6 +1,6 @@
 import { Download, Mic, Square, Trash2 } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { Button } from "@astryxdesign/core/Button";
@@ -93,8 +93,11 @@ export function AudioRecorderInput({
   onHoldsRecordingChange,
   files,
   onAddFiles,
-  onRemoveFile
+  onRemoveFile,
+  runActive,
+  onRecordingChange
 }: {
+  runActive: boolean;
   field: InputField;
   description?: string | null;
   blocked?: boolean;
@@ -102,6 +105,7 @@ export function AudioRecorderInput({
   files: RunFile[];
   onAddFiles: (files: File[], rules: ReturnType<typeof inputFieldRules>) => void;
   onRemoveFile: (key: string) => void;
+  onRecordingChange?: (recording: boolean) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -143,6 +147,12 @@ export function AudioRecorderInput({
     return () => onHoldsRecordingChange?.(false);
   }, [holdsRecording, onHoldsRecordingChange]);
 
+  useEffect(() => {
+    if (!recording) return;
+    onRecordingChange?.(true);
+    return () => onRecordingChange?.(false);
+  }, [recording, onRecordingChange]);
+
   // A reload loses a recording until it is queued for the run and uploaded,
   // also while Stop is finalizing it.
   useBeforeUnloadWarning(
@@ -162,18 +172,17 @@ export function AudioRecorderInput({
     []
   );
 
-  // The browser can still be asking for the microphone when the app loses its
-  // model. Nothing is recorded yet, so the answer must not start a recording.
-  useEffect(() => {
+  // A late microphone grant must not start a recording on Results or in a blocked form.
+  useLayoutEffect(() => {
     const capture = captureRef.current;
-    if (!blocked || capture?.phase !== "acquiring") return;
+    if ((runActive && !blocked) || capture?.phase !== "acquiring") return;
     captureRef.current = null;
     releaseCapture(capture);
     setPhase("idle");
-  }, [blocked]);
+  }, [runActive, blocked]);
 
   async function startRecording() {
-    if (captureRef.current) return;
+    if (blocked || !runActive || captureRef.current) return;
     const capture: Capture = {
       phase: "acquiring",
       stream: null,

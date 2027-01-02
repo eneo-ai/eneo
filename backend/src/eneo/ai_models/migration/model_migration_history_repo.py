@@ -9,8 +9,56 @@ from datetime import datetime
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from eneo.database.tables.ai_models_table import CompletionModels, TranscriptionModels
+from eneo.database.tables.completion_model_migration_history_table import (
+    CompletionModelMigrationHistory,
+)
+from eneo.database.tables.transcription_model_migration_history_table import (
+    TranscriptionModelMigrationHistory,
+)
+
+ModelTable = type[CompletionModels | TranscriptionModels]
+HistoryTable = type[
+    CompletionModelMigrationHistory | TranscriptionModelMigrationHistory
+]
+
+
+def partial_migration_join(
+    model: ModelTable, history: HistoryTable
+) -> ColumnElement[bool]:
+    """Match an open source to moves which still require their destination."""
+    return and_(
+        history.from_model_id == model.id,
+        history.tenant_id == model.tenant_id,
+        model.migrated_to_model_id.is_(None),
+        model.deleted_at.is_(None),
+        history.status == "completed",
+        history.to_model_id.is_not(None),
+        # Older requests with repeated entity types could report zero moves
+        # even when the initial count was positive.
+        or_(history.migrated_count > 0, history.affected_count > 0),
+    )
+
+
+def needed_for_partial_migration(
+    model: ModelTable, history: HistoryTable
+) -> ColumnElement[bool]:
+    """Keep retired B in A → B → C while A needs B's pointer to C.
+
+    Hard deletion would set the history's destination to NULL. Once A has
+    closed, its history no longer prevents cleanup.
+    """
+    targets = (
+        select(history.to_model_id)
+        .select_from(model)
+        .join(history, partial_migration_join(model, history))
+        .correlate(None)
+    )
+    return and_(model.migrated_to_model_id.is_not(None), model.id.in_(targets))
 
 
 class ModelMigrationHistoryRepo:

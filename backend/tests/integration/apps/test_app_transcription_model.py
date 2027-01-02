@@ -31,7 +31,7 @@ from eneo.files.transcriber import Transcriber
 from eneo.jobs.job_manager import job_manager
 from eneo.main.exceptions import ErrorCodes
 from eneo.worker import routes as worker_routes
-from tests.integration.fixtures.locks import wait_until_blocked
+from tests.integration.fixtures.locks import settle, wait_until_blocked
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -259,6 +259,95 @@ async def test_app_is_created_in_an_organisation_without_a_transcription_model(
     assert (await _run(client, headers, app)).status_code == 203
 
 
+async def test_personal_space_offers_its_model_without_an_explicit_link(
+    client, headers, space, db_container
+):
+    async with db_container() as container:
+        personal = await container.space_init_service().get_personal_space()
+    app = await _create_app(client, headers, personal)
+    assert app["transcription_model"]["id"] == str(space.transcription_model_id)
+
+
+async def test_a_text_app_can_be_created_while_its_default_is_being_migrated(
+    client, headers, space, db_container, admin_user, transcription_model_factory
+):
+    async with db_container() as setup:
+        target = await transcription_model_factory(setup.session(), "whisper-2")
+        target_id = target.id
+
+    creation = None
+    try:
+        async with db_container() as mover:
+            await mover.transcription_model_migration_service().migrate_model_usage(
+                from_model_id=space.transcription_model_id,
+                to_model_id=target_id,
+                entity_types=None,
+                user=admin_user,
+                confirm_migration=True,
+            )
+            creation = asyncio.create_task(_create_app(client, headers, space))
+            await wait_until_blocked(mover.session(), creation)
+    finally:
+        if creation is not None:
+            await settle(creation)
+    app = await creation
+    assert app["transcription_model"] is None
+    assert (await _run(client, headers, app)).status_code == 203
+    switched = await _set_input(client, headers, app, "audio-recorder")
+    assert switched["transcription_model"]["id"] == str(target_id)
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["automatic", "explicit"])
+async def test_space_only_migration_prevents_a_new_assignment_even_before_retirement(
+    client,
+    headers,
+    space,
+    db_container,
+    admin_user,
+    transcription_model_factory,
+    explicit,
+):
+    await _set_transcription_models(client, headers, space, [])
+    empty = await _create_app(client, headers, space)
+    source_id = space.transcription_model_id
+    await _set_transcription_models(client, headers, space, [source_id])
+    existing = await _create_app(client, headers, space)
+    assert existing["transcription_model"]["id"] == str(source_id)
+    async with db_container() as setup:
+        target = await transcription_model_factory(setup.session(), "whisper-2")
+        target_id = target.id
+
+    url = f"/api/v1/apps/{empty['id']}/"
+    body = {"input_fields": [{"type": "audio-upload"}]}
+    if explicit:
+        body["transcription_model"] = {"id": str(source_id)}
+    edit = None
+    try:
+        async with db_container() as mover:
+            await mover.transcription_model_migration_service().migrate_model_usage(
+                from_model_id=source_id,
+                to_model_id=target_id,
+                entity_types=["spaces"],
+                user=admin_user,
+                confirm_migration=True,
+            )
+            edit = asyncio.create_task(client.patch(url, headers=headers, json=body))
+            await wait_until_blocked(mover.session(), edit)
+    finally:
+        if edit is not None:
+            await settle(edit)
+    response = await edit
+    assert response.status_code == (400 if explicit else 200), response.text
+    saved = await _get(client, headers, url)
+    assert saved["transcription_model"] is None
+    assert saved["input_fields"][0]["type"] == (
+        "text-field" if explicit else "audio-upload"
+    )
+    async with db_container() as reader:
+        source = await reader.session().get(TranscriptionModels, source_id)
+        assert source.migrated_to_model_id is None
+
+
 @pytest.mark.parametrize("input_type", ["audio-upload", "audio-recorder"])
 async def test_audio_app_is_refused_with_its_own_reason_when_the_space_has_no_model(
     client, headers, space, recording, input_type
@@ -313,12 +402,8 @@ async def test_app_created_without_a_model_gets_the_space_model_when_it_takes_au
     client, headers, space, recording, monkeypatch
 ):
     await _set_transcription_models(client, headers, space, [])
-    app = await _create_app(client, headers, space, "audio-upload")
+    app = await _create_app(client, headers, space)
     assert app["transcription_model"] is None
-    refused = await _run(client, headers, app, file_id=recording)
-    assert (
-        refused.json()["eneo_error_code"] == ErrorCodes.TRANSCRIPTION_MODEL_UNAVAILABLE
-    )
 
     await _set_transcription_models(
         client, headers, space, [space.transcription_model_id]
@@ -341,9 +426,13 @@ async def test_app_created_without_a_model_gets_the_space_model_when_it_takes_au
     [
         (("PATCH", "", {"prompt": {"text": "Be brief"}}), [["prompt"]]),
         (("PATCH", "", {"name": "Minutes"}), [["name"]]),
+        (
+            ("PATCH", "", {"input_fields": [{"type": "audio-upload"}]}),
+            [["input_fields"]],
+        ),
         (("POST", "publish/?published=false", None), []),
     ],
-    ids=["prompt", "name", "unpublish"],
+    ids=["prompt", "name", "enable-audio", "unpublish"],
 )
 async def test_a_model_someone_chooses_is_kept_when_another_edit_overlaps(
     client,
@@ -356,7 +445,7 @@ async def test_a_model_someone_chooses_is_kept_when_another_edit_overlaps(
     logged_for_it,
 ):
     await _set_transcription_models(client, headers, space, [])
-    app = await _create_app(client, headers, space, "audio-upload")
+    app = await _create_app(client, headers, space)
     assert app["transcription_model"] is None
     async with db_container() as container:
         newer = await transcription_model_factory(container.session(), "whisper-2")
@@ -390,13 +479,14 @@ async def test_a_model_someone_chooses_is_kept_when_another_edit_overlaps(
     other = await others[0]
     assert other.status_code == 200, other.text
 
-    # Without the choice the app would have been given the newest model.
     after = await _get(client, headers, url)
     assert after["transcription_model"]["id"] == chosen
     assert logged == [["transcription_model"], *logged_for_it]
 
 
-@pytest.mark.parametrize("edit", ["choose-another", "rename", "unpublish"])
+@pytest.mark.parametrize(
+    "edit", ["choose-another", "rename", "resave-audio", "unpublish"]
+)
 async def test_an_app_can_be_edited_after_its_model_was_deleted(
     client, headers, space, db_container, transcription_model_factory, edit
 ):
@@ -418,13 +508,14 @@ async def test_an_app_can_be_edited_after_its_model_was_deleted(
     method, path, body = {
         "choose-another": ("PATCH", "", {"transcription_model": {"id": other_id}}),
         "rename": ("PATCH", "", {"name": "Minutes"}),
+        "resave-audio": ("PATCH", "", {"input_fields": [{"type": "audio-upload"}]}),
         "unpublish": ("POST", "publish/?published=false", None),
     }[edit]
     edited = await client.request(method, url + path, json=body, headers=headers)
 
     assert edited.status_code == 200, edited.text
     model = (await _get(client, headers, url))["transcription_model"]
-    assert (model and model["id"]) == (None if edit == "unpublish" else other_id)
+    assert (model and model["id"]) == (other_id if edit == "choose-another" else None)
 
 
 async def test_audio_app_keeps_its_model_when_the_space_gets_a_newer_one(
@@ -443,6 +534,43 @@ async def test_audio_app_keeps_its_model_when_the_space_gets_a_newer_one(
     assert app["transcription_model"]["id"] == str(space.transcription_model_id)
 
 
+async def test_stored_space_classification_does_not_block_apps_when_security_is_off(
+    client, headers, space, db_container, admin_user
+):
+    ids = await _classify(
+        db_container, admin_user.tenant_id, completion=2, transcription=2
+    )
+    await _patch(
+        client,
+        headers,
+        f"{SPACES}{space.id}/",
+        {"security_classification": {"id": str(ids[2])}},
+    )
+    async with db_container() as admin:
+        await admin.session().execute(
+            sa.update(Tenants)
+            .where(Tenants.id == admin_user.tenant_id)
+            .values(security_enabled=False)
+        )
+    await _set_model_classification(db_container, space.transcription_model_id, None)
+
+    created = await _create_app(client, headers, space)
+    assert created["transcription_model"]["id"] == str(space.transcription_model_id)
+    saved = await _patch(
+        client,
+        headers,
+        f"/api/v1/apps/{created['id']}/",
+        {
+            "name": "Minutes",
+            "completion_model": {"id": created["completion_model"]["id"]},
+            "transcription_model": {"id": str(space.transcription_model_id)},
+        },
+    )
+    assert saved["name"] == "Minutes"
+    assert saved["transcription_model"]["usable_in_space"] is True
+
+
+@pytest.mark.parametrize("level", [1, None], ids=["lowered", "unclassified"])
 async def test_app_is_given_a_model_that_meets_the_space_classification(
     client,
     headers,
@@ -451,6 +579,7 @@ async def test_app_is_given_a_model_that_meets_the_space_classification(
     db_container,
     admin_user,
     transcription_model_factory,
+    level,
 ):
     await _set_transcription_models(client, headers, space, [])
     waiting = await _create_app(client, headers, space)
@@ -470,7 +599,7 @@ async def test_app_is_given_a_model_that_meets_the_space_classification(
     await _set_transcription_models(
         client, headers, space, [space.transcription_model_id, newer_id]
     )
-    await _set_model_classification(db_container, newer_id, None)
+    await _set_model_classification(db_container, newer_id, ids[level])
 
     created = await _create_app(client, headers, space, "audio-upload")
     switched = await _set_input(client, headers, waiting, "audio-upload")
@@ -479,6 +608,41 @@ async def test_app_is_given_a_model_that_meets_the_space_classification(
         assert app["transcription_model"]["id"] == str(space.transcription_model_id)
         run = await _run(client, headers, app, file_id=recording)
         assert run.status_code == 203, run.text
+
+    url = f"/api/v1/apps/{created['id']}/"
+    # The editor sees an eligible model until a concurrent downgrade commits.
+    await _set_model_classification(db_container, newer_id, ids[2])
+    edit = None
+    try:
+        async with db_container() as admin:
+            await admin.session().execute(
+                sa.update(TranscriptionModels)
+                .where(TranscriptionModels.id == newer_id)
+                .values(security_classification_id=ids[level])
+            )
+            edit = asyncio.create_task(
+                client.patch(
+                    url,
+                    headers=headers,
+                    json={
+                        "transcription_model": {"id": str(newer_id)},
+                        "name": "Rejected",
+                    },
+                )
+            )
+            await wait_until_blocked(admin.session(), edit)
+    finally:
+        if edit is not None:
+            await settle(edit)
+    rejected = await edit
+    assert rejected.status_code == 400, rejected.text
+    assert (
+        rejected.json()["eneo_error_code"]
+        == ErrorCodes.SECURITY_CLASSIFICATION_MISMATCH
+    )
+    persisted = await _get(client, headers, url)
+    assert persisted["name"] == created["name"]
+    assert persisted["transcription_model"]["id"] == str(space.transcription_model_id)
 
 
 @pytest.mark.parametrize(

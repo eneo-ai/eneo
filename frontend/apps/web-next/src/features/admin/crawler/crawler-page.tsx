@@ -19,6 +19,7 @@ import { blockingError, ListError } from "@/components/composites/query-state";
 import { browserApi } from "@/lib/api/browser";
 import { hasAnswered } from "@/lib/api/query";
 import { formatCalendarDate } from "@/lib/calendar-date";
+import { keepPreviousPage, useCursorPages } from "@/lib/hooks/use-paginated-query";
 import { crawlRunState, crawlRunStateLabelKey } from "@/features/knowledge/crawl-run-state";
 import { CrawlRunCounts, CrawlRunStatusLabel } from "@/features/knowledge/crawl-run-ui";
 import { CrawlDetailsDialog } from "./crawl-details-dialog";
@@ -271,12 +272,11 @@ export function CrawlerPage() {
   const baseId = useId();
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [searchInput, setSearchInput] = useState("");
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { view, period, status, search, interval, scheduleState, sort } = filters;
-  const cursor = cursors.at(-1) ?? null;
+  const { cursor, pager } = useCursorPages(filters);
   const isSchedule = view === "schedule";
 
   // The schedule view still needs the overview for the summary, the day
@@ -309,7 +309,7 @@ export function CrawlerPage() {
       cursor
     }),
     enabled: isSchedule,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage,
     refetchInterval: REFRESH_MS
   });
 
@@ -321,16 +321,28 @@ export function CrawlerPage() {
   // without data, keeps them.
   const [listReady, setListReady] = useState(false);
   if (!listReady && hasAnswered(overview)) setListReady(true);
-  const fetchedAt = useClientTimeText(data?.as_of, "date_time");
+  // What stands above them keeps the last answer. It went and came with a page that could
+  // not be read, and moved the list, with the retry button, up and down.
+  const [lastAnswer, setLastAnswer] = useState(data);
+  if (data !== undefined && data !== lastAnswer) setLastAnswer(data);
+  const above = data ?? lastAnswer;
+  const fetchedAt = useClientTimeText(above?.as_of, "date_time");
   const rows = isSchedule ? schedule : overview;
-  const nextCursor = isSchedule ? schedule.data?.next_cursor : data?.next_cursor;
+  const pages = pager(rows);
+  // Also while it is retried: the retry button stays under focus.
+  const failed = blockingError(rows);
+  // The scheduled websites and what stands above them are read apart, and either can fail.
+  const unread = (isSchedule ? [schedule, overview] : [overview]).filter(
+    (query) => query.isError || blockingError(query)
+  );
+  const [firstUnread] = unread;
   const filtered =
     Boolean(search) || status !== "all" || interval !== "all" || scheduleState !== "all";
   const loading = overview.isFetching || (isSchedule && schedule.isFetching);
 
   function patch(next: Partial<Filters>) {
     setFilters((current) => ({ ...current, ...next }));
-    setCursors([null]);
+    pages.turnTo(1);
   }
 
   function changeView(next: CrawlerView) {
@@ -467,18 +479,18 @@ export function CrawlerPage() {
         }
       />
 
-      {overview.isPending ? (
+      {!listReady ? (
         <LoadingState rows={2} height={56} />
-      ) : data ? (
+      ) : above ? (
         <>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <p>
               {t("admin_crawler_ongoing")}
-              <strong className="ms-2 tabular-nums">{data.summary.ongoing}</strong>
+              <strong className="ms-2 tabular-nums">{above.summary.ongoing}</strong>
             </p>
             <p>
               {t("admin_crawler_queued")}
-              <strong className="ms-2 tabular-nums">{data.summary.queued}</strong>
+              <strong className="ms-2 tabular-nums">{above.summary.queued}</strong>
             </p>
             {/* Wrapped under the counts on a phone: the ghost button's own inset is
                 pulled back so its text starts on the gutter with the lines above. */}
@@ -487,26 +499,26 @@ export function CrawlerPage() {
                 variant="ghost"
                 size="sm"
                 // The name starts with what the button shows (2.5.3), then says what it does.
-                label={`${t("admin_crawler_issues")} · ${t("admin_crawler_last_day")} ${data.summary.issues}. ${t("admin_crawler_show_issues")}`}
+                label={`${t("admin_crawler_issues")} · ${t("admin_crawler_last_day")} ${above.summary.issues}. ${t("admin_crawler_show_issues")}`}
                 endContent={<ArrowRight aria-hidden="true" />}
                 onClick={showIssues}
               >
                 {t("admin_crawler_issues")} · {t("admin_crawler_last_day")}{" "}
-                <span className="tabular-nums">{data.summary.issues}</span>
+                <span className="tabular-nums">{above.summary.issues}</span>
               </Button>
             </div>
           </div>
 
-          <SchedulerHealth scheduler={data.scheduler} />
+          <SchedulerHealth scheduler={above.scheduler} />
 
-          {hasRecentRuns(data.calendar) ? (
+          {hasRecentRuns(above.calendar) ? (
             <DayCards
-              data={data}
+              data={above}
               value={dayValue}
               onChange={showDay}
               groupId={(day) => `${baseId}-${day}`}
             />
-          ) : isIdle(data) ? (
+          ) : isIdle(above) ? (
             <EmptyState
               icon={<Globe />}
               title={t("admin_crawler_no_runs_title")}
@@ -632,18 +644,19 @@ export function CrawlerPage() {
               ) : null}
             </form>
 
-            {/* The page's own copy for a failed poll (data kept) and a failed first read;
-              blockingError keeps the retry under focus while a first read retries. */}
-            {rows.isError || blockingError(rows) ? (
+            {/* The page's own copy for a failed poll (data kept) and a failed first read. */}
+            {firstUnread ? (
               <ListError
-                error={rows.error}
-                title={data ? t("admin_crawler_refresh_error") : t("admin_crawler_error")}
-                isRetrying={rows.isFetching}
-                onRetry={() => void rows.refetch()}
+                error={firstUnread.error}
+                title={
+                  failed || !above ? t("admin_crawler_error") : t("admin_crawler_refresh_error")
+                }
+                isRetrying={unread.some((query) => query.isFetching)}
+                onRetry={() => unread.forEach((query) => void query.refetch())}
               />
             ) : null}
 
-            {rows.isPending && !blockingError(rows) ? (
+            {failed ? null : rows.isPending ? (
               <LoadingState rows={3} />
             ) : isSchedule && schedule.data ? (
               <ScheduleTable
@@ -656,7 +669,13 @@ export function CrawlerPage() {
               />
             ) : !isSchedule && data ? (
               data.items.length === 0 ? (
-                <EmptyState title={emptyTitle} headingLevel={3} isCompact />
+                // The summary above comes with the rows, so an empty list stays in it
+                // while another one loads. It says nothing about that one.
+                overview.isPlaceholderData ? (
+                  <LoadingState rows={3} />
+                ) : (
+                  <EmptyState title={emptyTitle} headingLevel={3} isCompact />
+                )
               ) : (
                 <Table
                   data={items}
@@ -676,24 +695,15 @@ export function CrawlerPage() {
                       count: schedule.data.total_count.toLocaleString(locale)
                     })} · `
                   : ""}
-                {data ? t("admin_crawler_fetched", { time: fetchedAt ?? "—" }) : ""}
+                {above ? t("admin_crawler_fetched", { time: fetchedAt ?? "—" }) : ""}
               </p>
-              {cursors.length > 1 || nextCursor ? (
+              {pages.isPaged ? (
                 <Pagination
                   variant="none"
                   size="sm"
-                  page={cursors.length}
-                  hasMore={Boolean(nextCursor)}
-                  isDisabled={rows.isFetching}
-                  onChange={(page) =>
-                    setCursors((current) =>
-                      page < current.length
-                        ? current.slice(0, page)
-                        : nextCursor
-                          ? [...current, nextCursor]
-                          : current
-                    )
-                  }
+                  page={pages.page}
+                  hasMore={pages.hasNextPage}
+                  onChange={pages.turnTo}
                   label={views.find((item) => item.id === view)?.label ?? t("admin_crawler_title")}
                 />
               ) : null}

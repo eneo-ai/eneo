@@ -20,6 +20,7 @@ from eneo.completion_models.application.completion_model_migration_service impor
     CompletionModelMigrationService,
 )
 from eneo.completion_models.domain.completion_model import CompletionModel
+from eneo.main.exceptions import ValidationException
 from eneo.security_classifications.domain.entities.security_classification import (
     SecurityClassification,
 )
@@ -101,7 +102,7 @@ def _build_service(
     """
     session = AsyncMock()
 
-    # The security classification query returns a single scalar count
+    # No unfinished moves. Only the classification query needs a count.
     mock_result = MagicMock()
     mock_result.scalar_one.return_value = security_spaces_count
     session.execute.return_value = mock_result
@@ -114,9 +115,6 @@ def _build_service(
 
     # Patch heavy side-effect constructors that run in __init__
     with (
-        patch(
-            "eneo.completion_models.application.completion_model_migration_service.CompletionModelMigrationHistoryRepo"
-        ),
         patch("eneo.ai_models.migration.base_migration_service.get_event_publisher"),
         patch("eneo.ai_models.migration.base_migration_service.get_settings"),
     ):
@@ -168,19 +166,27 @@ class TestTargetDeprecated:
         assert "kwargs_reset" in result.warning_codes
 
 
-class TestAlreadyMigratedSource:
+class TestAlreadyMigrated:
+    @pytest.mark.parametrize(
+        ("migrated", "refusal"),
+        [
+            ("source", "Source model 'gpt-4o' has already been migrated"),
+            ("target", "Target model 'gpt-4o-mini' has already been migrated"),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_validate_migration_rejects_already_migrated_source(self):
+    async def test_validate_migration_rejects_an_already_migrated_model(
+        self, migrated, refusal
+    ):
         from_model = _make_model(name="gpt-4o")
-        from_model.migrated_to_model_id = uuid4()
         to_model = _make_model(name="gpt-4o-mini")
+        moved = from_model if migrated == "source" else to_model
+        moved.migrated_to_model_id = uuid4()
 
-        service = _build_service(repo_side_effect=[from_model, from_model, to_model])
+        service = _build_service(repo_side_effect=[from_model, to_model])
 
-        with pytest.raises(Exception) as exc_info:
+        with pytest.raises(ValidationException, match=refusal):
             await service.validate_migration(from_model.id, to_model.id, uuid4())
-
-        assert "already been migrated" in str(exc_info.value)
 
 
 class TestLowerTokenLimit:
@@ -404,8 +410,9 @@ class TestSecurityClassificationBlocker:
     """Security classification blockers make compatible=False and cannot be overridden."""
 
     @pytest.mark.asyncio
-    async def test_security_blocker_makes_incompatible(self):
-        sec_class = _make_security_classification(name="public", security_level=1)
+    @pytest.mark.parametrize("name", ["public", "none"])
+    async def test_security_blocker_makes_incompatible(self, name):
+        sec_class = _make_security_classification(name=name, security_level=1)
         from_model = _make_model(name="high-sec-model")
         to_model = _make_model(name="low-sec-model", security_classification=sec_class)
 
@@ -426,9 +433,12 @@ class TestSecurityClassificationBlocker:
             for w in result.warning_codes
             if w.startswith("security_classification_insufficient")
         ]
-        assert len(security_warnings) == 1
-        assert ":3:" in security_warnings[0]  # 3 spaces affected
-        assert "public" in security_warnings[0]
+        assert security_warnings == [f"security_classification_insufficient:3:{name}"]
+        # The spaces' own levels can differ; the name is what the target has.
+        assert (
+            "3 spaces require a higher security classification than the target "
+            f"model has ({name})"
+        ) in result.warnings
 
     @pytest.mark.asyncio
     async def test_security_blocker_with_no_classification_on_target(self):
@@ -438,7 +448,7 @@ class TestSecurityClassificationBlocker:
 
         service = _build_service(
             repo_side_effect=[from_model, to_model],
-            security_spaces_count=2,
+            security_spaces_count=1,
         )
 
         result = await service.validate_migration(from_model.id, to_model.id, uuid4())
@@ -449,9 +459,10 @@ class TestSecurityClassificationBlocker:
             for w in result.warning_codes
             if w.startswith("security_classification_insufficient")
         ]
-        assert len(security_warnings) == 1
-        assert "none" in security_warnings[0]  # no classification = "none"
-        assert ":2:" in security_warnings[0]  # 2 spaces affected
+        assert security_warnings == ["security_classification_insufficient:1:none"]
+        assert (
+            "1 space requires a security classification, and the target model has none"
+        ) in result.warnings
 
     @pytest.mark.asyncio
     async def test_no_security_blocker_when_zero_affected_spaces(self):

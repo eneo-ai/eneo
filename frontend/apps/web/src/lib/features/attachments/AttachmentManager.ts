@@ -213,10 +213,9 @@ export function createAttachmentManager(data: AttachmentManagerParams) {
       runningUploads.push(currentUpload);
 
       const { file } = get(attachments).find((attachment) => attachment.id === currentUpload)!;
+      const controller = new AbortController();
 
       try {
-        const controller = new AbortController();
-
         updateAttachment(currentUpload, (attachment) => {
           attachment.status = "uploading";
           attachment.remove = () => {
@@ -255,9 +254,8 @@ export function createAttachmentManager(data: AttachmentManagerParams) {
           return attachment;
         });
       } catch (error) {
-        if (error instanceof Error && error.message.includes("Cancelled")) {
-          console.warn(`Cancelled upload for ${file.name}`);
-        } else {
+        // The SDK can report the same error for a cancelled upload and a lost connection.
+        if (!controller.signal.aborted) {
           const reason = getUploadErrorMessage(error);
           const message = m.attachment_upload_failed({ fileName: file.name, reason });
           uploadError.set(message);

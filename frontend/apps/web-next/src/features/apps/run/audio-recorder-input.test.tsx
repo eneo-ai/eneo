@@ -2,11 +2,15 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderInApp } from "@/test/render";
-import type { InputField } from "../apps";
+import type { App, InputField } from "../apps";
+import { AppRunTabs } from "../app-run-tabs";
 import { AudioRecorderInput } from "./audio-recorder-input";
 
 const saveBlob = vi.hoisted(() => vi.fn());
 vi.mock("@/features/files/signed-file-url", () => ({ saveBlob }));
+vi.mock("@/lib/navigation", () => import("@/test/navigation"));
+vi.mock("@/features/jobs/use-jobs", () => ({ useJobs: () => ({ trackJob: vi.fn() }) }));
+vi.mock("../results/results-table", () => ({ ResultsTable: () => <p>Resultatvy</p> }));
 
 const getUserMedia = vi.fn<() => Promise<MediaStream>>();
 const stopTrack = vi.fn();
@@ -44,13 +48,23 @@ const field: InputField = {
 };
 function show() {
   const onAddFiles = vi.fn();
-  const props = { field, files: [], onAddFiles, onRemoveFile: vi.fn() };
+  const onRecordingChange = vi.fn();
+  const props = {
+    runActive: true,
+    onRecordingChange,
+    field,
+    files: [],
+    onAddFiles,
+    onRemoveFile: vi.fn()
+  };
   const view = renderInApp(<AudioRecorderInput {...props} />);
   const block = () => view.rerender(<AudioRecorderInput {...props} blocked />);
-  return { ...view, onAddFiles, block };
+  const results = () => view.rerender(<AudioRecorderInput {...props} runActive={false} />);
+  return { ...view, onAddFiles, onRecordingChange, block, results };
 }
 /** What can happen before the browser has answered with a microphone. */
 const meanwhile = [
+  ["switching to Results", (view: ReturnType<typeof show>) => view.results()],
   ["the page is left", (view: ReturnType<typeof show>) => view.unmount()],
   ["the app can no longer be run", (view: ReturnType<typeof show>) => view.block()]
 ] as const;
@@ -88,6 +102,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function openRecordingApp() {
+  const app = {
+    id: "a1",
+    name: "Protokoll",
+    input_fields: [field],
+    completion_model: {},
+    transcription_model: { usable_in_space: true }
+  } as App;
+  const { unmount } = renderInApp(<AppRunTabs app={app} base="/dashboard/app/a1" />, {
+    route: "/dashboard/app/a1"
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+  return { unmount };
+}
+
+it("releases a microphone granted on Results and waits for a new Start", async () => {
+  let grant!: (stream: MediaStream) => void;
+  getUserMedia.mockReturnValueOnce(new Promise((resolve) => (grant = resolve)));
+  openRecordingApp();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Resultat" }));
+  expect(screen.getByText("Resultatvy")).toBeTruthy();
+  await act(async () => grant(stream));
+  expect(stopTrack).toHaveBeenCalledOnce();
+  expect(Recorder.instances).toHaveLength(0);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Kör" }));
+  fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+  expect(await screen.findByRole("button", { name: "Stoppa inspelning" })).toBeTruthy();
+});
+
+it("keeps a recording that already started when opening Results", async () => {
+  openRecordingApp();
+  await screen.findByRole("button", { name: "Stoppa inspelning" });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Resultat" }));
+  expect(screen.getByText("Resultatvy")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Kör Spelar in" })).toBeTruthy();
+  expect(stopTrack).not.toHaveBeenCalled();
+  expect(Recorder.instances[0]?.state).toBe("recording");
+});
+
 it.each(meanwhile)("starts once, and releases a microphone allowed after %s", async (_, end) => {
   let grant!: (stream: MediaStream) => void;
   getUserMedia.mockReturnValue(
@@ -105,6 +158,19 @@ it.each(meanwhile)("starts once, and releases a microphone allowed after %s", as
   await act(async () => grant(stream));
   expect(stopTrack).toHaveBeenCalledTimes(1);
   expect(Recorder.instances).toHaveLength(0);
+});
+
+it.each(["it is stopped", "the form goes away"])("tells of a recording until %s", async (end) => {
+  const { onRecordingChange, unmount } = show();
+  expect(onRecordingChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
+  const stop = await screen.findByRole("button", { name: "Stoppa inspelning" });
+  await waitFor(() => expect(onRecordingChange.mock.calls).toEqual([[true]]));
+
+  if (end === "it is stopped") fireEvent.click(stop);
+  else unmount();
+
+  expect(onRecordingChange.mock.calls).toEqual([[true], [false]]);
 });
 
 it("releases microphone and audio context when recorder setup fails", async () => {
@@ -132,7 +198,7 @@ it("queues a recording using the accepted MIME essence and releases capture", as
 });
 
 it("saves the captured audio with its dated filename, including while queued", async () => {
-  const props = { field, onAddFiles: vi.fn(), onRemoveFile: vi.fn() };
+  const props = { runActive: true, field, onAddFiles: vi.fn(), onRemoveFile: vi.fn() };
   const { rerender } = renderInApp(<AudioRecorderInput {...props} files={[]} />);
   fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
   const stop = await screen.findByRole("button", { name: "Stoppa inspelning" });
@@ -400,7 +466,7 @@ function unloadIsGuarded(): boolean {
 }
 
 it("warns before a reload loses a recording, until it is queued and uploaded", async () => {
-  const props = { field, onAddFiles: vi.fn(), onRemoveFile: vi.fn() };
+  const props = { runActive: true, field, onAddFiles: vi.fn(), onRemoveFile: vi.fn() };
   const { rerender } = renderInApp(<AudioRecorderInput {...props} files={[]} />);
   expect(unloadIsGuarded()).toBe(false);
 

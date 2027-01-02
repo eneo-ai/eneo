@@ -99,4 +99,19 @@ describe("ConfirmDialog", () => {
     await page.getByRole("button", { name: "Delete" }).click();
     expect(page.getByRole("alert").elements()).toHaveLength(0);
   });
+
+  it("reports the failure in a toast when the dialog has gone away meanwhile", async () => {
+    const request = held();
+    const props = { ...baseProps, errorDisplay: "inline" as const };
+    const view = render(ConfirmDialog, { ...props, onConfirm: () => request.promise });
+    await page.getByRole("button", { name: "Delete" }).click();
+    view.unmount();
+
+    const error = new Error("offline");
+    request.reject(error);
+
+    await vi.waitFor(() =>
+      expect(toastError).toHaveBeenCalledExactlyOnceWith(error, "Could not delete service")
+    );
+  });
 });

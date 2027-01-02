@@ -115,6 +115,18 @@ _INACTIVE_OR_REMOVED = (
 )
 
 
+def _authenticated_request_key(request: Request | None) -> ApiKeyV2InDB | None:
+    key = getattr(request.state, "api_key", None) if request is not None else None
+    return key if isinstance(key, ApiKeyV2InDB) else None
+
+
+def _user_service_on(session: "AsyncSession") -> "UserService":
+    # The container module imports this one.
+    from eneo.main.container.request_container import request_container
+
+    return request_container(session=providers.Object(session)).user_service()
+
+
 def _permission_allows(key: ApiKeyV2InDB, required: ApiKeyPermission) -> bool:
     granted = PERMISSION_LEVEL_ORDER.get(key.permission, 0)
     needed = PERMISSION_LEVEL_ORDER.get(required.value, 3)
@@ -1031,10 +1043,9 @@ class UserService:
         that ends within ``STORE_DEADLINE_SECONDS``."""
         # The container module imports this one.
         from eneo.authentication.browser_session_service import store_transaction
-        from eneo.main.container.request_container import request_container
 
         async with sessionmanager.session() as session, store_transaction(session):
-            yield request_container(session=providers.Object(session)).user_service()
+            yield _user_service_on(session)
 
     async def _get_user_from_idp_claims(
         self, payload: dict[str, Any], correlation_id: str
@@ -1283,15 +1294,53 @@ class UserService:
             is_active=True,
         )
 
+    @contextlib.asynccontextmanager
+    async def _api_key_admission(
+        self, request: Request | None
+    ) -> AsyncGenerator["UserService"]:
+        """The first sign-in checks and updates the key on one connection.
+
+        Commit before the route starts, even if its own transaction will
+        roll back. A later dependency can already hold the route's connection:
+        it checks the key and its own guards there, without writing the key.
+
+        No deadline, unlike ``_admission``: a key that another request holds is
+        skipped, not waited for. Any other wait in the database, such as for a
+        locked table, is as long as in the rest of the request, and when Redis
+        does not answer, the rate limit's own rule decides.
+        """
+        if _authenticated_request_key(request) is not None:
+            yield self
+            return
+
+        refusal = None
+        async with sessionmanager.session() as session, session.begin():
+            try:
+                yield _user_service_on(session)
+            except ApiKeyValidationError as exc:
+                # A late permission denial still counts as a use. Commit
+                # before surfacing it. Other exceptions roll back normally.
+                refusal = exc
+        if refusal is not None:
+            raise refusal
+
     async def _resolve_api_key(
         self,
         api_key: str,
         request: Request | None = None,
         expected_tenant_id: UUID | None = None,
     ) -> tuple["UserInDB", ApiKeyV2InDB]:
+        previous_key = _authenticated_request_key(request)
         resolved = await self.api_key_auth_resolver.resolve(
             api_key, expected_tenant_id=expected_tenant_id
         )
+        if previous_key is not None and previous_key.id != resolved.key.id:
+            # A second guard must validate the same principal as the first.
+            raise ApiKeyValidationError(
+                status_code=401,
+                code="invalid_api_key",
+                message="API key is invalid.",
+            )
 
         ownership = getattr(resolved.key, "ownership", ApiKeyOwnership.USER)
         if isinstance(ownership, str):
@@ -1372,41 +1421,26 @@ class UserService:
         user.active_api_key = resolved.key
         user.credential = CredentialFacts(kind="api_key")
 
-        # A route can compose multiple authentication dependencies. They all share
-        # one Request, but each dependency may own a separate database session. Do
-        # request-level side effects only on the first successful resolution of a
-        # key; otherwise a later session can wait on the first session's uncommitted
-        # last_used_at row lock and deadlock the request. Authorization checks below
-        # still run on every pass because sibling dependencies may add stricter
-        # route guards to request.state between resolutions.
-        authenticated_request_key = (
-            getattr(request.state, "api_key", None) if request is not None else None
-        )
-        is_repeated_request_authentication = (
-            isinstance(authenticated_request_key, ApiKeyV2InDB)
-            and authenticated_request_key.id == resolved.key.id
-        )
-
+        # A route can compose multiple authentication dependencies, which share one
+        # Request. The rate limit and the recorded use count the request, so only
+        # the first successful resolution of a key takes them. Authorization checks
+        # below still run on every pass because sibling dependencies may add
+        # stricter route guards to request.state between resolutions.
         policy_service = ApiKeyPolicyService(
             space_service=self.space_service,
             user=None,
         )
         origin = request.headers.get("origin") if request else None
         client_ip = get_request_context().get("ip_address")
-        # Permission check runs after rate-limiting and last_used_at intentionally:
-        # 1. Guardrails (IP/origin/expiry) block stolen keys before any logic
-        # 2. Rate limiting before authz prevents permission-probing resource exhaustion
-        # 3. last_used_at records all access attempts for security forensics
+        # Apply the quota before authorization, without holding the key in
+        # PostgreSQL while Redis decides which requests may proceed.
         try:
             await policy_service.enforce_guardrails(
                 key=resolved.key,
                 origin=origin,
                 client_ip=client_ip,
             )
-            if (
-                self.api_key_rate_limiter is not None
-                and not is_repeated_request_authentication
-            ):
+            if self.api_key_rate_limiter is not None and previous_key is None:
                 await self.api_key_rate_limiter.enforce(resolved.key)
         except ApiKeyValidationError as exc:
             await self._log_api_key_auth_failed(
@@ -1416,19 +1450,6 @@ class UserService:
                 request=request,
             )
             raise
-
-        if not is_repeated_request_authentication:
-            min_interval = get_settings().api_key_last_used_min_interval_seconds
-            now = datetime.now(timezone.utc)
-            if ApiKeysV2Repository.last_used_is_due(
-                resolved.key.last_used_at, at=now, min_interval_seconds=min_interval
-            ):
-                await self.api_key_v2_repo.update_last_used_at(
-                    key_id=resolved.key.id,
-                    tenant_id=resolved.key.tenant_id,
-                    last_used_at=now,
-                    min_interval_seconds=min_interval,
-                )
 
         if request is None:
             raise ApiKeyValidationError(
@@ -1443,19 +1464,15 @@ class UserService:
         request.state.api_key_scope_id = resolved.key.scope_id
         request.state.api_key_resource_permissions = resolved.key.resource_permissions
 
-        # File DELETE scope guard (stashed by router-level dep). User-owned
-        # scoped keys continue to FileService, where delete_by_owner enforces
-        # tenant and file ownership in SQL. Service keys have no real users.id
-        # owner, so they cannot delete user-owned files until files support
-        # service-principal ownership.
-        if getattr(request.state, "_require_file_delete_scope_guard", False):
-            if ownership == ApiKeyOwnership.SERVICE:
-                scope_type_str = (
-                    resolved.key.scope_type.value
-                    if hasattr(resolved.key.scope_type, "value")
-                    else str(resolved.key.scope_type)
-                )
-                exc = ApiKeyValidationError(
+        # Only a key that passed the guardrails and quota counts as used,
+        # even when the route denies the requested operation.
+        refusal = None
+        try:
+            # Service keys have no users.id for the file ownership check.
+            if ownership == ApiKeyOwnership.SERVICE and getattr(
+                request.state, "_require_file_delete_scope_guard", False
+            ):
+                raise ApiKeyValidationError(
                     status_code=403,
                     code="service_key_cannot_delete_files",
                     message=(
@@ -1468,87 +1485,39 @@ class UserService:
                         "action": "delete",
                         "auth_layer": "api_key_scope",
                         "required_capability": "user_owned_api_key",
-                        "scope_type": scope_type_str,
+                        "scope_type": resolved.key.scope_type.value,
                         "ownership": "service",
                     },
                 )
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise exc
 
-        # Method-level permission: ALWAYS enforced (not gated by flag).
-        # Routes with resource guards use read-overrides; others use basic check.
-        # Fine-grained resource permission check inside _check_method_resource_permission
-        # is self-gated by the flag via check_resource_permission().
-        perm_configs = getattr(request.state, "_resource_perm_configs", None)
-        if perm_configs is None:
-            perm_config = getattr(request.state, "_resource_perm_config", None)
-            perm_configs = [] if perm_config is None else [perm_config]
-        if perm_configs:
-            # Route has resource guard — method check with read-overrides + resource check
-            try:
+            # Resource guards apply their own method overrides. Routes without
+            # one still enforce the basic method permission.
+            perm_configs = getattr(request.state, "_resource_perm_configs", None)
+            if perm_configs is None:
+                perm_config = getattr(request.state, "_resource_perm_config", None)
+                perm_configs = [] if perm_config is None else [perm_config]
+            if perm_configs:
                 for perm_config in perm_configs:
                     _check_method_resource_permission(
                         request, resolved.key, perm_config
                     )
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
-        else:
-            # No resource guard — basic method→permission check
-            try:
+            else:
                 _check_basic_method_permission(request, resolved.key)
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
 
-        # Management endpoint guard (NOT gated by feature flag)
-        required_perm = getattr(request.state, "_required_api_key_permission", None)
-        if required_perm is not None:
-            try:
+            required_perm = getattr(request.state, "_required_api_key_permission", None)
+            if required_perm is not None:
                 _check_management_permission(resolved.key, required_perm)
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
 
-        # Scope enforcement (always active, for every scope type)
-        scope_config = getattr(request.state, "_scope_check_config", None)
-        if scope_config is not None:
-            try:
-                await self._enforce_api_key_scope(
-                    request,
-                    resolved.key,
-                    scope_config,
-                )
-            except ApiKeyValidationError as exc:
-                await self._log_api_key_auth_failed(
-                    user,
-                    resolved.key,
-                    exc,
-                    request=request,
-                )
-                raise
+            scope_config = getattr(request.state, "_scope_check_config", None)
+            if scope_config is not None:
+                await self._enforce_api_key_scope(request, resolved.key, scope_config)
+        except ApiKeyValidationError as exc:
+            await self._log_api_key_auth_failed(
+                user, resolved.key, exc, request=request
+            )
+            refusal = exc
 
-        if not is_repeated_request_authentication:
+        if previous_key is None and refusal is None:
             await self._maybe_log_api_key_used(
                 user,
                 resolved.key,
@@ -1570,6 +1539,12 @@ class UserService:
                 },
             )
 
+        # Keep all authorization and audit I/O outside the row lock. Only
+        # the first guard writes, immediately before the admission commit.
+        if previous_key is None:
+            await self.api_key_auth_resolver.record_use(resolved)
+        if refusal is not None:
+            raise refusal
         return user, resolved.key
 
     async def _get_assistant_scope_context(
@@ -2155,7 +2130,10 @@ class UserService:
             user_in_db = await self._get_user_from_token(token, request)
 
         elif api_key is not None:
-            user_in_db, _ = await self._resolve_api_key(api_key, request=request)
+            async with self._api_key_admission(request) as admission:
+                user_in_db, _ = await admission._resolve_api_key(
+                    api_key, request=request
+                )
 
         user_in_db = await self._admit_user(user_in_db, request)
 
@@ -2279,16 +2257,17 @@ class UserService:
             user_in_db = await self._get_user_from_token(token, request)
 
         elif api_key is not None:
-            if assistant_id is not None:
-                (
-                    assistant_space_id,
-                    assistant_tenant_id,
-                ) = await self._get_assistant_scope_context(assistant_id)
-            user_in_db, key = await self._resolve_api_key(
-                api_key,
-                request=request,
-                expected_tenant_id=assistant_tenant_id,
-            )
+            async with self._api_key_admission(request) as admission:
+                if assistant_id is not None:
+                    (
+                        assistant_space_id,
+                        assistant_tenant_id,
+                    ) = await admission._get_assistant_scope_context(assistant_id)
+                user_in_db, key = await admission._resolve_api_key(
+                    api_key,
+                    request=request,
+                    expected_tenant_id=assistant_tenant_id,
+                )
             try:
                 if assistant_id is not None:
                     await self._require_api_key_scope_for_assistant(

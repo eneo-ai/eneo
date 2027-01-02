@@ -70,6 +70,33 @@ def test_get_latest_available_embedding_model_when_not_ordered(space: Space):
     assert embedding_model == embedding_models[2]
 
 
+def _transcription_model(day: int, *, migrated: bool = False, default: bool = False):
+    return MagicMock(
+        created_at=datetime(2024, 1, day),
+        can_access=True,
+        can_be_chosen=not migrated,
+        is_org_default=default,
+    )
+
+
+def test_a_migrated_transcription_model_gives_way_to_another(space: Space):
+    migrated = _transcription_model(3, migrated=True, default=True)
+    other = _transcription_model(1)
+    space.transcription_models = [migrated, other]
+
+    assert space.get_latest_transcription_model() is other
+    assert space.get_default_transcription_model() is other
+
+
+def test_a_space_with_only_a_migrated_transcription_model(space: Space):
+    """No new app starts on it, but recordings are transcribed as before."""
+    migrated = _transcription_model(1, migrated=True)
+    space.transcription_models = [migrated]
+
+    assert space.get_latest_transcription_model() is None
+    assert space.get_default_transcription_model() is migrated
+
+
 def test_set_embedding_model_when_all_are_not_accessible(space: Space):
     embedding_models = [
         MagicMock(created_at=datetime(2024, 1, 3), can_access=False),
@@ -356,6 +383,7 @@ def _model(
     return SimpleNamespace(
         id=uuid4(),
         can_access=can_access,
+        can_be_chosen=can_access,
         security_classification=_classification(level),
         created_at=created_at,
         is_org_default=is_org_default,
@@ -444,6 +472,17 @@ def test_only_a_transcription_model_the_space_may_use_is_picked_for_it(
 
     _space_with(space, transcription=[lowered, unclassified, switched_off], level=2)
     assert pick(space) is None
+
+
+def test_migrated_fallback_for_knowledge_still_requires_classification(space: Space):
+    retired = _model(level=1, is_org_default=True)
+    retired.can_be_chosen = False
+    _space_with(space, transcription=[retired], level=2)
+    assert space.get_default_transcription_model() is None
+
+    retired.security_classification = _classification(2)
+    assert space.get_default_transcription_model() is retired
+    assert space.get_latest_transcription_model() is None
 
 
 def test_knowledge_takes_audio_only_with_a_transcription_model_it_may_use(space: Space):

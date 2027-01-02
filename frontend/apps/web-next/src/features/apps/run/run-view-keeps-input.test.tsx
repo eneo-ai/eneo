@@ -100,7 +100,7 @@ describe.each([
   ]
 ] as const)("when an audio app loses its %s while its page is open", (_, loss, reason) => {
   const page = (changes: Partial<App> = {}, type: FieldType = "audio-recorder") => (
-    <RunView app={{ ...app(type), ...changes }} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={{ ...app(type), ...changes }} resultHref={(id) => `/runs/${id}`} />
   );
   const kept = "Din inspelning finns kvar. Du kan spara den som en fil.";
 
@@ -258,7 +258,7 @@ describe.each([
 it("keeps a typed text while the app has no AI model, but asks for none", () => {
   const textApp = app("text-field");
   const page = (completion_model: App["completion_model"]) => (
-    <RunView app={{ ...textApp, completion_model }} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={{ ...textApp, completion_model }} resultHref={(id) => `/runs/${id}`} />
   );
   const { rerender } = renderInApp(page(textApp.completion_model));
   const field = screen.getByRole<HTMLTextAreaElement>("textbox");
@@ -281,7 +281,7 @@ it("keeps a typed text while the app has no AI model, but asks for none", () => 
 
 describe("when the app starts to take another kind of input while its page is open", () => {
   const page = (type: FieldType, changes: Partial<App> = {}) => (
-    <RunView app={{ ...app(type), ...changes }} resultHref={(id) => `/runs/${id}`} />
+    <RunView runActive app={{ ...app(type), ...changes }} resultHref={(id) => `/runs/${id}`} />
   );
   const changed =
     "Appen har ändrats och tar nu emot indata på ett annat sätt, så det du har lagt till här går inte att skicka. Spara det du behöver och ta sedan bort allt här, så ser du vad appen tar emot nu.";

@@ -415,16 +415,23 @@ export function isMigrationSecurityBlockerCode(code: string | undefined): boolea
 
 type Translate = (key: string, values?: Record<string, number | string>) => string;
 
-export function migrationWarningLabel(t: Translate, warning: string, code?: string): string {
+export function migrationWarningLabel(
+  t: Translate,
+  warning: string,
+  code?: string,
+  target?: Pick<CompletionModelAdmin | TranscriptionModelAdmin, "security_classification">
+): string {
   if (!code) return warning;
-  const [kind, first, second] = code.split(":");
+  const [kind, first, ...rest] = code.split(":");
+  // A security classification's name may contain colons.
+  const second = rest.join(":");
   switch (kind) {
     case "target_deprecated":
       return t("migration_warning_target_deprecated");
     case "lower_token_limit":
       return t("migration_warning_lower_token_limit", { limit: first ?? "" });
     case "different_family":
-      return t("migration_warning_different_family", { from: first ?? "", to: second ?? "" });
+      return t("migration_warning_different_family", { from: first ?? "", to: second });
     case "lacks_vision":
       return t("migration_warning_lacks_vision");
     case "lacks_reasoning":
@@ -433,11 +440,19 @@ export function migrationWarningLabel(t: Translate, warning: string, code?: stri
       return t("migration_warning_lacks_tool_calling");
     case "kwargs_reset":
       return t("migration_warning_kwargs_reset");
-    case "security_classification_insufficient":
-      return t("migration_warning_security_classification_insufficient", {
-        count: Number(first ?? 0),
-        classification: second ?? t("none")
-      });
+    case "security_classification_insufficient": {
+      const count = Number(first ?? 0);
+      // The name is the target model's own, or "none" without one. Only when the
+      // list, which can be older than the answer, has a classification called
+      // that is it taken for a name.
+      const unclassified = second === "none" && target?.security_classification?.name !== "none";
+      return unclassified
+        ? t("migration_warning_security_classification_missing", { count })
+        : t("migration_warning_security_classification_insufficient", {
+            count,
+            classification: second
+          });
+    }
     default:
       return warning;
   }

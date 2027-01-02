@@ -46,7 +46,7 @@ from eneo.tenants.presentation.tenant_self_federation_router import (
 )
 from eneo.users.user import UserInDB
 from eneo.users.user_service import UserService
-from tests.unit.api_key_test_utils import make_api_key
+from tests.unit.api_key_test_utils import make_api_key, sign_in_without_a_database
 from tests.unit.test_endpoint_access import make_user
 
 
@@ -114,6 +114,7 @@ def request_operation(
 
     monkeypatch.setattr(UserService, "_get_user_from_token", token_user)
     monkeypatch.setattr(UserService, "_resolve_api_key", key_user)
+    sign_in_without_a_database(monkeypatch)
     monkeypatch.setattr(
         object_content_runtime,
         "refresh_object_store_configuration",

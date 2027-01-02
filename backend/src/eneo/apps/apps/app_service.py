@@ -9,7 +9,7 @@ from eneo.ai_models.completion_models.completion_model import (
     ModelKwargs,
 )
 from eneo.apps.apps.api.app_models import InputField, InputFieldType
-from eneo.apps.apps.app import App, AppContextValidationInput, is_audio
+from eneo.apps.apps.app import App, AppContextValidationInput, is_audio, takes_audio
 from eneo.apps.apps.app_factory import AppFactory
 from eneo.apps.apps.app_repo import AppRepository
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
@@ -22,6 +22,7 @@ from eneo.icons.icon_repo import IconRepository
 from eneo.main.exceptions import (
     BadRequestException,
     NotFoundException,
+    SecurityClassificationMismatchException,
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
@@ -66,9 +67,6 @@ if TYPE_CHECKING:
     from eneo.templates.app_template.app_template_service import AppTemplateService
     from eneo.transcription_models.application.transcription_model_crud_service import (
         TranscriptionModelCRUDService,
-    )
-    from eneo.transcription_models.domain.transcription_model import (
-        TranscriptionModel,
     )
 
 
@@ -282,8 +280,6 @@ class AppService:
             )
 
         completion_model = await self.get_completion_model(space=space)
-        # Used for audio only, so a space without one can still have apps.
-        transcription_model = space.get_latest_transcription_model()
 
         if not template_data:
             app = self.factory.create_app(
@@ -291,16 +287,15 @@ class AppService:
                 space=space,
                 name=name,
                 completion_model=completion_model,
-                transcription_model=transcription_model,
+                transcription_model=None,
             )
-            app_in_db = await self.repo.add(app)
+            app_in_db = await self.repo.add(app, space=space)
         else:
             app_in_db = await self._create_from_template(
                 space=space,
                 template_data=template_data,
                 name=name,
                 completion_model=completion_model,
-                transcription_model=transcription_model,
             )
 
         return self._for_presentation(app_in_db, space, actor)
@@ -324,7 +319,6 @@ class AppService:
         template_data: "TemplateCreate",
         completion_model: "CompletionModel",
         name: str | None = None,
-        transcription_model: "TranscriptionModel | None" = None,
     ):
         template = await self.app_template_service.get_consumable_app_template(
             app_template_id=template_data.id
@@ -364,10 +358,9 @@ class AppService:
             completion_model=completion_model,
             input_fields=input_fields,
             space=space,
-            transcription_model=transcription_model,
         )
 
-        return await self.repo.add(app)
+        return await self.repo.add(app, space=space)
 
     async def get_completion_model(self, space: Space) -> "CompletionModel":
         """Get a completion model for the space."""
@@ -419,6 +412,7 @@ class AppService:
         skill_references: list[SkillBindingReference] | None = None,
     ) -> AppUpdate:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
+        space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
 
         if not actor.can_edit_apps():
@@ -443,6 +437,33 @@ class AppService:
                 },
             )
 
+        if completion_model_id is not None and not space.is_completion_model_available(
+            completion_model_id=completion_model_id
+        ):
+            raise BadRequestException(
+                "The completion model is not enabled in the space."
+            )
+        if (
+            transcription_model_id is not None
+            and not space.is_transcription_model_in_space(
+                transcription_model_id=transcription_model_id
+            )
+        ):
+            raise BadRequestException(
+                "The transcription model is not enabled in the space."
+            )
+        requests_audio = input_fields is not None and takes_audio(input_fields)
+        default = await self.repo.lock_model_choices(
+            space=space,
+            editing_app_id=app_id,
+            tenant_id=self.user.tenant_id,
+            completion_model_id=completion_model_id,
+            transcription_model_id=transcription_model_id,
+            choose_default=requests_audio,
+        )
+
+        # Saving replaces the whole app, including its model references. Even
+        # a rename must use the current row after a concurrent model migration.
         app = await self._lock_app(app_id)
         previous = copy(app)
         await self.icon_repo.ensure_attachable(
@@ -454,34 +475,28 @@ class AppService:
 
         completion_model = None
         if completion_model_id is not None:
-            if not space.is_completion_model_available(
-                completion_model_id=completion_model_id
-            ):
-                raise BadRequestException(
-                    "The completion model is not enabled in the space."
+            completion_model = (
+                await self.completion_model_crud_service.get_completion_model(
+                    completion_model_id
                 )
-
-            else:
-                completion_model = (
-                    await self.completion_model_crud_service.get_completion_model(
-                        completion_model_id
-                    )
-                )
+            )
 
         transcription_model = None
-        if transcription_model_id is not None:
-            if not space.is_transcription_model_in_space(
-                transcription_model_id=transcription_model_id
-            ):
-                raise BadRequestException(
-                    "The transcription model is not enabled in the space."
+        if transcription_model_id is not None and (
+            app.transcription_model is None
+            or app.transcription_model.id != transcription_model_id
+        ):
+            transcription_model = (
+                await self.transcription_model_crud_service.get_transcription_model(
+                    model_id=transcription_model_id
                 )
-            else:
-                transcription_model = (
-                    await self.transcription_model_crud_service.get_transcription_model(
-                        model_id=transcription_model_id
-                    )
+            )
+            if not space.can_choose_transcription_model(transcription_model):
+                raise SecurityClassificationMismatchException(
+                    "The transcription model does not meet the space's security classification."
                 )
+        elif requests_audio and not app.takes_audio and app.transcription_model is None:
+            transcription_model = default
 
         attachments = None
         if attachment_ids is not None:
@@ -513,9 +528,6 @@ class AppService:
             data_retention_days=data_retention_days,
             icon_id=icon_id,
         )
-        if app.takes_audio and app.transcription_model is None:
-            # Created while the space had no model, or the app's model was deleted.
-            app.transcription_model = space.get_latest_transcription_model()
 
         previous_skills = None
         if skill_references is not None:
@@ -689,6 +701,7 @@ class AppService:
         self, app_id: "UUID", publish: bool
     ) -> tuple[App, list[ResourcePermission]]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
+        space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
 
         if not actor.can_publish_apps():

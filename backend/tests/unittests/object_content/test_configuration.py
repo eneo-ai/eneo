@@ -15,6 +15,7 @@ from eneo.object_content.configuration import (
     load_object_content_settings,
     load_object_store_operator_settings,
 )
+from eneo.object_content.content import ObjectContentConfigurationError
 
 
 def _clear_object_content_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,8 +170,65 @@ def test_partial_object_content_environment_fails_closed(
     _clear_object_content_environment(monkeypatch)
     monkeypatch.setenv("OBJECT_CONTENT_ENDPOINT_URL", "https://objects.example.test")
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(
+        ObjectContentConfigurationError, match="OBJECT_CONTENT_REGION: Field required"
+    ):
         load_object_content_settings()
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "named"),
+    [
+        (
+            "INLINE_IO_CHUNK_BYTES",
+            str(INLINE_PAYLOAD_CAPACITY_BYTES + 1),
+            ("INLINE_IO_CHUNK_BYTES", "INLINE_MAXIMUM_BYTES"),
+        ),
+        (
+            "RECONCILIATION_RETRY_MAX_SECONDS",
+            "1",
+            ("RECONCILIATION_RETRY_MAX_SECONDS", "RECONCILIATION_RETRY_BASE_SECONDS"),
+        ),
+        ("CA_BUNDLE", "/no/such/bundle.pem", ("CA_BUNDLE",)),
+        (
+            "MULTIPART_THRESHOLD_BYTES",
+            "1",
+            ("MULTIPART_THRESHOLD_BYTES", "MULTIPART_PART_BYTES"),
+        ),
+        ("SPOOL_MEMORY_BYTES", "1", ("IO_CHUNK_BYTES", "SPOOL_MEMORY_BYTES")),
+        (
+            "DELETE_VISIBILITY_TIMEOUT_SECONDS",
+            "1",
+            ("DELETE_POLL_INTERVAL_SECONDS", "DELETE_VISIBILITY_TIMEOUT_SECONDS"),
+        ),
+        ("BINDING_CLAIM_SECONDS", "1", ("BINDING_CLAIM_SECONDS",)),
+        ("RECONCILIATION_LEASE_SECONDS", "1", ("RECONCILIATION_LEASE_SECONDS",)),
+        ("ENDPOINT_URL", "http://objects.example.test", ("ALLOW_INSECURE_HTTP=true",)),
+    ],
+)
+def test_a_rule_between_settings_names_the_variables_to_change(
+    monkeypatch: pytest.MonkeyPatch, variable: str, value: str, named: tuple[str, ...]
+) -> None:
+    _clear_object_content_environment(monkeypatch)
+    environment = {
+        "ENDPOINT_URL": "https://objects.example.test",
+        "REGION": "local",
+        "BUCKET": "eneo-content",
+        "ACCESS_KEY_ID": "test-access",
+        "SECRET_ACCESS_KEY": "test-secret",
+        "DEPLOYMENT_ID": "a2d539af-fef0-42aa-a7f8-14376947be2c",
+        "DELETE_POLL_INTERVAL_SECONDS": "1.5",
+        variable: value,
+    }
+    for name, setting in environment.items():
+        monkeypatch.setenv(f"OBJECT_CONTENT_{name}", setting)
+
+    with pytest.raises(ObjectContentConfigurationError) as refused:
+        load_object_content_settings()
+
+    assert [
+        name for name in named if f"OBJECT_CONTENT_{name}" in str(refused.value)
+    ] == (list(named))
 
 
 def test_object_content_configuration_accepts_private_reference_endpoint() -> None:
@@ -191,8 +249,16 @@ def test_object_content_configuration_accepts_private_reference_endpoint() -> No
     assert "test-secret" not in repr(settings)
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "objects.example.test",
+        # A full-width colon: the URL parser itself refuses it, quoting the URL.
+        "objects.example.test\uff1a9000",
+    ],
+)
 def test_rejected_endpoint_credentials_are_not_rendered_by_startup(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
     # Keep both sentinels short enough that Pydantic cannot hide them through
     # its generic middle-of-value truncation.
@@ -202,7 +268,7 @@ def test_rejected_endpoint_credentials_are_not_rendered_by_startup(
     _clear_object_content_environment(monkeypatch)
     monkeypatch.setenv(
         "OBJECT_CONTENT_ENDPOINT_URL",
-        f"https://{sentinel_username}:{sentinel_password}@objects.example.test",
+        f"https://{sentinel_username}:{sentinel_password}@{host}",
     )
     monkeypatch.setenv("OBJECT_CONTENT_REGION", "local")
     monkeypatch.setenv("OBJECT_CONTENT_BUCKET", "eneo-content")
@@ -213,16 +279,18 @@ def test_rejected_endpoint_credentials_are_not_rendered_by_startup(
         "a2d539af-fef0-42aa-a7f8-14376947be2c",
     )
 
-    with pytest.raises(ValidationError) as captured:
+    with pytest.raises(ObjectContentConfigurationError) as captured:
         load_object_content_settings()
 
-    rendered = str(captured.value)
+    # A traceback shows the cause as well.
+    rendered = f"{captured.value} {captured.value.__cause__}"
+    assert "OBJECT_CONTENT_ENDPOINT_URL" in rendered
     assert sentinel_username not in rendered
     assert sentinel_password not in rendered
 
 
 def test_binding_claim_covers_the_readiness_request_window() -> None:
-    with pytest.raises(ValidationError, match="binding_claim_seconds"):
+    with pytest.raises(ValidationError, match="OBJECT_CONTENT_BINDING_CLAIM_SECONDS"):
         ObjectContentSettings(
             _env_file=None,
             endpoint_url="https://objects.example.test",
@@ -241,9 +309,13 @@ def test_binding_claim_covers_the_readiness_request_window() -> None:
     ("http://object-content:8333", "HTTP://object-content:8333"),
 )
 def test_object_content_configuration_rejects_unapproved_plain_http(
+    monkeypatch: pytest.MonkeyPatch,
     endpoint_url: str,
 ) -> None:
-    with pytest.raises(ValidationError, match="allow_insecure_http"):
+    _clear_object_content_environment(monkeypatch)
+    with pytest.raises(
+        ValidationError, match="OBJECT_CONTENT_ALLOW_INSECURE_HTTP=true"
+    ):
         ObjectContentSettings(
             _env_file=None,
             endpoint_url=endpoint_url,

@@ -194,6 +194,10 @@ class Space:
             )
         )
 
+    def can_choose_transcription_model(self, model: TranscriptionModel) -> bool:
+        """A migrated model may still run for an app that already has it."""
+        return model.can_be_chosen and self.can_use_transcription_model(model)
+
     def is_group_in_space(self, group_id: UUID) -> bool:
         return group_id in [group.id for group in self.collections]
 
@@ -253,23 +257,15 @@ class Space:
         return sorted_completion_models[0]  # type: ignore
 
     def get_latest_transcription_model(self) -> Optional[TranscriptionModel]:
-        if not self.transcription_models:
-            return None
-
-        sorted_transcription_models = sorted(
-            [
-                transcription_model
-                for transcription_model in self.transcription_models
-                if self.can_use_transcription_model(transcription_model)
-            ],
+        return max(
+            (
+                m
+                for m in self.transcription_models
+                if self.can_choose_transcription_model(m)
+            ),
             key=lambda model: datetime_or_utc_min(model.created_at),
-            reverse=True,
+            default=None,
         )
-
-        if not sorted_transcription_models:
-            return None
-
-        return sorted_transcription_models[0]  # type: ignore
 
     def get_default_completion_model(self) -> Optional["CompletionModel"]:
         if not self.completion_models:
@@ -289,14 +285,17 @@ class Space:
         return self.get_latest_embedding_model()
 
     def get_default_transcription_model(self) -> Optional[TranscriptionModel]:
-        """Get the default transcription model from the space.
-        Returns the default model if it exists, otherwise returns the latest model."""
+        """Get the model that transcribes a recording uploaded to the space.
+
+        The organisation's default, otherwise the latest model. A space that has
+        only a migrated model goes on using it, as the apps there do.
+        """
         if not self.transcription_models:
             return None
 
         # First try to get the org default model
         model = filter(
-            lambda m: m.is_org_default and self.can_use_transcription_model(m),
+            lambda m: m.is_org_default and self.can_choose_transcription_model(m),
             self.transcription_models,
         )
         default_model = next(model, None)
@@ -304,8 +303,15 @@ class Space:
         if default_model is not None:
             return default_model
 
-        # Get the most recently added model as a fallback
-        return self.get_latest_transcription_model()
+        # Knowledge can keep using a migrated model only while it is still allowed.
+        return self.get_latest_transcription_model() or next(
+            (
+                m
+                for m in self.transcription_models
+                if self.can_use_transcription_model(m)
+            ),
+            None,
+        )
 
     def require_knowledge_transcription_model(self) -> TranscriptionModel:
         """The model that transcribes audio added to the space's knowledge."""

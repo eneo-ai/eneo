@@ -11,6 +11,10 @@
   import { formatEmojiTitle } from "$lib/core/formatting/formatEmojiTitle";
   import { m } from "$lib/paraglide/messages";
 
+  type Props = { runActive: boolean; onRecordingStateChange?: (isRecording: boolean) => void };
+
+  let { runActive, onRecordingStateChange }: Props = $props();
+
   const {
     state: { currentSpace }
   } = getSpacesManager();
@@ -45,7 +49,7 @@
       <div
         class="border-dynamic-dimmer bg-dynamic-dimmer flex min-h-[14rem] w-full flex-grow flex-col items-center justify-center gap-4 rounded-lg border py-6"
       >
-        <AppInput app={run.app} bind:text={run.text} />
+        <AppInput app={run.app} bind:text={run.text} {runActive} {onRecordingStateChange} />
       </div>
 
       {#snippet runButton()}

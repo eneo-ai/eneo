@@ -33,7 +33,7 @@ export function formatNumber(
     const i = Math.floor(Math.log(num) / Math.log(k));
 
     // If number is less than 1000, don't use a suffix
-    if (i === 0) return num.toString();
+    if (i <= 0) return Number(num.toFixed(dm)).toString();
 
     // Otherwise format with appropriate suffix
     return `${(num / Math.pow(k, i)).toFixed(dm)}${sizes[i]}`;

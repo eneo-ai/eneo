@@ -59,6 +59,12 @@ MAX_FILES_MAPPING = {
 }
 
 
+def takes_audio(fields: list[InputField]) -> bool:
+    return any(
+        INPUT_FIELD_MIME_TYPES.get(field.type) is AudioMimeTypes for field in fields
+    )
+
+
 def is_audio(file: File | FileInfo) -> bool:
     """Whether a run transcribes the file, and so uses the transcription model."""
     return file.mimetype is not None and AudioMimeTypes.has_value(file.mimetype)
@@ -126,10 +132,7 @@ class App:
 
     @property
     def takes_audio(self) -> bool:
-        return any(
-            INPUT_FIELD_MIME_TYPES.get(field_type) is AudioMimeTypes
-            for field_type in self._input_field_types()
-        )
+        return takes_audio(self.input_fields)
 
     def _allowed_mimetype(self, mimetype: str) -> bool:
         def _is_mimetype_allowed_for_field(

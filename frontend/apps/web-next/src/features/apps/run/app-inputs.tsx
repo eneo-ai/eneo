@@ -10,11 +10,15 @@ import { UploadInput } from "./upload-input";
  * already holds, so the person can save or remove it.
  */
 export function AppInputs({
+  runActive,
+  onRecordingChange,
   fields,
   inputs,
   blocked,
   onHoldsRecordingChange
 }: {
+  runActive: boolean;
+  onRecordingChange?: (recording: boolean) => void;
   fields: InputField[];
   inputs: ReturnType<typeof useAppRunInputs>;
   blocked: boolean;
@@ -46,6 +50,8 @@ export function AppInputs({
               files={inputs.files}
               onAddFiles={inputs.addFiles}
               onRemoveFile={inputs.removeFile}
+              runActive={runActive}
+              onRecordingChange={onRecordingChange}
             />
           );
         }

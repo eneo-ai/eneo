@@ -17,12 +17,15 @@ export function uniqueName(prefix: string) {
   return `${prefix} ${Date.now()} ${counter}`;
 }
 
-/** Resolve a production asset by its source module, independently of hashed chunk names. */
-export function productionAsset(source: string): string {
-  const report: BundleReport = JSON.parse(
+export function productionBundle(): BundleReport {
+  return JSON.parse(
     readFileSync(path.resolve("node_modules/.cache/vite-bundle-report.json"), "utf8")
   );
-  const chunks = report.chunks.filter((chunk) => Object.hasOwn(chunk.modules, source));
+}
+
+/** Resolve a production asset by its source module, independently of hashed chunk names. */
+export function productionAsset(source: string): string {
+  const chunks = productionBundle().chunks.filter((chunk) => Object.hasOwn(chunk.modules, source));
   expect(chunks, `one built chunk for ${source}`).toHaveLength(1);
   return `/${chunks[0]!.fileName}`;
 }
@@ -122,6 +125,10 @@ export function activityPill(page: Page) {
   return conversationLog(page).getByRole("button", { name: /^(Aktivitet|Activity):/ });
 }
 
+/** An answer cites a source by the first eight characters of its id (lib/chat/inref.ts). */
+const CITED_SOURCE_ID = "e2e50c1e-0000-4000-8000-000000000000";
+const CITATION = `<inref id="${CITED_SOURCE_ID.slice(0, 8)}"/>`;
+
 /** What a model that reasons and cites knowledge adds to an answer's stream. */
 const ANSWER_ACTIVITY = [
   { type: "reasoning-start", id: "e2e-reasoning" },
@@ -133,7 +140,7 @@ const ANSWER_ACTIVITY = [
   { type: "reasoning-end", id: "e2e-reasoning" },
   {
     type: "source-document",
-    sourceId: "e2e-source",
+    sourceId: CITED_SOURCE_ID,
     mediaType: "text/plain",
     title: "E2E-källa",
     providerMetadata: { eneo: { metadata: { url: "https://example.org/e2e-kalla" } } }
@@ -145,8 +152,8 @@ const ANSWER_ACTIVITY = [
  * activity (steps, sources) to open. This gives the page's next answers a
  * reasoning step and a cited source, as a model with reasoning and knowledge
  * would: they are added to the answer's stream (the AI SDK UI message stream
- * the backend sends) before the answer text. The backend still saves the
- * plain answer.
+ * the backend sends) before the answer text, which ends by citing the source.
+ * The backend still saves the plain answer.
  */
 export async function addActivityToAnswers(page: Page) {
   await page.route(isChatStream, async (route) => {
@@ -158,6 +165,12 @@ export async function addActivityToAnswers(page: Page) {
       0,
       ...ANSWER_ACTIVITY.map((chunk) => `data: ${JSON.stringify(chunk)}`)
     );
+    const textEnd = events.findIndex((event) => /"type":\s*"text-end"/.test(event));
+    if (textEnd !== -1) {
+      const { id }: { id: string } = JSON.parse(events[textEnd]!.slice("data: ".length));
+      const citation = { type: "text-delta", id, delta: CITATION };
+      events.splice(textEnd, 0, `data: ${JSON.stringify(citation)}`);
+    }
     const headers = response.headers();
     await route.fulfill({
       status: response.status(),

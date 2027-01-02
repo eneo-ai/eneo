@@ -431,7 +431,7 @@ async def register_user(
     description="Retrieves a single user's complete details using their username. User must exist in your tenant and not be soft-deleted. Returns the same detailed information format as other admin endpoints.",
     responses={
         200: {"description": "User details successfully retrieved"},
-        400: {"description": "Cross-tenant access attempt"},
+        400: {"description": "More than one user in your tenant has this username"},
         401: {"description": "Authentication required (invalid or missing API key)"},
         403: {"description": "Admin permissions required"},
         404: {"description": "User not found in your tenant (may be soft-deleted)"},
@@ -489,7 +489,7 @@ async def get_user(
     responses={
         200: {"description": "User successfully updated"},
         400: {
-            "description": "Invalid input data, validation errors, or cross-tenant access attempt"
+            "description": "Invalid input data, validation errors, or more than one user in your tenant has this username"
         },
         401: {"description": "Authentication required (invalid or missing API key)"},
         403: {"description": "Admin permissions required"},
@@ -636,7 +636,9 @@ async def update_user(
     description="Soft deletes a user by setting deleted_at timestamp and UserState.DELETED. The user's record is preserved for audit purposes but they can no longer authenticate. This operation is irreversible through the API.",
     responses={
         200: {"description": "User successfully soft deleted"},
-        400: {"description": "Cannot delete yourself or cross-tenant access attempt"},
+        400: {
+            "description": "Cannot delete yourself, or more than one user in your tenant has this username"
+        },
         401: {"description": "Authentication required (invalid or missing API key)"},
         403: {"description": "Admin permissions required"},
         404: {
@@ -723,7 +725,7 @@ async def delete_user(username: str, container: AdminApiKeyMutationContainer):
     responses={
         200: {"description": "User successfully deactivated"},
         400: {
-            "description": "Cannot deactivate yourself or cross-tenant access attempt"
+            "description": "Cannot deactivate yourself, or more than one user in your tenant has this username"
         },
         401: {"description": "Authentication required (invalid or missing API key)"},
         403: {"description": "Admin permissions required"},
@@ -796,7 +798,9 @@ async def deactivate_user(
     description="Sets user state to ACTIVE from any previous state (INACTIVE or DELETED). Restores full system access and clears deletion timestamps if present. Use for employees returning from leave or rare rehire cases.",
     responses={
         200: {"description": "User successfully reactivated"},
-        400: {"description": "Cross-tenant access attempt"},
+        400: {
+            "description": "The email is already taken, or more than one user in your tenant has this username"
+        },
         401: {"description": "Authentication required (invalid or missing API key)"},
         403: {"description": "Admin permissions required"},
         404: {"description": "User not found in your tenant"},

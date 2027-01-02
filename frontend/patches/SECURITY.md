@@ -30,6 +30,20 @@ The resolutions for xmldom, PostCSS, Mermaid and sharp select published fixes
 where upstream parents still pin vulnerable versions. Revisit those overrides
 when the parents accept the fixed releases; do not widen them across API majors.
 
+## Mermaid 11.16.1 — GHSA-2xrw-5p2q-h55j
+
+Mermaid bundles js-yaml 4.1.1 inside its ESM distribution. Updating the lockfile
+alone leaves diagram metadata exposed to [excessive resource consumption](https://github.com/advisories/GHSA-2xrw-5p2q-h55j).
+The Mermaid patch routes the core entry and lazy diagrams used by web-next and
+the docs site to the frontend's direct js-yaml dependency (4.3.3). No audit
+exception is required. Standalone Mermaid distributions are outside this patch.
+
+The security patch test checks valid metadata and the installed parser's error
+type. The web-next production tests check the module list and render a titled
+diagram under CSP. Review by 2027-02-01. Once an upstream release uses a fixed
+parser throughout, verify the built modules and remove the YAML hunks and
+direct dependency. Keep the independent CSP nonce fix until upstream covers it.
+
 ## KaTeX resolution — GHSA-238p-pmpm-9mq7
 
 Reviewed 2026-10-22. The root resolution selects KaTeX 0.18.11 for both apps

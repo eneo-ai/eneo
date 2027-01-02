@@ -9,7 +9,12 @@ import type { App } from "../apps";
 
 const update = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 const transcription = vi.hoisted(() => ({
-  models: [] as { id: string; name: string; usable_in_space: boolean }[]
+  models: [] as {
+    id: string;
+    name: string;
+    usable_in_space: boolean;
+    migrated_to_model_id?: string;
+  }[]
 }));
 vi.mock("@/features/spaces/use-space", () => ({
   useSpace: () => ({
@@ -149,8 +154,19 @@ describe("the app editor's transcription model", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("asks for another when the app may no longer use its model, and saves it", async () => {
-    transcription.models = [lost, usable];
+  it("keeps a migrated model visible on the app that already uses it", () => {
+    transcription.models = [
+      { ...lost, usable_in_space: true, migrated_to_model_id: usable.id },
+      usable
+    ];
+    renderSection(audioApp);
+    expect(modelSelect().textContent).toBe("Whisper");
+    expect(screen.queryByRole("button", { name: "Spara" })).toBeNull();
+  });
+
+  it("offers only usable, unmigrated replacements and saves the choice", async () => {
+    const retired = { ...usable, id: "old", name: "Old", migrated_to_model_id: usable.id };
+    transcription.models = [lost, retired, usable];
     const { container } = renderSection(audioApp);
 
     expect(modelSelect().textContent).toBe("Välj en modell...");

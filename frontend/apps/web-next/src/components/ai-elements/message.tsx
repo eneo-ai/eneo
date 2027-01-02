@@ -81,6 +81,10 @@ function answerPlugins(typeset: ReturnType<typeof katexStore.typeset>) {
 // written until the model closes it, the same as in the web app.
 const REMEND_OPTIONS = { katex: false };
 
+// It also hides everything from a "<b" to the ">" that is still to come. In a
+// text that is finished none comes, so the rest of it would never be shown.
+const FINISHED_REMEND_OPTIONS = { ...REMEND_OPTIONS, htmlTags: false };
+
 /**
  * Assistant markdown (Streamdown) with Eneo defaults: GFM always on, accessible
  * tables/headings/lists/code regions (markdown-components.tsx) and Streamdown's
@@ -147,7 +151,7 @@ export const MessageResponse = memo(
         )}
         plugins={answerPlugins(canHoldMath ? typeset : null)}
         controls={controls}
-        remend={REMEND_OPTIONS}
+        remend={props.isAnimating ? REMEND_OPTIONS : FINISHED_REMEND_OPTIONS}
         remarkPlugins={remark}
         rehypePlugins={rehype}
         components={mergedComponents}

@@ -1,6 +1,12 @@
 import { expect, test } from "./csp";
 import sv from "../src/lib/i18n/messages/sv.json";
-import { answerWithText, askChatQuestion, conversationLog, uniqueName } from "./helpers";
+import {
+  answerWithText,
+  askChatQuestion,
+  conversationLog,
+  productionBundle,
+  uniqueName
+} from "./helpers";
 
 const ANSWER =
   String.raw`## Formler och diagram
@@ -12,7 +18,16 @@ Inline: \(E = mc^2\). Priser: $5 och $10.
 \]
 
 ` +
-  "```mermaid\nflowchart LR\naccTitle: Testflöde\naccDescr: Från start till klart\nA[Start] --> B[Klart]\n```";
+  "```mermaid\n---\ntitle: Resväg\n---\nflowchart LR\naccTitle: Testflöde\naccDescr: Från start till klart\nA[Start] --> B[Klart]\n```";
+
+test("the production bundle uses the audited YAML parser for diagrams", () => {
+  // Include lazy diagram modules. The lockfile cannot see Mermaid 11.16.1's embedded parser.
+  const modules = productionBundle().chunks.flatMap((chunk) => Object.keys(chunk.modules));
+  expect(modules).toContainEqual(expect.stringMatching(/\/js-yaml\/dist\/js-yaml\.mjs$/));
+  expect(modules).not.toContainEqual(
+    expect.stringMatching(/\/mermaid\/dist\/chunks\/mermaid\.core\/chunk-ZIRB5QZD\.mjs$/)
+  );
+});
 
 test("renders formulas and diagrams through the production CSP and follows theme changes", async ({
   page,
@@ -31,6 +46,7 @@ test("renders formulas and diagrams through the production CSP and follows theme
   const diagram = log.locator('[data-streamdown="mermaid"] svg[id^="mermaid-"]');
   await expect(diagram).toBeVisible();
   await expect(diagram).toHaveAccessibleName("Testflöde");
+  await expect(diagram.getByText("Resväg", { exact: true })).toBeVisible();
   await log.getByRole("button", { name: /fler åtgärder|more actions/i }).click();
   await page
     .getByRole("menuitem", { name: /kopiera som formaterad text|copy as formatted text/i })

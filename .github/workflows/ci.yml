@@ -141,6 +141,10 @@ jobs:
         if: steps.scope.outputs.scripts == 'true'
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
+      - name: Test the workflow model before starting browser stacks
+        if: steps.scope.outputs.frontend_e2e == 'true' || steps.scope.outputs.web_next_e2e == 'true'
+        run: python3 -m unittest discover -s e2e -p 'test_*.py'
+
       - name: Run project workflow self-tests
         if: steps.scope.outputs.scripts == 'true'
         run: |

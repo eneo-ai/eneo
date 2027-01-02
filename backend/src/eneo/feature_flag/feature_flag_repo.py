@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -128,6 +129,9 @@ class FeatureFlagRepository:
         One statement reads the global row and that tenant's preference, so a
         check costs the same however many tenants have preferences. It returns
         the effective value, not a partial aggregate that could reach ``update``.
+
+        Read in a transaction of its own when none is open, as while an answer
+        is streamed.
         """
         query = (
             select(GlobalFeatureFlag, TenantFeatureFlag)
@@ -140,14 +144,18 @@ class FeatureFlagRepository:
             )
             .where(GlobalFeatureFlag.name == name)
         )
-        row = (await self.db_session.execute(query)).one_or_none()
-        if row is None:
-            return None
-        global_feature_flag, tenant_feature_flag = row
-        return FeatureFlagFactory.create_domain_feature_flag(
-            global_feature_flag=global_feature_flag,
-            tenant_feature_flags=[tenant_feature_flag] if tenant_feature_flag else [],
-        ).is_enabled(tenant_id=tenant_id)
+        session = self.db_session
+        async with nullcontext() if session.in_transaction() else session.begin():
+            row = (await session.execute(query)).one_or_none()
+            if row is None:
+                return None
+            global_feature_flag, tenant_feature_flag = row
+            return FeatureFlagFactory.create_domain_feature_flag(
+                global_feature_flag=global_feature_flag,
+                tenant_feature_flags=(
+                    [tenant_feature_flag] if tenant_feature_flag else []
+                ),
+            ).is_enabled(tenant_id=tenant_id)
 
     async def one(self, id: UUID | None = None, **filters: object) -> FeatureFlag:
         feature_flag = await self.one_or_none(id=id, **filters)

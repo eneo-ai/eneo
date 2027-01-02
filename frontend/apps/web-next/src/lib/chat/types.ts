@@ -4,8 +4,14 @@ import type { Schema } from "@/lib/api/models";
 /** Chat partner discriminator; mirrors the Svelte app's URL contract. */
 export type ChatPartnerType = "default-assistant" | "assistant" | "group-chat";
 
-/** A knowledge source attached to a partner (collection or crawled website). */
-export type KnowledgeOrigin = { id: string; name: string; kind: "collection" | "website" };
+/** A knowledge source attached to a partner: a collection, a website or an integration's. */
+export type KnowledgeOrigin = {
+  id: string;
+  name: string;
+  kind: "collection" | "website" | Schema<"IntegrationKnowledgePublic">["integration_type"];
+  /** What its documents name as their source, when that is not `id`: the items imported together. */
+  itemIds?: string[];
+};
 
 export type ChatPartner = {
   type: ChatPartnerType;
@@ -56,7 +62,7 @@ export type ChatPartner = {
   personalSpace?: boolean;
   /** The space's security classification label, when it has one. */
   securityClassification?: string | null;
-  /** Collections and websites the partner searches (named activity steps and sources). */
+  /** What the partner searches, by name (the composer, activity steps and sources). */
   knowledge?: KnowledgeOrigin[];
   knowledgeMode?: Schema<"KnowledgeMode">;
 };
@@ -198,6 +204,7 @@ export type EneoMessageMetadata = {
   createdAt?: string | null;
   /** A saved answer's stated context; a live answer has it in its session data. */
   statedContext?: StatedContext | null;
+  answerStatus?: Schema<"Message">["answer_status"];
   /** A saved answer's rating by the conversation's owner. */
   feedback?: AnswerRating;
 };

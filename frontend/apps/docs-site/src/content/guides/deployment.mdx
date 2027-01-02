@@ -352,8 +352,8 @@ value and a comment.
       **Glossary:** IdP = Identity Provider (Entra ID, MobilityGuard, Auth0). OIDC = OpenID Connect protocol.
 
       **Choose one mode:**
-      - **Settings stored in Eneo** (`FEDERATION_ENABLED=true`, recommended for new installations): also set `ENCRYPTION_KEY` and `ENEO_SUPER_API_KEY`, restart, and register the IdP once with the sysadmin API (`PUT`, then `/test`). Administrators then change the client ID, client secret and allowed email domains under **Administration › Sign-in (SSO)**, without a restart, and every change is audited. The `OIDC_*` sign-in variables are ignored, never a fallback.
-      - **Settings in the server configuration** (`FEDERATION_ENABLED=false`, the template value): set `OIDC_DISCOVERY_ENDPOINT`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `env_backend.env`, for configuration as code. Every change needs a restart, and administrators cannot change anything in Eneo.
+      - **Settings stored in Eneo** (`FEDERATION_ENABLED=true`, recommended for new installations): also set `ENCRYPTION_KEY` and `ENEO_SUPER_API_KEY`, run `up -d` again so that the services read the values, and register the IdP once with the sysadmin API (`PUT`, then `/test`). Administrators then change the client ID, client secret and allowed email domains under **Administration › Sign-in (SSO)**, without a restart, and every change is audited. The `OIDC_*` sign-in variables are ignored, never a fallback.
+      - **Settings in the server configuration** (`FEDERATION_ENABLED=false`, the template value): set `OIDC_DISCOVERY_ENDPOINT`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `env_backend.env`, for configuration as code. Every change needs another `up -d`, and administrators cannot change anything in Eneo.
 
       The backend reads `FEDERATION_ENABLED` at startup. Existing installations keep their mode on upgrade; to switch, [move the settings into Eneo](/guides/oidc-federation/single-tenant#move-the-settings-into-eneo). `FEDERATION_PER_TENANT_ENABLED` is a deprecated alias of `FEDERATION_ENABLED`; the backend logs a warning when it is used.
     </Callout>
@@ -937,7 +937,7 @@ key or a tenant ID. The container side is covered in
 | Symptom                              | Likely Cause                                            | Fix                                                                                                                                   |
 | ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Can't login with default credentials | `DEFAULT_*` vars commented or db-init didn't run        | Uncomment vars in env_backend.env, check `docker logs eneo_db_init`                                                                   |
-| Can't see Users page in Admin        | `USING_ACCESS_MANAGEMENT=false` (default is `true`)     | Set to `true`, restart backend                                                                                                        |
+| Can't see Users page in Admin        | `USING_ACCESS_MANAGEMENT=false` (default is `true`)     | Set to `true`, run `up -d` again                                                                                                      |
 | Frontend shows wrong API URL         | `PUBLIC_ENEO_BACKEND_URL` incorrect                     | Set to the external origin (not localhost in prod)                                                                                    |
 | Browser requests hit `/api/api/v1/…` | `PUBLIC_ENEO_BACKEND_URL` ends with `/api`              | Use the bare origin, e.g. `https://eneo.example.com`                                                                                  |
 | Large file uploads fail              | Admin policy or the storage limit is lower              | Review configured, effective, and source values in Admin > File storage                                                               |
@@ -1008,12 +1008,17 @@ Enable detailed logging for troubleshooting:
 LOGLEVEL=DEBUG
 ```
 
-Then restart and view logs:
+Then recreate the services, with the same files and profiles used for deployment,
+and view the logs. `docker compose restart` keeps the old value.
 
 ```bash
-docker compose restart backend
+docker compose --env-file .env --env-file release.env up -d
 docker compose logs -f backend
 ```
+
+<Callout type="warning">
+  `DEBUG` lets other packages write to the log, and their lines can quote conversations and documents. Use it only while you troubleshoot. Then set `LOGLEVEL=INFO` again, run the same `up -d` command and delete that log.
+</Callout>
 
 ### Service Health Checks
 
@@ -1063,10 +1068,12 @@ docker compose logs -f backend
 docker compose logs --tail=100 backend worker
 ```
 
-If the backend stops during startup, look for `Startup failed:` in its log.
-The line identifies the type and location of the failure. For example,
-`ObjectStoreKeepsVersionsError` means the bucket keeps old versions.
-The log entry omits exception messages because they can contain query parameters.
+If the backend or a worker stops during startup, look for `Startup failed:` in
+its log. When Eneo refuses the configured object storage, the line says why, for
+example that a setting is not valid, that the bucket has versioning enabled or
+that the credentials lack a permission. For any other failure it names only the
+type and location, because an error message can contain query parameters. In a
+worker's log, Python's own traceback follows, with the message.
 
 ---
 

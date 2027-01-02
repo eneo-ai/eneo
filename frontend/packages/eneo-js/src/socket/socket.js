@@ -90,7 +90,7 @@ export function createEneoSocket(args, options) {
     // also after a 1008 left none, so a later connect starts clean.
     if (socket) {
       currentSubscriptions.forEach((count, type) => {
-        sendMessage({ type: "unsubscribe", data: { channel: type } });
+        tellServer("unsubscribe", type);
       });
     }
     currentSubscriptions.clear();
@@ -137,7 +137,7 @@ export function createEneoSocket(args, options) {
   function subscribe(type, handler) {
     const removeHandler = handler ? registerHandler(type, handler) : null;
     // We always subscribe, no harm in that
-    sendMessage({ type: "subscribe", data: { channel: type } });
+    tellServer("subscribe", type);
     currentSubscriptions.set(type, (currentSubscriptions.get(type) ?? 0) + 1);
     return () => {
       removeHandler?.();
@@ -146,9 +146,19 @@ export function createEneoSocket(args, options) {
         currentSubscriptions.set(type, remainingSubscribers - 1);
       } else {
         currentSubscriptions.delete(type);
-        sendMessage({ type: "unsubscribe", data: { channel: type } });
+        tellServer("unsubscribe", type);
       }
     };
+  }
+
+  /**
+   * Begins or ends a subscription on the server. Without a connection there is nobody to tell:
+   * the next one starts with the subscriptions there are then.
+   * @param {"subscribe" | "unsubscribe"} type
+   * @param {ClientSubscribableMessageType} channel
+   */
+  function tellServer(type, channel) {
+    sendMessage({ type, data: { channel } }).catch(() => {});
   }
 
   /**
@@ -201,7 +211,7 @@ export function createEneoSocket(args, options) {
     if (currentSubscriptions.size > 0) {
       currentSubscriptions.forEach((count, type) => {
         // We're not calling `subscribe` here as we want to retain the state we had before losing the connection
-        sendMessage({ type: "subscribe", data: { channel: type } });
+        tellServer("subscribe", type);
       });
     } else {
       // If there were not subscriptions found we're either running a first connect, or there are no default subscriptions

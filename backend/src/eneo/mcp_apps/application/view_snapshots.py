@@ -7,6 +7,7 @@ definition under review. Nothing is read from the server when a view is shown.
 """
 
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 
 from eneo.main.logging import get_logger
@@ -21,6 +22,7 @@ from eneo.mcp_servers.infrastructure.client.mcp_client import (
     MCPClient,
     MCPClientError,
 )
+from eneo.observability.error_log import log_error
 
 if TYPE_CHECKING:
     from eneo.mcp_apps.infrastructure.repo_impl.mcp_app_view_repo_impl import (
@@ -122,8 +124,13 @@ async def snapshot_app_views(
                 ui_meta=ui_meta,
             )
         except Exception as exc:
-            logger.warning(
-                "Could not store app view %s from '%s': %s", uri, server.name, exc
+            log_error(
+                logger,
+                logging.WARNING,
+                "Could not store app view %s from '%s'",
+                uri,
+                server.name,
+                error=exc,
             )
             continue
         hashes[uri] = content_hash
