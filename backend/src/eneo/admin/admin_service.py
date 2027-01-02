@@ -151,6 +151,35 @@ class AdminService:
 
         return PaginatedUsersResponse(items=users_admin_view, metadata=metadata)
 
+    async def _tenant_account_by_username(
+        self, username: str, *, with_deleted: bool = False
+    ) -> UserInDB:
+        """The caller's tenant's account with this username.
+
+        Another tenant's account is not found. A live account goes before a
+        removed one. Usernames are not unique: two live accounts with the same
+        one, or two removed, are refused, as the request does not say which.
+        """
+        accounts = await self.user_repo.get_users_by_username(
+            username, self.user.tenant_id, limit=2, with_deleted=with_deleted
+        )
+        if not accounts:
+            logger.warning(f"User {username} not found in tenant {self.user.tenant_id}")
+            raise NotFoundException(f"User '{username}' not found in your tenant")
+        if len(accounts) == 2 and (
+            (accounts[0].deleted_at is None) == (accounts[1].deleted_at is None)
+        ):
+            raise self._shared_username(username)
+        return accounts[0]
+
+    def _shared_username(self, username: str) -> BadRequestException:
+        logger.warning(
+            f"Username {username} is shared by several users in tenant {self.user.tenant_id}"
+        )
+        return BadRequestException(
+            f"More than one user in your tenant has the username '{username}'"
+        )
+
     @validate_permissions(Permission.ADMIN)
     async def register_tenant_user(self, user: UserAddAdmin):
         user_identifier = user.username or str(user.email)
@@ -158,21 +187,15 @@ class AdminService:
             f"Admin user {self.user.username} creating user {user_identifier} in tenant {self.user.tenant_id}"
         )
 
-        # Check for duplicate username in tenant (including soft-deleted users)
-        if user.username is not None:
-            existing_user_by_username = await self.user_repo.get_user_by_username(
-                user.username
+        # A removed account's username, and one that another tenant uses, are
+        # refused by register() below.
+        if user.username is not None and await self.user_repo.get_users_by_username(
+            user.username, self.user.tenant_id, limit=1
+        ):
+            logger.warning(
+                f"Username {user.username} already exists in tenant {self.user.tenant_id}"
             )
-            if (
-                existing_user_by_username
-                and existing_user_by_username.tenant_id == self.user.tenant_id
-            ):
-                logger.warning(
-                    f"Username {user.username} already exists in tenant {self.user.tenant_id}"
-                )
-                raise UniqueUserException(
-                    f"Username '{user.username}' is already taken"
-                )
+            raise UniqueUserException(f"Username '{user.username}' is already taken")
 
         # Check for duplicate email in tenant (including soft-deleted users)
         existing_user_by_email = await self.user_repo.get_user_by_email(user.email)
@@ -203,24 +226,7 @@ class AdminService:
             f"Admin user {self.user.username} updating user {username} in tenant {self.user.tenant_id}"
         )
 
-        user_in_db = await self.user_repo.get_user_by_username(username)
-
-        if user_in_db is None:
-            logger.warning(f"User {username} not found")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
-
-        if user_in_db.tenant_id != self.user.tenant_id:
-            logger.warning(
-                f"Cross-tenant access attempt: admin {self.user.username} tried to access user {username} in tenant {user_in_db.tenant_id}"
-            )
-            raise BadRequestException(
-                "You do not have access to remove or add users on another tenant"
-            )
-
-        # Check if user is soft-deleted
-        if user_in_db.deleted_at is not None:
-            logger.warning(f"Attempt to update soft-deleted user {username}")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
+        user_in_db = await self._tenant_account_by_username(username)
 
         # Check for duplicate email if email is being updated
         if user.email is not None and user.email != user_in_db.email:
@@ -249,30 +255,13 @@ class AdminService:
             f"Admin user {self.user.username} attempting to delete user {username} in tenant {self.user.tenant_id}"
         )
 
-        user_in_db = await self.user_repo.get_user_by_username(username)
-
-        if user_in_db is None:
-            logger.warning(f"User {username} not found")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
-
-        if user_in_db.tenant_id != self.user.tenant_id:
-            logger.warning(
-                f"Cross-tenant deletion attempt: admin {self.user.username} tried to delete user {username} in tenant {user_in_db.tenant_id}"
-            )
-            raise BadRequestException(
-                "You do not have access to remove or add users on another tenant"
-            )
+        user_in_db = await self._tenant_account_by_username(username)
 
         if user_in_db.id == self.user.id:
             logger.warning(
                 f"Self-deletion attempt: admin {self.user.username} tried to delete themselves"
             )
             raise BadRequestException("Cannot delete your own user account")
-
-        # Check if user is already soft-deleted
-        if user_in_db.deleted_at is not None:
-            logger.warning(f"Attempt to delete already soft-deleted user {username}")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
 
         # Revoke all API keys before deletion
         if self.api_key_scope_revoker is not None:
@@ -305,19 +294,7 @@ class AdminService:
             f"Admin user {self.user.username} deactivating user {username} in tenant {self.user.tenant_id}"
         )
 
-        user_in_db = await self.user_repo.get_user_by_username(username)
-
-        if user_in_db is None:
-            logger.warning(f"User {username} not found for deactivation")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
-
-        if user_in_db.tenant_id != self.user.tenant_id:
-            logger.warning(
-                f"Cross-tenant deactivation attempt: admin {self.user.username} tried to deactivate user {username} in tenant {user_in_db.tenant_id}"
-            )
-            raise BadRequestException(
-                "You do not have access to manage users on another tenant"
-            )
+        user_in_db = await self._tenant_account_by_username(username)
 
         if user_in_db.id == self.user.id:
             logger.warning(
@@ -360,22 +337,18 @@ class AdminService:
             f"Admin user {self.user.username} reactivating user {username} in tenant {self.user.tenant_id}"
         )
 
-        # Use with_deleted=True to find users in any state
-        user_in_db = await self.user_repo.get_user_by_username(
-            username, with_deleted=True
-        )
-
-        if user_in_db is None:
-            logger.warning(f"User {username} not found for reactivation")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
-
-        if user_in_db.tenant_id != self.user.tenant_id:
-            logger.warning(
-                f"Cross-tenant reactivation attempt: admin {self.user.username} tried to reactivate user {username} in tenant {user_in_db.tenant_id}"
+        user_in_db = await self._tenant_account_by_username(username, with_deleted=True)
+        # An active account has nothing to reactivate, so the request may mean
+        # a removed one with the same username.
+        if user_in_db.state == UserState.ACTIVE and (
+            len(
+                await self.user_repo.get_users_by_username(
+                    username, self.user.tenant_id, limit=2, with_deleted=True
+                )
             )
-            raise BadRequestException(
-                "You do not have access to manage users on another tenant"
-            )
+            > 1
+        ):
+            raise self._shared_username(username)
 
         # Reactivate user: set to ACTIVE and clear deleted_at if present
         if user_in_db.deleted_at is not None:
@@ -487,23 +460,7 @@ class AdminService:
             f"Admin user {self.user.username} retrieving user {username} in tenant {self.user.tenant_id}"
         )
 
-        user_in_db = await self.user_repo.get_user_by_username(username)
-
-        if user_in_db is None:
-            logger.warning(f"User {username} not found")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
-
-        if user_in_db.tenant_id != self.user.tenant_id:
-            logger.warning(
-                f"Cross-tenant access attempt: admin {self.user.username} tried to access user {username} in tenant {user_in_db.tenant_id}"
-            )
-            raise BadRequestException(
-                "You do not have access to remove or add users on another tenant"
-            )
-
-        if user_in_db.deleted_at is not None:
-            logger.warning(f"Attempt to access soft-deleted user {username}")
-            raise NotFoundException(f"User '{username}' not found in your tenant")
+        user_in_db = await self._tenant_account_by_username(username)
 
         logger.info(
             f"Successfully retrieved user {username} in tenant {self.user.tenant_id}"

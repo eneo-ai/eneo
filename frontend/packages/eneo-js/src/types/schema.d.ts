@@ -38871,7 +38871,7 @@ export interface operations {
           "application/json": components["schemas"]["UserAdminView"];
         };
       };
-      /** @description Cross-tenant access attempt */
+      /** @description More than one user in your tenant has this username */
       400: {
         headers: {
           [name: string]: unknown;
@@ -38934,7 +38934,7 @@ export interface operations {
           "application/json": components["schemas"]["UserAdminView"];
         };
       };
-      /** @description Invalid input data, validation errors, or cross-tenant access attempt */
+      /** @description Invalid input data, validation errors, or more than one user in your tenant has this username */
       400: {
         headers: {
           [name: string]: unknown;
@@ -39000,7 +39000,7 @@ export interface operations {
           "application/json": components["schemas"]["DeleteResponse"];
         };
       };
-      /** @description Cannot delete yourself or cross-tenant access attempt */
+      /** @description Cannot delete yourself, or more than one user in your tenant has this username */
       400: {
         headers: {
           [name: string]: unknown;
@@ -39059,7 +39059,7 @@ export interface operations {
           "application/json": components["schemas"]["UserAdminView"];
         };
       };
-      /** @description Cannot deactivate yourself or cross-tenant access attempt */
+      /** @description Cannot deactivate yourself, or more than one user in your tenant has this username */
       400: {
         headers: {
           [name: string]: unknown;
@@ -39118,7 +39118,7 @@ export interface operations {
           "application/json": components["schemas"]["UserAdminView"];
         };
       };
-      /** @description Cross-tenant access attempt */
+      /** @description The email is already taken, or more than one user in your tenant has this username */
       400: {
         headers: {
           [name: string]: unknown;
