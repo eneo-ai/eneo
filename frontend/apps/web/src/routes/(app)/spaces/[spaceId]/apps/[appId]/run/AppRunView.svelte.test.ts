@@ -40,7 +40,7 @@ describe.each([
       transcription_model: whisper,
       ...models
     };
-    const { container, unmount } = render(RunView, { props: { runActive: true } });
+    const { container, unmount } = render(RunView, { runActive: true });
     return {
       container,
       unmount,
