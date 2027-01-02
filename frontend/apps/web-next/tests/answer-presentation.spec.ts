@@ -93,6 +93,32 @@ test("renders formulas and diagrams through the production CSP and follows theme
     .toBeLessThanOrEqual(320);
 });
 
+test("keeps a long code block's copy button in view while the code scrolls past", async ({
+  page,
+  context
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const code = Array.from({ length: 200 }, (_, line) => `<step nr="${line}" />`).join("\n");
+  await answerWithText(page, `\`\`\`xml\n${code}\n\`\`\``);
+  await page.goto("/spaces/personal/chat");
+  await askChatQuestion(page, uniqueName("Visa en lång fil"));
+  const block = conversationLog(page).getByRole("region", { name: "Kodblock (xml)" });
+  await expect(block).toContainText('nr="199"');
+
+  // The middle of the code: its first line is far above the screen. Tried again, since the
+  // code element is replaced once when its colours have loaded.
+  await expect(async () => {
+    await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await expect(block.getByText('nr="0"')).not.toBeInViewport({ timeout: 500 });
+  }).toPass();
+  const copy = conversationLog(page).getByRole("button", { name: sv.chat_md_copy_code });
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await copy.click();
+  await expect
+    .poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).trim())
+    .toBe(code);
+});
+
 const ANSWER_MENU_LAYOUTS = [
   {
     name: "a phone (390 × 844, touch)",

@@ -332,7 +332,8 @@ export function ResultDetail({
   const printElement = useRef<HTMLDivElement>(null);
 
   return (
-    <div className="flex w-full max-w-5xl flex-col gap-6">
+    // --answer-sticky-top: on a phone a code block's toolbar sticks below the space's bar.
+    <div className="phone:group-has-[[data-phone-page-bar]]/shell:[--answer-sticky-top:3.5rem] flex w-full max-w-5xl flex-col gap-6">
       <div className="flex flex-col gap-1">
         <BackLink href={backHref} hideOnPhone={hideBackOnPhone}>
           {t("back")}

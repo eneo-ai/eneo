@@ -552,6 +552,22 @@
           }
         },
         {
+          "id": "beta-chat-long-code-copy",
+          "type": "improved",
+          "area": "chat",
+          "permissions": {
+            "anyOf": ["personal_chat", "assistants", "group_chats"]
+          },
+          "title": {
+            "en": "Copy long code without scrolling back up",
+            "sv": "Kopiera lång kod utan att scrolla tillbaka"
+          },
+          "body": {
+            "en": "In the beta web app, the buttons that copy and download a code block stay at the top of the chat while you scroll through it. The code is shown in full instead of in a small box with its own scrollbar.",
+            "sv": "I webbappens beta ligger knapparna för att kopiera och ladda ner ett kodblock kvar högst upp i chatten medan du scrollar genom koden. Koden visas i sin helhet i stället för i en liten ruta med egen rullningslist."
+          }
+        },
+        {
           "id": "beta-chat-source-reminder",
           "type": "fixed",
           "area": "chat",
