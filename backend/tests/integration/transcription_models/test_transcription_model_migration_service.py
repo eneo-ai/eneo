@@ -551,9 +551,25 @@ class TestTranscriptionModelMigration:
         later = await api.new_space("Later")
         assert await api.model_of_a_new_app(later) == str(target)
 
-        refused = await api.new_app(left_behind)
+        # A text app can start without transcription. Neither enabling audio
+        # nor explicitly choosing the old default may create a new binding.
+        created = await api.new_app(left_behind)
+        assert created.status_code == 201, created.text
+        assert created.json()["transcription_model"] is None
+        url = f"/api/v1/apps/{created.json()['id']}/"
+        audio = await client.patch(
+            url, headers=api.headers, json={"input_fields": [{"type": "audio-upload"}]}
+        )
+        assert audio.status_code == 200, audio.text
+        assert audio.json()["transcription_model"] is None
+        refused = await client.patch(
+            url, headers=api.headers, json={"transcription_model": {"id": str(source)}}
+        )
         assert refused.status_code == 400
-        assert "enable a transcription model in the space" in refused.json()["message"]
+        reloaded = await client.get(url, headers=api.headers)
+        assert reloaded.status_code == 200, reloaded.text
+        assert reloaded.json()["transcription_model"] is None
+
         # The old model may stay with those that already have it.
         enabled = await api.set_models(left_behind, source, target)
         assert enabled.status_code == 200, enabled.text
