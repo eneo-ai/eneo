@@ -7,10 +7,12 @@ from eneo.main.datetime_utils import datetime_or_utc_min
 from eneo.main.exceptions import (
     BadRequestException,
     KnowledgeModelUnavailableException,
+    KnowledgeTranscriptionModelUnavailableException,
     ModelNotAvailableException,
     NoModelSelectedException,
     NotFoundException,
     SecurityClassificationMismatchException,
+    TranscriptionModelUnavailableException,
     UnauthorizedException,
 )
 from eneo.main.models import NOT_PROVIDED, NotProvided, is_provided
@@ -179,6 +181,23 @@ class Space:
             and self.get_transcription_model(transcription_model_id).can_access
         )
 
+    def can_use_transcription_model(self, model: TranscriptionModel) -> bool:
+        """Whether audio in this space may be sent to the model.
+
+        A model stays in its spaces when its own classification is lowered, so
+        being in the space is not enough.
+        """
+        return self.is_transcription_model_available(model.id) and not (
+            self.security_classification is not None
+            and self.security_classification.is_greater_than(
+                model.security_classification
+            )
+        )
+
+    def can_choose_transcription_model(self, model: TranscriptionModel) -> bool:
+        """A migrated model may still run for an app that already has it."""
+        return model.can_be_chosen and self.can_use_transcription_model(model)
+
     def is_group_in_space(self, group_id: UUID) -> bool:
         return group_id in [group.id for group in self.collections]
 
@@ -238,23 +257,15 @@ class Space:
         return sorted_completion_models[0]  # type: ignore
 
     def get_latest_transcription_model(self) -> Optional[TranscriptionModel]:
-        if not self.transcription_models:
-            return None
-
-        sorted_transcription_models = sorted(
-            [
-                transcription_model
-                for transcription_model in self.transcription_models
-                if transcription_model.can_be_chosen
-            ],
+        return max(
+            (
+                m
+                for m in self.transcription_models
+                if self.can_choose_transcription_model(m)
+            ),
             key=lambda model: datetime_or_utc_min(model.created_at),
-            reverse=True,
+            default=None,
         )
-
-        if not sorted_transcription_models:
-            return None
-
-        return sorted_transcription_models[0]  # type: ignore
 
     def get_default_completion_model(self) -> Optional["CompletionModel"]:
         if not self.completion_models:
@@ -284,17 +295,34 @@ class Space:
 
         # First try to get the org default model
         model = filter(
-            lambda m: m.is_org_default and m.can_be_chosen, self.transcription_models
+            lambda m: m.is_org_default and self.can_choose_transcription_model(m),
+            self.transcription_models,
         )
         default_model = next(model, None)
 
         if default_model is not None:
             return default_model
 
-        # Get the most recently added model as a fallback
+        # Knowledge can keep using a migrated model only while it is still allowed.
         return self.get_latest_transcription_model() or next(
-            (model for model in self.transcription_models if model.can_access), None
+            (
+                m
+                for m in self.transcription_models
+                if self.can_use_transcription_model(m)
+            ),
+            None,
         )
+
+    def require_knowledge_transcription_model(self) -> TranscriptionModel:
+        """The model that transcribes audio added to the space's knowledge."""
+        model = self.get_default_transcription_model()
+        if model is None:
+            raise KnowledgeTranscriptionModelUnavailableException(
+                "This space has no transcription model that can be used, so audio "
+                "cannot be added to its knowledge. Enable a transcription model in "
+                "the space settings."
+            )
+        return model
 
     @property
     def embedding_models(self):
@@ -566,33 +594,54 @@ class Space:
                     "security classification requirements."
                 )
 
-    def can_run_app(self, app: "App") -> bool:
+    def can_run_app(self, app: "App") -> None:
+        """Raise the reason when the app may not use its AI model in this space.
+
+        A run with audio also needs ``require_transcription_model``.
+        """
         completion_model = app.completion_model
         if completion_model is None:
-            return False
+            raise NoModelSelectedException(
+                "No AI model is configured for this app. "
+                "Please select a model in the app settings."
+            )
         if not self.is_completion_model_available(completion_model.id):
-            return False
-        transcription_model = app.transcription_model
-        if transcription_model is None:
-            return False
-        if not self.is_transcription_model_available(transcription_model.id):
-            return False
+            raise ModelNotAvailableException(
+                "The selected AI model is not available in this space. "
+                "Please choose a different model or contact your administrator."
+            )
         if self.security_classification is not None:
             # App.completion_model is typed as CompletionModel | CompletionModelSparse | None;
             # domain CompletionModel always has security_classification at this call site.
             if self.security_classification.is_greater_than(
                 completion_model.security_classification  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownArgumentType] -- CompletionModelSparse lacks security_classification but domain model always has it at this call site
             ):
-                return False
-            if (
-                transcription_model.security_classification is not None
-                and self.security_classification.is_greater_than(
-                    transcription_model.security_classification
+                raise SecurityClassificationMismatchException(
+                    "The app's AI model does not meet this space's "
+                    "security classification requirements."
                 )
-            ):
-                return False
 
-        return True
+    def require_transcription_model(self, app: "App") -> None:
+        """Raise the reason when the app may not transcribe audio in this space."""
+        transcription_model = app.transcription_model
+        if transcription_model is None:
+            raise TranscriptionModelUnavailableException(
+                "This app takes audio but has no transcription model. Enable a "
+                "transcription model in the space settings and select it in the "
+                "app settings."
+            )
+        if not self.is_transcription_model_available(transcription_model.id):
+            raise TranscriptionModelUnavailableException(
+                "The app's transcription model is not available in this space. "
+                "Enable it in the space settings, or select another transcription "
+                "model in the app settings."
+            )
+        if not self.can_use_transcription_model(transcription_model):
+            raise TranscriptionModelUnavailableException(
+                "The app's transcription model does not meet this space's "
+                "security classification requirements. Select another "
+                "transcription model in the app settings."
+            )
 
     def can_use_service(self, service: "Service") -> bool:
         if service.completion_model is None:

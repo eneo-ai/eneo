@@ -164,11 +164,12 @@ USING_ACCESS_MANAGEMENT=True
 ```
 Then restart the backend.
 
-### Cannot Create "Apps"
+### An App That Takes Audio Does Not Run
 
 1. Login to admin panel
 2. Navigate to **Models** → **Transcription** tab
 3. Enable a transcription model (e.g., Whisper)
+4. Enable it in the space settings and select it in the app
 
 ### File Upload Errors (Large PDFs)
 

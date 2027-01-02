@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
+from eneo.apps.apps.api.app_models import InputField, InputFieldType
 from eneo.completion_models.infrastructure.model_cleanup_worker import (
     cleanup_orphaned_models,
 )
@@ -293,11 +294,12 @@ async def test_a_target_that_is_migrated_meanwhile_takes_along_what_it_was_given
 
 
 @pytest.mark.parametrize("choose_source", [False, True], ids=["rename", "reselect"])
+@pytest.mark.parametrize("spaces_only", [False, True], ids=["full", "spaces-only"])
 async def test_an_app_edit_cannot_put_a_migrated_model_back(
-    db_container, models, admin_user, choose_source
+    db_container, models, admin_user, choose_source, spaces_only
 ):
-    """The editor sees A before the migration commits. A rename keeps B.
-    An explicit request for A has to pick a different model."""
+    """A rename preserves the binding left by the migration. Explicitly
+    resubmitting A fails once it leaves the space, even before retirement."""
     async with db_container() as setup:
         setup.session().add(
             SpacesUsers(space_id=models.space_id, user_id=admin_user.id, role="admin")
@@ -317,7 +319,13 @@ async def test_an_app_edit_cannot_put_a_migrated_model_back(
     racer = None
     try:
         async with db_container() as mover:
-            await models.migrate(mover, admin_user, models.a, models.b)
+            await models.migrate(
+                mover,
+                admin_user,
+                models.a,
+                models.b,
+                ["spaces"] if spaces_only else None,
+            )
             racer = asyncio.create_task(edit())
             await waits_for(mover.session(), racer, pid)
     finally:
@@ -331,8 +339,65 @@ async def test_an_app_edit_cannot_put_a_migrated_model_back(
     async with db_container() as reader:
         app = await reader.session().get(Apps, models.app_id)
         assert app.name == ("App" if choose_source else "Renamed")
-        assert getattr(app, models.column) == models.b
-    assert (await models.outcome(db_container))["moved"] == {"A": "B"}
+        assert getattr(app, models.column) == (models.a if spaces_only else models.b)
+    outcome = await models.outcome(db_container)
+    assert outcome["space"] == ["B"]
+    assert outcome["moved"] == ({} if spaces_only else {"A": "B"})
+
+
+@pytest.mark.parametrize("models", ["transcription"], indirect=True)
+@pytest.mark.parametrize(
+    "migration_first", [True, False], ids=["migration-first", "edit-first"]
+)
+async def test_enabling_audio_cannot_bind_an_app_to_a_retired_model(
+    db_container, models, admin_user, migration_first
+):
+    async with db_container() as setup:
+        setup.session().add(
+            SpacesUsers(space_id=models.space_id, user_id=admin_user.id, role="admin")
+        )
+        app = await setup.session().get(Apps, models.app_id)
+        app.transcription_model_id = None
+
+    async def enable_audio(container):
+        await container.app_service().update_app(
+            app_id=models.app_id,
+            input_fields=[InputField(type=InputFieldType.AUDIO_UPLOAD)],
+        )
+
+    async def migrate(container):
+        await models.migrate(container, admin_user, models.a, models.b)
+
+    first, second = (
+        (migrate, enable_audio) if migration_first else (enable_audio, migrate)
+    )
+    pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+    async def race():
+        async with db_container() as other:
+            pid.set_result(
+                await other.session().scalar(sa.text("SELECT pg_backend_pid()"))
+            )
+            await second(other)
+
+    racer = None
+    try:
+        async with db_container() as holder:
+            await first(holder)
+            racer = asyncio.create_task(race())
+            blocked = await waits_for(holder.session(), racer, pid)
+    finally:
+        if racer is not None:
+            await settle(racer)
+    await racer
+    assert blocked
+    async with db_container() as reader:
+        saved = await reader.app_repo().get(models.app_id)
+        assert saved.takes_audio
+        if migration_first:
+            assert saved.transcription_model is None
+        else:
+            assert saved.transcription_model.id == models.b
 
 
 @pytest.mark.parametrize("next_target", ["a", "c"])

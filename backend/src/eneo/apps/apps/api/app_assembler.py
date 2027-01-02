@@ -20,7 +20,7 @@ from eneo.files.image import ImageMimeTypes
 from eneo.files.text import TextMimeTypes
 from eneo.object_content.deployment_policy import UploadAdmissionSnapshot
 from eneo.prompts.api.prompt_assembler import PromptAssembler
-from eneo.transcription_models.presentation import TranscriptionModelPublic
+from eneo.transcription_models.presentation import SpaceTranscriptionModelPublic
 
 if TYPE_CHECKING:
     from eneo.main.models import ResourcePermission
@@ -171,7 +171,9 @@ class AppAssembler:
         )
 
         transcription_model = (
-            TranscriptionModelPublic.from_domain(app.transcription_model)
+            SpaceTranscriptionModelPublic.for_space(
+                app.transcription_model, usable=app.transcription_model_usable
+            )
             if app.transcription_model is not None
             else None
         )

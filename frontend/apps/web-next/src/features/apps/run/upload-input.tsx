@@ -68,12 +68,14 @@ export function FileChip({ file, onRemove }: { file: RunFile; onRemove?: () => v
 export function UploadInput({
   field,
   description,
+  blocked,
   files,
   onAddFiles,
   onRemoveFile
 }: {
   field: InputField;
   description?: string | null;
+  blocked: boolean;
   files: RunFile[];
   onAddFiles: (files: File[], rules: ReturnType<typeof inputFieldRules>) => void;
   onRemoveFile: (key: string) => void;
@@ -89,6 +91,7 @@ export function UploadInput({
     .join(", ");
   const atCapacity = files.length >= rules.maxFiles;
 
+  if (blocked && files.length === 0) return null;
   return (
     <div className="flex w-full max-w-[60ch] flex-col items-center gap-3">
       {files.length > 0 && (
@@ -99,42 +102,48 @@ export function UploadInput({
         </div>
       )}
 
-      {!atCapacity && (
-        <button
-          type="button"
-          className="border-border bg-muted/40 hover:border-primary/50 hover:bg-muted flex w-full cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-6 transition-colors"
-          onClick={() => inputRef.current?.click()}
-        >
-          <Upload className="text-muted-foreground size-5" />
-          <span className="text-sm font-medium">
-            {description || t("upload_files_description")}
-          </span>
-          {acceptedLabel && <span className="text-muted-foreground text-xs">{acceptedLabel}</span>}
-        </button>
+      {!blocked && (
+        <>
+          {!atCapacity && (
+            <button
+              type="button"
+              className="border-border bg-muted/40 hover:border-primary/50 hover:bg-muted flex w-full cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-6 transition-colors"
+              onClick={() => inputRef.current?.click()}
+            >
+              <Upload className="text-muted-foreground size-5" />
+              <span className="text-sm font-medium">
+                {description || t("upload_files_description")}
+              </span>
+              {acceptedLabel && (
+                <span className="text-muted-foreground text-xs">{acceptedLabel}</span>
+              )}
+            </button>
+          )}
+
+          <div className="w-full">
+            <FileFormatDetails
+              formats={rules.perTypeLimits.map(({ mimetype, extensions, sizeLimit }) => ({
+                mimetype,
+                extensions,
+                maxSize: sizeLimit
+              }))}
+            />
+          </div>
+
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept={rules.acceptString || undefined}
+            className="hidden"
+            onChange={(event) => {
+              const selected = Array.from(event.target.files ?? []);
+              if (selected.length > 0) onAddFiles(selected, rules);
+              event.target.value = "";
+            }}
+          />
+        </>
       )}
-
-      <div className="w-full">
-        <FileFormatDetails
-          formats={rules.perTypeLimits.map(({ mimetype, extensions, sizeLimit }) => ({
-            mimetype,
-            extensions,
-            maxSize: sizeLimit
-          }))}
-        />
-      </div>
-
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        accept={rules.acceptString || undefined}
-        className="hidden"
-        onChange={(event) => {
-          const selected = Array.from(event.target.files ?? []);
-          if (selected.length > 0) onAddFiles(selected, rules);
-          event.target.value = "";
-        }}
-      />
     </div>
   );
 }

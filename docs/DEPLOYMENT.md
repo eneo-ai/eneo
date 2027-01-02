@@ -440,9 +440,10 @@ If you see `middleware "redirect-to-https@docker" does not exist` in Traefik log
   USING_ACCESS_MANAGEMENT=True
   ```
 
-### Cannot create "Apps"
-- This feature often relies on a transcription model
+### An app that takes audio does not run
+- It needs a transcription model. Apps that take text, documents or images run without one
 - Go to the admin panel, navigate to the "Models" page, select the "Transcription" tab, and enable a model like Whisper
+- Enable the model in the space settings as well, then select it in the app
 
 ### Errors when uploading large files (e.g., PDFs)
 - Ask an administrator with the Storage permission to review configured and

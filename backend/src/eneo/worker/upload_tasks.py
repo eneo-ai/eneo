@@ -22,7 +22,6 @@ from eneo.jobs.job_models import Task, failure_code_for_exception
 from eneo.jobs.job_staging import job_staging_path
 from eneo.jobs.task_models import Transcription, UploadInfoBlob
 from eneo.main.container.container import Container
-from eneo.main.exceptions import BadRequestException
 from eneo.main.logging import get_logger
 from eneo.main.models import Status
 from eneo.object_content.content import (
@@ -439,13 +438,7 @@ async def transcription_task(
         async with Container.session_scope():
             space_service = container.space_service()
             space = await space_service.get_space(params.space_id)
-
-            transcription_model = space.get_default_transcription_model()
-
-            if transcription_model is None:
-                raise BadRequestException(
-                    "No transcription model enabled in the space."
-                )
+            transcription_model = space.require_knowledge_transcription_model()
 
             group_service = container.group_service()
             group = await group_service.get_group(params.group_id)

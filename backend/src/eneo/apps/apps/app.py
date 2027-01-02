@@ -59,6 +59,17 @@ MAX_FILES_MAPPING = {
 }
 
 
+def takes_audio(fields: list[InputField]) -> bool:
+    return any(
+        INPUT_FIELD_MIME_TYPES.get(field.type) is AudioMimeTypes for field in fields
+    )
+
+
+def is_audio(file: File | FileInfo) -> bool:
+    """Whether a run transcribes the file, and so uses the transcription model."""
+    return file.mimetype is not None and AudioMimeTypes.has_value(file.mimetype)
+
+
 @dataclass(frozen=True, slots=True)
 class AppContextValidationInput:
     app_id: UUID
@@ -111,11 +122,17 @@ class App:
         self.published = published
         self.source_template = source_template
         self.transcription_model = transcription_model
+        # Only the space knows, so AppService sets this on the apps it returns.
+        self.transcription_model_usable = False
         self.data_retention_days = data_retention_days
         self.icon_id = icon_id
 
     def _input_field_types(self) -> list[InputFieldType]:
         return [input_field.type for input_field in self.input_fields]
+
+    @property
+    def takes_audio(self) -> bool:
+        return takes_audio(self.input_fields)
 
     def _allowed_mimetype(self, mimetype: str) -> bool:
         def _is_mimetype_allowed_for_field(
@@ -252,10 +269,7 @@ class App:
                     return False
 
                 # Check if there are audio files that require a transcription model
-                if (
-                    AudioMimeTypes.has_value(file.mimetype)
-                    and not self.transcription_model
-                ):
+                if is_audio(file) and not self.transcription_model:
                     return False
 
             total_size = sum(file.size for file in files)
@@ -293,11 +307,7 @@ class App:
         if text is None:
             text = ""
 
-        audio_files = [
-            file
-            for file in files
-            if file.mimetype is not None and AudioMimeTypes.has_value(file.mimetype)
-        ]
+        audio_files = [file for file in files if is_audio(file)]
 
         transcription_model = self.transcription_model
         if audio_files and transcription_model is None:

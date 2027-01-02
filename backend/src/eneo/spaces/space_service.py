@@ -717,6 +717,7 @@ class SpaceService:
             transcription_model = app.transcription_model
             if (
                 transcription_model is not None
+                and app.takes_audio
                 and transcription_model.id not in remaining_transcription_model_ids
             ):
                 if app not in affected_apps:

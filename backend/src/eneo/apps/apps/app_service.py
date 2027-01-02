@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from copy import copy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Optional, Union
 from uuid import UUID
@@ -8,7 +9,7 @@ from eneo.ai_models.completion_models.completion_model import (
     ModelKwargs,
 )
 from eneo.apps.apps.api.app_models import InputField, InputFieldType
-from eneo.apps.apps.app import App, AppContextValidationInput
+from eneo.apps.apps.app import App, AppContextValidationInput, is_audio, takes_audio
 from eneo.apps.apps.app_factory import AppFactory
 from eneo.apps.apps.app_repo import AppRepository
 from eneo.authentication.api_key_scope_revoker import ApiKeyScopeRevoker
@@ -21,6 +22,7 @@ from eneo.icons.icon_repo import IconRepository
 from eneo.main.exceptions import (
     BadRequestException,
     NotFoundException,
+    SecurityClassificationMismatchException,
     UnauthorizedException,
 )
 from eneo.main.logging import get_logger
@@ -49,7 +51,7 @@ from eneo.spaces.space import Space
 from eneo.users.user import UserInDB
 
 if TYPE_CHECKING:
-    from eneo.actors import ActorManager
+    from eneo.actors import ActorManager, SpaceActor
     from eneo.ai_models.completion_models.completion_model import (
         CompletionModelResponse,
     )
@@ -66,9 +68,6 @@ if TYPE_CHECKING:
     from eneo.transcription_models.application.transcription_model_crud_service import (
         TranscriptionModelCRUDService,
     )
-    from eneo.transcription_models.domain.transcription_model import (
-        TranscriptionModel,
-    )
 
 
 @dataclass(frozen=True)
@@ -81,6 +80,17 @@ class AppExecutionResult:
 class AppExecutionPlan:
     app: App
     skill_provenance: tuple[SkillExecutionReference, ...]
+
+
+@dataclass(frozen=True)
+class AppUpdate:
+    app: App
+    # The app as this update found it, so that a change someone else made in the
+    # meantime is not taken for a part of it.
+    previous: App
+    permissions: list[ResourcePermission]
+    # The Skills it found, or None when it left them alone.
+    previous_skills: Sequence[ResolvedSkillBinding] | None = None
 
 
 class AppService:
@@ -144,6 +154,11 @@ class AppService:
         )
 
     async def _lock_app(self, app_id: UUID) -> App:
+        """Read an app to change it, once any other change to it has ended.
+
+        The whole app is written back, so a change that starts from an older
+        read undoes what someone else has saved since.
+        """
         app = await self.repo.get_for_update(app_id)
         if app is None:
             raise NotFoundException()
@@ -265,7 +280,6 @@ class AppService:
             )
 
         completion_model = await self.get_completion_model(space=space)
-        transcription_model = await self.get_transcription_model(space=space)
 
         if not template_data:
             app = self.factory.create_app(
@@ -273,22 +287,31 @@ class AppService:
                 space=space,
                 name=name,
                 completion_model=completion_model,
-                transcription_model=transcription_model,
+                transcription_model=None,
             )
-            app_in_db = await self.repo.add(app)
+            app_in_db = await self.repo.add(app, space=space)
         else:
             app_in_db = await self._create_from_template(
                 space=space,
                 template_data=template_data,
                 name=name,
                 completion_model=completion_model,
-                transcription_model=transcription_model,
             )
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
+        return self._for_presentation(app_in_db, space, actor)
 
-        return app_in_db, permissions  # type: ignore[return-value]
+    @staticmethod
+    def _for_presentation(
+        app: App, space: Space, actor: "SpaceActor"
+    ) -> tuple[App, list[ResourcePermission]]:
+        """Add what depends on the space and on the caller."""
+        app.transcription_model_usable = (
+            app.transcription_model is not None
+            and space.can_use_transcription_model(app.transcription_model)
+        )
+
+        # TODO: Review how we get the permissions to the presentation layer
+        return app, actor.get_app_permissions()
 
     async def _create_from_template(
         self,
@@ -296,7 +319,6 @@ class AppService:
         template_data: "TemplateCreate",
         completion_model: "CompletionModel",
         name: str | None = None,
-        transcription_model: "TranscriptionModel | None" = None,
     ):
         template = await self.app_template_service.get_consumable_app_template(
             app_template_id=template_data.id
@@ -336,10 +358,9 @@ class AppService:
             completion_model=completion_model,
             input_fields=input_fields,
             space=space,
-            transcription_model=transcription_model,
         )
 
-        return await self.repo.add(app)
+        return await self.repo.add(app, space=space)
 
     async def get_completion_model(self, space: Space) -> "CompletionModel":
         """Get a completion model for the space."""
@@ -355,26 +376,6 @@ class AppService:
             )
 
         return completion_model
-
-    async def get_transcription_model(self, space: Space) -> "TranscriptionModel":
-        """Get a transcription model for the space."""
-        transcription_model: "TranscriptionModel | None" = (
-            space.get_latest_transcription_model()
-        )
-        if transcription_model is None and not any(
-            model.can_access for model in space.transcription_models
-        ):
-            # Get default from tenant (for both personal and non-personal spaces).
-            # Not for a space whose own model was migrated: an app only runs on a
-            # model of its space, so one has to be enabled there first.
-            transcription_model = await self.transcription_model_crud_service.get_default_transcription_model()
-
-        if transcription_model is None:
-            raise BadRequestException(
-                "No transcription model available. Please enable a transcription model in the space before creating an app."
-            )
-
-        return transcription_model
 
     async def get_app(self, app_id: UUID) -> tuple[App, list[ResourcePermission]]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
@@ -392,10 +393,7 @@ class AppService:
                 },
             )
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
-
-        return app, permissions
+        return self._for_presentation(app, space, actor)
 
     async def update_app(
         self,
@@ -412,7 +410,7 @@ class AppService:
         data_retention_days: Union[int, None, NotProvided] = NOT_PROVIDED,
         icon_id: Union[UUID, None, NotProvided] = NOT_PROVIDED,
         skill_references: list[SkillBindingReference] | None = None,
-    ) -> tuple[App, list[ResourcePermission]]:
+    ) -> AppUpdate:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
         space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
@@ -454,20 +452,22 @@ class AppService:
             raise BadRequestException(
                 "The transcription model is not enabled in the space."
             )
-        if completion_model_id is not None or transcription_model_id is not None:
-            await self.repo.lock_model_choices(
-                editing_app_id=app_id,
-                tenant_id=self.user.tenant_id,
-                completion_model_id=completion_model_id,
-                transcription_model_id=transcription_model_id,
-            )
+        requests_audio = input_fields is not None and takes_audio(input_fields)
+        default = await self.repo.lock_model_choices(
+            space=space,
+            editing_app_id=app_id,
+            tenant_id=self.user.tenant_id,
+            completion_model_id=completion_model_id,
+            transcription_model_id=transcription_model_id,
+            choose_default=requests_audio,
+        )
 
         # Saving replaces the whole app, including its model references. Even
         # a rename must use the current row after a concurrent model migration.
         app = await self._lock_app(app_id)
-        previous_icon_id = app.icon_id
+        previous = copy(app)
         await self.icon_repo.ensure_attachable(
-            previous_icon_id,
+            previous.icon_id,
             icon_id,
             tenant_id=self.user.tenant_id,
             user_id=self.user.id,
@@ -482,12 +482,21 @@ class AppService:
             )
 
         transcription_model = None
-        if transcription_model_id is not None:
+        if transcription_model_id is not None and (
+            app.transcription_model is None
+            or app.transcription_model.id != transcription_model_id
+        ):
             transcription_model = (
                 await self.transcription_model_crud_service.get_transcription_model(
                     model_id=transcription_model_id
                 )
             )
+            if not space.can_choose_transcription_model(transcription_model):
+                raise SecurityClassificationMismatchException(
+                    "The transcription model does not meet the space's security classification."
+                )
+        elif requests_audio and not app.takes_audio and app.transcription_model is None:
+            transcription_model = default
 
         attachments = None
         if attachment_ids is not None:
@@ -520,12 +529,14 @@ class AppService:
             icon_id=icon_id,
         )
 
+        previous_skills = None
         if skill_references is not None:
-            await self.skill_service.replace_app_bindings(
+            replacement = await self.skill_service.replace_app_bindings(
                 space_id=app.space_id,
                 app_id=app_id,
                 references=skill_references,
             )
+            previous_skills = replacement.previous
 
         if (
             attachments is not None
@@ -541,12 +552,15 @@ class AppService:
             )
 
         app_in_db = await self.repo.update(app)
-        await self.icon_repo.release_replaced(previous_icon_id, icon_id)
+        await self.icon_repo.release_replaced(previous.icon_id, icon_id)
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
-
-        return app_in_db, permissions  # type: ignore[return-value]
+        updated, permissions = self._for_presentation(app_in_db, space, actor)
+        return AppUpdate(
+            app=updated,
+            previous=previous,
+            permissions=permissions,
+            previous_skills=previous_skills,
+        )
 
     async def delete_app(self, app_id: UUID):
         space = await self.space_repo.get_space_by_app(app_id=app_id)
@@ -582,7 +596,7 @@ class AppService:
         if icon_id:
             await self.icon_repo.delete_if_unreferenced(icon_id)
 
-    async def _get_runnable_app(self, app_id: UUID) -> App:
+    async def _get_runnable_app(self, app_id: UUID) -> tuple[Space, App]:
         space = await self.space_repo.get_space_by_app(app_id=app_id)
         app = space.get_app(app_id=app_id)
         actor = self.actor_manager.get_space_actor_from_space(space)
@@ -598,20 +612,13 @@ class AppService:
                 },
             )
 
-        if not space.can_run_app(app=app):
-            raise UnauthorizedException(
-                "This app cannot be run in the current space configuration.",
-                code="forbidden_action",
-                context={
-                    "resource_type": "app",
-                    "action": "run",
-                    "auth_layer": "domain_policy",
-                },
-            )
-        return app
+        space.can_run_app(app)
+        return space, app
 
     async def prepare_app_run(self, app_id: UUID) -> AppExecutionPlan:
-        app = await self._get_runnable_app(app_id)
+        space, app = await self._get_runnable_app(app_id)
+        if app.takes_audio:
+            space.require_transcription_model(app)
         composition = await self._compose_app_prompt(app)
         await self._validate_configured_context(
             app=app,
@@ -629,7 +636,7 @@ class AppService:
         text: str | None,
         skill_provenance: tuple[SkillExecutionReference, ...] | None = None,
     ) -> AppExecutionResult:
-        app = await self._get_runnable_app(app_id)
+        space, app = await self._get_runnable_app(app_id)
         composition = await self._compose_app_prompt(
             app,
             skill_provenance=skill_provenance,
@@ -639,6 +646,10 @@ class AppService:
             file_ids=file_ids, include_transcription=True
         )
         require_requested_files(file_ids, files)
+        # The app may have been given another input since the run was queued, so
+        # the run's own files decide whether there is audio to transcribe.
+        if any(is_audio(file) for file in files):
+            space.require_transcription_model(app)
 
         # Document-derived images (e.g. rendered PDF pages) enrich the
         # completion payload only — the run's recorded input files stay the
@@ -713,7 +724,4 @@ class AppService:
 
         app_in_db = await self.repo.update(app)
 
-        # TODO: Review how we get the permissions to the presentation layer
-        permissions = actor.get_app_permissions()
-
-        return app_in_db, permissions
+        return self._for_presentation(app_in_db, space, actor)

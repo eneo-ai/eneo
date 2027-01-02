@@ -22,8 +22,9 @@ import { TemplateGalleryDialog } from "@/features/templates/template-gallery-dia
  * templates enabled, a split-button menu also offers the template gallery.
  * `secondary` makes it small and unfilled where it is not the screen's primary
  * action (a phone's space overview; the tab's docked button is).
- * An app cannot run without both a completion and a transcription model, so
- * until the space has them, either way says what is missing instead.
+ * No app runs without a completion model, so until the space has one, either
+ * way says so instead. Only audio needs a transcription model: the editor asks
+ * for it once the app takes audio.
  */
 export function CreateAppButton({ secondary = false }: { secondary?: boolean }) {
   const t = useTranslations();
@@ -61,13 +62,11 @@ export function CreateAppButton({ secondary = false }: { secondary?: boolean }) 
     onError: (error) => toastApiError(error, t)
   });
 
-  const missingModels = [
-    space.completion_models.length === 0 && t("completion_models_warning_app"),
-    space.transcription_models.length === 0 && t("transcription_models_warning_app")
-  ].filter((warning) => warning !== false);
   const blocked = () => {
-    for (const warning of missingModels) toast.warning(warning, { id: warning });
-    return missingModels.length > 0;
+    if (space.completion_models.length > 0) return false;
+    const warning = t("completion_models_warning_app");
+    toast.warning(warning, { id: warning });
+    return true;
   };
 
   // Busy, the button stays enabled so it keeps focus; a second press is ignored.
@@ -126,9 +125,9 @@ export function CreateAppButton({ secondary = false }: { secondary?: boolean }) 
         onOpenChange={(next) => setDialog(next ? "template" : null)}
         pending={create.isPending}
         onCreate={(fromTemplate, templateName) =>
-          // A model can go while the gallery is open; a rejection keeps its draft.
+          // The last model can go while the gallery is open; a rejection keeps its draft.
           blocked()
-            ? Promise.reject(new Error("The space lacks a model an app needs"))
+            ? Promise.reject(new Error("The space has no completion model"))
             : create.mutateAsync({ appName: templateName, fromTemplate }).then(() => undefined)
         }
       />

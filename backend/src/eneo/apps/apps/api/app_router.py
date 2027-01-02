@@ -108,14 +108,6 @@ async def update_app(
     current_user = container.user()
     space_service = container.space_service()
 
-    # Get old state
-    old_app, _ = await service.get_app(id)
-    before_skill_entries: list[dict[str, object]] | None = None
-    if update_service_req.skill_bindings is not None:
-        before_skill_entries = skill_binding_audit_entries(
-            await container.skill_repo().list_app_bindings(app_id=id)
-        )
-
     completion_model_id = (
         update_service_req.completion_model.id
         if update_service_req.completion_model is not None
@@ -149,7 +141,7 @@ async def update_app(
             update_service_req.skill_bindings
         )
 
-    app, permissions = await service.update_app(
+    update = await service.update_app(
         app_id=id,
         name=update_service_req.name,
         description=update_service_req.description,
@@ -164,6 +156,7 @@ async def update_app(
         icon_id=icon_id,
         skill_references=skill_references,
     )
+    app, old_app = update.app, update.previous
 
     # Get space for context (after app is updated)
     space = None
@@ -341,25 +334,23 @@ async def update_app(
             }
             change_summary.append("retention")
 
-    # Transcription model changes
-    if transcription_model_id and (
-        (
-            old_app.transcription_model
-            and transcription_model_id != old_app.transcription_model.id
-        )
-        or (not old_app.transcription_model)
+    # Transcription model changes, also when the update itself assigned one
+    old_transcription_model = old_app.transcription_model
+    new_transcription_model = app.transcription_model
+    if new_transcription_model is not None and (
+        old_transcription_model is None
+        or new_transcription_model.id != old_transcription_model.id
     ):
         changes["transcription_model"] = {
-            "old": old_app.transcription_model.nickname
-            if old_app.transcription_model
+            "old": old_transcription_model.nickname
+            if old_transcription_model is not None
             else None,
-            "new": app.transcription_model.nickname
-            if app.transcription_model
-            else None,
+            "new": new_transcription_model.nickname,
         }
         change_summary.append("transcription model")
 
-    if before_skill_entries is not None:
+    if update.previous_skills is not None:
+        before_skill_entries = skill_binding_audit_entries(update.previous_skills)
         after_skill_entries = skill_binding_audit_entries(
             await container.skill_repo().list_app_bindings(app_id=id)
         )
@@ -394,7 +385,7 @@ async def update_app(
         ),
     )
 
-    return assembler.from_app_to_model(app, permissions=permissions)
+    return assembler.from_app_to_model(app, permissions=update.permissions)
 
 
 @router.delete(

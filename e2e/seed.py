@@ -5,7 +5,7 @@ Runs at stack startup (after init_db). Creates a model provider whose
 a default embedding model and a default transcription model: the personal chat
 resolves a working, deterministic model, and a new space starts with the
 embedding model its knowledge collections need and the transcription model an
-app needs to be created, as with a real organisation's defaults. Idempotent:
+app that takes audio needs, as with a real organisation's defaults. Idempotent:
 each row is created only when missing, so a rerun also completes a database
 seeded by an older version of this script.
 
@@ -147,7 +147,7 @@ async def main() -> None:
             ),
             "default embedding model",
         )
-        # The backend refuses to create an app in a space without one. Runs in
+        # An app that takes audio does not run in a space without one. Runs in
         # the e2e stack stay queued (no worker), so the mock never transcribes.
         await add_if_missing(
             TranscriptionModels(

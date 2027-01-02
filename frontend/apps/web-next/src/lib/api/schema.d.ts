@@ -11418,7 +11418,7 @@ export interface components {
       allowed_attachments: components["schemas"]["FileRestrictions"];
       /** Published */
       published: boolean;
-      transcription_model?: components["schemas"]["TranscriptionModelPublic"] | null;
+      transcription_model?: components["schemas"]["SpaceTranscriptionModelPublic"] | null;
       /** Data Retention Days */
       data_retention_days?: number | null;
       /**
@@ -15632,7 +15632,9 @@ export interface components {
       | 9082
       | 9085
       | 9086
-      | 9090;
+      | 9090
+      | 9100
+      | 9101;
     /**
      * ExpiringKeySummaryItem
      * @description Lightweight summary of a single expiring API key.
@@ -23750,7 +23752,7 @@ export interface components {
       /** Completion Models */
       completion_models: components["schemas"]["CompletionModelPublic"][];
       /** Transcription Models */
-      transcription_models: components["schemas"]["TranscriptionModelPublic"][];
+      transcription_models: components["schemas"]["SpaceTranscriptionModelPublic"][];
       /** Mcp Servers */
       mcp_servers?: components["schemas"]["MCPServerPublicDict"][];
       knowledge: components["schemas"]["Knowledge"];
@@ -23806,6 +23808,81 @@ export interface components {
       default_assistant?: components["schemas"]["DefaultAssistant"] | null;
       /** Data Retention Days */
       data_retention_days?: number | null;
+    };
+    /**
+     * SpaceTranscriptionModelPublic
+     * @description A transcription model as a space, or an app in it, refers to it.
+     */
+    SpaceTranscriptionModelPublic: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Nickname */
+      nickname: string;
+      /** Family */
+      family?: string | null;
+      /** Is Deprecated */
+      is_deprecated: boolean;
+      /** Stability */
+      stability?: string | null;
+      /** Hosting */
+      hosting?: string | null;
+      /** Open Source */
+      open_source?: boolean | null;
+      /** Description */
+      description?: string | null;
+      /** Hf Link */
+      hf_link?: string | null;
+      /** Org */
+      org?: string | null;
+      /** Cost Per Minute */
+      cost_per_minute?: string | null;
+      /**
+       * Can Access
+       * @default false
+       */
+      can_access?: boolean;
+      /**
+       * Is Locked
+       * @default true
+       */
+      is_locked?: boolean;
+      /** Lock Reason */
+      lock_reason?: string | null;
+      /**
+       * Is Org Enabled
+       * @default false
+       */
+      is_org_enabled?: boolean;
+      /**
+       * Is Org Default
+       * @default false
+       */
+      is_org_default?: boolean;
+      /** Credential Provider */
+      credential_provider?: string | null;
+      security_classification?: components["schemas"]["SecurityClassificationPublic"] | null;
+      /** Tenant Id */
+      tenant_id?: string | null;
+      /** Provider Id */
+      provider_id?: string | null;
+      /** Provider Name */
+      provider_name?: string | null;
+      /** Provider Type */
+      provider_type?: string | null;
+      /** Deprecation Date */
+      deprecation_date?: string | null;
+      /** Migrated To Model Id */
+      migrated_to_model_id?: string | null;
+      /**
+       * Usable In Space
+       * @description Whether audio in the space may be sent to the model: the space has it, it can be accessed and it meets the space's security classification. A space and its apps can keep a model that no longer is usable, but an app run with audio is then refused with error code 9100.
+       */
+      usable_in_space: boolean;
     };
     /**
      * SpecialistInstructions

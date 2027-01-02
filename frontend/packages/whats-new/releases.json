@@ -411,6 +411,22 @@
           }
         },
         {
+          "id": "text-apps-without-transcription-model",
+          "type": "fixed",
+          "area": "spaces",
+          "permissions": {
+            "allOf": ["apps"]
+          },
+          "title": {
+            "en": "Run text apps without a transcription model",
+            "sv": "Kör textappar utan transkriptionsmodell"
+          },
+          "body": {
+            "en": "You can now create and run an app that takes text, documents or images in a space without a transcription model. An app that takes audio still needs one, and so does audio you add to a collection. If there is none that can be used, Eneo says so at once and who can fix it.",
+            "sv": "Nu kan du skapa och köra en app som tar emot text, dokument eller bilder i en yta utan transkriptionsmodell. En app som tar emot ljud behöver fortfarande en, liksom ljud som du lägger till i en samling. Finns det ingen som får användas säger Eneo det direkt, och vem som kan åtgärda det."
+          }
+        },
+        {
           "id": "assistant-switch-starts-new-chat",
           "type": "fixed",
           "area": "chat",

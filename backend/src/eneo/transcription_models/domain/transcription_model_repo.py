@@ -76,7 +76,9 @@ class TranscriptionModelRepository:
             for transcription_model, provider_name, provider_type in rows
         ]
 
-    async def one_or_none(self, model_id: "UUID") -> Optional["TranscriptionModel"]:
+    async def one_or_none(
+        self, model_id: "UUID", *, for_share: bool = False
+    ) -> Optional["TranscriptionModel"]:
         # When fetching by ID, return ANY model (global or tenant) that the user can access
         stmt = (
             sa.select(
@@ -102,7 +104,11 @@ class TranscriptionModelRepository:
                 # migration engine, which must not migrate from/to a tombstone).
                 TranscriptionModels.deleted_at.is_(None),
             )
+            # A space read can predate the model lock taken by an app edit.
+            .execution_options(populate_existing=True)
         )
+        if for_share:
+            stmt = stmt.with_for_update(read=True, of=TranscriptionModels)
 
         result = await self.session.execute(stmt)
         row = result.one_or_none()

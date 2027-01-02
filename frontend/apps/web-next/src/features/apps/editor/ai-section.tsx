@@ -1,3 +1,4 @@
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
 import { useTranslations } from "use-intl";
 import { ModelSelector } from "@/components/ai-elements/model-selector";
 import { useAppContext } from "@/components/providers/app-context";
@@ -13,9 +14,7 @@ import {
 import { useSpace } from "@/features/spaces/use-space";
 import { useModelDraft } from "@/features/assistants/editor/use-assistant-ai-draft";
 import { ModelKwargsRows } from "@/features/assistants/editor/model-kwargs-rows";
-import type { App, InputFieldType } from "../apps";
-
-const AUDIO_INPUT_TYPES: InputFieldType[] = ["audio-recorder", "audio-upload"];
+import { takesAudio, type App } from "../apps";
 
 export function AiSection({ app }: { app: App }) {
   const t = useTranslations();
@@ -23,9 +22,7 @@ export function AiSection({ app }: { app: App }) {
   const { tenant } = useAppContext();
 
   const changes = useEditorChanges();
-  const usesAudio = (changes.input_fields ?? app.input_fields).some((field) =>
-    AUDIO_INPUT_TYPES.includes(field.type)
-  );
+  const usesAudio = takesAudio(changes.input_fields ?? app.input_fields);
 
   const ai = useModelDraft(app, "app");
   const transcription = useEditorField({
@@ -33,6 +30,23 @@ export function AiSection({ app }: { app: App }) {
     value: app.transcription_model?.id ?? "",
     patch: (id) => ({ transcription_model: id ? { id } : null })
   });
+  // A migrated model can stay on its app, but cannot be assigned to another.
+  const transcriptionModels = space.transcription_models.filter(
+    (model) =>
+      model.usable_in_space &&
+      (!model.migrated_to_model_id || model.id === app.transcription_model?.id)
+  );
+  const canTranscribe = transcriptionModels.length > 0;
+  const transcriptionId = transcriptionModels.some(({ id }) => id === transcription.value)
+    ? transcription.value
+    : "";
+  // An app without a model is given one when it is saved with its first audio input.
+  const givenOnSave = !app.transcription_model && !takesAudio(app.input_fields);
+  const transcriptionProblem = !canTranscribe
+    ? t("app_transcription_model_none")
+    : !transcriptionId && !givenOnSave
+      ? t("app_transcription_model_choose")
+      : null;
   const { modelId, kwargs } = ai.value;
   const model = space.completion_models.find((candidate) => candidate.id === modelId) ?? null;
 
@@ -42,20 +56,36 @@ export function AiSection({ app }: { app: App }) {
         <SettingsRow
           title={t("transcription_model")}
           description={t("transcription_model_description")}
-          htmlFor="app-transcription-model"
+          htmlFor={canTranscribe ? "app-transcription-model" : undefined}
         >
-          <Select value={transcription.value} onValueChange={transcription.setValue}>
-            <SelectTrigger id="app-transcription-model" className="w-full">
-              <SelectValue placeholder={t("select_a_model")} />
-            </SelectTrigger>
-            <SelectContent>
-              {space.transcription_models.map((candidate) => (
-                <SelectItem key={candidate.id} value={candidate.id}>
-                  {candidate.nickname ?? candidate.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {canTranscribe && (
+            <Select value={transcriptionId} onValueChange={transcription.setValue}>
+              <SelectTrigger
+                id="app-transcription-model"
+                aria-describedby={
+                  transcriptionProblem ? "app-transcription-model-problem" : undefined
+                }
+                className="w-full"
+              >
+                <SelectValue placeholder={t("select_a_model")} />
+              </SelectTrigger>
+              <SelectContent>
+                {transcriptionModels.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id}>
+                    {candidate.nickname ?? candidate.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {transcriptionProblem && (
+            <FieldStatus
+              id="app-transcription-model-problem"
+              type="warning"
+              variant="detached"
+              message={transcriptionProblem}
+            />
+          )}
         </SettingsRow>
       )}
 
