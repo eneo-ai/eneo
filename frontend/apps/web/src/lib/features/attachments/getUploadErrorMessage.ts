@@ -27,6 +27,11 @@ export function getUploadErrorMessage(error: unknown): string {
     return error.getReadableMessage();
   }
 
+  // A refusal by Eneo itself, in the reader's language when there is a text for it.
+  if (error instanceof EneoError && error.code) {
+    return getErrorMessage(error);
+  }
+
   if (error instanceof EneoError) {
     const message = error.getReadableMessage();
     if (message) return message;

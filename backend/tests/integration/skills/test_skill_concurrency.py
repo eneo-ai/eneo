@@ -6,6 +6,8 @@ import pytest
 import sqlalchemy as sa
 
 from eneo.apps.app_runs.app_run_repo import _serialize_skill_provenance
+from eneo.audit.application.audit_service import AuditService
+from eneo.audit.domain.action_types import ActionType
 from eneo.database.tables.app_table import AppRuns, Apps
 from eneo.database.tables.assistant_table import Assistants
 from eneo.database.tables.audit_log_table import AuditLog
@@ -30,6 +32,7 @@ from eneo.skills.domain.skill import (
     SkillRemovalBusyError,
     SkillRuntimePolicy,
 )
+from tests.integration.fixtures.locks import wait_until_blocked
 
 
 @dataclass(frozen=True)
@@ -295,6 +298,61 @@ async def test_parent_binding_replacements_are_serialized(
     assert [binding.position for binding in bindings] == list(range(len(expected_ids)))
 
 
+async def test_an_app_skill_edit_logs_what_it_replaced_when_another_one_overlaps(
+    client,
+    skill_concurrency_resources: SkillConcurrencyResources,
+    db_container,
+    patch_auth_service_jwt,
+    admin_user,
+    monkeypatch,
+):
+    resources = skill_concurrency_resources
+    async with db_container() as container:
+        token = container.auth_service().create_access_token_for_user(admin_user)
+
+    def attach(reference: SkillBindingReference):
+        binding = {
+            "skill_id": str(reference.skill_id),
+            "skill_revision_id": str(reference.skill_revision_id),
+        }
+        return client.patch(
+            f"/api/v1/apps/{resources.app_id}/",
+            json={"skill_bindings": [binding]},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    logged: list[list[list[UUID]]] = []
+    others: list[asyncio.Task] = []
+
+    async def log(self, *, action, metadata, **_):
+        if action != ActionType.APP_UPDATED:
+            return
+        change = metadata["changes"]["skills"]
+        logged.append(
+            [
+                [UUID(entry["skill_id"]) for entry in change[side]]
+                for side in ("old", "new")
+            ]
+        )
+        if len(logged) == 1:
+            # The first edit is written but not committed, so the other one starts
+            # from the app as it was and then waits.
+            others.append(asyncio.create_task(attach(resources.second_reference)))
+            async with db_container() as observer:
+                await wait_until_blocked(observer.session(), others[0])
+
+    monkeypatch.setattr(AuditService, "log_async", log)
+    first = await attach(resources.first_reference)
+    assert first.status_code == 200, first.text
+    second = await others[0]
+    assert second.status_code == 200, second.text
+
+    assert logged == [
+        [[], [resources.first_skill_id]],
+        [[resources.first_skill_id], [resources.second_skill_id]],
+    ]
+
+
 @pytest.mark.parametrize("first_operation", ["move", "bind"])
 async def test_assistant_move_and_skill_binding_update_are_serialized(
     first_operation: str,
@@ -479,14 +537,14 @@ async def test_new_binding_serializes_before_delete_validation(
 
     async def attach():
         async with db_container() as container:
-            bindings = await container.skill_service().replace_app_bindings(
+            replacement = await container.skill_service().replace_app_bindings(
                 space_id=resources.space_id,
                 app_id=resources.app_id,
                 references=[resources.first_reference],
             )
             binding_finished.set()
             await release_binding.wait()
-            return bindings
+            return replacement.bindings
 
     async def delete():
         async with db_container() as container:

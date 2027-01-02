@@ -49,6 +49,8 @@ const ERROR_CODE_MESSAGES: Partial<Record<EneoErrorCode, () => string>> = {
   9033: () => m.eneo_error_9033(), // MODEL_NOT_AVAILABLE
   9034: () => m.eneo_error_9034(), // KNOWLEDGE_MODEL_UNAVAILABLE
   9035: () => m.eneo_error_9035(), // SECURITY_CLASSIFICATION_MISMATCH
+  9100: () => m.eneo_error_9100(), // TRANSCRIPTION_MODEL_UNAVAILABLE
+  9101: () => m.eneo_error_9101(), // KNOWLEDGE_TRANSCRIPTION_MODEL_UNAVAILABLE
   9036: () => m.eneo_error_9036(), // MCP_UPSTREAM_ERROR
   9037: () => m.eneo_error_9037(), // MCP_UPSTREAM_AUTH_ERROR
   9017: () => m.eneo_error_9017(), // NAME_COLLISION (a taken name, for any resource)

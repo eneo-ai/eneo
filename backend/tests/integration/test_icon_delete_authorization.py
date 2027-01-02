@@ -217,7 +217,7 @@ async def test_an_icon_of_another_tenant_cannot_be_deleted(client, owner, other_
 @pytest.mark.parametrize("change", ["replace", "clear"])
 @pytest.mark.parametrize("kind", ["assistant", "app", "space", "group_chat"])
 async def test_changing_the_icon_deletes_the_one_it_replaced(
-    client, owner, apps_enabled, kind, change
+    client, owner, kind, change
 ):
     resource_id, icon_id = await _with_icon(client, owner, kind)
     new_icon_id = await _upload(client, owner) if change == "replace" else None
@@ -254,7 +254,7 @@ async def test_an_icon_another_resource_shows_survives_a_release(
 @pytest.mark.parametrize("uploader", ["member", "other_tenant"])
 @pytest.mark.parametrize("kind", ["assistant", "app", "space", "group_chat"])
 async def test_a_resource_refuses_an_icon_the_caller_did_not_upload(
-    client, owner, member, other_tenant, apps_enabled, kind, uploader
+    client, owner, member, other_tenant, kind, uploader
 ):
     foreign_icon = await _upload(
         client, {"member": member, "other_tenant": other_tenant}[uploader]
@@ -306,7 +306,7 @@ async def test_another_editor_may_send_the_current_icon_again(
 
 @pytest.mark.parametrize("kind", ["assistant", "app", "space", "group_chat"])
 async def test_deleting_the_last_resource_that_shows_an_icon_deletes_it(
-    client, owner, apps_enabled, kind
+    client, owner, kind
 ):
     resource_id, icon_id = await _with_icon(client, owner, kind)
 
@@ -318,9 +318,7 @@ async def test_deleting_the_last_resource_that_shows_an_icon_deletes_it(
     assert await _icon_status(client, icon_id) == 404
 
 
-async def test_deleting_a_space_deletes_the_icons_of_the_resources_in_it(
-    client, owner, apps_enabled
-):
+async def test_deleting_a_space_deletes_the_icons_of_the_resources_in_it(client, owner):
     space_id, space_icon = await _with_icon(client, owner, "space")
     icons = [space_icon]
     for kind in ("assistant", "app", "group_chat"):
@@ -440,7 +438,7 @@ async def test_a_delete_that_waited_for_another_delete_finds_nothing(
 
 @pytest.mark.parametrize("kind", ["assistant", "app", "space", "group_chat"])
 async def test_two_updates_swapping_icons_do_not_deadlock(
-    client, owner, apps_enabled, db_container, kind
+    client, owner, db_container, kind
 ):
     first, first_icon = await _with_icon(client, owner, kind)
     second, second_icon = await _with_icon(client, owner, kind)
@@ -471,7 +469,7 @@ async def test_two_updates_swapping_icons_do_not_deadlock(
 
 @pytest.mark.parametrize("kind", ["assistant", "app", "space", "group_chat"])
 async def test_concurrent_icon_changes_release_every_replaced_icon(
-    client, owner, apps_enabled, db_container, kind
+    client, owner, db_container, kind
 ):
     resource_id, first_icon = await _with_icon(client, owner, kind)
     second_icon = await _upload(client, owner)
@@ -493,7 +491,7 @@ async def test_concurrent_icon_changes_release_every_replaced_icon(
 
 
 async def test_an_icon_deleted_while_an_update_attaches_it_is_refused(
-    client, owner, admin_user, apps_enabled, db_container
+    client, owner, admin_user, db_container
 ):
     app_id = await _create(client, owner, "app")
     icon_id = await _upload(client, owner)
@@ -521,7 +519,7 @@ async def test_an_icon_deleted_while_an_update_attaches_it_is_refused(
     ],
 )
 async def test_a_delete_waiting_on_an_icon_change_releases_the_new_icon(
-    client, owner, apps_enabled, db_container, kind, deleted
+    client, owner, db_container, kind, deleted
 ):
     space_id = await _create(client, owner, "space")
     resource_id, old_icon = await _with_icon(client, owner, kind, space_id=space_id)
@@ -553,7 +551,7 @@ def _upgrade(connection, revision: str) -> None:
 
 
 async def test_the_upgrade_clears_icons_borrowed_from_another_tenant(
-    client, owner, other_tenant, apps_enabled, db_container
+    client, owner, other_tenant, db_container
 ):
     tables = {
         "assistant": Assistants,

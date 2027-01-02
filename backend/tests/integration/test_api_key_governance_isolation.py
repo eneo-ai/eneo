@@ -13,8 +13,6 @@ import pytest
 
 from eneo.main.config import get_settings
 
-pytestmark = pytest.mark.usefixtures("apps_enabled")
-
 
 @pytest.fixture
 async def default_user(db_container):

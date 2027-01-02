@@ -1,6 +1,6 @@
 ---
 title: Driftsätt Eneo
-translationSource: guides/deployment.mdx@b611393c1f73
+translationSource: guides/deployment.mdx@705aab014f91
 ---
 
 import { Callout } from "nextra/components";
@@ -338,6 +338,9 @@ Har du en egen Compose-fil, ge även tjänsten `db` `shm_size: 1gb` och
   callback-adress. Se [OIDC-guiderna](/guides/oidc-federation).
 - **Modell saknas eller kan inte sparas:** kontrollera leverantörens uppgifter,
   att modellen är aktiverad och att `ENCRYPTION_KEY` är satt.
+- **En app kan inte ta emot ljud.** Aktivera en transkriptionsmodell som uppfyller
+  ytans säkerhetsklassificering i både administrationen och ytans inställningar.
+  Välj sedan modellen i appen. Appar för text, dokument och bilder fungerar utan den.
 - **Jobb fastnar:** läs loggarna för båda workrarna och `/api/healthz/crawler`,
   som kräver installationens super-API-nyckel i `X-API-Key`. Kontrollera
   kapacitet och anslutning till databas och Redis.

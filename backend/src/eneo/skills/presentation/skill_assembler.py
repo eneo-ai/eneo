@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from eneo.main.models import is_provided
 from eneo.skills.domain.skill import (
     AssistantSkillConfigurationProjection,
@@ -79,7 +81,7 @@ def assistant_skill_binding_intents_from_input(
 
 
 def skill_binding_audit_entries(
-    bindings: list[ResolvedSkillBinding],
+    bindings: Sequence[ResolvedSkillBinding],
 ) -> list[dict[str, object]]:
     return [
         {

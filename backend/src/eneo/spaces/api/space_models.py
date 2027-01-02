@@ -67,6 +67,7 @@ from eneo.security_classifications.presentation.security_classification_models i
 )
 from eneo.services.service import ServiceSparse
 from eneo.transcription_models.presentation.transcription_model_models import (
+    SpaceTranscriptionModelPublic,
     TranscriptionModelPublic,
 )
 from eneo.users.user import UserSparse
@@ -245,7 +246,7 @@ class SpacePublic(SpaceDashboard):
     )
     embedding_models: list[EmbeddingModelPublic]
     completion_models: list[CompletionModelPublic]
-    transcription_models: list[TranscriptionModelPublic]
+    transcription_models: list[SpaceTranscriptionModelPublic]
     mcp_servers: list[MCPServerPublicDict] = Field(
         default_factory=_empty_mcp_server_public_dict_list
     )

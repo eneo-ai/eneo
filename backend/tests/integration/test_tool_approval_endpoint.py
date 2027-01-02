@@ -205,7 +205,6 @@ async def test_app_scoped_key_blocked_from_approve_tools(
     redis_client,
     default_user,
     default_user_token,
-    apps_enabled,
 ):
     space_id = await _create_space(client, default_user_token)
     assistant_id = await _create_assistant(client, default_user_token, space_id)
