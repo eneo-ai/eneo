@@ -615,7 +615,7 @@ async def test_app_run_cannot_read_denied_input_before_execution():
     app.run = AsyncMock()
     service = AppService.__new__(AppService)
     service.file_service = _files(user, file)
-    service._get_runnable_app = AsyncMock(return_value=app)
+    service._get_runnable_app = AsyncMock(return_value=(Mock(), app))
     service._compose_app_prompt = AsyncMock()
 
     with pytest.raises(UnauthorizedException) as denied:

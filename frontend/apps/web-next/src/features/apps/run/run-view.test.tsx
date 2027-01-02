@@ -5,6 +5,7 @@ import { router } from "@/test/navigation";
 import { renderInApp } from "@/test/render";
 import type { App } from "../apps";
 import { RunView } from "./run-view";
+import { expectNoAxeViolations } from "@/test/axe";
 
 const api = vi.hoisted(() => ({ POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
@@ -19,13 +20,17 @@ afterEach(() => {
 const limit = { max_files: 2, max_size: 10_000_000 };
 const pdf = { mimetype: "application/pdf", size_limit: 10_000_000, extensions: ["pdf"] };
 
-function app(fields: Pick<App["input_fields"][number], "type">[]): App {
+function app(
+  fields: Pick<App["input_fields"][number], "type">[],
+  transcriptionModel: object | null = { id: "model-2", name: "whisper", usable_in_space: true }
+): App {
   return {
     id: "app-1",
     name: "Sammanfattaren",
     description: null,
     input_fields: fields.map(({ type }) => ({ type, limit, accepted_file_types: [pdf] })),
-    completion_model: { id: "model-1", name: "gpt-5" }
+    completion_model: { id: "model-1", name: "gpt-5" },
+    transcription_model: transcriptionModel
   } as unknown as App;
 }
 
@@ -206,6 +211,43 @@ it("does not enable page drop without a completion model", () => {
   expect(
     within(container).queryByText("Släpp filer här för att ladda upp dem till Sammanfattaren")
   ).toBeNull();
+});
+
+it.each([
+  ["audio-recorder", "has no model", null],
+  ["audio-upload", "has no model", null],
+  [
+    "audio-recorder",
+    "has a model it may not use in the space",
+    { id: "model-2", name: "whisper", usable_in_space: false }
+  ]
+] as const)("takes no %s when the app %s, but says what it needs", async (type, _, model) => {
+  const { container } = renderInApp(
+    <RunView runActive app={app([{ type }], model)} resultHref={(id) => `/runs/${id}`} />
+  );
+  expect(
+    screen.getByText(
+      "Appen tar emot ljud men har ingen transkriptionsmodell som får användas i denna yta. Den som kan redigera appen behöver välja en. Om det inte finns någon att välja behöver en administratör aktivera en för ytan."
+    )
+  ).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+  fireEvent.dragEnter(container.firstElementChild!, drag());
+  expect(
+    within(container).queryByText("Släpp filer här för att ladda upp dem till Sammanfattaren")
+  ).toBeNull();
+  await expectNoAxeViolations(container);
+});
+
+it("runs an app that takes no audio without a transcription model", () => {
+  renderInApp(
+    <RunView
+      runActive
+      app={app([{ type: "text-field" }], null)}
+      resultHref={(id) => `/runs/${id}`}
+    />
+  );
+  expect(screen.getByRole("textbox", { name: "Skriv din fråga här" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Kör appen" })).toBeTruthy();
 });
 
 it("does not repeat the app's name: the page's own heading names it", () => {

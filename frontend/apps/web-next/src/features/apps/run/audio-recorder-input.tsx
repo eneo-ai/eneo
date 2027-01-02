@@ -1,6 +1,6 @@
 import { Download, Mic, Square, Trash2 } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Collapsible } from "@/components/astryx/collapsible";
 import { Button } from "@astryxdesign/core/Button";
@@ -9,6 +9,7 @@ import { ConfirmDialogControlled } from "@/components/composites/confirm-dialog"
 import { inputFieldRules } from "@/features/files/upload-plan";
 import { saveBlob } from "@/features/files/signed-file-url";
 import { formatBytes, formatDateTime } from "@/lib/format";
+import { useAnnounceChange } from "@/lib/hooks/use-announce-change";
 import { useBeforeUnloadWarning } from "@/lib/hooks/use-before-unload-warning";
 import { toast } from "@/lib/toast";
 import type { InputField } from "../apps";
@@ -81,11 +82,15 @@ function formatElapsed(seconds: number): string {
 /**
  * Microphone recorder for an `audio-recorder` app input. Condensed port of the
  * Svelte AudioRecorder: timesliced capture, size-limit auto-stop, a volume
- * meter, then a preview the user explicitly queues for the run.
+ * meter, then a preview the user explicitly queues for the run. While the app
+ * cannot be run (`blocked`) it starts no recording, but one that exists can be
+ * finished and saved as a file, and one that was queued can be removed.
  */
 export function AudioRecorderInput({
   field,
   description,
+  blocked = false,
+  onHoldsRecordingChange,
   files,
   onAddFiles,
   onRemoveFile,
@@ -95,6 +100,8 @@ export function AudioRecorderInput({
   runActive: boolean;
   field: InputField;
   description?: string | null;
+  blocked?: boolean;
+  onHoldsRecordingChange?: (holds: boolean) => void;
   files: RunFile[];
   onAddFiles: (files: File[], rules: ReturnType<typeof inputFieldRules>) => void;
   onRemoveFile: (key: string) => void;
@@ -117,14 +124,28 @@ export function AudioRecorderInput({
   const [diagnostics, setDiagnostics] = useState<string | null>(null);
   const [recorded, setRecorded] = useState<{ file: File; url: string } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const holdsRecording = recording || phase === "stopping" || recorded !== null;
+  const kept = blocked && holdsRecording ? t("app_recording_kept") : null;
 
   const captureRef = useRef<Capture | null>(null);
   const previewUrlRef = useRef<string | null>(null);
 
+  // A recording that ends without sound leaves nothing here to show the error at while blocked.
+  const tell = useEffectEvent((message: string) => {
+    if (error && blocked) toast.error(message);
+    else announce(message);
+  });
   useEffect(() => {
     const message = error || warning;
-    if (message) announce(message);
-  }, [error, warning, announce]);
+    if (message) tell(message);
+  }, [error, warning]);
+  useAnnounceChange(kept);
+
+  useEffect(() => {
+    if (!holdsRecording) return;
+    onHoldsRecordingChange?.(true);
+    return () => onHoldsRecordingChange?.(false);
+  }, [holdsRecording, onHoldsRecordingChange]);
 
   useEffect(() => {
     if (!recording) return;
@@ -151,18 +172,17 @@ export function AudioRecorderInput({
     []
   );
 
-  // The form stays mounted on Results. Retire a pending start in the tab change
-  // itself, before a microphone grant can turn it into a recording off screen.
+  // A late microphone grant must not start a recording on Results or in a blocked form.
   useLayoutEffect(() => {
     const capture = captureRef.current;
-    if (runActive || capture?.phase !== "acquiring") return;
+    if ((runActive && !blocked) || capture?.phase !== "acquiring") return;
     captureRef.current = null;
     releaseCapture(capture);
     setPhase("idle");
-  }, [runActive]);
+  }, [runActive, blocked]);
 
   async function startRecording() {
-    if (!runActive || captureRef.current) return;
+    if (blocked || !runActive || captureRef.current) return;
     const capture: Capture = {
       phase: "acquiring",
       stream: null,
@@ -359,9 +379,11 @@ export function AudioRecorderInput({
     setDiagnostics(null);
   }
 
+  const intro = blocked ? kept : description;
+  if (blocked && !holdsRecording && files.length === 0) return null;
   return (
     <div className="flex w-full max-w-[60ch] flex-col items-center gap-3">
-      {description && <span className="text-muted-foreground text-sm">{description}</span>}
+      {intro && <span className="text-muted-foreground text-center text-sm">{intro}</span>}
 
       {files.length > 0 && (
         <div className="flex w-full min-w-0 flex-col gap-2">
@@ -374,7 +396,7 @@ export function AudioRecorderInput({
         <>
           <audio controls src={recorded.url} className="w-full" />
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {files.length === 0 && (
+            {files.length === 0 && !blocked && (
               <Button
                 variant="primary"
                 label={t("use_this_recording")}
@@ -400,7 +422,7 @@ export function AudioRecorderInput({
             />
           </div>
         </>
-      ) : files.length === 0 ? (
+      ) : files.length === 0 && (holdsRecording || !blocked) ? (
         <div className="border-border bg-background flex items-center gap-3 rounded-full border p-2 shadow-sm">
           <IconButton
             type="button"

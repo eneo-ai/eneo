@@ -581,7 +581,6 @@
   "create_app": "Create app",
   "open_app_editor_after_creation": "Open app editor after creation",
   "completion_models_warning_app": "This space does currently not have any completion models enabled. Enable at least one completion model to be able to create an app.",
-  "transcription_models_warning_app": "This space does currently not have any transcription models enabled. Enable at least one transcription model to be able to create an app.",
   "delete_assistant": "Delete assistant",
   "destination": "Destination",
   "moving": "Moving...",
@@ -696,7 +695,9 @@
   "eneo_error_9031": "The AI provider is currently inactive. Contact your administrator.",
   "eneo_error_9033": "The selected AI model is not available in this space. Please choose a different model or contact your administrator.",
   "eneo_error_9034": "This assistant uses knowledge sources with unavailable embedding models. Please review the knowledge settings.",
-  "eneo_error_9035": "The assistant's model does not meet this space's security classification requirements.",
+  "eneo_error_9035": "The AI model does not meet this space's security classification requirements.",
+  "eneo_error_9100": "This app takes audio, but it has no transcription model that can be used in this space. Someone who can edit the app needs to select one. If there is none to select, an administrator needs to enable one for the space.",
+  "eneo_error_9101": "This space has no transcription model that can be used, so audio cannot be added to its knowledge. An administrator needs to enable one for the space.",
   "eneo_error_9036": "An external tool service is temporarily unavailable. Please try again later.",
   "eneo_error_9037": "An external tool service rejected the connection credentials. Contact your administrator to verify the server configuration.",
   "eneo_error_9042": "Credential encryption is not configured. Ask a system administrator to set ENCRYPTION_KEY and restart the backend.",
@@ -7970,5 +7971,9 @@
   "editor_saving_leave_title": "Save in progress",
   "editor_saving_leave_description": "You can wait here for the save to finish. If you leave, the save will continue, but you will not see whether it succeeds. Changes you made after choosing Save will be lost.",
   "editor_saving_leave_confirm": "Leave anyway",
-  "editor_name_required": "Enter a name."
+  "editor_name_required": "Enter a name.",
+  "app_transcription_model_none": "The space has no transcription model that can be used. An administrator needs to enable one before the app can take audio.",
+  "app_transcription_model_choose": "The app has no transcription model that can be used in this space. Select one, or the app cannot be run.",
+  "app_input_changed": "This app has been changed and now takes input in another way, so what you have added here cannot be sent. Save what you need, then remove everything here to see what the app takes now.",
+  "app_recording_kept": "Your recording is kept. You can save it as a file."
 }

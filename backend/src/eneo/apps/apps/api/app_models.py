@@ -19,7 +19,7 @@ from eneo.main.models import (
 )
 from eneo.prompts.api.prompt_models import PromptCreate, PromptPublic
 from eneo.skills.presentation.skill_models import SkillBindingReferenceInput
-from eneo.transcription_models.presentation import TranscriptionModelPublic
+from eneo.transcription_models.presentation import SpaceTranscriptionModelPublic
 
 
 class InputFieldType(str, Enum):
@@ -61,7 +61,7 @@ class AppPublic(AppCreateRequest, InDB, ResourcePermissionsMixin):
     completion_model_kwargs: ModelKwargs
     allowed_attachments: FileRestrictions
     published: bool
-    transcription_model: TranscriptionModelPublic | None = None
+    transcription_model: SpaceTranscriptionModelPublic | None = None
     data_retention_days: Optional[int] = None
     icon_id: Optional[UUID] = Field(
         default=None,

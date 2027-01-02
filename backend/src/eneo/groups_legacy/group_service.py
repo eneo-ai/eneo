@@ -14,6 +14,7 @@ from eneo.groups_legacy.api.group_models import (
 )
 from eneo.groups_legacy.group_repo import GroupRepository
 from eneo.info_blobs.info_blob_repo import InfoBlobRepository
+from eneo.jobs.job_models import Task
 from eneo.main.exceptions import BadRequestException, UnauthorizedException
 from eneo.roles.permissions import Permission, validate_permissions
 from eneo.spaces.space_service import SpaceService
@@ -218,6 +219,9 @@ class GroupService:
             raise BadRequestException(
                 f"Space does not have embedding model {group.embedding_model.name} enabled."
             )
+        if self.task_service.get_task_type(mimetype) is Task.TRANSCRIPTION:
+            # Say so now: the job would only fail later, as if trying again helped.
+            space.require_knowledge_transcription_model()
 
         assert space.id is not None  # space from DB always has an id
         return await self.task_service.queue_upload_file(  # pyright: ignore[reportUnknownMemberType]  # TaskService.queue_upload_file uses unparameterized SpooledTemporaryFile

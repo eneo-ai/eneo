@@ -4,10 +4,13 @@ import { fromStore, get, toStore } from "svelte/store";
 import { page } from "$app/state";
 import { toast } from "$lib/components/toast";
 import { getEneo } from "$lib/core/Eneo";
-import { toastError } from "$lib/core/errors";
+import { getErrorMessage } from "$lib/core/errors";
 import { initAttachmentManager } from "$lib/features/attachments/AttachmentManager";
 import { getAppAttachmentRulesStore } from "$lib/features/attachments/getAttachmentRules";
 import { m } from "$lib/paraglide/messages";
+
+// Long enough to read what has to be done before the app can run; the close button ends it sooner.
+const REFUSAL_TOAST_DURATION_MS = 15_000;
 
 /**
  * Inputs and submission for a run of the app in the current page data. Sets up the
@@ -37,7 +40,15 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
     currentAttachments.current.map((a) => a.fileRef).filter((file) => file !== undefined)
   );
   const hasData = $derived(files.length > 0 || !!text);
-  const dragDropEnabled = $derived(app.input_fields.some((field) => field.type.includes("upload")));
+  // Why the app cannot be run. Said instead of asking for input, so nobody records a meeting for it.
+  const refusal = $derived.by(() => {
+    if (app.completion_model === null) return m.no_completion_model_description();
+    const takesAudio = app.input_fields.some((field) => field.type.startsWith("audio"));
+    return takesAudio && !app.transcription_model?.usable_in_space ? m.eneo_error_9100() : null;
+  });
+  const dragDropEnabled = $derived(
+    refusal === null && app.input_fields.some((field) => field.type.includes("upload"))
+  );
 
   let isDragging = $state(false);
   let isSubmitting = $state(false);
@@ -72,7 +83,7 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
       if (isOpen) onCreated(run, app);
     } catch (err) {
       console.error(err);
-      toastError(err);
+      toast.error(getErrorMessage(err), { duration: REFUSAL_TOAST_DURATION_MS });
       isSubmitting = false;
     }
   }
@@ -89,6 +100,9 @@ export function createAppRun(onCreated: (run: AppRun, app: App) => void) {
     },
     get hasData() {
       return hasData;
+    },
+    get refusal() {
+      return refusal;
     },
     get isSubmitting() {
       return isSubmitting;

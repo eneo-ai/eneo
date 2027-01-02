@@ -12,6 +12,7 @@ from eneo.apps.apps.app_service import AppService
 from eneo.data_retention.constants import MAX_RETENTION_DAYS
 from eneo.main.exceptions import BadRequestException, UnauthorizedException
 from eneo.skills.domain.skill import (
+    AppSkillBindingReplacement,
     ResolvedSkillBinding,
     SkillBindingReference,
     SkillBindingSource,
@@ -88,8 +89,8 @@ async def test_editor_cannot_change_app_retention(
     )
     app.id = uuid4()
     app.data_retention_days = 30
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
+    service.repo.get_for_update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
     with pytest.raises(UnauthorizedException, match="retention"):
@@ -118,15 +119,14 @@ async def test_retention_admin_can_set_or_clear_app_override(
     )
     app.id = uuid4()
     app.data_retention_days = 30
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
     service.repo.get_for_update.return_value = app
     service.repo.update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
-    updated, _ = await service.update_app(app_id=app.id, data_retention_days=days)
+    update = await service.update_app(app_id=app.id, data_retention_days=days)
 
-    assert updated.data_retention_days == days
+    assert update.app.data_retention_days == days
     assert space.data_retention_days == 30
 
 
@@ -144,22 +144,20 @@ async def test_editor_can_edit_app_when_retention_is_omitted(
     )
     app.id = uuid4()
     app.data_retention_days = 30
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
     service.repo.get_for_update.return_value = app
     service.repo.update.return_value = app
     service.actor_manager.get_space_actor_from_space.return_value = retention_actor
 
-    updated, _ = await service.update_app(app_id=app.id, name="Changed")
+    update = await service.update_app(app_id=app.id, name="Changed")
 
-    assert updated.name == "Changed"
-    assert updated.data_retention_days == 30
+    assert update.app.name == "Changed"
+    assert update.app.data_retention_days == 30
 
 
 def _configure_editable_app(service: AppService):
     app = MagicMock(id=uuid4(), space_id=uuid4())
     space = MagicMock()
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
     actor = MagicMock()
     actor.can_edit_apps.return_value = True
@@ -176,8 +174,9 @@ async def test_update_app_omitted_skills_does_not_replace_or_run_fit(
     app = _configure_editable_app(service)
     service._validate_configured_context = AsyncMock()  # type: ignore[method-assign]
 
-    await service.update_app(app_id=app.id, name="Renamed")
+    update = await service.update_app(app_id=app.id, name="Renamed")
 
+    assert update.previous_skills is None
     service.skill_service.replace_app_bindings.assert_not_awaited()
     service._validate_configured_context.assert_not_awaited()
 
@@ -212,8 +211,11 @@ async def test_update_app_replaces_skills_before_fit_and_parent_persist(
 
     app.update.side_effect = lambda **_: events.append("parent_update")
 
+    found = (MagicMock(spec=ResolvedSkillBinding),)
+
     async def replace_bindings(**_):
         events.append("binding_replace")
+        return AppSkillBindingReplacement(previous=found, bindings=())
 
     async def validate_context(*_, **__):
         events.append("fit")
@@ -228,11 +230,12 @@ async def test_update_app_replaces_skills_before_fit_and_parent_persist(
     )
     service.repo.update.side_effect = persist_parent
 
-    await service.update_app(
+    update = await service.update_app(
         app_id=app.id,
         skill_references=references,
     )
 
+    assert update.previous_skills == found
     service.skill_service.replace_app_bindings.assert_awaited_once_with(
         space_id=app.space_id,
         app_id=app.id,
@@ -285,7 +288,6 @@ async def test_publish_raise_unauthorized_has_actionable_message(
     service: AppService,
 ):
     space = MagicMock()
-    space.get_app.return_value = MagicMock()
     service.space_repo.get_space_by_app.return_value = space
 
     actor = MagicMock()
@@ -407,7 +409,7 @@ async def test_run_app_uses_queued_skill_snapshot_instead_of_current_bindings(
 ):
     app = _runnable_app()
     reference = _execution_reference()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service._validate_configured_context = AsyncMock()  # type: ignore[method-assign]
     service.skill_service.compose_for_execution_snapshot.return_value = (
         SkillComposition(
@@ -466,7 +468,7 @@ async def test_queued_app_block_stops_before_files_context_and_provider(
         reason="Confirmed unsafe instructions",
         blocked_at=datetime.now(timezone.utc),
     )
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service.skill_service.compose_for_execution_snapshot.side_effect = (
         SkillExecutionBlockedException(
             block=block,
@@ -493,7 +495,7 @@ async def test_run_app_with_no_skills_keeps_provider_prompt_override_none(
     monkeypatch,
 ):
     app = _runnable_app()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service.file_service.get_files_by_ids.return_value = []
     context_assertion = MagicMock()
     monkeypatch.setattr(
@@ -513,7 +515,7 @@ async def test_prepare_app_run_without_skills_keeps_legacy_context_fit_behavior(
     monkeypatch,
 ):
     app = _runnable_app()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     context_assertion = MagicMock()
     monkeypatch.setattr(
         "eneo.apps.apps.app_service.assert_prompt_and_files_fit_context",
@@ -531,7 +533,7 @@ async def test_prepare_app_run_returns_validated_revision_snapshot(
 ):
     app = _runnable_app()
     reference = _execution_reference()
-    service._get_runnable_app = AsyncMock(return_value=app)  # type: ignore[method-assign]
+    service._get_runnable_app = AsyncMock(return_value=(MagicMock(), app))  # type: ignore[method-assign]
     service.skill_service.compose_for_app.side_effect = None
     service.skill_service.compose_for_app.return_value = SkillComposition(
         prompt="Stored base\n\nSkill instructions",
@@ -605,7 +607,6 @@ async def test_publish_app_without_skills_keeps_legacy_context_fit_behavior(
 ):
     app = _runnable_app()
     space = MagicMock()
-    space.get_app.return_value = app
     service.space_repo.get_space_by_app.return_value = space
     actor = MagicMock()
     actor.can_publish_apps.return_value = True

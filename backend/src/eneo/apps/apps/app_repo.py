@@ -16,12 +16,19 @@ from eneo.database.database import AsyncSession
 from eneo.database.tables.ai_models_table import CompletionModels, TranscriptionModels
 from eneo.database.tables.app_table import Apps, AppsFiles, AppsPrompts, InputFields
 from eneo.database.tables.prompts_table import Prompts
+from eneo.database.tables.spaces_table import (
+    Spaces,
+    SpacesCompletionModels,
+    SpacesTranscriptionModels,
+)
 from eneo.files.file_content_loader import FileAttachmentGroup, FileContentLoader
 from eneo.files.file_models import File, FileMetadata, FileType
 from eneo.files.file_repo import FileRepository
 from eneo.main.exceptions import BadRequestException
 from eneo.prompts.prompt import Prompt
 from eneo.prompts.prompt_repo import PromptRepository
+from eneo.spaces.space import Space
+from eneo.transcription_models.domain.transcription_model import TranscriptionModel
 from eneo.transcription_models.domain.transcription_model_repo import (
     TranscriptionModelRepository,
 )
@@ -281,18 +288,50 @@ class AppRepository:
 
         await self.session.refresh(app_in_db)
 
+    async def _space_still_offers(
+        self,
+        space: Space,
+        table: type[CompletionModels] | type[TranscriptionModels],
+        model_id: UUID,
+    ) -> bool:
+        # A spaces-only migration can remove the link without retiring the
+        # model. Read in a new statement *after* obtaining the model lock.
+        classification = space.security_classification
+        query = sa.select(Spaces.id).where(
+            Spaces.id == space.id,
+            Spaces.tenant_id == space.tenant_id,
+            Spaces.security_classification_id
+            == (classification.id if classification else None),
+        )
+        # Personal spaces offer all enabled models without a link table entry.
+        if space.is_personal():
+            return await self.session.scalar(query) is not None
+        if table is CompletionModels:
+            query = query.join(
+                SpacesCompletionModels, SpacesCompletionModels.space_id == Spaces.id
+            ).where(SpacesCompletionModels.completion_model_id == model_id)
+        else:
+            query = query.join(
+                SpacesTranscriptionModels,
+                SpacesTranscriptionModels.space_id == Spaces.id,
+            ).where(SpacesTranscriptionModels.transcription_model_id == model_id)
+        return await self.session.scalar(query) is not None
+
     async def lock_model_choices(
         self,
         *,
+        space: Space,
         tenant_id: UUID,
         completion_model_id: UUID | None,
         transcription_model_id: UUID | None,
         editing_app_id: UUID | None = None,
-    ) -> None:
+        choose_default: bool = False,
+    ) -> TranscriptionModel | None:
         """Lock models before the app, in the same order as a migration.
 
         A client can echo the model an older app still uses. Only the locked
         app row can tell us whether this keeps it or would put it back.
+        Return an optional default only if it is still eligible under the lock.
         """
         retained: list[sa.ColumnElement[bool]] = []
         for table, column, model_id in (
@@ -312,8 +351,28 @@ class AppRepository:
             )
             if migrated is None or (migrated and editing_app_id is None):
                 raise BadRequestException("The selected model is no longer available.")
+            if not await self._space_still_offers(space, table, model_id):
+                raise BadRequestException("The selected model is no longer available.")
             if migrated:
                 retained.append(column == model_id)
+
+        # A migration may have retired the predicted default since the space
+        # was read. Lock it before the app and leave it unset if it is gone.
+        default = None
+        if transcription_model_id is None and choose_default:
+            candidate = space.get_latest_transcription_model()
+            if candidate is not None:
+                locked = await self.transcription_model_repo.one_or_none(
+                    candidate.id, for_share=True
+                )
+                if (
+                    locked is not None
+                    and space.can_choose_transcription_model(locked)
+                    and await self._space_still_offers(
+                        space, TranscriptionModels, candidate.id
+                    )
+                ):
+                    default = locked
 
         if retained:
             current = await self.session.scalar(
@@ -326,7 +385,9 @@ class AppRepository:
             if current is None:
                 raise BadRequestException("The selected model is no longer available.")
 
-    async def add(self, app: App) -> App:
+        return default
+
+    async def add(self, app: App, *, space: Space) -> App:
         # Always write the dict — never None — so an INSERT cannot silently
         # re-introduce a NULL kwargs row of the kind we just backfilled away.
         model_kwargs = app.completion_model_kwargs.model_dump()
@@ -337,11 +398,16 @@ class AppRepository:
 
         template_id = app.source_template.id if app.source_template else None
         completion_model_id = app.completion_model.id if app.completion_model else None
-        await self.lock_model_choices(
+        default = await self.lock_model_choices(
+            space=space,
             tenant_id=app.tenant_id,
             completion_model_id=completion_model_id,
             transcription_model_id=transcription_model_id,
+            choose_default=True,
         )
+        if default is not None:
+            transcription_model_id = default.id
+            app.transcription_model = default
         stmt = (
             sa.insert(Apps)
             .values(
@@ -390,10 +456,11 @@ class AppRepository:
 
         prompt = await self._get_selected_prompt(app_id=id)
 
-        # Get transcription model using the repo
+        # A deleted model reads as none, as it does when the app is read with its
+        # space, so the app can still be edited and given another.
         transcription_model = None
         if entry_in_db.transcription_model_id:
-            transcription_model = await self.transcription_model_repo.one(
+            transcription_model = await self.transcription_model_repo.one_or_none(
                 entry_in_db.transcription_model_id
             )
 

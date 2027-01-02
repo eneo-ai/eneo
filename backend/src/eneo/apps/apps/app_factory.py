@@ -72,7 +72,7 @@ class AppFactory:
         space: Space,
         name: str,
         completion_model: "CompletionModel",
-        transcription_model: TranscriptionModel,
+        transcription_model: TranscriptionModel | None,
         input_fields: list[InputField] | None = None,
     ) -> App:
         if input_fields is None:

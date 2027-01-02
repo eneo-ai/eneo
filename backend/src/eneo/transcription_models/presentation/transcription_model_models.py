@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Optional, Union
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from eneo.main.models import NOT_PROVIDED, ModelId, NotProvided
 from eneo.security_classifications.presentation.security_classification_models import (
@@ -76,6 +76,29 @@ class TranscriptionModelPublic(BaseModel):
 
 class TranscriptionModelSecurityStatus(TranscriptionModelPublic):
     meets_security_classification: Optional[bool] = None
+
+
+class SpaceTranscriptionModelPublic(TranscriptionModelPublic):
+    """A transcription model as a space, or an app in it, refers to it."""
+
+    usable_in_space: bool = Field(
+        description=(
+            "Whether audio in the space may be sent to the model: the space has "
+            "it, it can be accessed and it meets the space's security "
+            "classification. A space and its apps can keep a model that no longer "
+            "is usable, but an app run with audio is then refused with error "
+            "code 9100."
+        )
+    )
+
+    @classmethod
+    def for_space(
+        cls, model: TranscriptionModel, *, usable: bool
+    ) -> "SpaceTranscriptionModelPublic":
+        return cls(
+            **dict(TranscriptionModelPublic.from_domain(model)),
+            usable_in_space=usable,
+        )
 
 
 class TranscriptionModelUsageStats(BaseModel):

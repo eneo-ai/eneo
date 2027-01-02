@@ -311,7 +311,7 @@ async def test_transcription_releases_its_session_before_remote_work(
             SimpleNamespace(
                 get_space=AsyncMock(
                     return_value=SimpleNamespace(
-                        get_default_transcription_model=lambda: object()
+                        require_knowledge_transcription_model=lambda: object()
                     )
                 )
             )

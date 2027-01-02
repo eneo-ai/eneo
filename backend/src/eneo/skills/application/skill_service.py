@@ -15,6 +15,7 @@ from eneo.skills.domain.personal_chat_skill_layers import plan_personal_chat_tur
 from eneo.skills.domain.skill import (
     MAX_SKILL_CATALOG_PAGE_LIMIT,
     MAX_SKILL_CATALOG_QUERY_LENGTH,
+    AppSkillBindingReplacement,
     AssistantSkillBindingReplacement,
     NormalizedSkillContent,
     PersonalChatPinOverride,
@@ -856,7 +857,7 @@ class SkillService:
         space_id: UUID,
         app_id: UUID,
         references: list[SkillBindingReference],
-    ) -> list[ResolvedSkillBinding]:
+    ) -> AppSkillBindingReplacement:
         if self.user.active_api_key is not None:
             raise UnauthorizedException("Skill binding changes require a session token")
         space = await self._space(space_id)
@@ -885,7 +886,9 @@ class SkillService:
             space_id=space_id,
             bindings=resolved,
         )
-        return resolved
+        return AppSkillBindingReplacement(
+            previous=tuple(existing), bindings=tuple(resolved)
+        )
 
     async def replace_governance_bindings(
         self,

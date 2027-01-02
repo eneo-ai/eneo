@@ -49,21 +49,25 @@ const field: InputField = {
 function show() {
   const onAddFiles = vi.fn();
   const onRecordingChange = vi.fn();
-  return {
-    ...renderInApp(
-      <AudioRecorderInput
-        runActive
-        field={field}
-        files={[]}
-        onAddFiles={onAddFiles}
-        onRemoveFile={vi.fn()}
-        onRecordingChange={onRecordingChange}
-      />
-    ),
+  const props = {
+    runActive: true,
+    onRecordingChange,
+    field,
+    files: [],
     onAddFiles,
-    onRecordingChange
+    onRemoveFile: vi.fn()
   };
+  const view = renderInApp(<AudioRecorderInput {...props} />);
+  const block = () => view.rerender(<AudioRecorderInput {...props} blocked />);
+  const results = () => view.rerender(<AudioRecorderInput {...props} runActive={false} />);
+  return { ...view, onAddFiles, onRecordingChange, block, results };
 }
+/** What can happen before the browser has answered with a microphone. */
+const meanwhile = [
+  ["switching to Results", (view: ReturnType<typeof show>) => view.results()],
+  ["the page is left", (view: ReturnType<typeof show>) => view.unmount()],
+  ["the app can no longer be run", (view: ReturnType<typeof show>) => view.block()]
+] as const;
 beforeEach(() => {
   Recorder.instances = [];
   recorderFails = false;
@@ -99,7 +103,13 @@ afterEach(() => {
 });
 
 function openRecordingApp() {
-  const app = { id: "a1", name: "Protokoll", input_fields: [field], completion_model: {} } as App;
+  const app = {
+    id: "a1",
+    name: "Protokoll",
+    input_fields: [field],
+    completion_model: {},
+    transcription_model: { usable_in_space: true }
+  } as App;
   const { unmount } = renderInApp(<AppRunTabs app={app} base="/dashboard/app/a1" />, {
     route: "/dashboard/app/a1"
   });
@@ -131,20 +141,20 @@ it("keeps a recording that already started when opening Results", async () => {
   expect(Recorder.instances[0]?.state).toBe("recording");
 });
 
-it("releases permission granted after unmount, and prevents concurrent capture starts", async () => {
+it.each(meanwhile)("starts once, and releases a microphone allowed after %s", async (_, end) => {
   let grant!: (stream: MediaStream) => void;
   getUserMedia.mockReturnValue(
     new Promise((resolve) => {
       grant = resolve;
     })
   );
-  const { unmount } = show();
+  const view = show();
   const start = screen.getByRole("button", { name: "Starta inspelning" });
   fireEvent.click(start);
   fireEvent.click(start);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
   expect(start.getAttribute("aria-busy")).toBe("true");
-  unmount();
+  end(view);
   await act(async () => grant(stream));
   expect(stopTrack).toHaveBeenCalledTimes(1);
   expect(Recorder.instances).toHaveLength(0);
@@ -383,21 +393,22 @@ it("retries compatible constraint failures with audio only, then records normall
   expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: true });
 });
 
-it("does not request a fallback microphone after unmount", async () => {
+it.each(meanwhile)("does not request a fallback microphone after %s", async (_, end) => {
   let reject!: (error: unknown) => void;
   getUserMedia.mockReturnValue(
     new Promise((_resolve, rejectPromise) => {
       reject = rejectPromise;
     })
   );
-  const { unmount } = show();
+  const view = show();
   fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
-  unmount();
+  end(view);
   await act(async () => reject(new DOMException("Unavailable", "NotFoundError")));
   expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/mikrofon/i)).toBeNull();
 });
 
-it.each(["unmount", "Results"])("releases the fallback stream during setup on %s", async (exit) => {
+it.each(meanwhile)("releases a fallback microphone still being set up after %s", async (_, end) => {
   let applied!: () => void;
   const applyConstraints = vi.fn(
     () =>
@@ -409,10 +420,10 @@ it.each(["unmount", "Results"])("releases the fallback stream during setup on %s
   getUserMedia.mockRejectedValueOnce(
     new DOMException("Constraint unavailable", "OverconstrainedError")
   );
-  const { unmount } = openRecordingApp();
+  const view = show();
+  fireEvent.click(screen.getByRole("button", { name: "Starta inspelning" }));
   await waitFor(() => expect(applyConstraints).toHaveBeenCalledTimes(1));
-  if (exit === "unmount") unmount();
-  else fireEvent.mouseDown(screen.getByRole("tab", { name: "Resultat" }));
+  end(view);
   expect(stopTrack).toHaveBeenCalledTimes(1);
   await act(async () => applied());
   expect(Recorder.instances).toHaveLength(0);

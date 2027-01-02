@@ -32,9 +32,7 @@ vi.mock("@/lib/api/browser", () => ({ browserApi: api }));
 vi.mock("@/lib/navigation", () => import("@/test/navigation"));
 const toast = vi.hoisted(() => ({ warning: vi.fn(), error: vi.fn(), success: vi.fn() }));
 vi.mock("@/lib/toast", () => ({ toast }));
-const spaceModels = vi.hoisted(() => ({
-  current: { transcription_models: [{ id: "whisper", name: "whisper" }] } as Record<string, unknown>
-}));
+const spaceModels = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 vi.mock("@/features/spaces/use-space", async () => {
   const { makeSpace } = await import("@/features/spaces/testing/space-fixture");
   return {
@@ -58,7 +56,7 @@ const collision = () =>
 
 afterEach(() => {
   vi.clearAllMocks();
-  spaceModels.current = { transcription_models: [{ id: "whisper", name: "whisper" }] };
+  spaceModels.current = {};
   clearJustCreated("app", "p-new");
 });
 
@@ -77,6 +75,8 @@ describe("CreateAppButton", () => {
   });
 
   it("creates the app as 'Ny app' at once and opens its editor", async () => {
+    // Only audio needs a transcription model.
+    spaceModels.current = { transcription_models: [] };
     let finish!: (value: Awaited<ReturnType<typeof created>>) => void;
     api.POST.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     renderInApp(<CreateAppButton />, { appContext: testAppContext() });
@@ -111,14 +111,13 @@ describe("CreateAppButton", () => {
     ).toEqual(["Ny app", "Ny app 2"]);
   });
 
-  it("creates no app, blank or from a template, until the space has a completion and a transcription model", () => {
-    spaceModels.current = { completion_models: [], transcription_models: [] };
+  it("creates no app, blank or from a template, until the space has a completion model", () => {
+    spaceModels.current = { completion_models: [] };
     renderInApp(<CreateAppButton />, {
       appContext: testAppContext({ settings: { using_templates: true } })
     });
     const warnings = [
-      "Denna yta har för närvarande inga completion-modeller aktiverade. Aktivera minst en completion-modell för att kunna skapa en app.",
-      "Denna yta har för närvarande inga transkriptionsmodeller aktiverade. Aktivera minst en transkriptionsmodell för att kunna skapa en app."
+      "Denna yta har för närvarande inga completion-modeller aktiverade. Aktivera minst en completion-modell för att kunna skapa en app."
     ];
 
     const create = screen.getByRole("button", { name: "Skapa app" }) as HTMLButtonElement;
@@ -137,7 +136,7 @@ describe("CreateAppButton", () => {
     expect(api.POST).not.toHaveBeenCalled();
   });
 
-  it("creates nothing from the gallery once the space loses a model, and keeps the draft", async () => {
+  it("creates nothing from the gallery once the space loses its last model, and keeps the draft", async () => {
     const view = renderInApp(<CreateAppButton />, {
       appContext: testAppContext({ settings: { using_templates: true } })
     });
@@ -148,15 +147,14 @@ describe("CreateAppButton", () => {
     const dialog = await screen.findByRole("dialog", { name: "Välj en mall" });
     fireEvent.click(await within(dialog).findByRole("button", { name: /Protokollsammanfattning/ }));
 
-    // The space data refreshes while the gallery is open: its last
-    // transcription model is gone.
-    spaceModels.current = { transcription_models: [] };
+    // The space data refreshes while the gallery is open.
+    spaceModels.current = { completion_models: [] };
     view.rerender(<CreateAppButton />);
     fireEvent.click(within(dialog).getByRole("button", { name: "Skapa app" }));
 
     await waitFor(() =>
       expect(toast.warning).toHaveBeenCalledWith(
-        "Denna yta har för närvarande inga transkriptionsmodeller aktiverade. Aktivera minst en transkriptionsmodell för att kunna skapa en app.",
+        "Denna yta har för närvarande inga completion-modeller aktiverade. Aktivera minst en completion-modell för att kunna skapa en app.",
         expect.anything()
       )
     );
