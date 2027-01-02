@@ -549,10 +549,6 @@
   "prompt_history_for": "Prompt history for {name}",
   "transcription_model": "Transcription model",
   "transcription_model_description": "This model will be used to transcribe audio input to text before processing it further.",
-  "app_transcription_model_none": "The space has no transcription model that can be used. An administrator needs to enable one before the app can take audio.",
-  "app_transcription_model_choose": "The app has no transcription model that can be used in this space. Select one, or the app cannot be run.",
-  "app_input_changed": "This app has been changed and now takes input in another way, so what you have added here cannot be sent. Save what you need, then remove everything here to see what the app takes now.",
-  "app_recording_kept": "Your recording is kept. You can save it as a file.",
   "model_behaviour": "Model behaviour",
   "model_behaviour_description": "Select a preset for how the completion model should behave, or configure its parameters manually.",
   "personal": "Personal",
@@ -7975,5 +7971,9 @@
   "editor_saving_leave_title": "Save in progress",
   "editor_saving_leave_description": "You can wait here for the save to finish. If you leave, the save will continue, but you will not see whether it succeeds. Changes you made after choosing Save will be lost.",
   "editor_saving_leave_confirm": "Leave anyway",
-  "editor_name_required": "Enter a name."
+  "editor_name_required": "Enter a name.",
+  "app_transcription_model_none": "The space has no transcription model that can be used. An administrator needs to enable one before the app can take audio.",
+  "app_transcription_model_choose": "The app has no transcription model that can be used in this space. Select one, or the app cannot be run.",
+  "app_input_changed": "This app has been changed and now takes input in another way, so what you have added here cannot be sent. Save what you need, then remove everything here to see what the app takes now.",
+  "app_recording_kept": "Your recording is kept. You can save it as a file."
 }

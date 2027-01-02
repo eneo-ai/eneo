@@ -427,10 +427,6 @@
   "prompt_history_for": "Prompthistorik för {name}",
   "transcription_model": "Transkriptionsmodell",
   "transcription_model_description": "Denna modell kommer att användas för att transkribera ljudinmatning till text innan den bearbetas vidare.",
-  "app_transcription_model_none": "Ytan har ingen transkriptionsmodell som får användas. En administratör behöver aktivera en innan appen kan ta emot ljud.",
-  "app_transcription_model_choose": "Appen har ingen transkriptionsmodell som får användas i denna yta. Välj en, annars går det inte att köra appen.",
-  "app_input_changed": "Appen har ändrats och tar nu emot indata på ett annat sätt, så det du har lagt till här går inte att skicka. Spara det du behöver och ta sedan bort allt här, så ser du vad appen tar emot nu.",
-  "app_recording_kept": "Din inspelning finns kvar. Du kan spara den som en fil.",
   "model_behaviour": "Modellbeteende",
   "model_behaviour_description": "Välj en förinställning för hur completion-modellen ska bete sig, eller konfigurera dess parametrar manuellt.",
   "personal": "Personligt",
@@ -7975,5 +7971,9 @@
   "editor_saving_leave_title": "Sparningen pågår",
   "editor_saving_leave_description": "Du kan vänta här tills sparningen är klar. Om du lämnar sidan fortsätter sparningen, men du ser inte om den lyckas. Ändringar du gjort efter att du klickade på Spara försvinner.",
   "editor_saving_leave_confirm": "Lämna ändå",
-  "editor_name_required": "Ange ett namn."
+  "editor_name_required": "Ange ett namn.",
+  "app_transcription_model_none": "Ytan har ingen transkriptionsmodell som får användas. En administratör behöver aktivera en innan appen kan ta emot ljud.",
+  "app_transcription_model_choose": "Appen har ingen transkriptionsmodell som får användas i denna yta. Välj en, annars går det inte att köra appen.",
+  "app_input_changed": "Appen har ändrats och tar nu emot indata på ett annat sätt, så det du har lagt till här går inte att skicka. Spara det du behöver och ta sedan bort allt här, så ser du vad appen tar emot nu.",
+  "app_recording_kept": "Din inspelning finns kvar. Du kan spara den som en fil."
 }
